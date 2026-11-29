@@ -6,7 +6,9 @@ export type HistoryRank = 'five' | 'four' | 'all';
 
 export interface Prefs {
   mode: Mode; themeId: string; comfortable: boolean; historyRank: HistoryRank; groupByDay: boolean; pullView: PullView; newestFirst: boolean;
-  motion: boolean; aliases: Record<string, string>; lastRefresh: Record<string, number>;
+  motion: boolean;
+  /** Legacy: nicknames lived here before they moved into the database. They are moved on launch, then this is empty. */
+  aliases: Record<string, string>; lastRefresh: Record<string, number>;
 }
 export const DEFAULT_PREFS: Prefs = {
   mode: 'system', themeId: 'game', comfortable: false, historyRank: 'four', groupByDay: false, pullView: 'icons_names', newestFirst: true,

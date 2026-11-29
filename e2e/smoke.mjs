@@ -167,7 +167,13 @@ try {
   }
   // 5. Features whose backend existed long before they had a screen.
   {
-    const { browser, page, errors } = await openBrowser({ width: 1240, height: 900 });
+    const { browser, page, errors } = await openBrowser({ width: 1240, height: 900, init: () => {
+      const now = Date.now();
+      localStorage.setItem('wishtory.prefs.v1', JSON.stringify({
+        lastRefresh: { 'genshin|812345678': now, 'zenless|1300975312': now },
+        aliases: { 'genshin|000000000': 'Not saved yet' }
+      }));
+    } });
     await page.goto(app.url); await page.waitForSelector('.shell'); await sleep(1800);
     await page.getByRole('button', { name: /Settings/ }).click(); await sleep(600);
 
@@ -209,14 +215,103 @@ try {
       for (const n of ['Reload', 'Copy', 'Clear']) must(await page.getByRole('button', { name: n, exact: true }).count() >= 1, `no ${n} button`);
     });
 
+    const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem('wishtory.prefs.v1')));
+    await check('Accounts: removing one account forgets only its window-side data', async () => {
+      await page.getByRole('button', { name: /Accounts/ }).click(); await sleep(500);
+      const section = page.locator('section', { hasText: 'Zenless Zone Zero' });
+      await section.getByRole('button', { name: 'Remove' }).click();
+      await section.getByRole('button', { name: 'Delete', exact: true }).click(); await sleep(700);
+      const p = await prefs();
+      must(!('zenless|1300975312' in p.lastRefresh), 'its last-refresh time is still stored');
+      must('genshin|812345678' in p.lastRefresh, 'another account lost its last-refresh time');
+    });
     await check('Accounts: delete all saved history', async () => {
       await page.getByRole('button', { name: /Accounts/ }).click(); await sleep(500);
       await page.getByRole('button', { name: 'Delete all saved history…' }).click();
       await page.getByRole('button', { name: 'Delete everything' }).click(); await sleep(800);
       must(await page.getByText('No account yet.').count() === 3, 'the accounts are still listed');
       must(await page.getByRole('button', { name: 'Delete all saved history…' }).count() === 0, 'the data panel is still shown with nothing to delete');
+      const p = await prefs();
+      must(Object.keys(p.lastRefresh).length === 0 && Object.keys(p.aliases).length === 0, `the window still keeps ${JSON.stringify({ lastRefresh: p.lastRefresh, aliases: p.aliases })}`);
     });
     await check('new screens raised no page errors', async () => { must(errors.length === 0, errors[0]); });
+    await browser.close();
+  }
+  // 6. Nicknames live in the database, with the core's rules enforced and the old browser-side copies moved over.
+  {
+    const { browser, page, errors } = await openBrowser({ width: 1240, height: 900 });
+    await page.goto(app.url); await page.waitForSelector('.shell'); await sleep(1800);
+    await page.getByRole('button', { name: /Accounts/ }).click(); await sleep(500);
+    const field = page.getByLabel('Nickname for UID 812345678');
+    const saves = async () => (await calls(page)).filter((c) => c.cmd === 'set_account_nickname');
+    await calls(page);
+
+    await check('nickname: saved trimmed, and shown in the header', async () => {
+      await field.fill('  Aether  '); await field.press('Enter'); await sleep(500);
+      const sent = await saves();
+      must(sent.length === 1 && sent[0].args.nickname === '  Aether  ', 'the typed text was not sent to the backend as typed');
+      must(await field.inputValue() === 'Aether', `the field shows ${JSON.stringify(await field.inputValue())}, not the stored value`);
+      await page.getByRole('button', { name: /Genshin/ }).first().click(); await sleep(900);
+      must(await page.getByText('Aether · 812345678').count() >= 1, 'the header does not show the nickname');
+      await page.getByRole('button', { name: /Accounts/ }).click(); await sleep(500);
+    });
+
+    for (const [name, text, expect] of [
+      ['over 40 characters', 'x'.repeat(41), /at most 40 characters/],
+      ['an invisible character', 'a\u200Bb', /control or invisible/],
+      ['a right-to-left override', '\u202Eevil', /control or invisible/]
+    ]) {
+      await check(`nickname: ${name} is refused and the field goes back`, async () => {
+        await field.fill(text); await field.press('Enter'); await sleep(500);
+        await page.getByText(expect).first().waitFor({ timeout: 3000 });
+        must(await field.inputValue() === 'Aether', `the field kept ${JSON.stringify(await field.inputValue())}`);
+      });
+    }
+
+    await check('nickname: Escape discards the edit without saving', async () => {
+      await calls(page);
+      await field.fill('Zed'); await field.press('Escape'); await sleep(400);
+      must(await field.inputValue() === 'Aether', 'Escape did not restore the field');
+      must((await saves()).length === 0, 'Escape still saved something');
+    });
+
+    await check('nickname: an empty one clears it', async () => {
+      await field.fill(''); await field.press('Enter'); await sleep(500);
+      await page.getByText('Nickname cleared.').first().waitFor({ timeout: 3000 });
+      must(await field.inputValue() === '', 'the field is not empty');
+      await page.getByRole('button', { name: /Genshin/ }).first().click(); await sleep(800);
+      must(await page.getByText('812345678').first().isVisible(), 'the UID is no longer shown');
+      must(await page.getByText('812345678 · 812345678').count() === 0, 'the UID is shown twice');
+    });
+    await check('nickname screens raised no page errors', async () => { must(errors.length === 0, errors[0]); });
+    await browser.close();
+  }
+  {
+    // A person upgrading: nicknames typed in the old, browser-side field.
+    const { browser, page, errors } = await openBrowser({ width: 1240, height: 900, init: () => {
+      localStorage.setItem('wishtory.prefs.v1', JSON.stringify({ aliases: {
+        'star_rail|702468135': '  Old\u200B Nick  ',     // valid once the invisible character is stripped
+        'genshin|812345678': 'Browser copy',              // the database already has Lumine: the database wins
+        'genshin|000000000': 'Not saved yet'              // no such account right now: must be kept
+      } }));
+      let blank = true;
+      window.__wishtoryMock = {
+        list_accounts: async (_a, real) => (await real()).map((a) => (a.game === 'star_rail' && blank ? { ...a, nickname: '' } : a)),
+        set_account_nickname: async (_a, real) => { blank = false; return real(); }
+      };
+    } });
+    await page.goto(app.url); await page.waitForSelector('.shell'); await sleep(3000);
+    await check('migration: old nicknames move into the database, and none is lost', async () => {
+      const sent = (await calls(page)).filter((c) => c.cmd === 'set_account_nickname');
+      must(sent.length === 1, `${sent.length} writes (the database one must win, so only Star Rail moves)`);
+      must(sent[0].args.game === 'star_rail' && sent[0].args.nickname === 'Old Nick', `sent ${JSON.stringify(sent[0].args)}`);
+      const left = await page.evaluate(() => JSON.parse(localStorage.getItem('wishtory.prefs.v1')).aliases);
+      must(JSON.stringify(left) === JSON.stringify({ 'genshin|000000000': 'Not saved yet' }), `local storage still has ${JSON.stringify(left)}`);
+      await page.getByRole('button', { name: /Accounts/ }).click(); await sleep(500);
+      must(await page.getByLabel('Nickname for UID 702468135').inputValue() === 'Old Nick', 'the moved nickname is not shown');
+      must(await page.getByLabel('Nickname for UID 812345678').inputValue() === 'Lumine', 'the database nickname was replaced');
+    });
+    await check('migration raised no page errors', async () => { must(errors.length === 0, errors[0]); });
     await browser.close();
   }
 } finally {

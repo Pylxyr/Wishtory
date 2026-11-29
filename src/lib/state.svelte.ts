@@ -116,8 +116,12 @@ class App {
     } finally {
       this.ready = true;
     }
-    // Once a day, if cloud backup is on. The core decides whether one is due; nothing happens when it is off.
-    if (!this.startupError) void api.cloudBackupIfDue().catch(() => {});
+    if (!this.startupError) {
+      // Before the daily backup, so that backup already carries the nicknames. Never blocks or breaks starting.
+      await this.migrateNicknames().catch(() => {});
+      // Once a day, if cloud backup is on. The core decides whether one is due; nothing happens when it is off.
+      void api.cloudBackupIfDue().catch(() => {});
+    }
   }
 
   async reloadAccounts() {
@@ -166,7 +170,47 @@ class App {
     }
   }
 
-  nameOf(a: T.Account) { return this.prefs.aliases[`${a.game}|${a.uid}`] || a.nickname || a.uid; }
+  /** How an account is shown: its nickname and UID, or the UID alone. */
+  label(a: T.Account) { return a.nickname ? `${a.nickname} · ${a.uid}` : a.uid; }
+
+  /** Saves a nickname (blank clears it) in the database, then shows what is really stored: trimmed, or the old name after a refusal. */
+  async setNickname(a: T.Account, nickname: string) {
+    try {
+      await api.setAccountNickname(a.game, a.uid, nickname);
+      this.toast(nickname.trim() ? 'Nickname saved.' : 'Nickname cleared.', 'ok');
+    } catch (e) {
+      this.toast(asError(e).message, 'err');
+    }
+    await this.reloadAccounts();
+  }
+
+  /**
+   * Nicknames used to live in this window's local storage. Moves them into the database, once. An entry is only
+   * removed when it is safely stored, or when the database already has a nickname for that account (which wins).
+   * One for an account that is not saved right now stays, and moves when the account appears.
+   */
+  private async migrateNicknames() {
+    const legacy = Object.entries(this.prefs.aliases);
+    if (!legacy.length) return;
+    const keep: Record<string, string> = {};
+    let failure: string | null = null;
+    for (const [key, value] of legacy) {
+      const account = this.accounts.find((a) => `${a.game}|${a.uid}` === key);
+      if (!account) { keep[key] = value; continue; }
+      // The old field accepted anything, so tidy it the way the core demands before sending it.
+      const name = [...value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()].slice(0, 40).join('').trim();
+      if (!name || account.nickname) continue;
+      try {
+        await api.setAccountNickname(account.game, account.uid, name);
+      } catch (e) {
+        keep[key] = value;
+        failure = asError(e).message;
+      }
+    }
+    this.setPrefs({ aliases: keep });
+    await this.reloadAccounts();
+    if (failure) this.toast(`A saved nickname could not be moved into the database: ${failure}`, 'err');
+  }
   itemByName(name: string) { return this.index.byName.get(`${INFO[this.game].key}|${name.toLowerCase()}`); }
 }
 

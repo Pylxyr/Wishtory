@@ -126,6 +126,16 @@ async function invokeReal<R>(cmd: string, args: Record<string, any>): Promise<R>
     case 'discover_games': return r(accounts.map((a) => ({ game: a.game, found: true, log_path: '/mock', data_dir: '/mock' })));
     case 'get_game_locations': return r({ supported: true, locations, detected: [{ path: '/home/you/.local/share/lutris/prefixes/genshin', games: ['genshin'] }, { path: '/home/you/.steam/steamapps/compatdata/1', games: ['star_rail', 'zenless'] }] });
     case 'set_game_locations': locations = args.locations; return r({ supported: true, locations, detected: [] });
+    case 'set_account_nickname': {
+      const account = accounts.find((x) => x.game === args.game && x.uid === args.uid);
+      const name = String(args.nickname).trim();
+      // The same rules as crates/wishtory-core/src/nickname.rs.
+      if ([...name].length > 40) throw { code: 'other', message: 'A nickname can be at most 40 characters.' };
+      if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) throw { code: 'other', message: 'A nickname cannot contain control or invisible characters.' };
+      if (!account) throw { code: 'other', message: 'That account is no longer saved in Wishtory.' };
+      account.nickname = name;
+      return r(undefined);
+    }
     case 'clear_all_history': { const n = accounts.reduce((t, a) => t + a.pull_count, 0); accounts.splice(0); for (const k of Object.keys(history)) delete history[k]; return r(n); }
     case 'clear_logs': return r(undefined);
     case 'set_logging_enabled': return r(undefined);

@@ -15,9 +15,9 @@ Wishtory is a free, open-source desktop app for Windows and Linux. It shows your
 
 | Data | Where it comes from | Where it is kept | Does it leave your PC? |
 | :--- | :--- | :--- | :--- |
-| Wish history (pulls, UIDs, banners, times) | The games' official history service, or a file you import | A local database on your PC | Only if you export it, or use cloud backup (encrypted) |
+| Wish history (pulls, UIDs, banners, times) and account nicknames | The games' official history service, or a file you import (nicknames: you) | A local database on your PC | Only if you export it (exports never contain nicknames), or use cloud backup (encrypted; it also carries nicknames) |
 | Game history link | A cache file the game already saved on your PC, which Wishtory only reads, or a link you paste | Not saved by Wishtory | Sent only to the official history service of that game, to fetch your records |
-| Settings and preferences (theme, nicknames, game folders) | You | Your PC | No |
+| Settings and preferences (theme, game folders, last-refresh times) | You | Your PC | No |
 | Item pictures and banner artwork | enka.network, and Paimon.moe's open-source repository on GitHub | The app's web view keeps them in its own cache, as a browser would | No (they are downloaded, never uploaded) |
 | Diagnostics log (optional) | The app, only if you switch it on | Memory only, never written to disk, cleared when switched off | Only if you copy it yourself |
 | Google account email, Google sign-in token, backup passphrase | Google, and you (only if you use cloud backup) | See section 3 | See section 3 |
@@ -80,7 +80,7 @@ No software can promise perfect security. If you find a problem, please report i
 
 | To | Do this |
 | :--- | :--- |
-| Delete your history on this PC | Use **Clear all saved history** on the Accounts page (it also forgets nicknames and last-refresh times), or delete the data folder shown in section 1 |
+| Delete your history on this PC | Use **Delete all saved history** on the Accounts page (it removes every account with its nickname, and forgets last-refresh times), or delete the data folder shown in section 1 |
 | Stop cloud backup | Press **Disconnect** in Settings, then Cloud backup. This revokes Wishtory's access with Google and removes your sign-in and passphrase from your PC |
 | Delete your backups from Google Drive | Choose **Disconnect and delete backups**. Google Drive's settings (Manage apps) can also delete an app's hidden data |
 | Remove Wishtory's access from outside the app | Open [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and remove Wishtory |

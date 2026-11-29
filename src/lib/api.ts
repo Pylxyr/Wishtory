@@ -48,6 +48,8 @@ export const api = {
   fetchHistory: (game: GameId, url: string, full: boolean, onEvent: (e: T.RefreshEvent) => void) => refresh('fetch_history', { game, url, full }, onEvent),
   listAccounts: () => call<T.Account[]>('list_accounts'),
   deleteAccount: (game: GameId, uid: string) => call<void>('delete_account', { game, uid }),
+  /** An empty `nickname` clears it. The core refuses over 40 characters and control or invisible characters. */
+  setAccountNickname: (game: GameId, uid: string, nickname: string) => call<void>('set_account_nickname', { game, uid, nickname }),
   clearAllHistory: () => call<number>('clear_all_history'),
   /** `minRank` 4 leaves out the 3★ pulls and 5 keeps only the 5★ ones, so they are never sent over. */
   getHistory: (game: GameId, uid: string, banner: string | null, minRank: number | null = null) =>

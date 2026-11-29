@@ -18,6 +18,8 @@ That is the whole routine. The game only keeps about six months of history, so r
 
 **Lists.** The 5-star and 4-star lists on the Overview and the History table share two switches: *Icons + names*, *Names* or *Icons* for what each pull shows (the names-only and icons-only views fit the most on screen; hover an icon for its name), and *Newest first* or *Oldest first* for the order. Both choices are remembered for every game. The Overview shows the latest pulls of a banner and offers *Show all* for the rest.
 
+**Nicknames.** Name an account on the Accounts page: up to 40 characters, with no control or invisible characters (anything refused says why, and the field goes back to what is saved). The nickname is saved in Wishtory's database on this PC, so clearing the app's web data does not lose it, and cloud backups carry it; the standard export formats have no place for it. Nicknames kept by older versions in the window's settings move into the database the first time this version starts.
+
 **Live banners.** The banners running now sit at the top of the Overview on the artwork of what they feature, with the time left and your pity on them; click one to open its statistics below. Pictures are loaded from the hosts named in the [Privacy Policy](../PRIVACY.md) when they are needed, and kept by the app's web view the way a browser keeps them.
 
 **Colors.** Settings has color themes; Graphite is the original look. A theme tints the surfaces and sets the accent, and the gold of 5-star and purple of 4-star never change.

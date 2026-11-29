@@ -108,9 +108,9 @@
         {#if isGamePage}
           {#if app.gameAccounts.length > 1}
             <select class="field" aria-label="Account" value={app.account?.uid} onchange={(e) => app.pickAccount(e.currentTarget.value)}>
-              {#each app.gameAccounts as a (a.uid)}<option value={a.uid}>{app.nameOf(a)} · {a.uid}</option>{/each}
+              {#each app.gameAccounts as a (a.uid)}<option value={a.uid}>{app.label(a)}</option>{/each}
             </select>
-          {:else if app.account}<span class="muted num">{app.nameOf(app.account)} · {app.account.uid}</span>{/if}
+          {:else if app.account}<span class="muted num">{app.label(app.account)}</span>{/if}
           <div class="linkwrap">
             <div class="splitbtn">
               <button class="btn primary" disabled={refreshing} title="Refresh (Ctrl+R)" onclick={() => app.refreshGame()}><Glyph name="refresh" size={16} />{refreshing ? 'Refreshing…' : 'Refresh'}</button>

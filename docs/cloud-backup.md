@@ -21,7 +21,7 @@ For what users are told, see the "For users" section above.
    (OAuth 2.0 authorization code flow with PKCE and a loopback redirect, RFC 8252) and waits for the redirect
    on a one-shot listener on `127.0.0.1`. The only permission requested is
    `https://www.googleapis.com/auth/drive.appdata`: Drive's hidden app-data folder.
-2. **Back up.** The history is exported as UIGF v4 (the same file as Export), encrypted with the passphrase
+2. **Back up.** The history is exported as UIGF v4 (the same file as Export, plus a small `wishtory` section with your account nicknames, which UIGF has no place for), encrypted with the passphrase
    and uploaded as `wishtory-backup-<UTC time>.wshb`. The newest 5 are kept.
 3. **Restore.** The chosen file is downloaded, decrypted and merged with the existing import code, which skips
    what is already stored. A restore never deletes a pull.
@@ -86,7 +86,7 @@ The person can remove Wishtory under Google Account → Security → Third-party
 "WSHB" | version u8 (1) | kdf u8 (1 = Argon2id) | m_cost_kib u32 | t_cost u32 | p_cost u32 | salt[16] | nonce[12] | ciphertext + 16-byte tag
 ```
 
-Integers are little-endian. The plaintext is a UIGF v4 JSON file. Changing the version or the format later means a
+Integers are little-endian. The plaintext is a UIGF v4 JSON file, with an optional `wishtory` section holding the nicknames. On restore a nickname is only given to an account that has none, so a restore never replaces one you set on this PC. Changing the version or the format later means a
 new `version` byte; older files stay readable.
 
 ## Tests
