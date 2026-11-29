@@ -29,6 +29,7 @@ pub mod fsutil;
 pub mod impact;
 pub mod models;
 pub mod net;
+pub mod nickname;
 pub mod ops;
 pub mod paimon_items;
 pub mod pity;
@@ -160,6 +161,15 @@ impl Core {
     }
     pub async fn delete_account(&self, game: Game, uid: String) -> Result<(), AppError> {
         ops::delete_account(&self.db, game, uid).await
+    }
+    /// Names an account; an empty `nickname` clears it. See [`nickname::clean_nickname`] for what is refused.
+    pub async fn set_account_nickname(
+        &self,
+        game: Game,
+        uid: String,
+        nickname: String,
+    ) -> Result<(), AppError> {
+        ops::set_account_nickname(&self.db, game, uid, nickname).await
     }
     pub async fn clear_all_history(&self) -> Result<usize, AppError> {
         ops::clear_all_history(&self.db).await

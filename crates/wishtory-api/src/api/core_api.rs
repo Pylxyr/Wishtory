@@ -134,6 +134,19 @@ impl WishtoryCore {
     pub async fn delete_account(&self, game: GameId, uid: String) -> Result<(), ApiError> {
         Ok(self.inner.delete_account(game.into(), uid).await?)
     }
+    /// Names an account; an empty `nickname` clears it. The core refuses more than 40 characters and any control
+    /// or invisible character, with a message meant to be shown as it is.
+    pub async fn set_account_nickname(
+        &self,
+        game: GameId,
+        uid: String,
+        nickname: String,
+    ) -> Result<(), ApiError> {
+        Ok(self
+            .inner
+            .set_account_nickname(game.into(), uid, nickname)
+            .await?)
+    }
     /// Returns how many pulls were removed.
     pub async fn clear_all_history(&self) -> Result<i64, ApiError> {
         Ok(crate::convert::wide(self.inner.clear_all_history().await?))

@@ -1,5 +1,6 @@
 //! Local multi-account SQLite storage (our own file in the app-data folder).
 
+use crate::nickname::clean_nickname;
 use crate::{
     error::AppError,
     models::{Account, Pull, is_rerun_gacha_type},
@@ -253,6 +254,41 @@ impl Db {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Sets an account's nickname, or clears it when `nickname` is blank. The text is checked here, so nothing
+    /// invalid is ever stored. Refreshes and imports never touch the column, so it survives them.
+    ///
+    /// # Errors
+    /// When the nickname is refused, or no such account is saved.
+    pub fn set_nickname(&self, game: &str, uid: &str, nickname: &str) -> Result<(), AppError> {
+        let name = clean_nickname(nickname)?;
+        let changed = self.conn().execute(
+            "UPDATE accounts SET nickname = ?1 WHERE game = ?2 AND uid = ?3",
+            params![name, game, uid],
+        )?;
+        if changed == 0 {
+            return Err(AppError::Message(
+                "That account is no longer saved in Wishtory.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Gives an account a nickname only when it has none (used when a cloud backup is restored, which must
+    /// never replace what was chosen here). Something refused or blank is skipped. Returns whether it did.
+    pub fn fill_nickname(&self, game: &str, uid: &str, nickname: &str) -> Result<bool, AppError> {
+        let Ok(name) = clean_nickname(nickname) else {
+            return Ok(false);
+        };
+        if name.is_empty() {
+            return Ok(false);
+        }
+        let changed = self.conn().execute(
+            "UPDATE accounts SET nickname = ?1 WHERE game = ?2 AND uid = ?3 AND nickname = ''",
+            params![name, game, uid],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Permanently remove all saved pulls and their associated accounts.
@@ -600,6 +636,49 @@ mod tests {
             lang: String::new(),
             count: 1,
         }
+    }
+
+    #[test]
+    fn nicknames_are_checked_survive_refreshes_and_are_never_overwritten() {
+        let path = std::env::temp_dir().join(format!("wishtory-db-nick-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+        db.merge("hk4e", "1", 8, &[pull("10", "A")]).unwrap();
+        let nick = |db: &Db| {
+            db.list_accounts()
+                .unwrap()
+                .into_iter()
+                .find(|a| a.uid == "1")
+                .unwrap()
+                .nickname
+        };
+        assert_eq!(nick(&db), "");
+
+        db.set_nickname("hk4e", "1", "  Lumine ✦  ").unwrap();
+        assert_eq!(nick(&db), "Lumine ✦", "stored trimmed");
+        // A refresh brings new pulls and a time zone; the nickname stays.
+        db.merge("hk4e", "1", 9, &[pull("11", "B")]).unwrap();
+        assert_eq!(nick(&db), "Lumine ✦");
+        // Refused input changes nothing.
+        assert!(db.set_nickname("hk4e", "1", "bad\u{202E}name").is_err());
+        assert!(db.set_nickname("hk4e", "1", &"x".repeat(41)).is_err());
+        assert_eq!(nick(&db), "Lumine ✦");
+        // An account that is not saved is an error, not a silent no-op.
+        assert!(db.set_nickname("hk4e", "999", "Nobody").is_err());
+        assert!(db.set_nickname("hkrpg", "1", "Wrong game").is_err());
+        // fill_nickname never replaces a nickname, and skips what is blank or refused.
+        assert!(!db.fill_nickname("hk4e", "1", "Other").unwrap());
+        assert_eq!(nick(&db), "Lumine ✦");
+        db.set_nickname("hk4e", "1", "   ").unwrap();
+        assert_eq!(nick(&db), "", "a blank nickname clears it");
+        assert!(!db.fill_nickname("hk4e", "1", "bad\u{200B}").unwrap());
+        assert!(!db.fill_nickname("hk4e", "1", "  ").unwrap());
+        assert!(db.fill_nickname("hk4e", "1", "Restored").unwrap());
+        assert_eq!(nick(&db), "Restored");
+        // Text that looks like SQL is only text.
+        db.set_nickname("hk4e", "1", "x'); DROP TABLE accounts;--")
+            .unwrap();
+        assert_eq!(db.list_accounts().unwrap().len(), 1);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::{
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, uigf_gacha_type},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 const LANGS: [&str; 15] = [
@@ -619,6 +619,68 @@ pub fn export_with_catalog(
     }
 }
 
+/// The key under which a cloud backup keeps what UIGF has no place for. Only Wishtory reads it (the backup is
+/// encrypted for it alone); every standard export stays plain UIGF.
+const BACKUP_SECTION: &str = "wishtory";
+
+/// More than any real set of accounts; a backup that claims more is read no further.
+const MAX_BACKUP_NICKNAMES: usize = 500;
+
+/// The UIGF v4 export plus a `wishtory` section holding the nicknames, for cloud backups.
+pub fn export_backup(db: &Db, catalog: &Catalog) -> Result<String, AppError> {
+    let text = export_with_catalog(db, "uigf4", None, None, catalog)?;
+    let nicknames: Vec<Value> = db
+        .list_accounts()?
+        .into_iter()
+        .filter(|a| !a.nickname.is_empty())
+        .map(|a| json!({ "game": a.game, "uid": a.uid, "nickname": a.nickname }))
+        .collect();
+    if nicknames.is_empty() {
+        return Ok(text);
+    }
+    let mut root: Map<String, Value> = serde_json::from_str(&text)?;
+    root.insert(BACKUP_SECTION.into(), json!({ "nicknames": nicknames }));
+    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+}
+
+#[derive(Deserialize)]
+struct BackupExtras {
+    #[serde(default)]
+    wishtory: Option<BackupSection>,
+}
+
+#[derive(Deserialize)]
+struct BackupSection {
+    #[serde(default)]
+    nicknames: Vec<BackupNickname>,
+}
+
+#[derive(Deserialize)]
+struct BackupNickname {
+    game: String,
+    uid: String,
+    nickname: String,
+}
+
+/// Applies the `wishtory` section of a restored backup and returns how many nicknames it set. A nickname only
+/// goes to a saved account that has none, so a restore never replaces what the person chose here, and each is
+/// checked like any other. Text that is not a backup, or has no such section, is not an error.
+pub fn restore_backup_extras(db: &Db, text: &str) -> Result<usize, AppError> {
+    let Ok(extras) = serde_json::from_str::<BackupExtras>(text) else {
+        return Ok(0);
+    };
+    let Some(section) = extras.wishtory else {
+        return Ok(0);
+    };
+    let mut applied = 0;
+    for n in section.nicknames.into_iter().take(MAX_BACKUP_NICKNAMES) {
+        if db.fill_nickname(&n.game, &n.uid, &n.nickname)? {
+            applied += 1;
+        }
+    }
+    Ok(applied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -644,6 +706,54 @@ mod tests {
             time: "2024-01-01 10:00:00".into(),
             lang: "en-us".into(),
             count: 1,
+        }
+    }
+
+    #[test]
+    fn backups_carry_nicknames_but_standard_exports_do_not() {
+        let a = temp_db("nick-a");
+        a.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+            .unwrap();
+        a.set_nickname("hk4e", "800000001", "Lumine").unwrap();
+
+        // The standard export has no place for a nickname and must not leak it.
+        let plain = export(&a, "uigf4", None, None).unwrap();
+        assert!(!plain.contains("Lumine") && !plain.contains(BACKUP_SECTION));
+
+        let backup = export_backup(&a, &Catalog::bundled()).unwrap();
+        assert!(backup.contains("Lumine"));
+        // It is still a UIGF file the importer reads.
+        let b = temp_db("nick-b");
+        let s = import(&b, &backup).unwrap();
+        assert_eq!((s.accounts, s.added), (1, 1));
+        assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 1);
+        let nick = |db: &Db| db.list_accounts().unwrap()[0].nickname.clone();
+        assert_eq!(nick(&b), "Lumine");
+
+        // Restoring again changes nothing, and never replaces a nickname chosen here.
+        b.set_nickname("hk4e", "800000001", "Mine").unwrap();
+        assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 0);
+        assert_eq!(nick(&b), "Mine");
+    }
+
+    #[test]
+    fn restore_ignores_bad_nicknames_and_files_that_are_not_backups() {
+        let db = temp_db("nick-bad");
+        db.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+            .unwrap();
+        let hostile = r#"{"info":{},"wishtory":{"nicknames":[
+            {"game":"hk4e","uid":"800000001","nickname":"evil\u202Ename"},
+            {"game":"hk4e","uid":"123","nickname":"No such account"},
+            {"game":"hk4e","uid":"800000001","nickname":""}]}}"#;
+        assert_eq!(restore_backup_extras(&db, hostile).unwrap(), 0);
+        assert_eq!(db.list_accounts().unwrap()[0].nickname, "");
+        for text in [
+            "not json at all",
+            r#"{"wishtory":5}"#,
+            r#"{"wishtory":{"nicknames":"x"}}"#,
+            r#"{"info":{}}"#,
+        ] {
+            assert_eq!(restore_backup_extras(&db, text).unwrap(), 0);
         }
     }
 

@@ -308,7 +308,7 @@ impl Cloud {
         let passphrase = self.passphrase()?;
         let catalog = catalog.current();
         let plain = db
-            .run(move |db| uigf::export_with_catalog(db, "uigf4", None, None, &catalog))
+            .run(move |db| uigf::export_backup(db, &catalog))
             .await
             .map_err(|e| match e {
                 AppError::Format(m) if m.contains("nothing to export") => {

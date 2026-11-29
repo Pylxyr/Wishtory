@@ -44,6 +44,7 @@ fn main() {
             commands::fetch_history,
             commands::list_accounts,
             commands::delete_account,
+            commands::set_account_nickname,
             commands::clear_all_history,
             commands::get_history,
             commands::get_pity,

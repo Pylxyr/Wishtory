@@ -283,6 +283,31 @@ pub async fn delete_account(db: &Db, game: Game, uid: String) -> Result<(), AppE
     .await
 }
 
+pub async fn set_account_nickname(
+    db: &Db,
+    game: Game,
+    uid: String,
+    nickname: String,
+) -> Result<(), AppError> {
+    db.run(move |db| {
+        db.set_nickname(game.as_str(), &uid, &nickname)
+            .inspect(|()| {
+                // The nickname itself stays out of the log: it is the person's own words.
+                let what = if nickname.trim().is_empty() {
+                    "cleared"
+                } else {
+                    "changed"
+                };
+                wlog!(
+                    Level::Info,
+                    "{}: nickname {what} for UID {uid}",
+                    game.as_str()
+                );
+            })
+    })
+    .await
+}
+
 pub async fn clear_all_history(db: &Db) -> Result<usize, AppError> {
     db.run(|db| {
         db.clear_all_history()
@@ -899,8 +924,17 @@ pub async fn import_text(
     text: String,
 ) -> Result<ImportSummary, AppError> {
     let (catalog, banners) = (catalog.current(), banners.current());
-    db.run(move |db| merge_import(db, &text, &catalog, &banners))
-        .await
+    db.run(move |db| {
+        let summary = merge_import(db, &text, &catalog, &banners)?;
+        // A cloud backup also carries nicknames, which UIGF has no place for.
+        match uigf::restore_backup_extras(db, &text) {
+            Ok(0) => {}
+            Ok(n) => wlog!(Level::Info, "restore: {n} nickname(s) filled in"),
+            Err(e) => wlog!(Level::Warn, "restore: nicknames were not applied: {e}"),
+        }
+        Ok(summary)
+    })
+    .await
 }
 
 fn merge_import(

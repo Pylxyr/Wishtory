@@ -72,6 +72,19 @@ pub async fn list_accounts(shell: State<'_, Shell>) -> Result<Vec<Account>, ApiE
 }
 
 #[tauri::command]
+pub async fn set_account_nickname(
+    shell: State<'_, Shell>,
+    game: GameId,
+    uid: String,
+    nickname: String,
+) -> Result<(), ApiError> {
+    shell
+        .core()?
+        .set_account_nickname(game, uid, nickname)
+        .await
+}
+
+#[tauri::command]
 pub async fn delete_account(
     shell: State<'_, Shell>,
     game: GameId,
