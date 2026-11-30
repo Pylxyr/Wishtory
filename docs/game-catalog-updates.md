@@ -18,10 +18,10 @@ The **Merge safe game catalog updates** workflow (`catalog-automerge.yml`) merge
 
 - CI passed on the exact commit that is merged, and the branch is up to date with `main`, so the merged tree is the tree CI tested.
 - Every commit is the bot's own: a commit by a person means a person wants to review it.
-- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (the weekly run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match). A change to `catalog/banners.json` always waits for you.
+- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (each run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match). A change to `catalog/banners.json` always waits for you.
 - Every entry of the change log this release would publish is `info` (new items with a name no other item has). A rename, trait fix, rarity change or removal (`minor` or `major`) waits for you.
 
-New 5★ characters need a banner entry that no script can draft for Honkai: Star Rail or Zenless Zone Zero. When a merged PR listed any, the workflow opens the issue "New 5-star character needs a banner entry" (or adds to the open one), because the PR description is gone from view after the merge and the weekly check no longer reports a character that is already in the catalog.
+New 5★ characters need a banner entry. Genshin's are drafted from Paimon.moe; for Zenless Zone Zero the report offers draft rows with inferred dates, and for Honkai: Star Rail it only gives context (see below). When a merged PR listed any, the workflow opens the issue "New 5-star character needs a banner entry" (or adds to the open one) and copies that part of the PR description into it, draft rows included, because the description is gone from view after the merge and the next check no longer reports a character that is already in the catalog.
 
 To switch it off, set the repository variable `CATALOG_AUTOMERGE` to `false` (Settings, Secrets and variables, Actions, Variables). It needs *Allow rebase merging* on, and it cannot merge if a branch rule demands a review, since the workflow token cannot approve its own PR; the run then fails with a message and you merge by hand. Loosen the severity rule in the "Check that the candidate is safe to merge" step if you want minor changes merged too.
 
@@ -43,16 +43,22 @@ App versions up to 0.0.2 asked for `catalog.json` and `banners.json`, names the 
 - `featured_5` holds the game item IDs of every 5★ featured in that event. A Genshin character event with two concurrent banners lists both characters. `gacha_ids` holds the `gacha_id` values the game reports for the banner (Honkai: Star Rail and Zenless Zone Zero) and may be empty: the app then learns which `gacha_id` belongs to which banner from the 5★ pulls that a listed banner features. Where several banners run at once, list one event per phase with every featured 5★ of that phase.
 - Add new events in a PR. You never bump a version: when the file is published, `scripts/prepare-catalog.mjs` sets `banners_version` (and `catalog_version`) to one above the published value, or keeps the file's own number if that is already higher. Clients ignore lower or equal versions, so every correction is published as a newer version. Every `featured_5` ID must exist in `catalog/catalog.json` with rarity 5; a test checks this.
 
+### When it runs
+
+Every day at 08:24 UTC, and by hand from the Actions tab. The game data it reads (EnkaNetwork, Paimon.moe) is itself only updated some hours or days after a game patch, so running daily keeps the delay down to that lag, instead of adding up to a week on top of it. A day on which nothing changed does nothing: when the review branch already holds the same candidate on top of today's `main`, with the same PR description (or when you closed that PR), the run leaves the branch, the PR and its CI result alone, instead of replacing an identical commit and restarting CI every day. GitHub switches scheduled workflows off in a public repository after 60 days without activity, so if the check goes quiet, start it by hand once.
+
 ### Tracking the banner schedule
 
-The weekly workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Impact's schedule as data, so for Genshin character events the script:
+The daily workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Impact's schedule as data, so for Genshin character events the script:
 
 - **drafts** events that are newer than the list, with windows converted to the conventions above (the draft has only the first banner's title, so add the second before merging);
 - corrects Paimon.moe's end time for the last phase of an update. HoYoverse's event wish notices end it at `14:59` (server time) on the day before the next update opens, but Paimon.moe lists 3.8 and 6.0 ("Luna I") as `17:59:59`. A `17:59:59` end on the day before an update launch is read as `14:59:59`, so the tracker does not report it as a difference;
 - **reports** existing events that differ from Paimon.moe, without changing them, because the list was checked by hand against HoYoverse's notices;
-- **reports** 5★ characters that are new in the item catalog, for every game. Honkai: Star Rail and Zenless Zone Zero have no public schedule, so this is how their new characters get noticed.
+- **reports** 5★ characters that are new in the item catalog, for every game, with what can be said about their schedule. Honkai: Star Rail and Zenless Zone Zero have no public schedule, so this is how their new characters get noticed:
+  - **Zenless Zone Zero:** draft rows. Every window in the list opens the second the last one ends, so the next start is reliable; the end is a guess, because windows lately alternate between 20 days (12:00:00 to 14:59:59) and 22 days (15:00:00 to 11:59:59) but have run from 12 to 38. Which of the next two windows a new agent is in is not known, so each is offered in both. Ids follow the list (a window opening at 15:00:00 counts from the next day, and a second agent gets a name suffix). Banner titles and the agent's W-Engine banner are not drafted.
+  - **Honkai: Star Rail:** no dates. Window lengths vary and a new version has opened between 0 and 20 hours after the last one ended, so neither end can be inferred; the report names the list's latest window instead.
 
-Drafts go into the review PR and the report is added to its description. When the check changes no file but has something to review, it opens or updates one issue titled "Banner list needs review", and closes it when there is nothing left. Always check drafts against the official notice: Paimon.moe is a community source and can lag or be wrong.
+Genshin drafts go into the review PR as changes to `catalog/banners.json`. The Zenless drafts and the Star Rail note are only text in the report, on purpose: a row with inferred dates must never reach the published list unless a person checked it, and keeping `banners.json` untouched also keeps an item-only update eligible for automerge. You paste the row you want after checking the notice. When the check changes no file but has something to review, it opens or updates one issue titled "Banner list needs review", and closes it when there is nothing left. Always check drafts against the official notice: Paimon.moe is a community source and can lag or be wrong.
 
 ## Zenless rerun channels
 

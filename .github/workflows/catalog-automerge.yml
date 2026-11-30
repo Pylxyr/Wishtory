@@ -1,6 +1,6 @@
 name: Merge safe game catalog updates
 
-# Merges the weekly review PR (catalog-proposal.yml) by itself, but only when it is safe to:
+# Merges the review PR (catalog-proposal.yml) by itself, but only when it is safe to:
 #   - CI passed on exactly the commit that gets merged, and the branch is up to date with main
 #     (so the merged tree is the tree CI tested);
 #   - every commit is the bot's own (a person's commit means a person wants to review it);
@@ -93,7 +93,7 @@ jobs:
             || hold "The review branch moved while this run started."
 
           git merge-base --is-ancestor origin/main origin/catalog-refresh \
-            || hold "main has moved on since CI ran on the review branch. The next weekly run rebuilds the branch from main."
+            || hold "main has moved on since CI ran on the review branch. The next scheduled run rebuilds the branch from main."
 
           if git log origin/main..origin/catalog-refresh --no-merges --format=%ae | grep -vxF "$bot_email" >/dev/null; then
             hold "The branch has a commit by a person, so a person reviews it."
@@ -148,8 +148,8 @@ jobs:
         run: |
           set -euo pipefail
           # Merging by hand, a person reads this list in the PR description. Merged by itself, the list
-          # would be lost, and the next weekly run no longer reports the character (it is in the
-          # catalog by then), so it goes into an issue. The weekly workflow never touches this title.
+          # would be lost, and the next scheduled run no longer reports the character (it is in the
+          # catalog by then), so it goes into an issue. The proposal workflow never touches this title.
           section="$(awk '/^### New 5-star characters/{f=1; print; next} /^### /{f=0} f' "$RUNNER_TEMP/pr-body.md")"
           if [ -z "$section" ]; then
             echo "No new 5-star characters."

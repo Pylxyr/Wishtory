@@ -4,8 +4,8 @@
 //
 // The checked-in manifest names the version of each bundled feed (`components`), and a test in
 // wishtory-core requires them to match catalog.json, banners.json and rules.json. The catalog update
-// raises `catalog_version` by itself, so the weekly workflow runs this after it: without it every
-// weekly pull request would fail that test. Only `components` is touched; the manifest version,
+// raises `catalog_version` by itself, so the scheduled workflow runs this after it: without it every
+// scheduled pull request would fail that test. Only `components` is touched; the manifest version,
 // its date and its change list stay as they are (the release workflow sets those).
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

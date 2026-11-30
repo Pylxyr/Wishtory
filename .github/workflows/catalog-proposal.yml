@@ -2,7 +2,7 @@ name: Review game catalog updates
 
 on:
   schedule:
-    - cron: '24 8 * * 1'
+    - cron: '24 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -62,8 +62,6 @@ jobs:
           npm run banners:track -- --previous "$RUNNER_TEMP/previous-catalog.json" --report "$RUNNER_TEMP/banners-report.md"
           # The bundled manifest must name the versions of the bundled feeds (a Rust test checks it).
           npm run catalog:sync
-          # The Genshin daily-domains panel reads this list. A failure here must not stop the catalog update.
-          npm run materials:update || echo "::warning::The materials update failed; the catalog update goes on without it."
       - name: Open or update the review PR, or the review issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,14 +83,14 @@ jobs:
           # differs from main (an earlier run pushed it but no pull request was opened, for example
           # because Actions was not allowed to create one). Without the second check that commit
           # would sit on the branch with nobody told, because this run finds nothing new to commit.
-          if git diff --quiet -- catalog/catalog.json catalog/banners.json catalog/manifest.json app/assets/data/materials.json \
-            && git diff --quiet origin/main HEAD -- catalog/catalog.json catalog/banners.json catalog/manifest.json app/assets/data/materials.json; then
+          if git diff --quiet -- catalog/catalog.json catalog/banners.json catalog/manifest.json \
+            && git diff --quiet origin/main HEAD -- catalog/catalog.json catalog/banners.json catalog/manifest.json; then
             echo "No catalog changes found."
             # A pull request left over from an earlier candidate has nothing left to propose once
             # main has it all (a person's own branch is never closed from here).
             if [ "$KEEP_BRANCH" != true ] \
               && [ "$(gh pr view catalog-refresh --json state --jq .state 2>/dev/null)" = "OPEN" ]; then
-              gh pr close catalog-refresh --comment "Nothing is left to propose: main already has everything the weekly check found."
+              gh pr close catalog-refresh --comment "Nothing is left to propose: main already has everything the scheduled check found."
             fi
             # Nothing to merge, but there may still be something a person should look at.
             if [ -s "$report" ]; then
@@ -102,7 +100,7 @@ jobs:
                 gh issue create --title "$issue_title" --body-file "$report"
               fi
             elif [ -n "$issue" ]; then
-              gh issue close "$issue" --comment "The weekly check found nothing to review."
+              gh issue close "$issue" --comment "The scheduled check found nothing to review."
             fi
             exit 0
           fi
@@ -121,7 +119,7 @@ jobs:
           fi
 
           {
-            echo "Weekly candidate generated from EnkaNetwork game data and Paimon.moe's published item catalog and banner schedule. Please review names, rarity, traits and Paimon keys, and check any drafted banner events against the official notice, before merging. This PR does not change wish records or game mechanics. Version numbers are set automatically when the catalog is published. CI has been started on this branch; when it is green, use Rebase and merge. A candidate that only adds items is merged by itself once CI is green (catalog-automerge.yml); anything else waits for you."
+            echo "Candidate generated from EnkaNetwork game data and Paimon.moe's published item catalog and banner schedule. Please review names, rarity, traits and Paimon keys, and check any drafted banner events against the official notice, before merging. This PR does not change wish records or game mechanics. Version numbers are set automatically when the catalog is published. CI has been started on this branch; when it is green, use Rebase and merge. A candidate that only adds items is merged by itself once CI is green (catalog-automerge.yml); anything else waits for you."
             echo
             echo "## Change log users will see"
             echo
@@ -132,7 +130,25 @@ jobs:
             if [ -s "$report" ]; then cat "$report"; fi
           } > "$RUNNER_TEMP/pr-body.md"
 
-          git add catalog/catalog.json catalog/banners.json catalog/manifest.json app/assets/data/materials.json
+          # SKIP-IF-UNCHANGED (tested by scripts/test_catalog_workflow.py)
+          # The review branch already holds this exact candidate on top of today's main, and the pull request has
+          # the same description (or was closed, which counts as an answer): leave the branch, the pull request and
+          # its CI result alone. Run every day, this would otherwise replace an identical commit each time and
+          # restart CI for nothing. Not done when a person has worked on the branch (it is kept and merged with
+          # main), nor when main has moved, so the branch is still rebuilt in those cases.
+          pr_state="$(gh pr list --head catalog-refresh --state all --limit 1 --json state --jq '.[0].state // empty')"
+          pr_body="$(gh pr list --head catalog-refresh --state all --limit 1 --json body --jq '.[0].body // empty')"
+          if [ "$KEEP_BRANCH" != true ] \
+            && git show-ref --verify --quiet refs/remotes/origin/catalog-refresh \
+            && [ "$(git rev-parse origin/catalog-refresh^ 2>/dev/null)" = "$(git rev-parse origin/main)" ] \
+            && git diff --quiet origin/catalog-refresh -- catalog/catalog.json catalog/banners.json catalog/manifest.json \
+            && { [ "$pr_state" = CLOSED ] || { [ "$pr_state" = OPEN ] && [ "$pr_body" = "$(cat "$RUNNER_TEMP/pr-body.md")" ]; }; }; then
+            echo "The review branch already holds today's candidate; leaving it as it is."
+            exit 0
+          fi
+          # END SKIP-IF-UNCHANGED
+
+          git add catalog/catalog.json catalog/banners.json catalog/manifest.json
           # Nothing is staged when the branch already holds the candidate from an earlier run.
           if ! git diff --cached --quiet; then
             git commit -m "chore: update game catalog and banner list"
