@@ -116,11 +116,97 @@ export function trackBanners(upstream, ours, items) {
   return { added, problems };
 }
 
-export function newFiveStars(previous, next) {
+export function newFiveStarItems(previous, next) {
   const known = new Set(previous.map((i) => `${i.game}:${i.id}`));
-  return next
-    .filter((i) => i.kind === 'character' && i.rarity === 5 && !known.has(`${i.game}:${i.id}`))
-    .map((i) => `${i.name} (${i.game})`);
+  return next.filter((i) => i.kind === 'character' && i.rarity === 5 && !known.has(`${i.game}:${i.id}`));
+}
+
+export function newFiveStars(previous, next) {
+  return newFiveStarItems(previous, next).map((i) => `${i.name} (${i.game})`);
+}
+
+// ---- What can be said about the games that have no public schedule -------------------------------------
+//
+// Zenless Zone Zero's windows follow each other without a gap (checked against every row in the list), so
+// the next window opens the second the last one ends. Their length is the guess: lately they alternate
+// between one that opens at 12:00:00 and runs 20 days to 14:59:59, and one that opens at 15:00:00 and runs
+// 22 days to 11:59:59, but older ones ran anywhere from 12 to 38 days. A draft built from this is therefore
+// only a starting point, and is labelled as one.
+//
+// Honkai: Star Rail's windows are not drafted at all: their lengths vary, and a new version has opened
+// between 0 and 20 hours after the previous window ended, so neither end can be inferred.
+const clockPlus = (clock, seconds) => {
+  const d = new Date(`${clock.replace(' ', 'T')}Z`);
+  d.setUTCSeconds(d.getUTCSeconds() + seconds);
+  return d.toISOString().slice(0, 19).replace('T', ' ');
+};
+
+export function nextZenlessWindows(ours, count = 2) {
+  let end = ours.filter((b) => b.game === 'nap' && b.pool === 'character').map((b) => b.end).sort().at(-1);
+  const windows = [];
+  for (let i = 0; end && i < count; i++) {
+    const start = clockPlus(end, 1);
+    const time = start.slice(11);
+    const days = { '12:00:00': 20, '15:00:00': 22 }[time];
+    if (!days) break; // an end time this rule does not know: say nothing more rather than guess
+    end = `${shiftDay(start.slice(0, 10), days)} ${days === 20 ? '14:59:59' : '11:59:59'}`;
+    windows.push({ start, end });
+  }
+  return windows;
+}
+
+const slug = (text) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// The list's ids carry the date of the window's first day on the game's calendar: a window that opens at
+// 15:00:00 counts from the next day (true of every Zenless row so far).
+const idDate = (start) => (start.endsWith('15:00:00') ? shiftDay(start.slice(0, 10), 1) : start.slice(0, 10));
+
+/** Draft Zenless rows for new S-rank agents, in each of the next two windows (which one is not known). */
+export function draftZenlessRows(ours, agents, now) {
+  const featured = new Set(ours.filter((b) => b.game === 'nap').flatMap((b) => b.featured_5));
+  const fresh = agents.filter((a) => !featured.has(a.id));
+  const windows = nextZenlessWindows(ours);
+  // A list whose last window has already ended is out of date: which window comes next is no longer known.
+  if (!fresh.length || !windows.length || windows[0].end <= now) return { windows: [], rows: [], agents: fresh };
+  const rows = windows.map((w) =>
+    fresh.map((agent) => ({
+      id: `nap-character-${idDate(w.start)}${fresh.length > 1 ? `-${slug(agent.name) || agent.id}` : ''}`,
+      game: 'nap',
+      pool: 'character',
+      name: `${agent.name} (banner title to add)`,
+      start: w.start,
+      end: w.end,
+      featured_5: [agent.id],
+    })),
+  );
+  return { windows, rows, agents: fresh };
+}
+
+export function scheduleNotes(ours, newItems, now) {
+  const notes = [];
+  const agents = newItems.filter((i) => i.game === 'nap');
+  if (agents.length) {
+    const { windows, rows } = draftZenlessRows(ours, agents, now);
+    if (rows.length) {
+      notes.push(
+        [
+          '**Zenless Zone Zero: draft entries.** The dates are inferred, not taken from an official source. The list\'s windows run back to back, so the next one opens the second the last one ends, and lately they alternate between 20 and 22 days; older ones ran from 12 to 38 days, so treat each end as a guess and check HoYoverse\'s notice before using a row. Which window an agent is in is not known, so each is offered in both of the next two. The banner titles are not known either, and neither is the W-Engine banner that comes with an agent, so neither is drafted. Paste the right rows after the last `nap-character` row in `catalog/banners.json`.',
+          '',
+          ...windows.flatMap((w, i) => [`Window ${'AB'[i]}, ${w.start} to ${w.end}:`, '', '```json', ...rows[i].map(rowText), '```', '']),
+        ]
+          .join('\n')
+          .trimEnd(),
+      );
+    } else if (windows.length === 0) {
+      notes.push('**Zenless Zone Zero.** No dates are drafted: the banner list\'s last window has already ended (or ends at a time this check does not know), so the next one cannot be worked out. Add the entry from the official notice.');
+    }
+  }
+  if (newItems.some((i) => i.game === 'hkrpg')) {
+    const last = ours.filter((b) => b.game === 'hkrpg' && b.pool === 'character').sort((a, b) => a.end.localeCompare(b.end)).at(-1);
+    notes.push(
+      `**Honkai: Star Rail.** No dates are drafted: its windows vary in length, and a new version has opened between 0 and 20 hours after the last one ended, so neither end can be inferred.${last ? ` The list's latest window is "${last.name}", which ends ${last.end}.` : ''} Add the entry from the official notice.`,
+    );
+  }
+  return notes;
 }
 
 const rowText = (row) =>
@@ -139,7 +225,7 @@ export function insertRows(text, rows) {
   return lines.join('\n');
 }
 
-export function buildReport({ added, problems, newFives }) {
+export function buildReport({ added, problems, newFives, notes = [] }) {
   const out = [];
   if (added.length) {
     out.push('### Drafted banner events', '', 'Added to `catalog/banners.json` from Paimon.moe. Each needs the second banner\'s title (the draft has only the first) and a check against the official notice before merging.', '');
@@ -150,7 +236,10 @@ export function buildReport({ added, problems, newFives }) {
     out.push('### Needs a look', '', ...problems.map((p) => `- ${p}`), '');
   }
   if (newFives.length) {
-    out.push('### New 5-star characters in the item catalog', '', 'Add a banner entry for each when its schedule is announced. Honkai: Star Rail and Zenless Zone Zero have no public schedule to track, so these lists are how new characters get noticed.', '', ...newFives.map((n) => `- ${n}`), '');
+    // Everything here, notes included, is copied into the "New 5-star character needs a banner entry" issue when the
+    // item update is merged (catalog-automerge.yml takes the text from this heading to the next "### " one), so it
+    // must never contain another "### " heading.
+    out.push('### New 5-star characters in the item catalog', '', 'Add a banner entry for each when its schedule is announced. Honkai: Star Rail and Zenless Zone Zero have no public schedule to track, so these lists are how new characters get noticed.', '', ...newFives.map((n) => `- ${n}`), '', ...notes.flatMap((n) => [n, '']));
   }
   return out.length ? `${out.join('\n')}\n` : '';
 }
@@ -172,7 +261,10 @@ if (import.meta.main) {
   const upstream = parsePaimonCharacters(await loadText(PAIMON_BANNERS));
   const { added, problems } = trackBanners(upstream, JSON.parse(bannersText).banners, catalog.items);
   if (added.length) await writeFile(bannersPath, insertRows(bannersText, added));
-  const report = buildReport({ added, problems, newFives: newFiveStars(previous, catalog.items) });
+  const newItems = newFiveStarItems(previous, catalog.items);
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const notes = scheduleNotes(JSON.parse(bannersText).banners, newItems, now);
+  const report = buildReport({ added, problems, newFives: newItems.map((i) => `${i.name} (${i.game})`), notes });
   const reportPath = option('--report');
   if (reportPath) await writeFile(reportPath, report);
   console.log(`${added.length} drafted, ${problems.length} to look at.`);

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReport, insertRows, newFiveStars, parsePaimonCharacters, toWindow, trackBanners } from './track-banners.mjs';
+import { readFileSync } from 'node:fs';
+import { buildReport, draftZenlessRows, insertRows, newFiveStarItems, newFiveStars, nextZenlessWindows, parsePaimonCharacters, scheduleNotes, toWindow, trackBanners } from './track-banners.mjs';
 
 const text = `export const banners = {
   characters: [
@@ -101,4 +102,119 @@ test('lists only 5-star characters that are new', () => {
   assert.deepEqual(newFiveStars(previous, items), ['Escoffier (hk4e)', 'Venti (hk4e)']);
   assert.equal(buildReport({ added: [], problems: [], newFives: [] }), '');
   assert.match(buildReport({ added: [], problems: ['x'], newFives: ['Venti (hk4e)'] }), /Needs a look[\s\S]*New 5-star characters/);
+});
+
+// ---- Games without a public schedule ----------------------------------------------------------------------
+const realBanners = JSON.parse(readFileSync(new URL('../catalog/banners.json', import.meta.url), 'utf8')).banners;
+const zenless = (end, extra = {}) => ({ id: 'nap-character-x', game: 'nap', pool: 'character', name: 'N', start: '2026-01-01 12:00:00', end, featured_5: ['1'], ...extra });
+
+test('the next Zenless windows open the second the last one ends, and alternate 20 and 22 days', () => {
+  assert.deepEqual(nextZenlessWindows([zenless('2026-12-01 14:59:59')]), [
+    { start: '2026-12-01 15:00:00', end: '2026-12-23 11:59:59' },
+    { start: '2026-12-23 12:00:00', end: '2027-01-12 14:59:59' },
+  ]);
+  assert.equal(nextZenlessWindows([zenless('2026-12-01 14:59:59')], 1).length, 1);
+});
+
+test('says nothing when the last end is not a time the rule knows, or there is no list', () => {
+  assert.deepEqual(nextZenlessWindows([zenless('2026-12-01 10:00:00')]), []);
+  assert.deepEqual(nextZenlessWindows([]), []);
+  // The second window is only worked out when the first one is.
+  assert.equal(nextZenlessWindows([zenless('2026-12-01 14:59:59')], 5).length, 5);
+});
+
+test('the rule reproduces every Zenless window of 2026-04 to 2026-11 in the real list', () => {
+  // A fixed slice of history, so a future window that breaks the pattern cannot fail this on valid data.
+  const windows = [...new Map(realBanners.filter((b) => b.game === 'nap' && b.pool === 'character').map((b) => [b.start, b])).values()]
+    .filter((b) => b.start >= '2026-04-15' && b.start <= '2026-11-11 23:59:59')
+    .sort((a, b) => a.start.localeCompare(b.start));
+  assert.ok(windows.length >= 8, `only ${windows.length} windows in the slice`);
+  for (let i = 1; i < windows.length; i++) {
+    const before = realBanners.filter((b) => b.game === 'nap' && b.end < windows[i].start);
+    const [predicted] = nextZenlessWindows(before, 1);
+    assert.deepEqual(predicted, { start: windows[i].start, end: windows[i].end }, `window ${windows[i].start}`);
+  }
+});
+
+const agent = (id, name) => ({ game: 'nap', id, name, kind: 'character', rarity: 5 });
+const listEndingDec1 = [zenless('2026-12-01 14:59:59')];
+const now = '2026-11-29 08:00:00';
+
+test('drafts a row per new agent in each of the next two windows, with ids that follow the list', () => {
+  const { windows, rows } = draftZenlessRows(listEndingDec1, [agent('1701', 'Alpha')], now);
+  assert.equal(windows.length, 2);
+  assert.deepEqual(rows[0][0], { id: 'nap-character-2026-12-02', game: 'nap', pool: 'character', name: 'Alpha (banner title to add)', start: '2026-12-01 15:00:00', end: '2026-12-23 11:59:59', featured_5: ['1701'] });
+  assert.equal(rows[1][0].id, 'nap-character-2026-12-23'); // a 12:00:00 start keeps its own date
+  const two = draftZenlessRows(listEndingDec1, [agent('1701', 'Alpha'), agent('1702', "Bea O'Neil")], now);
+  assert.deepEqual(two.rows[0].map((r) => r.id), ['nap-character-2026-12-02-alpha', 'nap-character-2026-12-02-bea-o-neil']);
+  assert.equal(draftZenlessRows(listEndingDec1, [agent('1703', '光')], now).rows[0][0].id, 'nap-character-2026-12-02'); // one agent: no suffix
+  assert.equal(draftZenlessRows(listEndingDec1, [agent('1703', '光'), agent('1704', '影')], now).rows[0][0].id, 'nap-character-2026-12-02-1703'); // no latin letters: the id
+});
+
+test('the id rule used for drafts matches every Zenless row already in the list', () => {
+  for (const b of realBanners.filter((x) => x.game === 'nap' && /^nap-(character|weapon)-\d{4}-\d{2}-\d{2}/.test(x.id))) {
+    const date = /(\d{4}-\d{2}-\d{2})/.exec(b.id)[1];
+    const day = new Date(`${b.start.slice(0, 10)}T00:00:00Z`);
+    if (b.start.endsWith('15:00:00')) day.setUTCDate(day.getUTCDate() + 1);
+    assert.equal(date, day.toISOString().slice(0, 10), b.id);
+  }
+});
+
+test('skips agents a banner already features, and a list whose last window has ended', () => {
+  const featured = [...listEndingDec1, zenless('2026-12-01 14:59:59', { id: 'nap-character-y', featured_5: ['1701'] })];
+  assert.deepEqual(draftZenlessRows(featured, [agent('1701', 'Alpha')], now).rows, []);
+  // Still drafted while the predicted window is running (the list is only a few days behind), not once it has ended.
+  assert.equal(draftZenlessRows(listEndingDec1, [agent('1701', 'Alpha')], '2026-12-05 00:00:00').rows.length, 2);
+  assert.deepEqual(draftZenlessRows(listEndingDec1, [agent('1701', 'Alpha')], '2027-01-01 00:00:00').rows, []);
+  assert.deepEqual(draftZenlessRows(listEndingDec1, [], now).rows, []);
+});
+
+test('every drafted row would pass the checks the app makes on its banner list', () => {
+  const taken = new Set(realBanners.map((b) => b.id));
+  const { rows } = draftZenlessRows(realBanners, [agent('1701', 'Alpha'), agent('1702', 'Bea')], '2026-11-29 08:00:00');
+  assert.ok(rows.flat().length >= 4);
+  const clock = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+  for (const r of rows.flat()) {
+    assert.ok(['character', 'weapon'].includes(r.pool) && r.game === 'nap');
+    assert.ok(r.id.trim() && r.id.length <= 80 && !taken.has(r.id), r.id);
+    assert.ok(r.name.trim() && r.name.length <= 160);
+    assert.ok(clock.test(r.start) && clock.test(r.end) && r.start <= r.end);
+    assert.ok(r.featured_5.length >= 1 && r.featured_5.length <= 8 && r.featured_5.every((v) => v.trim() && v.length <= 80));
+  }
+});
+
+test('Star Rail gets context, never dates', () => {
+  const ours = [{ id: 'a', game: 'hkrpg', pool: 'character', name: 'Version 4.7 Phase II', start: '2026-12-02 12:00:00', end: '2026-12-22 15:00:00', featured_5: ['1'] }];
+  const [note] = scheduleNotes(ours, [{ game: 'hkrpg', id: '9', name: 'New Person', kind: 'character', rarity: 5 }], now);
+  assert.match(note, /No dates are drafted/);
+  assert.match(note, /"Version 4\.7 Phase II", which ends 2026-12-22 15:00:00/);
+  assert.doesNotMatch(note, /```|"id"/);
+  assert.deepEqual(scheduleNotes(ours, [], now), []);
+});
+
+test('says plainly when no Zenless dates can be drafted', () => {
+  const stale = scheduleNotes(listEndingDec1, [agent('1701', 'Alpha')], '2027-03-01 00:00:00');
+  assert.equal(stale.length, 1);
+  assert.match(stale[0], /No dates are drafted/);
+  assert.doesNotMatch(stale[0], /```/);
+});
+
+test('the notes stay inside the section the automerge workflow copies into the reminder issue', () => {
+  const items = [agent('1701', 'Alpha')];
+  const notes = scheduleNotes(listEndingDec1, items, now);
+  const report = buildReport({ added: [], problems: ['something else'], newFives: ['Alpha (nap)'], notes });
+  // catalog-automerge.yml: awk '/^### New 5-star characters/{f=1; print; next} /^### /{f=0} f'
+  let inside = false;
+  const copied = [];
+  for (const line of report.split('\n')) {
+    if (/^### New 5-star characters/.test(line)) { inside = true; copied.push(line); continue; }
+    if (/^### /.test(line)) inside = false;
+    if (inside) copied.push(line);
+  }
+  const text = copied.join('\n');
+  assert.match(text, /Zenless Zone Zero: draft entries/);
+  assert.match(text, /"id": "nap-character-2026-12-02"/);
+  assert.equal(notes.join('\n').split('\n').filter((l) => /^### /.test(l)).length, 0, 'a note must not start a new section');
+  // newFiveStarItems keeps the objects the notes need, newFiveStars still gives the plain list.
+  assert.deepEqual(newFiveStarItems([], items), items);
 });
