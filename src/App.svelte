@@ -144,7 +144,7 @@
           </div>
         {/key}
       </main>
-      <footer class="statusbar"><span>{app.account ? `${app.info.short} · ${app.account.pull_count} pulls saved` : 'No account yet'}</span><span style="flex:1"></span><span>{app.catalog ? `Catalog v${app.catalog.catalog_version}` : ''}</span></footer>
+      <footer class="statusbar"><span>{app.account ? `${app.info.short} · ${app.account.pull_count} pulls saved` : 'No account yet'}</span><span style="flex:1"></span><span>{app.catalogStatus ? `Catalog v${app.catalogStatus.version}` : ''}</span></footer>
     </div>
   </div>
 {/if}

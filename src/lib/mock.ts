@@ -98,8 +98,11 @@ function pityFor(game: GameId, uid: string): T.BannerPity[] {
 export class MockChannel<M> { onmessage: (m: M) => void = () => {}; }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let cloud: T.CloudStatus = { available: true, signed_in: false, account: null, auto_backup: false, last_backup: null };
+// Like a real install: the one catalog version people see (`version`, the manifest's) is lower than the item
+// catalog's own version, because each feed counts its own releases. A mock where they agree hides any screen that
+// shows the wrong one of them.
 const status: T.CatalogStatus = {
-  version: 5, components: { catalog: 5, banners: 5, rules: 1 }, generated_at: '2026-11-14T03:33:41Z', last_check: Math.floor(Date.now() / 1000) - 3600 /* Unix seconds, like the real backend */, auto_apply: true,
+  version: 5, components: { catalog: 6, banners: 5, rules: 1 }, generated_at: '2026-11-14T03:33:41Z', last_check: Math.floor(Date.now() / 1000) - 3600 /* Unix seconds, like the real backend */, auto_apply: true,
   waiting: { version: 6, generated_at: '2026-11-24T03:00:00Z', major: 0, minor: 2, info: 5, dismissed: false, affected_pulls: 3, affected_accounts: 1 }
 };
 
@@ -149,7 +152,7 @@ async function invokeReal<R>(cmd: string, args: Record<string, any>): Promise<R>
     case 'list_accounts': return r(accounts.map((a) => ({ ...a })));
     case 'get_history': return r((history[`${args.game}|${args.uid}`] ?? []).filter((p) => (!args.banner || p.banner_key === args.banner) && (!args.minRank || p.rank >= args.minRank)));
     case 'get_pity': return r(pityFor(args.game, args.uid));
-    case 'get_catalog': return r(catalog);
+    case 'get_catalog': return r({ ...catalog, catalog_version: status.components.catalog });
     case 'get_banners': return r(bannerList);
     case 'get_catalog_status': return r(status);
     case 'check_catalog': return r({ status: 'needs_review', message: null });
