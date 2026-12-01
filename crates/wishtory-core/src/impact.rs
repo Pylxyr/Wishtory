@@ -18,8 +18,9 @@ use crate::{
 use ring::digest;
 use std::collections::HashMap;
 
-/// At most this many affected pulls are kept for listing, over all accounts. Pulls beyond it are
-/// still counted, so the number the person sees is always the real one.
+/// At most this many affected pulls are kept for listing, over all accounts together, shared out fairly
+/// (see `fair_shares`): no account can use up the room another one needs. Pulls beyond it are still
+/// counted, so the number the person sees is always the real one.
 pub const MAX_LISTED: usize = 5_000;
 
 /// The game data one side of the comparison reads.
@@ -298,9 +299,75 @@ fn reasons(
     out
 }
 
+/// How many affected pulls each account may list when `cap` is shared out as evenly as possible: an
+/// account that has fewer than an equal share gets all of its own, and what it leaves unused goes to
+/// the others (max-min fairness). `wants[i]` is how many pulls account `i` has to list; the result has
+/// one number per account, never above what it wants, and adds up to at most `cap`.
+fn fair_shares(cap: usize, wants: &[u64]) -> Vec<usize> {
+    let mut by_want: Vec<usize> = (0..wants.len()).collect();
+    by_want.sort_by_key(|&i| wants[i]);
+    let mut shares = vec![0; wants.len()];
+    let mut left = cap;
+    for (done, &i) in by_want.iter().enumerate() {
+        let equal = left / (wants.len() - done);
+        let share = usize::try_from(wants[i]).unwrap_or(usize::MAX).min(equal);
+        shares[i] = share;
+        left -= share;
+    }
+    shares
+}
+
+/// Compares every pull of one account under `now` and `next`: how many differ, and the first `quota`
+/// of them (oldest first) with their explanations.
+fn compare_account(
+    game: Game,
+    pulls: &[Pull],
+    now: Data<'_>,
+    next: Data<'_>,
+    changes: &[ChangeEntry],
+    quota: usize,
+) -> (u64, Vec<AffectedPull>) {
+    let before = derive(game, pulls, now);
+    let after = derive(game, pulls, next);
+    let mut affected = 0u64;
+    let mut listed = Vec::new();
+    for ((pull, was), will) in pulls.iter().zip(&before).zip(&after) {
+        if was == will {
+            continue;
+        }
+        affected += 1;
+        if listed.len() >= quota {
+            continue;
+        }
+        listed.push(AffectedPull {
+            game: pull.game.clone(),
+            uid: pull.uid.clone(),
+            pull_id: pull.id.clone(),
+            time: pull.time.clone(),
+            item_id: pull.item_id.clone(),
+            name: pull.name.clone(),
+            rank: pity::display_rank(game, pull.rank_type),
+            banner_before: was.banner.as_ref().map(|(_, name)| name.clone()),
+            banner_after: will.banner.as_ref().map(|(_, name)| name.clone()),
+            result_before: was.result.clone(),
+            result_after: will.result.clone(),
+            pity_before: was.pity,
+            pity_after: will.pity,
+            shown_before: was.shown.clone(),
+            shown_after: will.shown.clone(),
+            reasons: reasons(pull, game, was, will, changes),
+        });
+    }
+    (affected, listed)
+}
+
 /// Compares every saved pull under `now` and `next`. `changes` is the staged release's change
-/// log, used to explain each difference. At most `cap` affected pulls are listed; the rest are
-/// counted. Memory is bounded by the largest account plus the cap, not by the whole history.
+/// log, used to explain each difference. At most `cap` affected pulls are listed over all accounts,
+/// shared out fairly between them (see `fair_shares`); the rest are counted. Memory is bounded by the
+/// largest account plus the cap, not by the whole history.
+///
+/// Each account is first listed with an equal share of the cap. Only when some account has more than
+/// that, and another leaves room unused, is the first one worked out again with its larger share.
 pub fn compute(
     db: &Db,
     now: Data<'_>,
@@ -308,54 +375,52 @@ pub fn compute(
     changes: &[ChangeEntry],
     cap: usize,
 ) -> Result<Impact, AppError> {
-    let mut accounts = Vec::new();
-    let mut listed: Vec<AffectedPull> = Vec::new();
-    let mut total = 0u64;
-    for account in db.list_accounts()? {
-        let Some(game) = game_of(&account.game) else {
-            continue;
-        };
+    struct Row {
+        account: crate::models::Account,
+        game: Game,
+        pulls: u64,
+        affected: u64,
+        listed: Vec<AffectedPull>,
+    }
+    let known: Vec<_> = db
+        .list_accounts()?
+        .into_iter()
+        .filter_map(|account| Some((game_of(&account.game)?, account)))
+        .collect();
+    let equal = cap / known.len().max(1);
+    let mut rows = Vec::with_capacity(known.len());
+    for (game, account) in known {
         let pulls = db.pulls_for(&account.game, &account.uid)?;
-        let before = derive(game, &pulls, now);
-        let after = derive(game, &pulls, next);
-        let (mut affected, mut kept) = (0u64, 0u64);
-        for ((pull, was), will) in pulls.iter().zip(&before).zip(&after) {
-            if was == will {
-                continue;
-            }
-            affected += 1;
-            if listed.len() >= cap {
-                continue;
-            }
-            kept += 1;
-            listed.push(AffectedPull {
-                game: pull.game.clone(),
-                uid: pull.uid.clone(),
-                pull_id: pull.id.clone(),
-                time: pull.time.clone(),
-                item_id: pull.item_id.clone(),
-                name: pull.name.clone(),
-                rank: pity::display_rank(game, pull.rank_type),
-                banner_before: was.banner.as_ref().map(|(_, name)| name.clone()),
-                banner_after: will.banner.as_ref().map(|(_, name)| name.clone()),
-                result_before: was.result.clone(),
-                result_after: will.result.clone(),
-                pity_before: was.pity,
-                pity_after: will.pity,
-                shown_before: was.shown.clone(),
-                shown_after: will.shown.clone(),
-                reasons: reasons(pull, game, was, will, changes),
-            });
-        }
-        total += affected;
-        accounts.push(AccountImpact {
-            game: account.game,
-            uid: account.uid,
-            nickname: account.nickname,
+        let (affected, listed) = compare_account(game, &pulls, now, next, changes, equal);
+        rows.push(Row {
+            account,
+            game,
             pulls: pulls.len() as u64,
             affected,
-            listed: kept,
+            listed,
         });
+    }
+    let wants: Vec<u64> = rows.iter().map(|r| r.affected).collect();
+    for (row, share) in rows.iter_mut().zip(fair_shares(cap, &wants)) {
+        if share > row.listed.len() {
+            let pulls = db.pulls_for(&row.account.game, &row.account.uid)?;
+            row.listed = compare_account(row.game, &pulls, now, next, changes, share).1;
+        }
+    }
+    let total: u64 = rows.iter().map(|r| r.affected).sum();
+    let listed_count: u64 = rows.iter().map(|r| r.listed.len() as u64).sum();
+    let mut accounts = Vec::with_capacity(rows.len());
+    let mut pulls = Vec::new();
+    for row in rows {
+        accounts.push(AccountImpact {
+            game: row.account.game,
+            uid: row.account.uid,
+            nickname: row.account.nickname,
+            pulls: row.pulls,
+            affected: row.affected,
+            listed: row.listed.len() as u64,
+        });
+        pulls.extend(row.listed);
     }
     Ok(Impact {
         current_version: now.version,
@@ -363,8 +428,8 @@ pub fn compute(
         fingerprint: fingerprint(db, now.version, next.version)?,
         accounts,
         total_affected: total,
-        not_listed: total - listed.len() as u64,
-        pulls: listed,
+        not_listed: total - listed_count,
+        pulls,
     })
 }
 
@@ -752,6 +817,155 @@ mod tests {
         assert_eq!(impact.page("hk4e", "1", 1, 10).len(), 1);
         assert_eq!(impact.page("hk4e", "1", 0, 10)[0].pull_id, "1");
         assert!(impact.page("nap", "1", 0, 10).is_empty());
+    }
+
+    #[test]
+    fn the_cap_is_shared_out_evenly_and_nothing_is_wasted() {
+        assert_eq!(fair_shares(10, &[100, 100]), vec![5, 5]);
+        assert_eq!(fair_shares(10, &[1, 100]), vec![1, 9]);
+        assert_eq!(fair_shares(10, &[100, 1]), vec![9, 1]);
+        assert_eq!(fair_shares(10, &[0, 0]), vec![0, 0]);
+        assert_eq!(fair_shares(5, &[100, 100, 100]), vec![1, 2, 2]);
+        assert_eq!(fair_shares(0, &[3]), vec![0]);
+        assert_eq!(fair_shares(10, &[]), Vec::<usize>::new());
+        for (cap, wants) in [
+            (7usize, vec![3u64, 9, 0, 4]),
+            (5_000, vec![20_000, 10, 4_000]),
+            (1, vec![5, 5, 5]),
+        ] {
+            let shares = fair_shares(cap, &wants);
+            assert!(shares.iter().sum::<usize>() <= cap, "{cap} {wants:?}");
+            assert!(
+                shares.iter().zip(&wants).all(|(s, w)| *s as u64 <= *w),
+                "{cap} {wants:?}"
+            );
+            // Nothing is left unused while somebody still has more to list.
+            let unused = cap - shares.iter().sum::<usize>();
+            let hungry = shares.iter().zip(&wants).any(|(s, w)| (*s as u64) < *w);
+            assert!(unused == 0 || !hungry, "{cap} {wants:?} {shares:?}");
+        }
+    }
+
+    fn other_account(rig: &Rig, uid: &str, times: &[&str]) {
+        let pulls: Vec<Pull> = times
+            .iter()
+            .zip(101u32..)
+            .map(|(time, id)| {
+                let mut p = pull(id, "301", 3, "x", time);
+                p.uid = uid.into();
+                p
+            })
+            .collect();
+        rig.db.merge("hk4e", uid, 8, &pulls).unwrap();
+    }
+
+    /// The window of the only banner grows from one hour to a month: every pull in January moves onto it.
+    fn growing_window() -> (BannerSet, BannerSet) {
+        let id = "10000022";
+        (
+            banner_set(
+                1,
+                &event("e1", "2026-01-01 18:00:00", "2026-01-01 19:00:00", id),
+            ),
+            banner_set(
+                2,
+                &event("e1", "2026-01-01 18:00:00", "2026-01-31 17:59:59", id),
+            ),
+        )
+    }
+
+    fn listed_for(impact: &Impact, uid: &str) -> usize {
+        impact.pulls.iter().filter(|p| p.uid == uid).count()
+    }
+
+    #[test]
+    fn the_first_account_cannot_use_up_the_listing_cap() {
+        let january: Vec<&str> = vec![
+            "2026-01-02 12:00:00",
+            "2026-01-03 12:00:00",
+            "2026-01-04 12:00:00",
+            "2026-01-05 12:00:00",
+            "2026-01-06 12:00:00",
+            "2026-01-07 12:00:00",
+        ];
+        let rig = Rig::new(
+            "fair",
+            january
+                .iter()
+                .zip(1u32..)
+                .map(|(time, id)| pull(id, "301", 3, "x", time))
+                .collect(),
+        );
+        other_account(&rig, "2", &january);
+        let (now, next) = growing_window();
+        let data = |banners, version| Data {
+            version,
+            catalog: &rig.catalog,
+            banners,
+            rules: &rig.rules,
+        };
+        let impact = rig.impact_with(data(&now, 1), data(&next, 2), 4);
+        assert_eq!(impact.total_affected, 12);
+        assert_eq!(impact.not_listed, 8);
+        // Account "1" comes first, and used to take all four places.
+        assert_eq!(listed_for(&impact, "1"), 2);
+        assert_eq!(listed_for(&impact, "2"), 2);
+        assert!(
+            impact
+                .accounts
+                .iter()
+                .all(|a| a.affected == 6 && a.listed == 2)
+        );
+        assert_eq!(impact.page("hk4e", "2", 0, 10).len(), 2);
+    }
+
+    #[test]
+    fn room_an_account_does_not_need_goes_to_the_one_that_does() {
+        let rig = Rig::new(
+            "fair-spare",
+            (1..=6)
+                .map(|i| pull(i, "301", 3, "x", &format!("2026-01-{:02} 12:00:00", i + 1)))
+                .collect(),
+        );
+        // One pull inside the window that grows, five long after it (placed on no banner under either).
+        other_account(
+            &rig,
+            "2",
+            &[
+                "2026-01-10 12:00:00",
+                "2026-03-01 12:00:00",
+                "2026-03-02 12:00:00",
+                "2026-03-03 12:00:00",
+                "2026-03-04 12:00:00",
+                "2026-03-05 12:00:00",
+            ],
+        );
+        let (now, next) = growing_window();
+        let data = |banners, version| Data {
+            version,
+            catalog: &rig.catalog,
+            banners,
+            rules: &rig.rules,
+        };
+        let impact = rig.impact_with(data(&now, 1), data(&next, 2), 4);
+        assert_eq!(impact.total_affected, 7);
+        assert_eq!(listed_for(&impact, "2"), 1);
+        // An equal share would be 2; the one pull account "2" does not need goes to account "1".
+        assert_eq!(listed_for(&impact, "1"), 3);
+        assert_eq!(impact.not_listed, 3);
+        let first = &impact.accounts[0];
+        assert_eq!(
+            (first.uid.as_str(), first.affected, first.listed),
+            ("1", 6, 3)
+        );
+        // Still oldest first within the account.
+        let ids: Vec<&str> = impact
+            .pulls
+            .iter()
+            .filter(|p| p.uid == "1")
+            .map(|p| p.pull_id.as_str())
+            .collect();
+        assert_eq!(ids, ["1", "2", "3"]);
     }
 
     #[test]
