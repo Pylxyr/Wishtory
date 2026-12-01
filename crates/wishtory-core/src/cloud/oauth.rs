@@ -13,10 +13,16 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use serde::Deserialize;
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    task::JoinSet,
 };
 use url::Url;
 use zeroize::Zeroizing;
@@ -27,8 +33,16 @@ pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 /// How long the person has to finish signing in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_REQUEST_BYTES: usize = 8 * 1024;
-/// A browser that connects but never sends a request must not stall the listener.
+/// A browser that connects but never sends a request is dropped after this long. It is served on its own
+/// task, so until then it holds a slot (see `MAX_CONNECTIONS`) but never holds up another connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// Connections served at once. A browser opens a spare connection or two (speculative preconnects), so the
+/// bound is generous; a connection beyond it is closed at once instead of queueing behind idle ones.
+const MAX_CONNECTIONS: usize = 8;
+/// After a failed `accept` (for example out of file handles) the listener waits this long, doubling after
+/// every further failure up to the maximum, instead of retrying in a tight loop for the whole sign-in time.
+const ACCEPT_BACKOFF_START: Duration = Duration::from_millis(50);
+const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(2);
 /// Treat an access token as expired this long before it really is.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
@@ -315,43 +329,73 @@ impl Loopback {
     }
 
     async fn wait_for_code_within(self, state: &str, limit: Duration) -> Result<String, AppError> {
-        let wait = async {
-            loop {
-                let Ok((mut stream, peer)) = self.listener.accept().await else {
-                    continue;
-                };
-                if !peer.ip().is_loopback() {
-                    continue;
-                }
-                match self.handle(&mut stream, state).await {
-                    Callback::Code(code) => return Ok(code),
-                    Callback::Declined => {
-                        return Err(AppError::Message("Sign-in was cancelled.".into()));
-                    }
-                    Callback::Ignore => {}
-                }
-            }
-        };
-        tokio::time::timeout(limit, wait).await.unwrap_or_else(|_| {
-            Err(AppError::Message(
-                "Sign-in took too long and was stopped. Try again when you are ready.".into(),
-            ))
-        })
+        tokio::time::timeout(limit, serve(&self.listener, self.port, state))
+            .await
+            .unwrap_or_else(|_| {
+                Err(AppError::Message(
+                    "Sign-in took too long and was stopped. Try again when you are ready.".into(),
+                ))
+            })
     }
+}
 
-    async fn handle(&self, stream: &mut TcpStream, state: &str) -> Callback {
-        let Some(request) = read_request(stream).await else {
-            return Callback::Ignore;
-        };
-        let outcome = parse_callback(&request, self.port, state);
-        let (status, page) = match outcome {
-            Callback::Code(_) => ("200 OK", PAGE_OK),
-            Callback::Declined => ("200 OK", PAGE_DECLINED),
-            Callback::Ignore => ("404 Not Found", PAGE_NOT_FOUND),
-        };
-        let _ = respond(stream, status, page).await;
-        outcome
+/// Where connections come from: the real listener, or one that fails on purpose in a test.
+trait Accept {
+    fn accept(&self) -> impl Future<Output = io::Result<(TcpStream, SocketAddr)>> + Send;
+}
+
+impl Accept for TcpListener {
+    fn accept(&self) -> impl Future<Output = io::Result<(TcpStream, SocketAddr)>> + Send {
+        TcpListener::accept(self)
     }
+}
+
+fn next_backoff(current: Duration) -> Duration {
+    (current * 2).min(ACCEPT_BACKOFF_MAX)
+}
+
+/// Serves connections side by side (at most `MAX_CONNECTIONS`) until one carries the answer. Dropping the
+/// returned future drops every connection still open.
+async fn serve(acceptor: &impl Accept, port: u16, state: &str) -> Result<String, AppError> {
+    let state: Arc<str> = state.into();
+    let mut open: JoinSet<Callback> = JoinSet::new();
+    let mut backoff = ACCEPT_BACKOFF_START;
+    loop {
+        tokio::select! {
+            accepted = acceptor.accept() => if let Ok((stream, peer)) = accepted {
+                backoff = ACCEPT_BACKOFF_START;
+                if !peer.ip().is_loopback() || open.len() >= MAX_CONNECTIONS {
+                    continue; // dropping the stream closes it
+                }
+                let state = Arc::clone(&state);
+                open.spawn(async move { handle(stream, port, &state).await });
+            } else {
+                tokio::time::sleep(backoff).await;
+                backoff = next_backoff(backoff);
+            },
+            Some(done) = open.join_next(), if !open.is_empty() => match done {
+                Ok(Callback::Code(code)) => return Ok(code),
+                Ok(Callback::Declined) => {
+                    return Err(AppError::Message("Sign-in was cancelled.".into()));
+                }
+                Ok(Callback::Ignore) | Err(_) => {}
+            },
+        }
+    }
+}
+
+async fn handle(mut stream: TcpStream, port: u16, state: &str) -> Callback {
+    let Some(request) = read_request(&mut stream).await else {
+        return Callback::Ignore;
+    };
+    let outcome = parse_callback(&request, port, state);
+    let (status, page) = match outcome {
+        Callback::Code(_) => ("200 OK", PAGE_OK),
+        Callback::Declined => ("200 OK", PAGE_DECLINED),
+        Callback::Ignore => ("404 Not Found", PAGE_NOT_FOUND),
+    };
+    let _ = respond(&mut stream, status, page).await;
+    outcome
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<String> {
@@ -551,6 +595,139 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("too long"));
+    }
+
+    /// Connects and says nothing, like a browser's spare connection.
+    async fn idle(port: u16) -> TcpStream {
+        TcpStream::connect(("127.0.0.1", port)).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_idle_connection_does_not_hold_up_the_redirect() {
+        let lb = Loopback::bind().await.unwrap();
+        let port = lb.port;
+        let waiting = tokio::spawn(lb.wait_for_code("STATE"));
+        // Served one at a time, this connection would block everything behind it for READ_TIMEOUT (5 s).
+        let _idle = idle(port).await;
+        let host = format!("127.0.0.1:{port}");
+        let real = tokio::time::timeout(
+            Duration::from_secs(2),
+            browser(port, "/callback?code=good&state=STATE", &host),
+        )
+        .await
+        .expect("the redirect waited behind an idle connection");
+        assert!(real.starts_with("HTTP/1.1 200"));
+        assert_eq!(waiting.await.unwrap().unwrap(), "good");
+    }
+
+    #[tokio::test]
+    async fn connections_beyond_the_bound_are_closed_and_the_listener_recovers() {
+        let lb = Loopback::bind().await.unwrap();
+        let port = lb.port;
+        let waiting = tokio::spawn(lb.wait_for_code("STATE"));
+        let mut full = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            full.push(idle(port).await);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await; // let the listener accept them all
+        let mut extra = idle(port).await;
+        let mut byte = [0u8; 1];
+        let closed = tokio::time::timeout(Duration::from_secs(2), extra.read(&mut byte))
+            .await
+            .expect("a connection over the bound was left open");
+        assert!(matches!(closed, Ok(0) | Err(_)));
+        // Once the idle ones are gone, their slots are free again and the real redirect is served.
+        drop(full);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let host = format!("127.0.0.1:{port}");
+        let real = tokio::time::timeout(
+            Duration::from_secs(2),
+            browser(port, "/callback?code=good&state=STATE", &host),
+        )
+        .await
+        .expect("the listener did not recover");
+        assert!(real.starts_with("HTTP/1.1 200"));
+        assert_eq!(waiting.await.unwrap().unwrap(), "good");
+    }
+
+    #[test]
+    fn the_accept_backoff_doubles_up_to_its_maximum() {
+        let mut wait = ACCEPT_BACKOFF_START;
+        let mut seen = vec![wait];
+        for _ in 0..10 {
+            wait = next_backoff(wait);
+            seen.push(wait);
+        }
+        assert_eq!(seen[1], ACCEPT_BACKOFF_START * 2);
+        assert!(seen.windows(2).all(|w| w[1] >= w[0]));
+        assert_eq!(*seen.last().unwrap(), ACCEPT_BACKOFF_MAX);
+        assert!(seen.iter().all(|d| *d <= ACCEPT_BACKOFF_MAX));
+    }
+
+    /// A listener whose `accept` fails the first `failures` times, counting every attempt.
+    struct Flaky {
+        inner: TcpListener,
+        failures: std::sync::atomic::AtomicUsize,
+        attempts: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Flaky {
+        async fn new(failures: usize) -> Flaky {
+            Flaky {
+                inner: TcpListener::bind(("127.0.0.1", 0)).await.unwrap(),
+                failures: failures.into(),
+                attempts: 0.into(),
+            }
+        }
+        fn port(&self) -> u16 {
+            self.inner.local_addr().unwrap().port()
+        }
+    }
+
+    impl Accept for Flaky {
+        async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.attempts.fetch_add(1, SeqCst);
+            if self
+                .failures
+                .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                return Err(io::Error::other("injected accept failure"));
+            }
+            self.inner.accept().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_accept_backs_off_instead_of_spinning() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let flaky = Flaky::new(usize::MAX).await;
+        let gave_up = tokio::time::timeout(Duration::from_millis(600), serve(&flaky, 1, "S")).await;
+        assert!(
+            gave_up.is_err(),
+            "serve returned although accept never worked"
+        );
+        // 50 + 100 + 200 + 400 ms of waiting: a handful of attempts, not thousands.
+        let attempts = flaky.attempts.load(SeqCst);
+        assert!(
+            (2..=8).contains(&attempts),
+            "{attempts} accept attempts in 600 ms"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_code_still_arrives_after_accept_failures() {
+        let flaky = Arc::new(Flaky::new(2).await);
+        let port = flaky.port();
+        let served = {
+            let flaky = Arc::clone(&flaky);
+            tokio::spawn(async move { serve(&*flaky, port, "STATE").await })
+        };
+        let host = format!("127.0.0.1:{port}");
+        let real = browser(port, "/callback?code=good&state=STATE", &host).await;
+        assert!(real.starts_with("HTTP/1.1 200"));
+        assert_eq!(served.await.unwrap().unwrap(), "good");
     }
 
     fn oauth_at(url: &str) -> OAuth {
