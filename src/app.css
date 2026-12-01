@@ -21,7 +21,6 @@ button { cursor: pointer; }
 .faint { color: var(--faint); }
 .gold { color: var(--gold); } .purple { color: var(--purple); } .ok { color: var(--ok); } .err { color: var(--err); }
 .label { font-size: 11px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* ---------------------------------------------------------------- the game's cut ----------------
    Genshin Impact   soft and rounded, pill buttons.
@@ -69,7 +68,7 @@ button.chip.on:hover { background: var(--accent); }
 
 .field { height: 36px; padding: 0 12px; background: var(--panel2); border: 1px solid var(--line2); border-radius: calc(var(--r) * 0.7); }
 select.field { padding-right: 8px; }
-input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px; }
+input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width: 16px; height: 16px; }
 
 /* ---------------------------------------------------------------- shell ---------------------- */
 .shell { display: grid; grid-template-columns: var(--rail-w) 1fr; grid-template-rows: minmax(0, 1fr); height: 100%; position: relative; }
@@ -113,7 +112,6 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
 .page { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .row { display: flex; align-items: center; gap: 12px; }
 .wrap { flex-wrap: wrap; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
 .pad { padding: 18px 20px; }
 h2 { margin: 0 0 10px; font-size: 16px; }
 :root[data-game='star_rail'] h2 { letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500; font-size: 14px; }
@@ -266,11 +264,13 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 @keyframes grow { from { transform: scaleX(0); } }
 
 /* Zenless: wide slanted channels with a huge number; the open one is inverted */
-.channels { display: flex; flex-direction: column; gap: 10px; }
+/* The rows are skewed, which pushes each corner out sideways by about 4.5px (half the row height times tan 6deg);
+   the padding keeps that, and the small nudge on hover, inside the column the other panels use. */
+.channels { display: flex; flex-direction: column; gap: 10px; padding-inline: 8px; }
 .channel { display: grid; grid-template-columns: 180px 1fr auto; align-items: center; gap: 20px; padding: 14px 26px; cursor: pointer; text-align: left; font: inherit; color: inherit; border: 0; background: var(--panel2); position: relative; overflow: hidden; transform: skewX(var(--skew)); transition: transform 0.25s, background 0.25s; }
 .channel > * { transform: skewX(6deg); position: relative; z-index: 1; }
 .channel::before { content: ''; position: absolute; inset: 0; background: var(--accent); clip-path: inset(0 100% 0 0); transition: clip-path 0.45s cubic-bezier(0.7, 0, 0.2, 1); }
-.channel:hover { transform: skewX(var(--skew)) translateX(6px); }
+.channel:hover { transform: skewX(var(--skew)) translateX(3px); }
 .channel.sel::before { clip-path: inset(0 0 0 0); }
 .channel.sel { color: var(--accent-ink); }
 .channel.sel .muted, .channel.sel .label { color: color-mix(in oklab, var(--accent-ink) 70%, transparent); }

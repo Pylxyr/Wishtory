@@ -100,8 +100,8 @@
         {#key app.navTick + app.game}<h1 class="glitch">{title}</h1>{/key}
         {#if isGamePage}
           <div class="tabs" role="tablist" aria-label="View">
-            <button role="tab" aria-selected={app.page === 'overview'} class:on={app.page === 'overview'} onclick={() => app.go('overview')}>Overview</button>
-            <button role="tab" aria-selected={app.page === 'history'} class:on={app.page === 'history'} onclick={() => app.go('history')}>History</button>
+            <button role="tab" id="tab-overview" aria-controls="view-panel" aria-selected={app.page === 'overview'} class:on={app.page === 'overview'} onclick={() => app.go('overview')}>Overview</button>
+            <button role="tab" id="tab-history" aria-controls="view-panel" aria-selected={app.page === 'history'} class:on={app.page === 'history'} onclick={() => app.go('history')}>History</button>
           </div>
         {/if}
         <span class="grow"></span>
@@ -133,7 +133,7 @@
       </header>
       <main class="content">
         {#key `${app.page}-${app.game}-${app.navTick}`}
-          <div class="page-enter">
+          <div class="page-enter" role={isGamePage ? 'tabpanel' : undefined} id={isGamePage ? 'view-panel' : undefined} aria-labelledby={isGamePage ? `tab-${app.page}` : undefined}>
             {#if !app.ready}<div class="page"><div class="skeleton"></div></div>
             {:else if app.page === 'overview'}<Overview />
             {:else if app.page === 'history'}<History />

@@ -28,7 +28,7 @@
           <div class="body">
             <span class="label">{c.banner.pool === 'weapon' ? 'Weapon' : 'Character'} · {left(c)}</span>
             <span class="nm">{c.title}</span>
-            {#if c.banner.pool === 'weapon'}<span class="muted">{c.items.map((x) => x.name).join(' · ')}</span>{:else if c.items[0]}<span class="muted">{c.items[0].name}</span>{/if}
+            {#if c.banner.pool === 'weapon'}<span class="muted">{c.items.map((x) => x.name).join(' · ')}</span>{:else if c.items[0] && c.items[0].name !== c.title}<span class="muted">{c.items[0].name}</span>{/if}
             {#if p}
               <span class="pn num">{p.pity}<small> / {p.hard_pity}</small></span>
               <span class="row wrap" style="gap:6px">

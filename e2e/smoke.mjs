@@ -137,6 +137,62 @@ try {
       });
     }
     for (const [, label] of GAMES) {
+      await check(`${label}: the view is a tab panel named by its tab, and each tab points at it`, async () => {
+        await goGame(page, label);
+        for (const view of ['Overview', 'History']) {
+          await page.getByRole('tab', { name: view }).click(); await sleep(600);
+          const m = await page.evaluate((name) => {
+            const tab = [...document.querySelectorAll('[role=tab]')].find((t) => t.textContent.trim() === name);
+            const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+            return { panels: document.querySelectorAll('[role=tabpanel]').length, found: !!panel, role: panel?.getAttribute('role'), label: panel?.getAttribute('aria-labelledby'), tabId: tab.id, selected: tab.getAttribute('aria-selected') };
+          }, view);
+          must(m.found && m.role === 'tabpanel', `${view}: aria-controls does not lead to a tabpanel`);
+          must(m.panels === 1, `${view}: ${m.panels} tab panels on the page`);
+          must(m.label === m.tabId && m.selected === 'true', `${view}: the panel is named by ${m.label}, not by its own tab ${m.tabId}`);
+          await page.getByRole('tabpanel', { name: view }).waitFor({ timeout: 2000 });
+        }
+      });
+    }
+    await check('Star Rail: no live card repeats its title as its subtitle', async () => {
+      await goGame(page, 'Star Rail');
+      await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(800); // the previous check may have left History open
+      const cards = await page.$$eval('.livecard', (els) => els.map((e) => [...e.querySelectorAll('.nm, .body > .muted')].map((x) => x.textContent.trim())));
+      must(cards.length >= 3, `only ${cards.length} live cards, so nothing was checked`);
+      const repeated = cards.filter(([title, sub]) => sub !== undefined && sub === title).map(([t]) => t);
+      must(repeated.length === 0, `title repeated as subtitle: ${repeated.join(', ')}`);
+    });
+    await check('Zenless: every channel row, selected or not, rests and hovers inside the page column', async () => {
+      await goGame(page, 'Zenless Zone Zero');
+      await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(800);
+      const n = await page.locator('.channel').count();
+      must(n >= 3, `only ${n} channels`);
+      for (let i = 0; i < n; i++) {
+        await page.locator('.channel').nth(i).click(); await sleep(700);
+        for (const hover of [false, true]) {
+          if (hover) await page.locator('.channel').nth(i).hover(); else await page.mouse.move(2, 2);
+          await sleep(450);
+          const m = await page.evaluate(() => {
+            const r = document.querySelector('.channel.sel').getBoundingClientRect(); const p = document.querySelector('.page').getBoundingClientRect();
+            return { left: p.left - r.left, right: r.right - p.right };
+          });
+          must(m.left <= 0.5 && m.right <= 0.5, `channel ${i + 1} ${hover ? 'hovered' : 'at rest'} sticks out ${Math.max(m.left, m.right).toFixed(1)}px past the page column`);
+        }
+      }
+      await page.mouse.move(2, 2);
+    });
+    for (const [, label] of GAMES) {
+      await check(`${label}: the Import page's radio buttons use the game accent`, async () => {
+        await goGame(page, label);
+        await page.getByRole('button', { name: /Import/ }).first().click(); await sleep(800);
+        const m = await page.evaluate(() => {
+          const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--accent'); document.body.append(probe);
+          const accent = getComputedStyle(probe).color; probe.remove();
+          return { accent, radio: getComputedStyle(document.querySelector('input[type=radio]')).accentColor, box: getComputedStyle(document.querySelector('input[type=checkbox]') ?? document.querySelector('input[type=radio]')).accentColor };
+        });
+        must(m.radio === m.accent, `radio accent-color is ${m.radio}, the game accent is ${m.accent}`);
+      });
+    }
+    for (const [, label] of GAMES) {
       await check(`${label}: History timeline stays inside its panel`, async () => {
         await goGame(page, label);
         await page.getByRole('tab', { name: 'History' }).click(); await sleep(900);
