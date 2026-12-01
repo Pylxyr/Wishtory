@@ -10,6 +10,18 @@ use std::{
 };
 use url::Url;
 
+/// The most of a cache file that is read. `data_2` is a Chromium block file of 1 KiB blocks. It grows from
+/// 8 KiB to at most 8,192 + 64,896 x 1,024 bytes (about 63.4 MiB) before the cache starts a second file
+/// (`kBlockHeaderSize` = 8192 and `kMaxBlocks` = (`kBlockHeaderSize` - 80) * 8 in Chromium's
+/// `net/disk_cache/blockfile/disk_format_base.h`). 64 MiB therefore never cuts a genuine cache short, and a
+/// corrupt, replaced or hostile file cannot make the read, and the scan over it, grow without bound.
+const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Reads at most `limit` bytes of a cache file (read-only, see `fsutil`).
+fn read_cache(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    fsutil::read_shared_head(path, limit)
+}
+
 /// Candidate history URLs for a game, best guess first.
 ///
 /// Walks the installs found in the game's logs (newest first), and inside each install the
@@ -24,7 +36,7 @@ pub fn extract_all(game: Game) -> Result<Vec<String>, AppError> {
     let mut read_any = false;
     for dir in &dirs {
         for cache in data_2_candidates(dir) {
-            match fsutil::read_shared(&cache) {
+            match read_cache(&cache, MAX_CACHE_BYTES) {
                 Ok(bytes) => {
                     read_any = true;
                     let urls = find_history_urls(game, &bytes);
@@ -117,6 +129,33 @@ mod tests {
             b.extend_from_slice(&[0, 0, 0, 7]);
         }
         b
+    }
+
+    #[test]
+    fn the_read_limit_covers_a_full_block_file_but_is_still_a_limit() {
+        // 8 KiB header + the most blocks a block file holds, at 1 KiB each.
+        let full_block_file = 8192 + 64_896 * 1024;
+        assert!(MAX_CACHE_BYTES >= full_block_file);
+        assert!(MAX_CACHE_BYTES <= 2 * full_block_file);
+    }
+
+    #[test]
+    fn a_cache_file_is_read_only_up_to_the_limit() {
+        let near = "https://gs.hoyoverse.com/x?authkey=NEAR&game_biz=hk4e_global";
+        let far = "https://gs.hoyoverse.com/x?authkey=FAR&game_biz=hk4e_global";
+        let mut data = blob(&[near]);
+        let cut = data.len() as u64 + 16;
+        data.extend(std::iter::repeat_n(0u8, 4096));
+        data.extend_from_slice(far.as_bytes());
+        let path =
+            std::env::temp_dir().join(format!("wishtory-cache-limit-{}.bin", std::process::id()));
+        fs::write(&path, &data).unwrap();
+        let whole = read_cache(&path, u64::MAX).unwrap();
+        assert_eq!(find_history_urls(Game::Hk4e, &whole).len(), 2);
+        let head = read_cache(&path, cut).unwrap();
+        assert_eq!(head.len() as u64, cut);
+        assert_eq!(find_history_urls(Game::Hk4e, &head), vec![near.to_string()]);
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

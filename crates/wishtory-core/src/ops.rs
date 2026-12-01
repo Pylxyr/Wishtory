@@ -972,13 +972,17 @@ pub async fn export_file(
     let catalog = catalog.current();
     // Discovery, the database read, serialization and the fsync'd write are all blocking.
     db.run(move |db| {
+        // An unknown name is refused before anything is read or written.
+        let format_name = format;
+        let format = uigf::ExportFormat::from_name(&format_name)
+            .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
         let roots: Vec<String> = discover::known_game_roots()
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         wlog!(
             Level::Debug,
-            "export: format {format}, {}",
+            "export: format {format_name}, {}",
             if uid.is_some() {
                 "selected account"
             } else {
@@ -987,7 +991,7 @@ pub async fn export_file(
         );
         ensure_not_game_dir(&path, &roots)
             .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
-        let json = uigf::export_with_catalog(db, &format, game, uid.as_deref(), &catalog)
+        let json = uigf::export_with_catalog(db, format, game, uid.as_deref(), &catalog)
             .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
         write_export(Path::new(&path), json.as_bytes())
             .inspect(|()| wlog!(Level::Info, "export written ({} bytes)", json.len()))

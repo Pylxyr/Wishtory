@@ -19,6 +19,32 @@ const APP_NAME: &str = "Wishtory";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UIGF_VERSION: &str = "v4.2";
 
+/// What an export is written as. The window and the API name them as text; `from_name` is the one place
+/// where that text is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// UIGF v4.x: every game, any selection of accounts.
+    Uigf4,
+    /// UIGF v3.0 (Genshin), exactly one account.
+    Uigf3,
+    /// SRGF v1.0 (Star Rail), exactly one account.
+    Srgf1,
+    /// Paimon.moe's local-data backup (Genshin), exactly one account.
+    Paimon,
+}
+
+impl ExportFormat {
+    pub fn from_name(name: &str) -> Result<Self, AppError> {
+        match name {
+            "uigf4" => Ok(Self::Uigf4),
+            "uigf3" => Ok(Self::Uigf3),
+            "srgf1" => Ok(Self::Srgf1),
+            "paimon" => Ok(Self::Paimon),
+            other => Err(AppError::Format(format!("unknown export format `{other}`"))),
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct ImportSummary {
     pub format: String,
@@ -401,7 +427,14 @@ fn item_json(game: &str, p: &Pull) -> Value {
         "time": p.time, "name": p.name, "item_type": p.item_type,
         "rank_type": p.rank_type.to_string(), "id": p.id
     });
-    let m = o.as_object_mut().unwrap();
+    if let Some(m) = o.as_object_mut() {
+        add_game_fields(m, game, p);
+    }
+    o
+}
+
+/// The fields that differ by game: Genshin's `uigf_gacha_type`, the others' `gacha_id` (and our own channel).
+fn add_game_fields(m: &mut Map<String, Value>, game: &str, p: &Pull) {
     if game == "hk4e" {
         let ugt = if p.gacha_type == "400" {
             "301"
@@ -419,7 +452,6 @@ fn item_json(game: &str, p: &Pull) -> Value {
             );
         }
     }
-    o
 }
 
 fn export_paimon(db: &Db, account: &Account, catalog: &Catalog) -> Result<String, AppError> {
@@ -523,7 +555,7 @@ fn lang_of(pulls: &[Pull]) -> String {
 #[cfg(test)]
 pub fn export(
     db: &Db,
-    format: &str,
+    format: ExportFormat,
     game: Option<Game>,
     uid: Option<&str>,
 ) -> Result<String, AppError> {
@@ -532,7 +564,7 @@ pub fn export(
 
 pub fn export_with_catalog(
     db: &Db,
-    format: &str,
+    format: ExportFormat,
     game: Option<Game>,
     uid: Option<&str>,
     catalog: &Catalog,
@@ -548,7 +580,7 @@ pub fn export_with_catalog(
     let ts = chrono::Utc::now().timestamp();
 
     match format {
-        "paimon" => {
+        ExportFormat::Paimon => {
             if accounts.len() != 1 || accounts[0].game != "hk4e" {
                 return Err(AppError::Format(
                     "Paimon.moe local-data export needs exactly one Genshin account selected"
@@ -557,7 +589,7 @@ pub fn export_with_catalog(
             }
             export_paimon(db, &accounts[0], catalog)
         }
-        "uigf4" => {
+        ExportFormat::Uigf4 => {
             let mut root = Map::new();
             root.insert(
                 "info".into(),
@@ -566,6 +598,7 @@ pub fn export_with_catalog(
                     "export_app_version": APP_VERSION, "version": UIGF_VERSION
                 }),
             );
+            let mut by_game = std::collections::BTreeMap::<&str, Vec<Value>>::new();
             for a in &accounts {
                 let pulls = db.pulls_for(&a.game, &a.uid)?;
                 let list: Vec<Value> = pulls.iter().map(|p| item_json(&a.game, p)).collect();
@@ -574,16 +607,16 @@ pub fn export_with_catalog(
                     .parse::<u64>()
                     .map_or_else(|_| Value::from(a.uid.clone()), Value::from);
                 let entry = json!({ "uid": uid_val, "timezone": a.timezone, "lang": lang_of(&pulls), "list": list });
-                root.entry(a.game.clone())
-                    .or_insert_with(|| Value::Array(vec![]))
-                    .as_array_mut()
-                    .unwrap()
-                    .push(entry);
+                by_game.entry(a.game.as_str()).or_default().push(entry);
+            }
+            for (game, entries) in by_game {
+                root.insert(game.into(), Value::Array(entries));
             }
             Ok(serde_json::to_string_pretty(&Value::Object(root))?)
         }
-        "uigf3" | "srgf1" => {
-            let want = if format == "uigf3" { "hk4e" } else { "hkrpg" };
+        ExportFormat::Uigf3 | ExportFormat::Srgf1 => {
+            let uigf3 = format == ExportFormat::Uigf3;
+            let want = if uigf3 { "hk4e" } else { "hkrpg" };
             if accounts.len() != 1 || accounts[0].game != want {
                 return Err(AppError::Format(format!(
                     "this format needs exactly one {want} account selected"
@@ -593,7 +626,7 @@ pub fn export_with_catalog(
             let pulls = db.pulls_for(&a.game, &a.uid)?;
             let lang = lang_of(&pulls);
             let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-            let (info, list): (Value, Vec<Value>) = if format == "uigf3" {
+            let (info, list): (Value, Vec<Value>) = if uigf3 {
                 (
                     json!({ "uid": a.uid, "lang": lang, "export_time": now, "export_timestamp": ts,
                             "export_app": APP_NAME, "export_app_version": APP_VERSION,
@@ -615,7 +648,6 @@ pub fn export_with_catalog(
                 &json!({ "info": info, "list": list }),
             )?)
         }
-        other => Err(AppError::Format(format!("unknown export format `{other}`"))),
     }
 }
 
@@ -628,7 +660,7 @@ const MAX_BACKUP_NICKNAMES: usize = 500;
 
 /// The UIGF v4 export plus a `wishtory` section holding the nicknames, for cloud backups.
 pub fn export_backup(db: &Db, catalog: &Catalog) -> Result<String, AppError> {
-    let text = export_with_catalog(db, "uigf4", None, None, catalog)?;
+    let text = export_with_catalog(db, ExportFormat::Uigf4, None, None, catalog)?;
     let nicknames: Vec<Value> = db
         .list_accounts()?
         .into_iter()
@@ -710,6 +742,46 @@ mod tests {
     }
 
     #[test]
+    fn export_formats_are_named_once_and_unknown_names_are_refused() {
+        for (name, format) in [
+            ("uigf4", ExportFormat::Uigf4),
+            ("uigf3", ExportFormat::Uigf3),
+            ("srgf1", ExportFormat::Srgf1),
+            ("paimon", ExportFormat::Paimon),
+        ] {
+            assert_eq!(ExportFormat::from_name(name).unwrap(), format);
+        }
+        for bad in ["", "UIGF4", "csv", "uigf4 "] {
+            let err = ExportFormat::from_name(bad).unwrap_err().to_string();
+            assert!(err.contains("unknown export format"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn single_account_formats_refuse_the_wrong_game_and_several_accounts() {
+        let db = temp_db("single-format");
+        db.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+            .unwrap();
+        assert!(
+            export(
+                &db,
+                ExportFormat::Uigf3,
+                Some(Game::Hk4e),
+                Some("800000001")
+            )
+            .is_ok()
+        );
+        let wrong = export(
+            &db,
+            ExportFormat::Srgf1,
+            Some(Game::Hk4e),
+            Some("800000001"),
+        )
+        .unwrap_err();
+        assert!(wrong.to_string().contains("exactly one hkrpg account"));
+    }
+
+    #[test]
     fn backups_carry_nicknames_but_standard_exports_do_not() {
         let a = temp_db("nick-a");
         a.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
@@ -717,7 +789,7 @@ mod tests {
         a.set_nickname("hk4e", "800000001", "Lumine").unwrap();
 
         // The standard export has no place for a nickname and must not leak it.
-        let plain = export(&a, "uigf4", None, None).unwrap();
+        let plain = export(&a, ExportFormat::Uigf4, None, None).unwrap();
         assert!(!plain.contains("Lumine") && !plain.contains(BACKUP_SECTION));
 
         let backup = export_backup(&a, &Catalog::bundled()).unwrap();
@@ -767,7 +839,7 @@ mod tests {
             &[pull("1", "301", 5), pull("2", "400", 3)],
         )
         .unwrap();
-        let json = export(&a, "uigf4", None, None).unwrap();
+        let json = export(&a, ExportFormat::Uigf4, None, None).unwrap();
         let b = temp_db("b");
         let s = import(&b, &json).unwrap();
         assert_eq!((s.accounts, s.added), (1, 2));
@@ -808,7 +880,13 @@ mod tests {
             ("400", 5)
         );
         assert_eq!(pulls[0].name, "Jean");
-        let legacy = export(&db, "uigf3", Some(Game::Hk4e), Some("800000009")).unwrap();
+        let legacy = export(
+            &db,
+            ExportFormat::Uigf3,
+            Some(Game::Hk4e),
+            Some("800000009"),
+        )
+        .unwrap();
         let value: Value = serde_json::from_str(&legacy).unwrap();
         assert_eq!(value["info"]["uigf_version"], "v3.0");
         assert_eq!(value["list"][0]["uigf_gacha_type"], "301");
@@ -839,7 +917,13 @@ mod tests {
         assert_eq!(import(&from, source).unwrap().added, 0);
 
         let exported: Value = serde_json::from_str(
-            &export(&from, "paimon", Some(Game::Hk4e), Some("800000009")).unwrap(),
+            &export(
+                &from,
+                ExportFormat::Paimon,
+                Some(Game::Hk4e),
+                Some("800000009"),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(exported["wish-uid"], "800000009");
@@ -884,7 +968,13 @@ mod tests {
         api_pull.item_id = "10000003".into();
         db.merge("hk4e", "800000001", 8, &[api_pull]).unwrap();
         let exported: Value = serde_json::from_str(
-            &export(&db, "paimon", Some(Game::Hk4e), Some("800000001")).unwrap(),
+            &export(
+                &db,
+                ExportFormat::Paimon,
+                Some(Game::Hk4e),
+                Some("800000001"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let row = &exported["wish-counter-character-event"]["pulls"][0];
@@ -909,8 +999,14 @@ mod tests {
         let source = r#"{"wish-uid":"800000011","wish-counter-standard":{"pulls":[{"type":"weapon","code":"200","id":"future_blade","time":"2024-01-05 03:04:05","pity":1}]}}"#;
         assert_eq!(import_with_catalog(&db, source, &catalog).unwrap().added, 1);
         let encoded: Value = serde_json::from_str(
-            &export_with_catalog(&db, "paimon", Some(Game::Hk4e), Some("800000011"), &catalog)
-                .unwrap(),
+            &export_with_catalog(
+                &db,
+                ExportFormat::Paimon,
+                Some(Game::Hk4e),
+                Some("800000011"),
+                &catalog,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -959,7 +1055,13 @@ mod tests {
             {"gacha_id":"3001","gacha_type":"5","item_id":"2001","count":"1","time":"2024-01-05 03:05:05","name":"Bangboo","item_type":"Bangboo","rank_type":"3","id":"1234567890123456790"}]}]}"#;
         assert_eq!(import(&db, source).unwrap().added, 2);
         let encoded: Value = serde_json::from_str(
-            &export(&db, "uigf4", Some(Game::Nap), Some("1000000012")).unwrap(),
+            &export(
+                &db,
+                ExportFormat::Uigf4,
+                Some(Game::Nap),
+                Some("1000000012"),
+            )
+            .unwrap(),
         )
         .unwrap();
         let rows = encoded["nap"][0]["list"].as_array().unwrap();
@@ -1073,7 +1175,8 @@ mod tests {
             }],
         )
         .unwrap();
-        let v: Value = serde_json::from_str(&export(&a, "uigf4", None, None).unwrap()).unwrap();
+        let v: Value =
+            serde_json::from_str(&export(&a, ExportFormat::Uigf4, None, None).unwrap()).unwrap();
         assert!(v.get("hk4e").is_none() && v.get("nap").is_none());
         let acc = &v["hkrpg"][0];
         assert!(acc["uid"].is_u64() && acc["timezone"].is_i64());
@@ -1112,7 +1215,13 @@ mod tests {
         assert_eq!(stored, ["2", "102", "103"]);
 
         // The export stays valid UIGF 4 (only 1, 2, 3, 5) and carries the real channel on the side.
-        let exported = export(&db, "uigf4", Some(Game::Nap), Some("1000000012")).unwrap();
+        let exported = export(
+            &db,
+            ExportFormat::Uigf4,
+            Some(Game::Nap),
+            Some("1000000012"),
+        )
+        .unwrap();
         let encoded: Value = serde_json::from_str(&exported).unwrap();
         let rows = encoded["nap"][0]["list"].as_array().unwrap();
         let types: Vec<_> = rows
