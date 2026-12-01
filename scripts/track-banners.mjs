@@ -2,7 +2,8 @@
 //
 //   node scripts/track-banners.mjs [--previous old-catalog.json] [--report banners-report.md]
 //
-// Only Genshin Impact has a machine-readable public schedule, so the draft covers its character events.
+// Only Genshin Impact has a machine-readable public schedule, so the draft covers its character and weapon
+// events (Paimon.moe's `characters` and `weapons` lists; the Chronicled Wish list is not tracked).
 // For every game it also lists 5-star characters that are new in the item catalog (compared with
 // --previous) and still need a banner entry. Existing entries are never rewritten: differences are only
 // reported, because the list was checked by hand against HoYoverse's notices.
@@ -19,10 +20,10 @@ const field = (block, key) => {
 };
 
 // Reads the data without running it: Paimon.moe's file is a JavaScript module, and a download must
-// never be executed with a write token in reach.
-export function parsePaimonCharacters(text) {
-  const start = text.indexOf('characters: [');
-  if (start < 0) throw new Error('Paimon.moe banner data has no characters list.');
+// never be executed with a write token in reach. `section` is `characters` or `weapons`.
+export function parsePaimonEvents(text, section) {
+  const start = text.indexOf(`${section}: [`);
+  if (start < 0) throw new Error(`Paimon.moe banner data has no ${section} list.`);
   const end = text.indexOf('\n  ],', start);
   if (end < 0) throw new Error('Paimon.moe banner data changed shape.');
   const body = text.slice(start, end).split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
@@ -38,9 +39,11 @@ export function parsePaimonCharacters(text) {
     };
     if (row.name && row.start && row.end && row.featured.length) rows.push(row);
   }
-  if (!rows.length) throw new Error('Paimon.moe banner data held no character events.');
+  if (!rows.length) throw new Error(`Paimon.moe banner data held no ${section} events.`);
   return rows;
 }
+export const parsePaimonCharacters = (text) => parsePaimonEvents(text, 'characters');
+export const parsePaimonWeapons = (text) => parsePaimonEvents(text, 'weapons');
 
 const shiftDay = (date, days) => {
   const d = new Date(`${date}T00:00:00Z`);
@@ -73,11 +76,12 @@ export function toWindow(row, launchDates = new Set()) {
   };
 }
 
-export function trackBanners(upstream, ours, items) {
+// `pool` is `character` or `weapon`: the two kinds of event Paimon.moe lists, which follow the same windows.
+export function trackBanners(upstream, ours, items, pool = 'character') {
   const idByKey = new Map(
-    items.filter((i) => i.game === 'hk4e' && i.kind === 'character' && i.paimon_key).map((i) => [i.paimon_key, i.id]),
+    items.filter((i) => i.game === 'hk4e' && i.kind === pool && i.paimon_key).map((i) => [i.paimon_key, i.id]),
   );
-  const have = new Map(ours.filter((b) => b.game === 'hk4e' && b.pool === 'character').map((b) => [b.id, b]));
+  const have = new Map(ours.filter((b) => b.game === 'hk4e' && b.pool === pool).map((b) => [b.id, b]));
   const lastStart = [...have.values()].map((b) => b.start).sort().at(-1) ?? '';
   const added = [];
   const problems = [];
@@ -85,7 +89,7 @@ export function trackBanners(upstream, ours, items) {
   for (const row of upstream) {
     const date = row.start.slice(0, 10);
     if (date < FROM) continue;
-    const id = `hk4e-character-${date}`;
+    const id = `hk4e-${pool}-${date}`;
     const label = `${row.name} (${date})`;
     const window = toWindow(row, launchDates);
     if (!window) {
@@ -101,7 +105,7 @@ export function trackBanners(upstream, ours, items) {
     const mine = have.get(id);
     if (!mine) {
       if (window.start > lastStart) {
-        added.push({ id, game: 'hk4e', pool: 'character', name: row.name, start: window.start, end: window.end, featured_5: featured });
+        added.push({ id, game: 'hk4e', pool, name: row.name, start: window.start, end: window.end, featured_5: featured });
       } else {
         problems.push(`${label}: Paimon.moe has this event but the banner list does not.`);
       }
@@ -212,24 +216,29 @@ export function scheduleNotes(ours, newItems, now) {
 const rowText = (row) =>
   `    {${['id', 'game', 'pool', 'name', 'start', 'end'].map((k) => `${JSON.stringify(k)}: ${JSON.stringify(row[k])}`).join(', ')}, "featured_5": [${row.featured_5.map((id) => JSON.stringify(id)).join(', ')}]},`;
 
-// Adds the rows after the last Genshin character row, keeping the file's one-event-per-line layout.
+// Adds each row after the last Genshin row of its own pool (characters and weapons are listed in separate
+// blocks), keeping the file's one-event-per-line layout.
 export function insertRows(text, rows) {
   if (!rows.length) return text;
   const lines = text.split('\n');
-  let last = -1;
-  lines.forEach((line, i) => {
-    if (line.includes('"id": "hk4e-character-')) last = i;
-  });
-  if (last < 0) throw new Error('No Genshin character rows to insert after.');
-  lines.splice(last + 1, 0, ...rows.map(rowText));
+  for (const pool of [...new Set(rows.map((r) => r.pool))]) {
+    let last = -1;
+    lines.forEach((line, i) => {
+      if (line.includes(`"id": "hk4e-${pool}-`)) last = i;
+    });
+    if (last < 0) throw new Error(`No Genshin ${pool} rows to insert after.`);
+    lines.splice(last + 1, 0, ...rows.filter((r) => r.pool === pool).map(rowText));
+  }
   return lines.join('\n');
 }
 
 export function buildReport({ added, problems, newFives, notes = [] }) {
   const out = [];
   if (added.length) {
-    out.push('### Drafted banner events', '', 'Added to `catalog/banners.json` from Paimon.moe. Each needs the second banner\'s title (the draft has only the first) and a check against the official notice before merging.', '');
-    for (const row of added) out.push(`- ${row.name}: ${row.start} to ${row.end}`);
+    out.push('### Drafted banner events', '', 'Added to `catalog/banners.json` from Paimon.moe. Each needs a check against the official notice before merging.');
+    if (added.some((r) => r.pool === 'character')) out.push('', 'A character event also needs the second banner\'s title (the draft has only the first).');
+    out.push('');
+    for (const row of added) out.push(`- ${row.pool === 'weapon' ? 'Weapon: ' : ''}${row.name}: ${row.start} to ${row.end}`);
     out.push('');
   }
   if (problems.length) {
@@ -258,8 +267,14 @@ if (import.meta.main) {
   const catalog = JSON.parse(await readFile('catalog/catalog.json', 'utf8'));
   const previousPath = option('--previous');
   const previous = previousPath ? JSON.parse(await readFile(previousPath, 'utf8')).items : catalog.items;
-  const upstream = parsePaimonCharacters(await loadText(PAIMON_BANNERS));
-  const { added, problems } = trackBanners(upstream, JSON.parse(bannersText).banners, catalog.items);
+  const upstreamText = await loadText(PAIMON_BANNERS);
+  const list = JSON.parse(bannersText).banners;
+  const tracked = [
+    trackBanners(parsePaimonCharacters(upstreamText), list, catalog.items, 'character'),
+    trackBanners(parsePaimonWeapons(upstreamText), list, catalog.items, 'weapon'),
+  ];
+  const added = tracked.flatMap((t) => t.added);
+  const problems = tracked.flatMap((t) => t.problems);
   if (added.length) await writeFile(bannersPath, insertRows(bannersText, added));
   const newItems = newFiveStarItems(previous, catalog.items);
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');

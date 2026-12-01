@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildReport, draftZenlessRows, insertRows, newFiveStarItems, newFiveStars, nextZenlessWindows, parsePaimonCharacters, scheduleNotes, toWindow, trackBanners } from './track-banners.mjs';
+import { buildReport, draftZenlessRows, insertRows, newFiveStarItems, newFiveStars, nextZenlessWindows, parsePaimonCharacters, parsePaimonWeapons, scheduleNotes, toWindow, trackBanners } from './track-banners.mjs';
 
 const text = `export const banners = {
   characters: [
@@ -95,6 +95,85 @@ test('inserts drafted rows after the last Genshin character row', () => {
   const lines = out.split('\n');
   assert.match(lines[3], /"id": "hk4e-character-b".*"featured_5": \["1"\]\},$/);
   assert.match(lines[4], /hk4e-weapon-a/);
+});
+
+// ---- Weapon events ----------------------------------------------------------------------------------------
+const weaponText = `export const banners = {
+  characters: [
+    { name: 'A character', start: '2026-10-13 18:00:00', end: '2026-11-03 14:59:59', featured: ['venti'], version: '7.1' },
+  ],
+  weapons: [
+    {
+      name: 'Epitome Invocation',
+      start: '2026-10-13 18:00:00',
+      end: '2026-11-03 14:59:59',
+      featured: ['staff_of_homa', 'skyward_harp'],
+      featuredRare: ['the_flute'],
+      version: '7.1',
+    },
+    {
+      name: 'Epitome Invocation',
+      start: '2026-11-04 06:00:00',
+      end: '2026-11-24 17:59:59',
+      featured: ['amos_bow', 'skyward_harp'],
+      version: '7.2',
+    },
+  ],
+  chronicled: [
+    { name: 'Chronicled Wish', start: '2026-01-01 00:00:00', end: '2026-02-01 00:00:00', featured: ['venti'] },
+  ],
+};`;
+const weaponItems = [
+  ...items,
+  { game: 'hk4e', id: '101', kind: 'weapon', rarity: 5, name: 'Staff of Homa', paimon_key: 'staff_of_homa' },
+  { game: 'hk4e', id: '102', kind: 'weapon', rarity: 5, name: 'Skyward Harp', paimon_key: 'skyward_harp' },
+  { game: 'hk4e', id: '103', kind: 'weapon', rarity: 5, name: "Amos' Bow", paimon_key: 'amos_bow' },
+];
+const oursWeapon = [
+  { id: 'hk4e-weapon-2026-10-13', game: 'hk4e', pool: 'weapon', name: 'Epitome Invocation', start: '2026-10-13 18:00:00', end: '2026-11-03 14:59:59', featured_5: ['102', '101'] },
+];
+
+test('reads the weapon list, and only the weapon list', () => {
+  const rows = parsePaimonWeapons(weaponText);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].featured, ['staff_of_homa', 'skyward_harp']);
+  assert.equal(parsePaimonCharacters(weaponText).length, 1);
+  assert.throws(() => parsePaimonWeapons('export const banners = { characters: [\n  ],\n}'), /no weapons list/);
+});
+
+test('drafts a weapon event newer than the list, leaves a matching one alone, and never mixes in a character', () => {
+  const { added, problems } = trackBanners(parsePaimonWeapons(weaponText), oursWeapon, weaponItems, 'weapon');
+  assert.deepEqual(problems, []);
+  assert.deepEqual(added, [{ id: 'hk4e-weapon-2026-11-04', game: 'hk4e', pool: 'weapon', name: 'Epitome Invocation', start: '2026-11-03 15:00:00', end: '2026-11-24 17:59:59', featured_5: ['103', '102'] }]);
+  // A character event named by a weapon key is an unknown item for the weapon check, not a silent match.
+  const noWeapon = weaponItems.filter((i) => i.id !== '103');
+  assert.match(trackBanners(parsePaimonWeapons(weaponText), oursWeapon, noWeapon, 'weapon').problems[0], /no entry for amos_bow/);
+  // The default pool is still the character list.
+  assert.equal(trackBanners(parsePaimonCharacters(text), ours, items).added.length, 1);
+});
+
+test('reports a weapon event that differs instead of editing it', () => {
+  const wrong = [{ ...oursWeapon[0], featured_5: ['101', '103'], end: '2026-11-03 17:59:59' }];
+  const problem = trackBanners(parsePaimonWeapons(weaponText), wrong, weaponItems, 'weapon').problems[0];
+  assert.match(problem, /differs from Paimon\.moe \(featured 101\/103 against 101\/102; end/);
+});
+
+test('inserts each drafted row after the last row of its own pool', () => {
+  const file = '{\n  "banners": [\n    {"id": "hk4e-character-a", "game": "hk4e"},\n    {"id": "hk4e-character-b", "game": "hk4e"},\n    {"id": "hk4e-weapon-a", "game": "hk4e"},\n    {"id": "nap-character-a", "game": "nap"}\n  ]\n}';
+  const row = (pool) => ({ id: `hk4e-${pool}-new`, game: 'hk4e', pool, name: 'N', start: 's', end: 'e', featured_5: ['1'] });
+  const lines = insertRows(file, [row('weapon'), row('character')]).split('\n');
+  const ids = lines.map((l) => /"id": "([^"]+)"/.exec(l)?.[1]).filter(Boolean);
+  assert.deepEqual(ids, ['hk4e-character-a', 'hk4e-character-b', 'hk4e-character-new', 'hk4e-weapon-a', 'hk4e-weapon-new', 'nap-character-a']);
+  assert.throws(() => insertRows('{\n  "banners": [\n    {"id": "hk4e-character-a"}\n  ]\n}', [row('weapon')]), /No Genshin weapon rows/);
+});
+
+test('the report names a drafted weapon event and asks for the second title only for characters', () => {
+  const weapon = { id: 'w', game: 'hk4e', pool: 'weapon', name: 'Epitome Invocation', start: 's', end: 'e', featured_5: ['1'] };
+  const character = { ...weapon, id: 'c', pool: 'character', name: 'Banner' };
+  const onlyWeapon = buildReport({ added: [weapon], problems: [], newFives: [] });
+  assert.match(onlyWeapon, /- Weapon: Epitome Invocation: s to e/);
+  assert.doesNotMatch(onlyWeapon, /second banner/);
+  assert.match(buildReport({ added: [character], problems: [], newFives: [] }), /second banner/);
 });
 
 test('lists only 5-star characters that are new', () => {

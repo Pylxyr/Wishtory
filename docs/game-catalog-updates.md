@@ -49,9 +49,9 @@ Every day at 08:24 UTC, and by hand from the Actions tab. The game data it reads
 
 ### Tracking the banner schedule
 
-The daily workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Impact's schedule as data, so for Genshin character events the script:
+The daily workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Impact's schedule as data, so for Genshin character and weapon events (Paimon.moe's `characters` and `weapons` lists; its Chronicled Wish list is not tracked) the script:
 
-- **drafts** events that are newer than the list, with windows converted to the conventions above (the draft has only the first banner's title, so add the second before merging);
+- **drafts** events that are newer than the list, with windows converted to the conventions above (a character draft has only the first banner's title, so add the second before merging; a weapon event is always "Epitome Invocation", so its draft is complete). Both kinds follow the same windows: every weapon event since 2023-07-05 in the list agrees with Paimon.moe under these conventions;
 - corrects Paimon.moe's end time for the last phase of an update. HoYoverse's event wish notices end it at `14:59` (server time) on the day before the next update opens, but Paimon.moe lists 3.8 and 6.0 ("Luna I") as `17:59:59`. A `17:59:59` end on the day before an update launch is read as `14:59:59`, so the tracker does not report it as a difference;
 - **reports** existing events that differ from Paimon.moe, without changing them, because the list was checked by hand against HoYoverse's notices;
 - **reports** 5★ characters that are new in the item catalog, for every game, with what can be said about their schedule. Honkai: Star Rail and Zenless Zone Zero have no public schedule, so this is how their new characters get noticed:
