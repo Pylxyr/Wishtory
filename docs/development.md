@@ -72,7 +72,7 @@ See [Game catalog updates](game-catalog-updates.md) for source details, secret s
 
 To enable publishing, add a repository Actions secret named `CATALOG_SIGNING_KEY` with the PEM contents of the locally generated `catalog/catalog-signing-key.pem`. The matching public key is pinned in `catalog/catalog-public-key.txt`; the private key is ignored by Git. Until the secret is configured and the first catalog PR is merged, the app continues using its bundled catalog and existing offline item mappings.
 
-Run `npm run catalog:test` for source-shape and regression fixtures, `npm run catalog:update` to build a candidate locally, `npm run banners:track` to draft banner events from Paimon.moe's schedule, and `npm run catalog:sign` to create a signed envelope when the signing key is available. Catalog, banner list and rules versions are set automatically when they are published.
+Run `npm run catalog:test` for source-shape and regression fixtures, `npm run catalog:update` to build a candidate locally, `npm run banners:track` to draft banner events from Paimon.moe's schedule, `npm run materials:update` to rebuild the Genshin materials list (`src/data/materials.json`), and `npm run catalog:sign` to create a signed envelope when the signing key is available. Catalog, banner list and rules versions are set automatically when they are published.
 
 ## Import and export details
 

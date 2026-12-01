@@ -1,7 +1,7 @@
-// Builds app/assets/data/materials.json: which talent books and weapon materials are farmable on which
+// Builds src/data/materials.json: which talent books and weapon materials are farmable on which
 // weekday in Genshin Impact, and which characters and weapons use them.
 //
-//   node scripts/update-materials.mjs [--catalog catalog/catalog.json] [--out app/assets/data/materials.json]
+//   node scripts/update-materials.mjs [--catalog catalog/catalog.json] [--out src/data/materials.json]
 //
 // Paimon.moe publishes the farm days with every item and lists each character's and weapon's materials.
 // Its weapon series for the newer regions (Fontaine to Snezhnaya) carry no days, so those come from
@@ -19,6 +19,10 @@ const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const MAX_DEPTH = 64;
 
 const DAY_NUMBERS = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7 };
+// Where the result goes by default: next to the other bundled data of the Svelte window (src/data/icons.json).
+// catalog-proposal.yml and catalog-automerge.yml name the same path; scripts/test_catalog_workflow.py checks that.
+export const DEFAULT_OUT = 'src/data/materials.json';
+
 const MON_THU = [1, 4];
 const TUE_FRI = [2, 5];
 const WED_SAT = [3, 6];
@@ -339,7 +343,7 @@ async function main() {
   const args = process.argv.slice(2);
   const arg = (flag, fallback) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : fallback);
   const catalogPath = arg('--catalog', 'catalog/catalog.json');
-  const outPath = arg('--out', 'app/assets/data/materials.json');
+  const outPath = arg('--out', DEFAULT_OUT);
   const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
   const { materials, problems } = buildMaterials(await loadSource(), catalog.items);
   let previous = null;

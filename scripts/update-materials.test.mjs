@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMaterials, dayNumbers, parseDataModule, sanityCheck, SERIES_OVERRIDES } from './update-materials.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { buildMaterials, DEFAULT_OUT, dayNumbers, parseDataModule, sanityCheck, SERIES_OVERRIDES } from './update-materials.mjs';
 
 const catalog = [
   { game: 'hk4e', kind: 'character', id: '1', name: 'Venti', rarity: 5, paimon_key: 'venti' },
@@ -26,6 +27,15 @@ const source = {
     mystery: { id: 'mystery', rarity: 5, ascension: [{ items: [{ item: { id: 'unknown_thing', name: 'Unknown' } }] }] },
   },
 };
+
+test('the default output is the bundled file in the Svelte window, not a path of the old Flutter app', () => {
+  assert.equal(DEFAULT_OUT, 'src/data/materials.json');
+  const bundled = new URL(`../${DEFAULT_OUT}`, import.meta.url);
+  assert.ok(existsSync(bundled), `${DEFAULT_OUT} must exist, or the first run would write a new file nothing reads`);
+  const data = JSON.parse(readFileSync(bundled, 'utf8'));
+  assert.equal(data.schema, 1);
+  assert.ok(data.books.length >= 10 && data.weapons.length >= 10);
+});
 
 test('weekday names become numbers, Monday = 1', () => {
   assert.deepEqual(dayNumbers(['thursday', 'Monday', 'monday', 'someday']), [1, 4]);

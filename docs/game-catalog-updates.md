@@ -18,7 +18,7 @@ The **Merge safe game catalog updates** workflow (`catalog-automerge.yml`) merge
 
 - CI passed on the exact commit that is merged, and the branch is up to date with `main`, so the merged tree is the tree CI tested.
 - Every commit is the bot's own: a commit by a person means a person wants to review it.
-- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (each run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match). A change to `catalog/banners.json` always waits for you.
+- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (each run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match), and with them, optionally, `src/data/materials.json`, the Genshin materials list (see below). A change to `catalog/banners.json`, a change to the materials list on its own, or any other file always waits for you. `scripts/test_catalog_workflow.py` runs this check from the workflow file.
 - Every entry of the change log this release would publish is `info` (new items with a name no other item has). A rename, trait fix, rarity change or removal (`minor` or `major`) waits for you.
 
 New 5★ characters need a banner entry. Genshin's are drafted from Paimon.moe; for Zenless Zone Zero the report offers draft rows with inferred dates, and for Honkai: Star Rail it only gives context (see below). When a merged PR listed any, the workflow opens the issue "New 5-star character needs a banner entry" (or adds to the open one) and copies that part of the PR description into it, draft rows included, because the description is gone from view after the merge and the next check no longer reports a character that is already in the catalog.
@@ -59,6 +59,13 @@ The daily workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Im
   - **Honkai: Star Rail:** no dates. Window lengths vary and a new version has opened between 0 and 20 hours after the last one ended, so neither end can be inferred; the report names the list's latest window instead.
 
 Genshin drafts go into the review PR as changes to `catalog/banners.json`. The Zenless drafts and the Star Rail note are only text in the report, on purpose: a row with inferred dates must never reach the published list unless a person checked it, and keeping `banners.json` untouched also keeps an item-only update eligible for automerge. You paste the row you want after checking the notice. When the check changes no file but has something to review, it opens or updates one issue titled "Banner list needs review", and closes it when there is nothing left. Always check drafts against the official notice: Paimon.moe is a community source and can lag or be wrong.
+
+### Genshin materials list
+
+After the banner tracking, the workflow runs `npm run materials:update` (`scripts/update-materials.mjs`). It reads Paimon.moe's data modules as plain data (never running them) and writes `src/data/materials.json`: which talent books and weapon materials can be farmed on which weekday, and which characters and weapons use them. Items are matched to the catalog through `paimon_key` and written by catalog name; anything that cannot be matched is reported in the log, never guessed. Paimon.moe lists no farm days for the weapon series of the newest regions, so those come from `SERIES_OVERRIDES` in the script; add the three series of a new region there, checked against the in-game domain schedule.
+
+- A failure of this step only prints a warning; the catalog update goes on without it. The script refuses a result with fewer than ten series of either kind, or with far fewer characters and weapons than the file already has.
+- The file is part of the review PR (and of the "identical candidate" comparison above). It is bundled with the app, so it only reaches people with the next app release. The window does not read it yet: it is kept current for the Genshin farming screen, which does not exist.
 
 ## Zenless rerun channels
 
@@ -117,4 +124,4 @@ Replacing the key in a single step (what a one-line change to `catalog-public-ke
 
 If a catalog PR introduced bad metadata, restore the prior item data in a new PR. Merge it to publish a new signed asset: the version is raised automatically, because clients reject lower versions and a rollback must be published as a newer version containing the restored data.
 
-The local scripts are `npm run catalog:test`, `npm run catalog:update`, `npm run catalog:sync`, `npm run banners:track` and `npm run catalog:sign`. `scripts/prepare-catalog.mjs` and `scripts/fetch-published.sh` are run by the workflows only. A local catalog update needs internet access to the upstream sources; the scheduled GitHub Action has that access.
+The local scripts are `npm run catalog:test`, `npm run catalog:update`, `npm run catalog:sync`, `npm run banners:track`, `npm run materials:update` and `npm run catalog:sign`. `scripts/prepare-catalog.mjs` and `scripts/fetch-published.sh` are run by the workflows only. A local catalog update needs internet access to the upstream sources; the scheduled GitHub Action has that access.

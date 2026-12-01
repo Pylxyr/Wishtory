@@ -5,9 +5,10 @@ name: Merge safe game catalog updates
 #     (so the merged tree is the tree CI tested);
 #   - every commit is the bot's own (a person's commit means a person wants to review it);
 #   - the only files changed are catalog/catalog.json and catalog/manifest.json, which names its
-#     version (a banner list change always waits for a person: Paimon.moe drafts can be wrong, and
-#     banners decide how saved pulls are read; so does a change to the Genshin materials list, which
-#     only reaches people with the next app release);
+#     version, plus src/data/materials.json (the Genshin materials list, bundled with the app and
+#     only reaching people with the next app release; it never decides how a saved pull is read).
+#     A change to the materials list alone waits for a person, and so does a banner list change:
+#     Paimon.moe drafts can be wrong, and banners decide how saved pulls are read;
 #   - the change log this release would publish has entries and every one is "info" (new items).
 #     Renames, trait fixes, rarity changes and removals (minor / major) wait for a person.
 # Anything else is left open with the reason in this run's summary.
@@ -99,9 +100,13 @@ jobs:
             hold "The branch has a commit by a person, so a person reviews it."
           fi
 
+          # ALLOWED-FILES (tested by scripts/test_catalog_workflow.py)
+          # git lists the paths sorted, so the materials list, when present, comes last.
           files="$(git diff --name-only origin/main...origin/catalog-refresh)"
-          [ "$files" = "$(printf 'catalog/catalog.json\ncatalog/manifest.json')" ] \
-            || hold "The pull request changes more than the item catalog (banner list drafts and the Genshin materials list are checked by hand): $(echo "$files" | paste -sd' ' -)"
+          items="$(printf 'catalog/catalog.json\ncatalog/manifest.json')"
+          [ "$files" = "$items" ] || [ "$files" = "$(printf '%s\nsrc/data/materials.json' "$items")" ] \
+            || hold "The pull request changes more than the item catalog and the materials list (banner list drafts are checked by hand): $(echo "$files" | paste -sd' ' -)"
+          # END ALLOWED-FILES
 
           # The change log this candidate would publish, the same way catalog-proposal.yml builds it.
           mkdir -p "$RUNNER_TEMP/new"

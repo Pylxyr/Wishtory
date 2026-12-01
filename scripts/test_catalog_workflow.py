@@ -1,9 +1,13 @@
-"""Runs the "skip if unchanged" block of .github/workflows/catalog-proposal.yml for real.
+"""Runs two blocks of the catalog workflows for real.
 
-The block decides whether a daily run may leave the review branch, its pull request and the CI result alone.
-Getting it wrong either way hurts: skipping too eagerly hides a new candidate, skipping too rarely restarts CI
-every day. So the block is cut out of the workflow file itself (not copied here, so the two cannot drift apart)
-and run in temporary git repositories, with `gh` replaced by a stub that answers from environment variables.
+1. The "skip if unchanged" block of .github/workflows/catalog-proposal.yml decides whether a daily run may leave
+   the review branch, its pull request and the CI result alone. Getting it wrong either way hurts: skipping too
+   eagerly hides a new candidate, skipping too rarely restarts CI every day.
+2. The "allowed files" check of .github/workflows/catalog-automerge.yml decides which pull requests merge by
+   themselves: a wrong "yes" publishes something nobody looked at.
+
+Each block is cut out of its workflow file (not copied here, so the two cannot drift apart) and run in temporary
+git repositories, with `gh` replaced by a stub that answers from environment variables.
 """
 import os
 import re
@@ -13,16 +17,23 @@ import textwrap
 import unittest
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "catalog-proposal.yml"
-FILES = ["catalog/catalog.json", "catalog/banners.json", "catalog/manifest.json"]
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = ROOT / ".github" / "workflows" / "catalog-proposal.yml"
+AUTOMERGE = ROOT / ".github" / "workflows" / "catalog-automerge.yml"
+MATERIALS = "src/data/materials.json"
+FILES = ["catalog/catalog.json", "catalog/banners.json", "catalog/manifest.json", MATERIALS]
 BODY = "Candidate generated.\n\n### New 5-star characters\n\n- Someone (nap)\n"
 
 
-def block() -> str:
-    text = WORKFLOW.read_text()
-    match = re.search(r"^ *# SKIP-IF-UNCHANGED.*?\n(.*?)^ *# END SKIP-IF-UNCHANGED", text, re.S | re.M)
-    assert match, "the skip block is missing from catalog-proposal.yml"
+def cut(path: Path, name: str) -> str:
+    """The lines between `# NAME ...` and `# END NAME` in a workflow file."""
+    match = re.search(rf"^ *# {name}.*?\n(.*?)^ *# END {name}", path.read_text(), re.S | re.M)
+    assert match, f"the {name} block is missing from {path.name}"
     return textwrap.dedent(match.group(1))
+
+
+def block() -> str:
+    return cut(WORKFLOW, "SKIP-IF-UNCHANGED")
 
 
 def git(cwd, *args, check=True):
@@ -112,6 +123,95 @@ class SkipIfUnchanged(unittest.TestCase):
         git(self.work, "push", "origin", "--delete", "catalog-refresh")
         git(self.work, "fetch", "--prune", "origin")
         self.assertFalse(self.skipped())
+
+    def test_a_changed_materials_list_is_not_skipped(self):
+        # Only the farming list differs from the pushed branch: it is part of the candidate, so it must be pushed.
+        write(self.work, MATERIALS, '{"books": ["new"]}\n')
+        self.assertFalse(self.skipped())
+
+    def test_the_same_materials_list_on_the_branch_is_skipped(self):
+        git(self.work, "checkout", "--", ".")  # drop the files setUp regenerated; they are written again below
+        git(self.work, "checkout", "-B", "catalog-refresh", "main")  # one commit on main, now with both files
+        write(self.work, FILES[0], '{"items": ["new"]}\n')
+        write(self.work, MATERIALS, '{"books": ["new"]}\n')
+        git(self.work, "commit", "-am", "chore: update game catalog and banner list")
+        git(self.work, "push", "--force", "origin", "catalog-refresh")
+        git(self.work, "checkout", "main")
+        git(self.work, "fetch", "origin")
+        write(self.work, FILES[0], '{"items": ["new"]}\n')
+        write(self.work, MATERIALS, '{"books": ["new"]}\n')
+        self.assertTrue(self.skipped())
+
+
+class AllowedFiles(unittest.TestCase):
+    """catalog-automerge.yml merges only a pull request that touches exactly these files."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        origin, self.work = root / "origin.git", root / "work"
+        git(root, "init", "--bare", "-b", "main", str(origin))
+        git(root, "clone", str(origin), str(self.work))
+        git(self.work, "checkout", "-b", "main")
+        for name in [*FILES, "README.md", "catalog/rules.json", "src/data/icons.json"]:
+            write(self.work, name, "{}\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-m", "base")
+        git(self.work, "push", "origin", "main")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def verdict(self, *changed: str) -> str:
+        """Runs the workflow's check on a review branch that changes `changed`; returns 'accepted' or the hold message."""
+        git(self.work, "checkout", "-B", "catalog-refresh", "main")
+        for name in changed:
+            write(self.work, name, f'{{"changed": "{name}"}}\n')
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-m", "candidate")
+        git(self.work, "push", "--force", "origin", "catalog-refresh")
+        git(self.work, "checkout", "main")
+        git(self.work, "fetch", "origin")
+        script = f'set -euo pipefail\nhold() {{ echo "HELD: $1"; exit 0; }}\n{cut(AUTOMERGE, "ALLOWED-FILES")}\necho ACCEPTED\n'
+        out = subprocess.run(["bash", "-c", script], cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return "accepted" if out.stdout.strip() == "ACCEPTED" else out.stdout.strip()
+
+    def test_the_item_catalog_and_its_manifest_are_accepted(self):
+        self.assertEqual(self.verdict("catalog/catalog.json", "catalog/manifest.json"), "accepted")
+
+    def test_the_materials_list_may_come_with_them(self):
+        self.assertEqual(self.verdict("catalog/catalog.json", "catalog/manifest.json", MATERIALS), "accepted")
+
+    def test_any_extra_file_is_held(self):
+        for extra in ["catalog/banners.json", "catalog/rules.json", "README.md", "src/data/icons.json", "src/data/materials.json.bak", "app/assets/data/materials.json"]:
+            with self.subTest(extra=extra):
+                held = self.verdict("catalog/catalog.json", "catalog/manifest.json", MATERIALS, extra)
+                self.assertTrue(held.startswith("HELD:"), held)
+                self.assertIn(extra, held)
+                held = self.verdict("catalog/catalog.json", "catalog/manifest.json", extra)
+                self.assertTrue(held.startswith("HELD:"), held)
+
+    def test_the_materials_list_alone_or_without_the_manifest_is_held(self):
+        for changed in [(MATERIALS,), ("catalog/catalog.json", MATERIALS), ("catalog/manifest.json", MATERIALS), ("catalog/catalog.json",)]:
+            with self.subTest(changed=changed):
+                self.assertTrue(self.verdict(*changed).startswith("HELD:"))
+
+
+class MaterialsPathAgrees(unittest.TestCase):
+    """The script, both workflows and the docs must name one path, and a file must be there."""
+
+    def test_script_workflows_and_the_bundled_file_name_the_same_path(self):
+        script = (ROOT / "scripts" / "update-materials.mjs").read_text()
+        match = re.search(r"export const DEFAULT_OUT = '([^']+)';", script)
+        self.assertTrue(match, "update-materials.mjs has no DEFAULT_OUT")
+        self.assertEqual(match.group(1), MATERIALS)
+        self.assertTrue((ROOT / MATERIALS).is_file(), "the bundled materials file is missing")
+        proposal, automerge = WORKFLOW.read_text(), AUTOMERGE.read_text()
+        self.assertIn("npm run materials:update", proposal)
+        self.assertRegex(proposal, rf"git add [^\n]*{re.escape(MATERIALS)}")
+        self.assertIn(MATERIALS, cut(AUTOMERGE, "ALLOWED-FILES"))
+        self.assertNotIn("app/assets", proposal + automerge + script)
 
 
 if __name__ == "__main__":
