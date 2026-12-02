@@ -15,12 +15,17 @@ fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}' // soft hyphen
+            | '\u{034F}' // combining grapheme joiner
             | '\u{061C}' // Arabic letter mark
+            | '\u{115F}' | '\u{1160}' // Hangul choseong and jungseong fillers
+            | '\u{17B4}' | '\u{17B5}' // Khmer inherent vowels
             | '\u{180E}' // Mongolian vowel separator
             | '\u{200B}'..='\u{200F}' // zero-width characters and the left/right marks
             | '\u{2028}' | '\u{2029}' // line and paragraph separators
             | '\u{202A}'..='\u{202E}' // bidirectional embeddings and overrides
             | '\u{2060}'..='\u{206F}' // word joiner, invisible operators, bidirectional isolates
+            | '\u{2800}' // braille pattern blank
+            | '\u{3164}' | '\u{FFA0}' // Hangul filler, halfwidth Hangul filler
             | '\u{FEFF}' // zero-width no-break space
             | '\u{FFF9}'..='\u{FFFB}' // interlinear annotation
             | '\u{E0000}'..='\u{E007F}' // tag characters
@@ -99,6 +104,13 @@ mod tests {
             "a\u{2066}b",
             "a\u{00AD}b",
             "a\u{E0041}b",
+            "\u{3164}\u{3164}",
+            "a\u{FFA0}",
+            "\u{115F}x",
+            "x\u{1160}",
+            "a\u{034F}b",
+            "a\u{17B4}",
+            "\u{2800}",
         ] {
             assert!(clean_nickname(bad).is_err(), "{bad:?} must be refused");
         }
