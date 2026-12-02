@@ -51,6 +51,16 @@ class Repo(unittest.TestCase):
 
 
 class Bump(Repo):
+    def test_a_trailing_newline_is_not_a_version(self):
+        before = {name: self.text(name) for name in self.paths}
+        for bad in ["0.3.0\n", "0.3.0-rc1\n", "0.3.0\r\n"]:
+            self.assertIsNone(bv.SEMVER.match(bad), repr(bad))
+            self.assertEqual(bv.bump(bad), 1, repr(bad))
+            self.assertEqual(bv.check(bad), 1, repr(bad))
+            with self.assertRaises(ValueError):
+                bv.next_version(bad, "patch")
+        self.assertEqual({name: self.text(name) for name in self.paths}, before)
+
     def test_sets_every_file(self):
         self.assertEqual(bv.bump("0.3.0"), 0)
         self.assertIn('"version": "0.3.0"', self.text("package.json"))

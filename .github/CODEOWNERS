@@ -2,6 +2,7 @@
 # Code Owners" in the branch protection of `main` so none of them can change without a review.
 /catalog/catalog-public-key.txt   @Pylxyr
 /.github/                         @Pylxyr
+/src-tauri/                       @Pylxyr
 /scripts/                         @Pylxyr
 /crates/wishtory-core/src/catalog.rs @Pylxyr
 /crates/wishtory-core/src/cloud/  @Pylxyr

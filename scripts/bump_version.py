@@ -23,7 +23,8 @@ TAURI_CONF = ROOT / "src-tauri" / "tauri.conf.json"
 CARGO_TOML = ROOT / "Cargo.toml"
 CARGO_LOCK = ROOT / "Cargo.lock"
 
-SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
+# \Z, not $: `$` also matches just before a trailing newline, and a newline must never reach the version files.
+SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\Z")
 NL = r"\r?\n"
 # (path, label, pattern with three groups: before, version, after, expected number of matches)
 TARGETS = [
