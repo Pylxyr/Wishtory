@@ -2,14 +2,14 @@
 #
 # Builds Wishtory from a release tag for Arch Linux and derivatives (CachyOS, EndeavourOS, Manjaro).
 #   cd packaging/arch/wishtory && makepkg -si
-# The checksum below is a placeholder until the tag exists: after tagging, run `updpkgsums` to fill it
-# in, and do the same after every change of _tag. To build the current source instead, use
-# ../wishtory-git. Not on the AUR yet.
+# The checksum below belongs to the tag in _tag: after every change of _tag, run `updpkgsums` to fill in the
+# new one. scripts/bump_version.py does not touch this file, so change _tag by hand at each release. To build
+# the current source instead, use ../wishtory-git. Not on the AUR yet.
 #
 # The app is a Tauri program: Rust for the core, Svelte for the window, WebKitGTK to show it. The first
 # build downloads the Rust crates and the npm packages, so it needs the network.
 pkgname=wishtory
-_tag=0.6.0-rc2
+_tag=0.7.0
 # Arch versions cannot contain a hyphen.
 pkgver=${_tag//-/}
 pkgrel=1
@@ -21,7 +21,7 @@ depends=('webkit2gtk-4.1' 'gtk3' 'xdg-utils')
 makedepends=('rust' 'nodejs' 'npm' 'pkgconf')
 options=('!lto')
 source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/v$_tag.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('d53cdb55d99706fc8dfc47008437ef210bb85b09b95fc9c7d2c953fdb42ed33f')
 
 _src() { echo "$srcdir/Wishtory-$_tag"; }
 
