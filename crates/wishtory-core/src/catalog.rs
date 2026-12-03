@@ -663,10 +663,22 @@ pub(crate) fn is_clock(value: &str) -> bool {
         13 | 16 => *c == b':',
         _ => c.is_ascii_digit(),
     });
+    if !shape {
+        return false;
+    }
     let part = |range: std::ops::Range<usize>| value[range].parse::<u32>().ok();
-    shape
-        && part(5..7).is_some_and(|m| (1..=12).contains(&m))
-        && part(8..10).is_some_and(|d| (1..=31).contains(&d))
+    let (Some(year), Some(month), Some(day)) = (part(0..4), part(5..7), part(8..10)) else {
+        return false;
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days_in_month).contains(&day)
         && part(11..13).is_some_and(|h| h < 24)
         && part(14..16).is_some_and(|m| m < 60)
         && part(17..19).is_some_and(|s| s < 60)
@@ -1720,6 +1732,21 @@ mod tests {
         assert!(!is_clock("2026-13-25 18:00:00"));
         assert!(!is_clock("2026-10-25 24:00:00"));
         assert!(!is_clock("2026-10-25"));
+        // A day the month does not have, and the leap-year rules (2024 and 2000 are leap years, 2026 and 1900 are not).
+        for (clock, real) in [
+            ("2026-02-31 00:00:00", false),
+            ("2026-04-31 12:00:00", false),
+            ("2026-02-29 00:00:00", false),
+            ("1900-02-29 00:00:00", false),
+            ("2026-00-10 00:00:00", false),
+            ("2026-01-00 00:00:00", false),
+            ("2024-02-29 00:00:00", true),
+            ("2000-02-29 00:00:00", true),
+            ("2026-02-28 23:59:59", true),
+            ("2026-12-31 23:59:59", true),
+        ] {
+            assert_eq!(is_clock(clock), real, "{clock}");
+        }
     }
 
     #[test]
