@@ -2,7 +2,7 @@
   import { app } from '../lib/state.svelte';
   import { api, asError } from '../lib/api';
   import { PRESETS, palette, FOLLOW_GAME } from '../lib/themes';
-  import { ago } from '../lib/gameinfo';
+  import { ago, catalogLabel } from '../lib/gameinfo';
   import type { CatalogReview, LogEntry } from '../lib/types';
   import CloudBackup from '../components/CloudBackup.svelte';
   import GameLocations from '../components/GameLocations.svelte';
@@ -71,10 +71,10 @@
   <section class="panel pad pop" style="--i:2">
     <h2>Game catalog</h2>
     {#if st}
-      <p class="muted" style="margin-top:0">Version {st.version} · {st.last_check ? 'checked ' + ago(st.last_check * 1000) : 'never checked'}. Names, banners and pity rules update as signed data, separately from app releases.</p>
+      <p class="muted" style="margin-top:0">Version {catalogLabel(st.generated_at)} · {st.last_check ? 'checked ' + ago(st.last_check * 1000) : 'never checked'}. Names, banners and pity rules update as signed data, separately from app releases.</p>
       {#if st.waiting}
         <div class="panel lit pad" style="margin-bottom:12px">
-          <b>Version {st.waiting.version} is waiting for review</b>
+          <b>Version {catalogLabel(st.waiting.generated_at)} is waiting for review</b>
           <div class="muted">{st.waiting.major} major · {st.waiting.minor} minor · {st.waiting.info} new · {st.waiting.affected_pulls} saved pull{st.waiting.affected_pulls === 1 ? '' : 's'} would read differently</div>
           <div class="row" style="margin-top:10px"><button class="btn sm primary" onclick={openReview}>Review</button></div>
         </div>

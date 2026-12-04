@@ -91,19 +91,22 @@ try {
       must(/checked 1 h ago/.test(text), `expected "checked 1 h ago", got: ${text.slice(0, 70)}`);
     });
 
-    await check('the status bar and Settings name the same catalog version (the one catalog version, not a feed\'s own)', async () => {
-      // The mock keeps the item catalog\'s own version apart from the one catalog version, as a real install does;
-      // if they ever agreed, this check could not tell the two numbers apart.
+    await check('the status bar and Settings show the catalog\'s date, not a release counter', async () => {
+      // The counters (the manifest\'s and each feed\'s) only exist so apps can tell which release is newer; people
+      // see the day the release was published. The mock keeps them different from each other and from the date.
       const real = await page.evaluate(async () => {
         const mock = await import('/src/lib/mock.ts');
-        return { feed: (await mock.invoke('get_catalog')).catalog_version, one: (await mock.invoke('get_catalog_status')).version };
+        const status = await mock.invoke('get_catalog_status');
+        return { feed: (await mock.invoke('get_catalog')).catalog_version, one: status.version, day: status.generated_at.slice(0, 10).replaceAll('-', '.') };
       });
-      must(real.feed !== real.one, `the mock gives both the same number (${real.one}), so this check proves nothing`);
-      const settings = (await page.getByText(/Names, banners and pity rules update/).first().innerText()).match(/Version (\d+)/)?.[1];
-      const bar = (await page.locator('.statusbar').innerText()).match(/Catalog v(\d+)/)?.[1];
-      must(settings && bar, `could not read both numbers (Settings: ${settings}, status bar: ${bar})`);
-      must(settings === bar, `Settings says Version ${settings}, the status bar says Catalog v${bar}`);
-      must(Number(bar) === real.one, `the status bar shows ${bar}, the catalog version is ${real.one}`);
+      must(real.feed !== real.one, `the mock gives both counters the same number (${real.one}), so this check proves nothing`);
+      const settingsText = await page.getByText(/Names, banners and pity rules update/).first().innerText();
+      const settings = settingsText.match(/Version (\d{4}\.\d{2}\.\d{2})/)?.[1];
+      const barText = await page.locator('.statusbar').innerText();
+      const bar = barText.match(/Catalog (\d{4}\.\d{2}\.\d{2})/)?.[1];
+      must(settings && bar, `could not read both dates (Settings: ${settingsText.slice(0, 40)}, status bar: ${barText.slice(-30)})`);
+      must(settings === bar, `Settings says Version ${settings}, the status bar says Catalog ${bar}`);
+      must(bar === real.day, `the status bar shows ${bar}, the catalog was published ${real.day}`);
     });
 
     for (const [id, label] of GAMES.slice(1)) {

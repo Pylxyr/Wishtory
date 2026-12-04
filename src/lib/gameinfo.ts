@@ -33,6 +33,16 @@ export const utcLabel = (h: number) => `UTC${h >= 0 ? '+' : ''}${h}`;
 export const groupDigits = (n: number) => n.toLocaleString('en-US');
 export const plural = (n: number, w: string, many?: string) => `${groupDigits(n)} ${n === 1 ? w : (many ?? w + 's')}`;
 
+/**
+ * The label people see for a game catalog release: the day it was published (UTC), like "2026.12.04".
+ * The release counters (the manifest's and each feed's) stay internal: apps compare them to decide what is
+ * newer, so they only ever go up, and they say nothing a person can use.
+ */
+export function catalogLabel(generatedAt: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(generatedAt ?? '');
+  return m ? `${m[1]}.${m[2]}.${m[3]}` : 'unknown date';
+}
+
 export function ago(then: number, now = Date.now()): string {
   const s = Math.round((now - then) / 1000);
   if (s < 45) return 'just now';

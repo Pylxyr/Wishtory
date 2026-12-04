@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, type Page } from './lib/state.svelte';
   import { GAMES } from './lib/types';
-  import { INFO } from './lib/gameinfo';
+  import { INFO, catalogLabel } from './lib/gameinfo';
   import Backdrop from './components/Backdrop.svelte';
   import Glyph from './components/Glyph.svelte';
   import Toasts from './components/Toasts.svelte';
@@ -144,7 +144,7 @@
           </div>
         {/key}
       </main>
-      <footer class="statusbar"><span>{app.account ? `${app.info.short} · ${app.account.pull_count} pulls saved` : 'No account yet'}</span><span style="flex:1"></span><span>{app.catalogStatus ? `Catalog v${app.catalogStatus.version}` : ''}</span></footer>
+      <footer class="statusbar"><span>{app.account ? `${app.info.short} · ${app.account.pull_count} pulls saved` : 'No account yet'}</span><span style="flex:1"></span><span>{app.catalogStatus ? `Catalog ${catalogLabel(app.catalogStatus.generated_at)}` : ''}</span></footer>
     </div>
   </div>
 {/if}
