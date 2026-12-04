@@ -105,6 +105,21 @@ class DetectLogic(unittest.TestCase):
             self.assertEqual(rn.area_of(path), area, path)
 
 
+class AiEndpoint(unittest.TestCase):
+    def test_the_key_only_goes_to_https_or_this_machine(self):
+        for url in ["https://api.anthropic.com/v1/messages", "https://models.github.ai/inference/chat/completions",
+                    "http://localhost:11434/v1/chat/completions", "http://127.0.0.1:8080/x", "http://[::1]:8080/x"]:
+            rn.require_secure(url)
+        for url in ["http://api.example.com/v1", "http://localhost.evil.example/x", "file:///etc/passwd", "ftp://example.com/x", "//example.com/x", "example.com/x", ""]:
+            with self.assertRaises(ValueError, msg=url):
+                rn.require_secure(url)
+
+    def test_a_refused_address_is_refused_before_any_request_is_made(self):
+        provider = rn.pick_provider({"AI_API_KEY": "SECRET", "AI_BASE_URL": "http://api.example.com", "AI_MODEL": "m"})
+        with self.assertRaises(ValueError):
+            rn.ask_model(provider, "hi")  # would fail with a network error, not ValueError, if it tried to connect
+
+
 class PreviousTag(unittest.TestCase):
     def setUp(self):
         self.old = os.getcwd()

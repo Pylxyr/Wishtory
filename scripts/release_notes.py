@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SECTIONS = ("Added", "Fixed", "Changed", "Removed", "Dependencies")
@@ -400,7 +401,17 @@ def build_prompt(tag: str, prev: str, commits: list[tuple[str, str]], stat: str,
     return f"{head}\n\n## Diff\n{_trim_diff(diff, max(0, budget - len(head) - 40))}"
 
 
+def require_secure(url: str) -> None:
+    """The API key travels in a request header, so the address must be https (plain http only to this machine).
+    Refused addresses never reach `urlopen`, which would also open `file:` and `ftp:` addresses."""
+    parts = urllib.parse.urlsplit(url)
+    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    if parts.scheme != "https" and not local:
+        raise ValueError("the AI service address must start with https:// (the API key is sent with every request)")
+
+
 def _post_json(url: str, headers: dict[str, str], payload: dict) -> dict:
+    require_secure(url)
     request = urllib.request.Request(
         url,
         data=json.dumps(payload).encode(),
