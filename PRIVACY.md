@@ -29,7 +29,7 @@ Where your data lives:
 - Windows: `%APPDATA%\app.wishtory.desktop`
 - Linux: `~/.local/share/app.wishtory.desktop`
 
-Uninstalling Wishtory does not delete this folder, so your history survives a reinstall. Deleting the folder removes your history, your saved catalog updates and your settings file. Three other things live elsewhere: the app's small preferences file (theme, nicknames, which account was last shown) in your user profile's application-data folder, the web view's own cache of downloaded pictures and other web data in your user profile (the kind of cache a browser keeps), and, only if you turned cloud backup on, the Google sign-in and passphrase in your operating system's credential store (**Disconnect** in Settings removes them).
+Uninstalling Wishtory does not delete this folder, so your history survives a reinstall. Deleting the folder removes your history, your saved catalog updates and your settings file. Three other things live elsewhere: the app's small preferences file (theme, view choices, which account was last shown) in your user profile's application-data folder, the web view's own cache of downloaded pictures and other web data in your user profile (the kind of cache a browser keeps), and, only if you turned cloud backup on, the Google sign-in and passphrase in your operating system's credential store (**Disconnect** in Settings removes them).
 
 ## 2. Where Wishtory connects to the internet
 
