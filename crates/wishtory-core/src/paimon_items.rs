@@ -307,7 +307,7 @@ pub fn lookup(id: &str) -> Option<(&'static str, u8, &'static str)> {
         "cloudforged" => Some(("Cloudforged", 4, "weapon")),
         "silvershower_heartstrings" => Some(("Silvershower Heartstrings", 5, "weapon")),
         "lumidouce_elegy" => Some(("Lumidouce Elegy", 5, "weapon")),
-        "surfs_up" => Some(("Ash-Graven Drinking Horn", 5, "weapon")),
+        "surfs_up" => Some(("Surf's Up", 5, "weapon")),
         "chain_breaker" => Some(("Chain Breaker", 4, "weapon")),
         "earth_shaker" => Some(("Earth Shaker", 4, "weapon")),
         "flute_of_ezpitzal" => Some(("Flute of Ezpitzal", 4, "weapon")),
@@ -320,7 +320,7 @@ pub fn lookup(id: &str) -> Option<(&'static str, u8, &'static str)> {
         "waveriding_whirl" => Some(("Waveriding Whirl", 4, "weapon")),
         "calamity_of_eshu" => Some(("Calamity of Eshu", 4, "weapon")),
         "a_thousand_blazing_suns" => Some(("A Thousand Blazing Suns", 5, "weapon")),
-        "starcallers_watch" => Some(("Sunny Morning Sleep-In", 5, "weapon")),
+        "starcallers_watch" => Some(("Starcaller's Watch", 5, "weapon")),
         "tamayuratei_no_ohanashi" => Some(("Tamayuratei no Ohanashi", 4, "weapon")),
         "vivid_notions" => Some(("Vivid Notions", 5, "weapon")),
         "symphonist_of_scents" => Some(("Symphonist of Scents", 5, "weapon")),
@@ -382,4 +382,52 @@ fn normalize_name(name: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
+
+    /// Every key this table shares with the bundled catalog must describe the same item. Two keys once
+    /// carried the names of other weapons (`surfs_up` was "Ash-Graven Drinking Horn"); Paimon.moe's own
+    /// data names them "Surf's Up" and "Starcaller's Watch".
+    #[test]
+    fn rows_agree_with_the_bundled_catalog() {
+        let catalog = Catalog::bundled();
+        let mut shared = 0;
+        for item in catalog.items.iter().filter(|i| i.game == "hk4e") {
+            let Some(key) = item.paimon_key.as_deref() else {
+                continue;
+            };
+            let Some((name, rarity, kind)) = lookup(key) else {
+                continue;
+            };
+            shared += 1;
+            assert_eq!(
+                (name, rarity, kind),
+                (item.name.as_str(), item.rarity, item.kind.as_str()),
+                "paimon key {key}"
+            );
+        }
+        assert!(
+            shared > 300,
+            "only {shared} keys are shared, so this checked almost nothing"
+        );
+    }
+
+    #[test]
+    fn the_two_corrected_weapons_resolve_by_their_english_names() {
+        assert_eq!(lookup("surfs_up"), Some(("Surf's Up", 5, "weapon")));
+        assert_eq!(
+            lookup("starcallers_watch"),
+            Some(("Starcaller's Watch", 5, "weapon"))
+        );
+        let (key, name, rarity, kind) = lookup_by_english_name("Surf's Up").unwrap();
+        assert_eq!(
+            (key.as_str(), name, rarity, kind),
+            ("surfs_up", "Surf's Up", 5, "weapon")
+        );
+        assert!(lookup_by_english_name("Starcaller's Watch").is_some());
+    }
 }

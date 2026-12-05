@@ -183,6 +183,35 @@ try {
       }
       await page.mouse.move(2, 2);
     });
+    await check('Zenless: every featured 5-star of every banner has a picture and banner artwork address', async () => {
+      // Real data, not the mock: the bundled picture table is a snapshot of Enka's store, so an agent or W-Engine that
+      // came after it must be covered by the naming rule in icons.ts, or its banner shows a bare letter.
+      const m = await page.evaluate(async () => {
+        const icons = await import('/src/lib/icons.ts');
+        const catalog = (await import('/catalog/catalog.json')).default;
+        const banners = (await import('/catalog/banners.json')).default.banners.filter((b) => b.game === 'nap');
+        const byId = new Map(catalog.items.filter((i) => i.game === 'nap').map((i) => [i.id, i]));
+        const without = [];
+        let checked = 0;
+        for (const b of banners) for (const id of b.featured_5) {
+          const item = byId.get(id); checked++;
+          if (!item) { without.push(`${b.id}: item ${id} is not in the catalog`); continue; }
+          if (!icons.iconUrls(item).length || !icons.artUrls(item).length) without.push(`${item.name} (${id}, ${b.id})`);
+        }
+        const guess = (item) => icons.artUrls({ game: 'nap', name: 'x', ...item }).map((u) => u.replace('https://enka.network', ''));
+        return {
+          checked, without, banners: banners.length,
+          agent: guess({ id: '1701', kind: 'character', rarity: 5 }), engine: guess({ id: '14170', kind: 'weapon', rarity: 5 }),
+          unknownEngine: guess({ id: '13999', kind: 'weapon', rarity: 4 }), oldAgent: guess({ id: '1099', kind: 'character', rarity: 4 }),
+        };
+      });
+      must(m.banners >= 20 && m.checked >= 40, `only ${m.banners} banners and ${m.checked} featured items were checked`);
+      must(m.without.length === 0, `no picture address for: ${m.without.join('; ')}`);
+      must(m.agent.join() === '/ui/zzz/IconRole1701.png,/ui/zzz/IconRoleCircle1701.png', `new agent: ${m.agent.join()}`);
+      must(m.engine.join() === '/ui/zzz/Weapon_S_1701.png', `new S-rank W-Engine: ${m.engine.join()}`);
+      must(m.unknownEngine.length === 0 && m.oldAgent.length === 0, 'names that cannot be derived must give no address, not a guess');
+    });
+
     for (const [, label] of GAMES) {
       await check(`${label}: the Import page's radio buttons use the game accent`, async () => {
         await goGame(page, label);

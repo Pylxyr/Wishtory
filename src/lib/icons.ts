@@ -6,6 +6,19 @@ const PAIMON = 'https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/sta
 const key = /^[a-z0-9_]+$/;
 const t = table as { element_by_name: Record<string, string>; genshin_icons: Record<string, string>; zenless_icons: Record<string, string> };
 
+/**
+ * Enka's picture name for a Zenless item. The bundled table is a snapshot of Enka's store, so an item added after the
+ * snapshot is not in it; the newest agents and every S-rank W-Engine follow a naming rule, which is tried instead (a
+ * wrong guess only costs one failed request, see Art.svelte). Older agents and A/B-rank engines have arbitrary names
+ * and exist only in the table.
+ */
+export function zenlessKey(item: CatalogItem): string | null {
+  const known = t.zenless_icons[item.id];
+  if (known) return known;
+  if (item.kind === 'character') return Number(item.id) >= 1600 ? `IconRoleCircle${item.id}` : null;
+  return item.rarity === 5 && /^14\d{3}$/.test(item.id) ? `Weapon_S_${item.id.slice(2)}1` : null;
+}
+
 const paimonKey = (i: CatalogItem) => (i.paimon_key && key.test(i.paimon_key) ? i.paimon_key : null);
 export const elementOf = (name: string) => t.element_by_name[name.trim().toLowerCase()] || 'neutral';
 
@@ -23,7 +36,7 @@ export function iconUrls(item: CatalogItem | undefined | null): string[] {
     ];
   }
   if (item.game === 'nap') {
-    const k = t.zenless_icons[item.id];
+    const k = zenlessKey(item);
     return k ? [`${ENKA}/ui/zzz/${k}.png`] : [];
   }
   return [];
@@ -48,7 +61,7 @@ export function artUrls(item: CatalogItem | undefined | null): string[] {
       : [`${ENKA}/ui/hsr/SpriteOutput/AvatarDrawCard/${item.id}.png`, `${ENKA}/ui/hsr/SpriteOutput/AvatarRoundIcon/Avatar/${item.id}.png`];
   }
   if (item.game === 'nap') {
-    const k = t.zenless_icons[item.id];
+    const k = zenlessKey(item);
     if (!k) return [];
     const portrait = weapon ? null : k.replace('IconRoleCircle', 'IconRole');
     return [...(portrait && portrait !== k ? [`${ENKA}/ui/zzz/${portrait}.png`] : []), `${ENKA}/ui/zzz/${k}.png`];
