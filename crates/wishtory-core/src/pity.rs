@@ -1048,6 +1048,74 @@ mod tests {
         );
     }
 
+    /// Zenless 3.4 runs three Exclusive Channels at once from 2027-01-01 (Sunbringer and Robin until
+    /// 01-12, Alice until 01-12, Kafka until 01-21), the same for the W-Engine channels. The real list
+    /// must tell them apart by featured 5-star, and leave the rest alone while they overlap.
+    #[test]
+    fn zenless_3_4_overlapping_channels_resolve_in_the_bundled_list() {
+        let list = crate::catalog::BannerSet::bundled().banners;
+        let id = |game_type: &str, rank: u8, item: &str, time: &str| {
+            resolve_banner(
+                &list,
+                Game::Nap,
+                &at(pull("nap", game_type, 1, rank, item), time),
+            )
+            .map(|b| b.id.clone())
+        };
+        let during = "2027-01-05 12:00:00";
+        assert_eq!(
+            id("2", 4, "1601", during).as_deref(),
+            Some("nap-character-2026-12-02")
+        );
+        assert_eq!(
+            id("2", 4, "1651", during).as_deref(),
+            Some("nap-character-2027-01-01")
+        );
+        assert_eq!(
+            id("2", 4, "1401", during).as_deref(),
+            Some("nap-character-2027-01-01-alice")
+        );
+        assert_eq!(
+            id("3", 4, "14165", during).as_deref(),
+            Some("nap-weapon-2027-01-01")
+        );
+        assert_eq!(
+            id("3", 4, "14140", during).as_deref(),
+            Some("nap-weapon-2027-01-01-practiced-perfection")
+        );
+        // A pull of anything else cannot be told apart while three channels are open.
+        assert_eq!(id("2", 2, "x", during), None);
+        assert_eq!(id("3", 3, "x", during), None);
+        // Before Kafka's channel opens, and after the others close, only one is open.
+        assert_eq!(
+            id("2", 2, "x", "2026-12-20 12:00:00").as_deref(),
+            Some("nap-character-2026-12-02")
+        );
+        assert_eq!(
+            id("2", 2, "x", "2027-01-15 12:00:00").as_deref(),
+            Some("nap-character-2027-01-01")
+        );
+        assert_eq!(
+            id("3", 3, "x", "2027-01-15 12:00:00").as_deref(),
+            Some("nap-weapon-2027-01-01")
+        );
+        // The windows end where the game says: 14:59 server time on 01-12 and 01-21.
+        assert_eq!(
+            id("2", 4, "1401", "2027-01-12 14:59:59").as_deref(),
+            Some("nap-character-2027-01-01-alice")
+        );
+        // One second later only Kafka's channel is left open, so a pull belongs to it.
+        assert_eq!(
+            id("2", 4, "1401", "2027-01-12 15:00:00").as_deref(),
+            Some("nap-character-2027-01-01")
+        );
+        assert_eq!(
+            id("2", 4, "1651", "2027-01-21 14:59:59").as_deref(),
+            Some("nap-character-2027-01-01")
+        );
+        assert_eq!(id("2", 4, "1651", "2027-01-21 15:00:00"), None);
+    }
+
     #[test]
     fn concurrent_banners_need_a_gacha_id_or_a_featured_five_star() {
         let mut first = event(
