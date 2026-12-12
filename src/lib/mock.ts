@@ -7,7 +7,7 @@ import type * as T from './types';
 import type { GameId } from './types';
 
 /** The real backend sends no banner key; the mock keeps one only to filter by banner. */
-type MockPull = T.HistoryPull & { banner_key: string };
+type MockPull = T.HistoryPull;
 
 const KEY = { genshin: 'hk4e', star_rail: 'hkrpg', zenless: 'nap' } as const;
 const items = (catalog as unknown as T.GameCatalog).items;

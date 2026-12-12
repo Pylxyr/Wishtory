@@ -12,6 +12,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "web:test": "node --test src/lib/pitybar.test.mjs",
     "tauri": "tauri",
     "shots": "node e2e/shots.mjs",
     "e2e": "node e2e/smoke.mjs",

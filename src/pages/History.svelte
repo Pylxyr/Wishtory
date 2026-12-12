@@ -3,6 +3,7 @@
   import { api, asError } from '../lib/api';
   import { groupDigits, plural, rankLabel } from '../lib/gameinfo';
   import type { HistoryRank } from '../lib/prefs';
+  import { pityBar } from '../lib/pitybar';
   import type { HistoryPull } from '../lib/types';
   import PullIcon from '../components/PullIcon.svelte';
   import RefreshPanel from '../components/RefreshPanel.svelte';
@@ -103,13 +104,6 @@
     return { from: day(lo), to: day(hi), dots: tops.map((p, i) => ({ p, x: (times[i] - lo) / span })) };
   });
 
-  // How far into the pity count a pull was, as a bar: out of 90 for the top rank, out of 10 for the next.
-  function fill(p: HistoryPull): { pct: number; soft: boolean } | null {
-    if (p.pity == null || p.rank < 4) return null;
-    const of = p.rank === 5 ? 90 : 10;
-    return { pct: Math.min(100, (p.pity / of) * 100), soft: p.rank === 5 && p.pity >= 74 };
-  }
-
   const footer = $derived(
     [
       `Showing ${groupDigits(shown.length)} of ${plural(totals.pulls, 'pull')} saved`,
@@ -188,7 +182,7 @@
                 <tr class="day"><td colspan="5">{it.day} · {plural(it.n, 'pull')}</td></tr>
               {:else}
                 {@const p = it.p}
-                {@const bar = fill(p)}
+                {@const bar = pityBar(p, app.pity)}
                 <tr class:r5={p.rank === 5} class:r4={p.rank === 4}>
                   <td><span class="nm">{#if app.prefs.pullView !== 'names'}<PullIcon name={p.name} rank={p.rank} />{/if}{#if app.prefs.pullView !== 'icons'}<span class:gold={p.rank === 5} class:purple={p.rank === 4}>{p.name}</span>{/if}</span></td>
                   <td><span class:gold={p.rank === 5} class:purple={p.rank === 4}>{rankLabel(app.game, p.rank)}</span></td>

@@ -45,6 +45,13 @@ const ACCEPT_BACKOFF_START: Duration = Duration::from_millis(50);
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(2);
 /// Treat an access token as expired this long before it really is.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+/// The longest an access token is believed to last. Google issues one hour; the figure arrives over the
+/// network, and adding an absurd one to the clock would panic, so anything beyond a day counts as a day.
+const MAX_TOKEN_LIFETIME: Duration = Duration::from_hours(24);
+
+fn token_lifetime(expires_in: u64) -> Duration {
+    Duration::from_secs(expires_in).min(MAX_TOKEN_LIFETIME)
+}
 
 #[derive(Clone)]
 pub struct Endpoints {
@@ -242,7 +249,7 @@ impl OAuth {
             refresh_token: Zeroizing::new(refresh_token),
             access: Access {
                 token: Zeroizing::new(body.access_token),
-                expires_at: Instant::now() + Duration::from_secs(body.expires_in),
+                expires_at: Instant::now() + token_lifetime(body.expires_in),
             },
         })
     }
@@ -275,7 +282,7 @@ impl OAuth {
         let body: TokenResponse = response.json().await?;
         Ok(Access {
             token: Zeroizing::new(body.access_token),
-            expires_at: Instant::now() + Duration::from_secs(body.expires_in),
+            expires_at: Instant::now() + token_lifetime(body.expires_in),
         })
     }
 
@@ -777,6 +784,24 @@ mod tests {
         assert!(oauth_at(&url).exchange_code("c", "v", "r").await.is_err());
         let (url, _) = mock_once(200, r#"{"access_token":"AT","expires_in":3599,"scope":"https://www.googleapis.com/auth/drive.appdata"}"#.as_bytes()).await;
         assert!(oauth_at(&url).exchange_code("c", "v", "r").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_absurd_token_lifetime_is_capped_instead_of_overflowing_the_clock() {
+        // `Instant + Duration` panics past the clock's range, and the lifetime comes from the network.
+        let body = br#"{"access_token":"AT","expires_in":18446744073709551615,"refresh_token":"RT","scope":"https://www.googleapis.com/auth/drive.appdata"}"#;
+        let (url, _) = mock_once(200, body).await;
+        let signed_in = oauth_at(&url).exchange_code("c", "v", "r").await.unwrap();
+        assert!(signed_in.access.is_fresh());
+        let (url, _) = mock_once(
+            200,
+            br#"{"access_token":"NEW","expires_in":18446744073709551615}"#,
+        )
+        .await;
+        assert!(oauth_at(&url).refresh("RT").await.unwrap().is_fresh());
+        assert_eq!(token_lifetime(0), Duration::ZERO);
+        assert_eq!(token_lifetime(3599), Duration::from_secs(3599));
+        assert_eq!(token_lifetime(u64::MAX), MAX_TOKEN_LIFETIME);
     }
 
     #[tokio::test]

@@ -68,11 +68,6 @@ fn has_gacha_id(pull: &Pull) -> bool {
     !pull.gacha_id.is_empty() && pull.gacha_id != "0"
 }
 
-/// The banner of every pull, in order. Star Rail and Zenless run concurrent banners under one pool
-/// type, and only a featured 5★ can place a pull on one of them. Every pull that carries a
-/// `gacha_id` shared with a placed pull joins that banner, so 3★ and 4★ pulls are labelled as soon
-/// as any 5★ from the same banner is known. A `gacha_id` claimed by two different banners is
-/// ignored.
 /// Rerun channels sit in the banner list beside the live banners as ordinary `character` /
 /// `weapon` entries, because the list's shape is fixed for the apps already installed. Their ids
 /// end in `-rescreening` / `-reverberation` and that is how a pull of the channel finds its entry
@@ -90,6 +85,11 @@ fn serves(b: &BannerEntry, key: &str) -> bool {
     }
 }
 
+/// The banner of every pull, in order. Star Rail and Zenless run concurrent banners under one pool
+/// type, and only a featured 5★ can place a pull on one of them. Every pull that carries a
+/// `gacha_id` shared with a placed pull joins that banner, so 3★ and 4★ pulls are labelled as soon
+/// as any 5★ from the same banner is known. A `gacha_id` claimed by two different banners is
+/// ignored.
 pub fn resolve_banners<'a>(
     banners: &'a [BannerEntry],
     game: Game,
