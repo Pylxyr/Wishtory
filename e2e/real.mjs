@@ -29,6 +29,7 @@ await mkdir(out, { recursive: true });
 // Text that does not fit: anything inside a pool card that reaches past the card's own edge, and titles by line count.
 const layout = () => {
   const bad = [];
+  const i2 = (c) => [...document.querySelectorAll('.pool')].indexOf(c) + 1;
   if (document.documentElement.scrollWidth > innerWidth + 1) bad.push('page scrolls sideways');
   const heights = [];
   for (const [i, card] of [...document.querySelectorAll('.pool')].entries()) {
@@ -61,8 +62,8 @@ const layout = () => {
       if (px < 12) bad.push(`card ${i + 1}: "${el.textContent.trim().slice(0, 24)}" is ${px}px, under the 12px floor`);
       if (ratio < (large ? 3 : 4.5)) bad.push(`card ${i + 1}: contrast ${ratio.toFixed(2)}:1 on "${el.textContent.trim().slice(0, 24)}" (${px}px, needs ${large ? 3 : 4.5})`);
     }
-    // A title squeezed into a sliver means the grid broke, even if nothing overflows.
-    const info = card.querySelector('.info'); if (info && card.classList.contains('live') && info.getBoundingClientRect().width < 160) bad.push(`card ${i + 1}: title column only ${Math.round(info.getBoundingClientRect().width)}px wide`);
+    // A tile squeezed into a sliver means the grid broke, even if nothing overflows; and every art tile should hold a picture.
+    for (const tile of card.querySelectorAll('.tile')) { const w = tile.getBoundingClientRect().width; if (w < 96) bad.push(`card ${i2(card)}: a tile is only ${Math.round(w)}px wide`); }
   }
   const rows = [...document.querySelectorAll('.pools')].map((g) => {
     // Only cards sharing a row must match; a card on its own row is allowed its own height.
