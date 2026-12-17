@@ -31,7 +31,7 @@
 
     <span class="info">
       {#if card.label !== card.title}<span class="kind">{card.label}</span>{/if}
-      <span class="ttl">{card.title}</span>
+      <span class="ttl" data-n={card.names.length} title={card.title}>{#each card.names as n (n)}<span class="nm">{n}</span>{/each}</span>
       {#if card.caption}<span class="cap">{card.caption}</span>{/if}
     </span>
 

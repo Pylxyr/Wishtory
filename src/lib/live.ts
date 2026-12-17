@@ -12,6 +12,8 @@ export interface PoolCard {
   fours: CatalogItem[];
   /** The featured 5★ by name, or the banner's own name when the catalog does not know them. */
   title: string;
+  /** The same names one by one: the card writes each on its own line. */
+  names: string[];
   /** The soonest-ending running banner's own name; empty for a permanent pool. */
   caption: string;
   start: string;
@@ -38,7 +40,8 @@ export function pityKey(b: BannerEntry): string {
   return b.pool;
 }
 
-const names = (items: CatalogItem[]) => (items.length > 2 ? `${items[0].name} · ${items[1].name} +${items.length - 2}` : items.map((i) => i.name).join(' · '));
+/** Every name, never a "+N": a reader should not have to guess who the extra ones are. */
+const names = (items: CatalogItem[]) => items.map((i) => i.name).join(' · ');
 
 function zero(key: string, label: string): BannerPity {
   return {
@@ -71,13 +74,13 @@ export function poolCards(
     const label = p?.label ?? labels.get(key) ?? key;
     return {
       key, label, weapon: isWeapon(key), fives, fours: unique(banners.flatMap((b) => b.featured_4.map((id) => find(gkey, id)))),
-      title: names(fives) || first.name, caption: first.name === names(fives) ? '' : first.name,
+      title: names(fives) || first.name, names: fives.length ? fives.map((f) => f.name) : [first.name], caption: first.name === names(fives) ? '' : first.name,
       start: first.start, end: first.end, left: timeLeft(first.end, now), ahead: remaining(first.start, first.end, now),
       live: true, pity: p ?? zero(key, label), empty: !p
     };
   });
   const rest: PoolCard[] = pity.filter((p) => !groups.has(p.banner)).map((p) => ({
-    key: p.banner, label: p.label, weapon: isWeapon(p.banner), fives: [], fours: [], title: p.label, caption: '', start: '', end: '', left: '', ahead: 0,
+    key: p.banner, label: p.label, weapon: isWeapon(p.banner), fives: [], fours: [], title: p.label, names: [p.label], caption: '', start: '', end: '', left: '', ahead: 0,
     live: false, pity: p, empty: false
   }));
 
