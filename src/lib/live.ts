@@ -1,13 +1,18 @@
 import type { BannerEntry, BannerPity, CatalogItem, GameId, BannerList } from './types';
 import { dayLabel, remaining, serverNow, timeLeft } from './gameinfo';
 
+/** One banner running in a pool, with the 5★ it features: a card shows each banner as its own group. */
+export interface BannerGroup { id: string; name: string; start: string; end: string; fives: CatalogItem[] }
+
 /** One pity pool as a card: the banner running in it now (if any) together with the account's pity in it. */
 export interface PoolCard {
   key: string;
   label: string;
   /** A weapon, Light Cone or W-Engine pool: its art is an object, not a portrait. */
   weapon: boolean;
-  /** Featured 5★ and 4★ of the banners running now in this pool. */
+  /** The banners running now in this pool, each with its own featured 5★ (empty for a permanent pool). */
+  banners: BannerGroup[];
+  /** Featured 5★ and 4★ of all of them together. */
   fives: CatalogItem[];
   fours: CatalogItem[];
   /** The featured 5★ by name, or the banner's own name when the catalog does not know them. */
@@ -73,14 +78,14 @@ export function poolCards(
     const p = pity.find((x) => x.banner === key);
     const label = p?.label ?? labels.get(key) ?? key;
     return {
-      key, label, weapon: isWeapon(key), fives, fours: unique(banners.flatMap((b) => b.featured_4.map((id) => find(gkey, id)))),
+      key, label, weapon: isWeapon(key), banners: banners.map((b) => ({ id: b.id, name: b.name, start: b.start, end: b.end, fives: unique(b.featured_5.map((id) => find(gkey, id))) })), fives, fours: unique(banners.flatMap((b) => b.featured_4.map((id) => find(gkey, id)))),
       title: names(fives) || first.name, names: fives.length ? fives.map((f) => f.name) : [first.name], caption: first.name === names(fives) ? '' : first.name,
       start: first.start, end: first.end, left: timeLeft(first.end, now), ahead: remaining(first.start, first.end, now),
       live: true, pity: p ?? zero(key, label), empty: !p
     };
   });
   const rest: PoolCard[] = pity.filter((p) => !groups.has(p.banner)).map((p) => ({
-    key: p.banner, label: p.label, weapon: isWeapon(p.banner), fives: [], fours: [], title: p.label, names: [p.label], caption: '', start: '', end: '', left: '', ahead: 0,
+    key: p.banner, label: p.label, weapon: isWeapon(p.banner), banners: [], fives: [], fours: [], title: p.label, names: [p.label], caption: '', start: '', end: '', left: '', ahead: 0,
     live: false, pity: p, empty: false
   }));
 
