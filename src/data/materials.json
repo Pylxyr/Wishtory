@@ -43,6 +43,10 @@
    ],
    "users": [
     {
+     "name": "Anastasya",
+     "rarity": 5
+    },
+    {
      "name": "Mitya",
      "rarity": 5
     },
@@ -602,6 +606,10 @@
    ],
    "users": [
     {
+     "name": "Danica",
+     "rarity": 5
+    },
+    {
      "name": "Vesna",
      "rarity": 5
     },
@@ -876,6 +884,10 @@
      "rarity": 5
     },
     {
+     "name": "Blazing Lionfang",
+     "rarity": 4
+    },
+    {
      "name": "Earth Shaker",
      "rarity": 4
     },
@@ -1132,6 +1144,10 @@
    "users": [
     {
      "name": "Beyond the Chrysalis",
+     "rarity": 5
+    },
+    {
+     "name": "Torrents of Spring",
      "rarity": 5
     },
     {
@@ -1728,6 +1744,10 @@
    "users": [
     {
      "name": "Exaiphanes Blade",
+     "rarity": 5
+    },
+    {
+     "name": "Silverdawn",
      "rarity": 5
     },
     {
