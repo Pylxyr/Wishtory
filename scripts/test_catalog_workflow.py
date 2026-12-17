@@ -46,7 +46,7 @@ def git(cwd, *args, check=True):
 def write(root, name, text):
     path = Path(root, name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, newline="\n")  # LF on every system: bash, git and the workflow compare bytes
 
 
 class SkipIfUnchanged(unittest.TestCase):
@@ -75,7 +75,7 @@ class SkipIfUnchanged(unittest.TestCase):
         write(self.work, FILES[0], '{"items": ["new"]}\n')
         # `gh pr list ... --json state|body --jq ...`: answer from the environment, as gh's --jq would.
         stub = root / "bin" / "gh"
-        stub.write_text('#!/bin/bash\ncase "$*" in *"--json state"*) printf "%s" "$FAKE_PR_STATE";; *"--json body"*) printf "%s" "$FAKE_PR_BODY";; esac\n')
+        stub.write_text('#!/bin/bash\ncase "$*" in *"--json state"*) printf "%s" "$FAKE_PR_STATE";; *"--json body"*) printf "%s" "$FAKE_PR_BODY";; esac\n', newline="\n")
         stub.chmod(0o755)
         self.path = f"{root / 'bin'}:{os.environ['PATH']}"
         write(self.runner, "pr-body.md", BODY)
@@ -151,7 +151,7 @@ class OpenPr(unittest.TestCase):
     def is_open(self, state: str) -> bool:
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp, "gh")
-            stub.write_text('#!/bin/bash\ncase "$*" in "pr view catalog-refresh --json state --jq .state") printf "%s" "$FAKE_PR_STATE";; *) exit 9;; esac\n')
+            stub.write_text('#!/bin/bash\ncase "$*" in "pr view catalog-refresh --json state --jq .state") printf "%s" "$FAKE_PR_STATE";; *) exit 9;; esac\n', newline="\n")
             stub.chmod(0o755)
             script = f'set -eo pipefail\n{cut(WORKFLOW, "OPEN-PR")}\nif open_pr; then echo EDIT; else echo CREATE; fi\n'
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PR_STATE": state}
