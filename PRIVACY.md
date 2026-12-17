@@ -37,8 +37,8 @@ Uninstalling Wishtory does not delete this folder, so your history survives a re
 | :--- | :--- | :--- |
 | HoYoverse history service (official game servers) | To fetch your wish records when you press Refresh | Your game history link, to the official service for that game only |
 | GitHub (this project's releases and files) | A check for new app versions, and for banner and item catalog updates | Standard web request data, including your IP address and the app name and version |
-| enka.network | To load item pictures and the artwork behind live banners when they are shown | Standard web request data. No wish or account data |
-| GitHub (raw.githubusercontent.com, Paimon.moe's open-source repository) | To load pictures for items enka.network does not have yet | Standard web request data. No wish or account data |
+| enka.network | To load item pictures and the artwork behind live banners when they are shown | Standard web request data. No account data, but each picture's address names an item, so the service can see which items the app displays, which includes the items you pulled |
+| GitHub (raw.githubusercontent.com, Paimon.moe's open-source repository) | To load pictures for items enka.network does not have yet | Standard web request data. No account data, but each picture's address names an item, as above |
 | Google (only if you use cloud backup) | Sign-in, and uploading and downloading your encrypted backups | See section 3 |
 
 These services receive standard request data such as your IP address and are covered by their own privacy policies. The developer receives none of it.
