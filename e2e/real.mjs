@@ -41,6 +41,29 @@ const layout = () => {
       if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible') bad.push(`card ${i + 1}: "${el.textContent.trim().slice(0, 28)}" is cut off`);
     }
   }
+  // Contrast, measured (WCAG ratio of the text colour over what is really behind it): 4.5 for text, 3 for large text.
+  const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = (css) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = '#000'; cv.fillStyle = css; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (top, under) => { const a = top[3] + under[3] * (1 - top[3]); return a ? [0, 1, 2].map((i) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a).concat(a) : [0, 0, 0, 0]; };
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const backdrop = (el) => {
+    const layers = [];
+    for (let n = el; n; n = n.parentElement) { for (const p of ['::before', null]) { const c = rgba(getComputedStyle(n, p).backgroundColor); if (c[3] > 0 && (p === null || getComputedStyle(n, p).content !== 'none')) layers.push(c); } }
+    return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1]);
+  };
+  for (const [i, card] of [...document.querySelectorAll('.pool')].entries()) {
+    for (const el of card.querySelectorAll('*')) {
+      if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+      const cs = getComputedStyle(el); let op = 1; for (let n = el; n && n !== card.parentElement; n = n.parentElement) op *= Number(getComputedStyle(n).opacity);
+      const bg = backdrop(el); const fg0 = rgba(cs.color); const fg = over([fg0[0], fg0[1], fg0[2], fg0[3] * op], bg);
+      const [L1, L2] = [lum(fg), lum(bg)].sort((x, y) => y - x); const ratio = (L1 + 0.05) / (L2 + 0.05);
+      const px = parseFloat(cs.fontSize); const large = px >= 24 || (px >= 18.66 && Number(cs.fontWeight) >= 700);
+      if (px < 12) bad.push(`card ${i + 1}: "${el.textContent.trim().slice(0, 24)}" is ${px}px, under the 12px floor`);
+      if (ratio < (large ? 3 : 4.5)) bad.push(`card ${i + 1}: contrast ${ratio.toFixed(2)}:1 on "${el.textContent.trim().slice(0, 24)}" (${px}px, needs ${large ? 3 : 4.5})`);
+    }
+    // A title squeezed into a sliver means the grid broke, even if nothing overflows.
+    const info = card.querySelector('.info'); if (info && card.classList.contains('live') && info.getBoundingClientRect().width < 160) bad.push(`card ${i + 1}: title column only ${Math.round(info.getBoundingClientRect().width)}px wide`);
+  }
   const rows = [...document.querySelectorAll('.pools')].map((g) => {
     // Only cards sharing a row must match; a card on its own row is allowed its own height.
     const rows = new Map();

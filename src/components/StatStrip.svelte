@@ -20,7 +20,6 @@
 <div class="panel strip {app.game}">
   {#each figs as f, i (f.label)}
     <div class="fig">
-      {#if app.game === 'star_rail'}<span class="n">0{i + 1}</span>{/if}
       <span class="label">{f.label}</span>
       <span class="v" class:gold={i === 1}>
         {#if f.value === null}–{:else}<span use:countUp={{ value: f.value, digits: f.digits }}>0</span>{/if}{#if f.of}<small class="muted" style="font-size:14px"> / {f.of}</small>{/if}
