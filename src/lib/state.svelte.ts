@@ -33,6 +33,8 @@ class App {
   navTick = $state(0);
   private seq = 0;
   private pityToken = 0;
+  /** The last pity of each account, shown at once when its game is opened again while the new one loads. */
+  private pityCache = new Map<string, T.BannerPity[]>();
 
   info = $derived(INFO[this.game]);
   dark = $derived(this.prefs.mode === 'system' ? this.prefersDark : this.prefs.mode === 'dark');
@@ -83,23 +85,36 @@ class App {
     setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'err' ? 7000 : 4000);
   }
 
+  /** Opens a page. Choosing the page that is already open does nothing, so it is not rebuilt and fetched again. */
   go(page: Page) {
+    if (page === this.page) return;
     this.page = page;
     this.navTick++;
     localStorage.setItem('wishtory.page', page);
   }
   openGame(game: GameId) {
     const page = this.page === 'overview' || this.page === 'history' ? this.page : 'overview';
+    if (game === this.game && page === this.page) return;
     this.game = game;
-    this.go(page);
+    this.page = page;
+    this.navTick++; // the game or the page changed, so the view is built again
     localStorage.setItem('wishtory.game', game);
+    localStorage.setItem('wishtory.page', page);
     this.selectedBanner = null;
+    this.showCachedPity();
     void this.loadPity();
   }
   pickAccount(uid: string) {
     this.uids = { ...this.uids, [this.game]: uid };
     this.selectedBanner = null;
+    this.showCachedPity();
     void this.loadPity();
+  }
+  private static pityKey = (a: T.Account) => `${a.game}|${a.uid}`;
+  /** Never shows another account's pity: the cached figures of this one, or nothing (a skeleton) until they load. */
+  private showCachedPity() {
+    const acc = this.account;
+    this.pity = (acc && this.pityCache.get(App.pityKey(acc))) || [];
   }
 
   async start() {
@@ -110,6 +125,7 @@ class App {
         api.gameMeta(), api.listAccounts(), api.getCatalog(), api.getBanners(), api.getCatalogStatus()
       ]);
       this.meta = meta; this.accounts = accounts; this.catalog = catalog; this.banners = banners; this.catalogStatus = status;
+      this.appUpdate = this.prefs.appUpdate;
       await this.loadPity();
     } catch (e) {
       this.startupError = asError(e);
@@ -121,11 +137,52 @@ class App {
       await this.migrateNicknames().catch(() => {});
       // Once a day, if cloud backup is on. The core decides whether one is due; nothing happens when it is off.
       void api.cloudBackupIfDue().catch(() => {});
+      void this.checkForUpdates();
     }
   }
 
+  /** What a newer Wishtory the last daily check found; drives the dot on About. */
+  appUpdate = $state<T.AppUpdate | null>(null);
+  private noticeShown = false;
+
+  /**
+   * Quiet checks at start: the game catalog (the core keeps its own once-a-day gate, so this is cheap) and the app
+   * itself (once a day, remembered). Nothing here may fail loudly: the person did not ask.
+   */
+  private async checkForUpdates() {
+    try {
+      const r = await api.checkCatalog(false);
+      if (r.status === 'applied') await this.reloadCatalog();
+      else if (r.status === 'needs_review') {
+        this.catalogStatus = await api.getCatalogStatus();
+        const waiting = this.catalogStatus.waiting;
+        if (waiting && !waiting.dismissed && !this.noticeShown && this.prefs.reviewNoticeFor !== waiting.version) {
+          this.noticeShown = true;
+          this.setPrefs({ reviewNoticeFor: waiting.version });
+          this.toast('A game catalog update is waiting for your review in Settings.');
+        }
+      }
+    } catch { /* offline or not published yet: the next start asks again */ }
+    if (Date.now() - this.prefs.appUpdateCheckedAt < 86_400_000) return;
+    try {
+      const update = await api.checkAppUpdate();
+      this.appUpdate = update;
+      this.setPrefs({ appUpdateCheckedAt: Date.now(), appUpdate: update });
+    } catch { /* same */ }
+  }
+
+  /** Reloads everything a new catalog release changes (items, banners, status) and then the pity built on it. */
+  async reloadCatalog() {
+    const [catalog, banners, status] = await Promise.all([api.getCatalog(), api.getBanners(), api.getCatalogStatus()]);
+    this.catalog = catalog; this.banners = banners; this.catalogStatus = status;
+    this.pityCache.clear();
+    await this.loadPity();
+  }
+
+  /** Reloads the account list and the pity that depends on it. Everything a refresh, import, delete or restore changes goes through here. */
   async reloadAccounts() {
     this.accounts = await api.listAccounts();
+    this.pityCache.clear();
     await this.loadPity();
   }
 
@@ -140,7 +197,10 @@ class App {
     this.pityLoading = true;
     try {
       const pity = await api.getPity(acc.game, acc.uid);
-      if (token === this.pityToken) this.pity = pity;
+      if (token === this.pityToken) {
+        this.pity = pity;
+        this.pityCache.set(App.pityKey(acc), pity);
+      }
     } catch (e) {
       this.toast(asError(e).message, 'err');
     } finally {
@@ -194,6 +254,7 @@ class App {
     if (!legacy.length) return;
     const keep: Record<string, string> = {};
     let failure: string | null = null;
+    let moved = false;
     for (const [key, value] of legacy) {
       const account = this.accounts.find((a) => `${a.game}|${a.uid}` === key);
       if (!account) { keep[key] = value; continue; }
@@ -202,13 +263,14 @@ class App {
       if (!name || account.nickname) continue;
       try {
         await api.setAccountNickname(account.game, account.uid, name);
+        moved = true;
       } catch (e) {
         keep[key] = value;
         failure = asError(e).message;
       }
     }
     this.setPrefs({ aliases: keep });
-    await this.reloadAccounts();
+    if (moved) await this.reloadAccounts(); // nothing changed in the database otherwise
     if (failure) this.toast(`A saved nickname could not be moved into the database: ${failure}`, 'err');
   }
   itemByName(name: string) { return this.index.byName.get(`${INFO[this.game].key}|${name.toLowerCase()}`); }

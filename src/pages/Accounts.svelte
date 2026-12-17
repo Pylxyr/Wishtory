@@ -13,7 +13,6 @@
       const n = await api.clearAllHistory();
       forget('all');
       await app.reloadAccounts();
-      await app.loadPity();
       app.toast(`Deleted ${plural(n, 'pull')} from this PC.`, 'ok');
     } catch (e) { app.toast(asError(e).message, 'err'); }
     wiping = false;
