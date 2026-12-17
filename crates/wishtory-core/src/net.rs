@@ -10,6 +10,9 @@ static TLS: Once = Once::new();
 pub fn install_tls() {
     TLS.call_once(|| {
         // An error only means another provider was installed first, which is fine.
+        // rustls 0.23.48 deprecated this constructor because `ring` has no post-quantum key exchange. The app uses
+        // `ring` on purpose (one crypto library, no C build), so it stays until moving to aws-lc-rs is decided on its own.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }

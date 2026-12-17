@@ -12,9 +12,9 @@ publish.workspace = true
 workspace = true
 
 [build-dependencies]
-tauri-build = { version = "2.7.6", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.7", features = [] }
-tauri-plugin-dialog = "2.8.4"
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
 wishtory-api = { path = "../crates/wishtory-api" }
