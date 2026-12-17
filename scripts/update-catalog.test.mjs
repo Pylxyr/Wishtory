@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItems } from './update-catalog.mjs';
+import { buildItems, getJSON } from './update-catalog.mjs';
 
 const sources = {
   giLocs: { en: { 1: 'Kamisato Ayaka', 2: 'Cool Steel' } },
@@ -106,4 +106,24 @@ test('rejects incomplete or malformed upstream data instead of publishing it', (
   assert.throws(() => buildItems({ ...sources, zzzAvatars: {}, zzzWeapons: {} }, [], fixtureMinimum), /incomplete for nap/);
   const bad = { ...sources, hsrAvatars: { ...sources.hsrAvatars, 1001: { ...sources.hsrAvatars['1001'], AvatarBaseType: 'UnknownPath' } } };
   assert.throws(() => buildItems(bad, [], fixtureMinimum), /missing traits/);
+});
+
+const reply = (status, body = {}) => ({ ok: status < 400, status, json: async () => body });
+
+test('a token rejected with 401 is retried once without it', async () => {
+  const seen = [];
+  const fetchImpl = async (url, { headers }) => {
+    seen.push(headers.authorization);
+    return headers.authorization ? reply(401) : reply(200, { ok: true });
+  };
+  const data = await getJSON('https://api.github.com/repos/x/y/contents', { env: { GITHUB_TOKEN: 't' }, fetchImpl });
+  assert.deepEqual(data, { ok: true });
+  assert.deepEqual(seen, ['Bearer t', undefined]);
+});
+
+test('the token is never sent to the raw file host, and other failures still abort', async () => {
+  const seen = [];
+  await getJSON('https://raw.githubusercontent.com/x/y/z.json', { env: { GITHUB_TOKEN: 't' }, fetchImpl: async (u, { headers }) => (seen.push(headers.authorization), reply(200)) });
+  assert.deepEqual(seen, [undefined]);
+  await assert.rejects(getJSON('https://api.github.com/a', { env: { GITHUB_TOKEN: 't' }, fetchImpl: async () => reply(403) }), /403/);
 });

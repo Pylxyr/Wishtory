@@ -114,14 +114,17 @@ export function buildItems(source, oldItems = [], minimumCounts = MINIMUM_ITEMS_
   return items.sort((a, b) => a.game.localeCompare(b.game) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
-async function getJSON(url) {
+// `fetchImpl` is a parameter so the test can stand in for the network.
+export async function getJSON(url, { env = process.env, fetchImpl = fetch } = {}) {
   // The directory listing comes from api.github.com, where anonymous requests share one small hourly
   // limit per IP address (a shared runner can hit it and get a 403). The workflow token raises it;
-  // it is sent to api.github.com only, never to the raw file host.
-  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  // it is sent to api.github.com only, never to the raw file host. A token scoped to another
+  // repository is answered with a 401 even for public data, so that one request is retried without it.
+  const token = env.GITHUB_TOKEN || env.GH_TOKEN;
   const headers = { 'user-agent': 'Wishtory catalog maintenance' };
-  if (token && url.startsWith('https://api.github.com/')) headers.authorization = `Bearer ${token}`;
-  const response = await fetch(url, { headers });
+  const withToken = token && url.startsWith('https://api.github.com/');
+  let response = await fetchImpl(url, { headers: withToken ? { ...headers, authorization: `Bearer ${token}` } : headers });
+  if (withToken && response.status === 401) response = await fetchImpl(url, { headers });
   if (!response.ok) throw new Error(`Upstream request failed (${response.status}): ${url}`);
   return response.json();
 }
