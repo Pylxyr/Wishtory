@@ -12,7 +12,8 @@ use wishtory_core::{
     about::{About as CoreAbout, Credit as CoreCredit, CreditGroup as CoreCreditGroup},
     catalog::{
         BannerEntry as CoreBanner, BannerSet, Catalog, ChangeEntry as CoreChange,
-        ChangeScope as CoreScope, HistoryEntry as CoreHistory, Severity as CoreSeverity,
+        ChangeScope as CoreScope, CheckStatus as CoreCheckStatus, HistoryEntry as CoreHistory,
+        Severity as CoreSeverity,
     },
     cloud::{BackupFile as CoreBackup, CloudStatus as CoreCloudStatus},
     impact::{
@@ -285,12 +286,13 @@ impl ChangeEntry {
 impl From<CoreCheck> for CatalogCheck {
     fn from(c: CoreCheck) -> Self {
         Self {
-            status: match c.status.as_str() {
-                "already-checking" => CheckStatus::AlreadyChecking,
-                "not-ready" => CheckStatus::NotReady,
-                "applied" => CheckStatus::Applied,
-                "needs-review" => CheckStatus::NeedsReview,
-                _ => CheckStatus::UpToDate,
+            status: match c.status {
+                CoreCheckStatus::UpToDate => CheckStatus::UpToDate,
+                CoreCheckStatus::AlreadyChecking => CheckStatus::AlreadyChecking,
+                CoreCheckStatus::NotReady => CheckStatus::NotReady,
+                // Only reachable if a release was staged and then lost; it still waits for a person.
+                CoreCheckStatus::Staged | CoreCheckStatus::NeedsReview => CheckStatus::NeedsReview,
+                CoreCheckStatus::Applied => CheckStatus::Applied,
             },
             message: c.message,
         }

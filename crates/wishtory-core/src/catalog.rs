@@ -959,14 +959,38 @@ pub enum CheckOutcome {
     Staged(Arc<StagedRelease>),
 }
 
+/// How a check ended, as the UI is told. A closed set: a status nobody handles cannot be invented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStatus {
+    UpToDate,
+    AlreadyChecking,
+    NotReady,
+    /// Downloaded and kept, not yet applied or put up for review.
+    Staged,
+    Applied,
+    NeedsReview,
+}
+
+impl std::fmt::Display for CheckStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            CheckStatus::UpToDate => "up-to-date",
+            CheckStatus::AlreadyChecking => "already-checking",
+            CheckStatus::NotReady => "not-ready",
+            CheckStatus::Staged => "staged",
+            CheckStatus::Applied => "applied",
+            CheckStatus::NeedsReview => "needs-review",
+        })
+    }
+}
+
 impl CheckOutcome {
-    /// The status string the UI knows.
-    pub fn status(&self) -> &'static str {
+    pub fn status(&self) -> CheckStatus {
         match self {
-            CheckOutcome::Busy => "already-checking",
-            CheckOutcome::NotDue | CheckOutcome::Current => "up-to-date",
-            CheckOutcome::NotReady(_) => "not-ready",
-            CheckOutcome::Staged(_) => "staged",
+            CheckOutcome::Busy => CheckStatus::AlreadyChecking,
+            CheckOutcome::NotDue | CheckOutcome::Current => CheckStatus::UpToDate,
+            CheckOutcome::NotReady(_) => CheckStatus::NotReady,
+            CheckOutcome::Staged(_) => CheckStatus::Staged,
         }
     }
 }
@@ -2076,7 +2100,7 @@ mod release_tests {
         let source = Fake::default();
         source.publish(&envelopes(2, 5, 6, 3));
         let outcome = run(feeds.release.check(&source, true)).unwrap();
-        assert_eq!(outcome.status(), "staged");
+        assert_eq!(outcome.status(), CheckStatus::Staged);
         // The current data is untouched.
         assert_eq!(versions(&feeds), (1, 1, 1, 1));
         assert!(feeds.release.staged().is_some());
@@ -2172,7 +2196,7 @@ mod release_tests {
         // A manifest equal to the release in use is not an update (lower ones are the same case).
         source.publish(&envelopes(1, 5, 6, 3));
         let outcome = run(feeds.release.check(&source, true)).unwrap();
-        assert_eq!(outcome.status(), "up-to-date");
+        assert_eq!(outcome.status(), CheckStatus::UpToDate);
         assert!(feeds.release.staged().is_none());
         assert_eq!(versions(&feeds), (1, 1, 1, 1));
         let _ = std::fs::remove_dir_all(dir);
@@ -2188,7 +2212,7 @@ mod release_tests {
             source.publish(&envelopes(2, 5, 6, 3));
             source.remove(missing);
             let outcome = run(feeds.release.check(&source, true)).unwrap();
-            assert_eq!(outcome.status(), "not-ready", "{missing}");
+            assert_eq!(outcome.status(), CheckStatus::NotReady, "{missing}");
             assert!(feeds.release.staged().is_none());
         }
         // A component older than the manifest names (the previous release's file).
@@ -2196,20 +2220,20 @@ mod release_tests {
         source.put("banners", envelopes(2, 5, 4, 3).banners);
         assert_eq!(
             run(feeds.release.check(&source, true)).unwrap().status(),
-            "not-ready"
+            CheckStatus::NotReady
         );
         // A component newer than the manifest names (the next release is half published).
         source.publish(&envelopes(2, 5, 6, 3));
         source.put("catalog", envelopes(3, 9, 6, 3).catalog);
         assert_eq!(
             run(feeds.release.check(&source, true)).unwrap().status(),
-            "not-ready"
+            CheckStatus::NotReady
         );
         // No manifest at all.
         source.remove("manifest");
         assert_eq!(
             run(feeds.release.check(&source, true)).unwrap().status(),
-            "not-ready"
+            CheckStatus::NotReady
         );
         assert!(feeds.release.staged().is_none());
         assert_eq!(versions(&feeds), (1, 1, 1, 1));
@@ -2217,7 +2241,7 @@ mod release_tests {
         source.publish(&envelopes(2, 5, 6, 3));
         assert_eq!(
             run(feeds.release.check(&source, true)).unwrap().status(),
-            "staged"
+            CheckStatus::Staged
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2233,7 +2257,7 @@ mod release_tests {
         // The once-a-day gate now holds; a forced check goes through.
         assert_eq!(
             run(feeds.release.check(&source, false)).unwrap().status(),
-            "up-to-date"
+            CheckStatus::UpToDate
         );
         assert!(run(feeds.release.check(&source, true)).is_err());
         assert_eq!(versions(&feeds), (1, 1, 1, 1));
