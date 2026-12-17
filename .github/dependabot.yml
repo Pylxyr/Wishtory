@@ -23,3 +23,8 @@ updates:
       interval: weekly
     commit-message:
       prefix: deps
+    ignore:
+      # TypeScript 7 is the native rewrite and has no compiler API that svelte-check and the Svelte language tools can
+      # use yet, so `npm run check` would stop working. Stay on ~5.6 and look again when svelte-check supports 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
