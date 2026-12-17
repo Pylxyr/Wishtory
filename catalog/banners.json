@@ -304,6 +304,7 @@
     {"id": "hkrpg-character-version-4-7-main-warp", "game": "hkrpg", "pool": "character", "name": "Version 4.7 Main Warp", "start": "2026-11-11 11:00:00", "end": "2026-12-22 15:00:00", "featured_5": ["1511"]},
     {"id": "hkrpg-character-version-4-7-phase-i", "game": "hkrpg", "pool": "character", "name": "Version 4.7 Phase I", "start": "2026-11-11 11:00:00", "end": "2026-12-02 11:59:59", "featured_5": ["1506", "1501", "1502"]},
     {"id": "hkrpg-character-version-4-7-phase-ii", "game": "hkrpg", "pool": "character", "name": "Version 4.7 Phase II", "start": "2026-12-02 12:00:00", "end": "2026-12-22 15:00:00", "featured_5": ["1308", "1213", "1204"]},
+    {"id": "hkrpg-weapon-version-4-7-main-warp", "game": "hkrpg", "pool": "weapon", "name": "Version 4.7 Main Warp", "start": "2026-11-11 11:00:00", "end": "2026-12-22 15:00:00", "featured_5": ["23065"]},
     {"id": "hkrpg-weapon-version-4-7-phase-ii", "game": "hkrpg", "pool": "weapon", "name": "Version 4.7 Phase II", "start": "2026-12-02 12:00:00", "end": "2026-12-22 15:00:00", "featured_5": ["23024", "23015", "23010"]},
     {"id": "hkrpg-character-version-4-8-phase-i", "game": "hkrpg", "pool": "character", "name": "Version 4.8 Phase I", "start": "2026-12-23 11:00:00", "end": "2027-01-13 11:59:59", "featured_5": ["1512"], "featured_4": ["1105", "1106", "1215"]},
     {"id": "hkrpg-weapon-version-4-8-phase-i", "game": "hkrpg", "pool": "weapon", "name": "Version 4.8 Phase I", "start": "2026-12-23 11:00:00", "end": "2027-01-13 11:59:59", "featured_5": ["23063"], "featured_4": ["21013", "21015", "21043"]},
