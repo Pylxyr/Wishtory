@@ -2,11 +2,11 @@
 
 use crate::api::types::{
     AboutInfo, Account, AccountImpact, AffectedPull, AppUpdate, ApplyResult, BannerEntry,
-    BannerFilter, BannerList, BannerPity, CatalogCheck, CatalogComponents, CatalogHistoryEntry,
-    CatalogItem, CatalogReview, CatalogStatus, ChangeEntry, ChangeScope, ChangeSeverity,
-    CheckStatus, CloudBackup, CloudStatus, Credit, CreditGroup, DetectedPrefix, FetchSummary,
-    FiveStar, FourStar, GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull,
-    ImpactReason, ImportSummary, LogEntry, PullOutcome, ShownItem, WaitingRelease,
+    BannerFilter, BannerList, BannerPity, BannerStars, CatalogCheck, CatalogComponents,
+    CatalogHistoryEntry, CatalogItem, CatalogReview, CatalogStatus, ChangeEntry, ChangeScope,
+    ChangeSeverity, CheckStatus, CloudBackup, CloudStatus, Credit, CreditGroup, DetectedPrefix,
+    FetchSummary, FiveStar, FourStar, GameCatalog, GameId, GameInstall, GameLocations, GameMeta,
+    HistoryPull, ImpactReason, ImportSummary, LogEntry, PullOutcome, ShownItem, WaitingRelease,
 };
 use wishtory_core::{
     about::{About as CoreAbout, Credit as CoreCredit, CreditGroup as CoreCreditGroup},
@@ -148,6 +148,15 @@ impl From<CoreFourStar> for FourStar {
             pity: f.pity,
             time: f.time,
             is_character: f.is_character,
+        }
+    }
+}
+
+impl From<wishtory_core::ops::BannerStars> for BannerStars {
+    fn from(s: wishtory_core::ops::BannerStars) -> Self {
+        Self {
+            fives: s.fives.into_iter().map(Into::into).collect(),
+            fours: s.fours.into_iter().map(Into::into).collect(),
         }
     }
 }

@@ -48,6 +48,7 @@ fn main() {
             commands::clear_all_history,
             commands::get_history,
             commands::get_pity,
+            commands::get_banner_pulls,
             commands::get_catalog,
             commands::get_banners,
             commands::get_catalog_status,
