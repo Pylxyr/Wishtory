@@ -160,7 +160,15 @@ jobs:
           # is replaced. The lease refuses if anyone pushed to it since this run fetched it.
           git push --force-with-lease origin catalog-refresh
 
-          if gh pr view catalog-refresh --json number >/dev/null 2>&1; then
+          # OPEN-PR (tested by scripts/test_catalog_workflow.py)
+          # `gh pr view <branch>` also finds a closed or merged pull request. Editing one of those tells nobody
+          # (every candidate from 2026-11-05 to 2026-12-16 went into merged #11 that way), so only an OPEN pull
+          # request is updated; otherwise a new one is opened.
+          open_pr() {
+            [ "$(gh pr view catalog-refresh --json state --jq .state 2>/dev/null)" = OPEN ]
+          }
+          # END OPEN-PR
+          if open_pr; then
             gh pr edit catalog-refresh --title "Review updated game catalog and banner list" --body-file "$RUNNER_TEMP/pr-body.md"
           elif ! created="$(gh pr create --base main --head catalog-refresh --title "Review updated game catalog and banner list" --body-file "$RUNNER_TEMP/pr-body.md" 2>&1)"; then
             echo "$created" >&2
