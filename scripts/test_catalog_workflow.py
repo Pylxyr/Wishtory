@@ -1,9 +1,11 @@
-"""Runs two blocks of the catalog workflows for real.
+"""Runs three blocks of the catalog workflows for real.
 
 1. The "skip if unchanged" block of .github/workflows/catalog-proposal.yml decides whether a daily run may leave
    the review branch, its pull request and the CI result alone. Getting it wrong either way hurts: skipping too
    eagerly hides a new candidate, skipping too rarely restarts CI every day.
-2. The "allowed files" check of .github/workflows/catalog-automerge.yml decides which pull requests merge by
+2. The "open PR" check of catalog-proposal.yml decides whether a candidate updates the review pull request or opens
+   a new one. Matching a merged pull request there hid every candidate from the owner for six weeks.
+3. The "allowed files" check of .github/workflows/catalog-automerge.yml decides which pull requests merge by
    themselves: a wrong "yes" publishes something nobody looked at.
 
 Each block is cut out of its workflow file (not copied here, so the two cannot drift apart) and run in temporary
@@ -141,6 +143,38 @@ class SkipIfUnchanged(unittest.TestCase):
         write(self.work, FILES[0], '{"items": ["new"]}\n')
         write(self.work, MATERIALS, '{"books": ["new"]}\n')
         self.assertTrue(self.skipped())
+
+
+class OpenPr(unittest.TestCase):
+    """Only an OPEN pull request is edited; after a merge or close a new one must be opened."""
+
+    def is_open(self, state: str) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp, "gh")
+            stub.write_text('#!/bin/bash\ncase "$*" in "pr view catalog-refresh --json state --jq .state") printf "%s" "$FAKE_PR_STATE";; *) exit 9;; esac\n')
+            stub.chmod(0o755)
+            script = f'set -eo pipefail\n{cut(WORKFLOW, "OPEN-PR")}\nif open_pr; then echo EDIT; else echo CREATE; fi\n'
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PR_STATE": state}
+            out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout.strip() == "EDIT"
+
+    def test_an_open_pull_request_is_edited(self):
+        self.assertTrue(self.is_open("OPEN"))
+
+    def test_a_merged_pull_request_gets_a_new_one(self):
+        self.assertFalse(self.is_open("MERGED"))
+
+    def test_a_closed_pull_request_gets_a_new_one(self):
+        self.assertFalse(self.is_open("CLOSED"))
+
+    def test_no_pull_request_gets_a_new_one(self):
+        self.assertFalse(self.is_open(""))
+
+    def test_the_workflow_uses_the_check_before_editing(self):
+        proposal = WORKFLOW.read_text()
+        self.assertRegex(proposal, r"if open_pr; then\s+gh pr edit catalog-refresh")
+        self.assertNotIn("gh pr view catalog-refresh --json number", proposal)
 
 
 class AllowedFiles(unittest.TestCase):
