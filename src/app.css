@@ -2,9 +2,7 @@
   --ui: 'Google Sans Variable', 'Segoe UI', system-ui, sans-serif;
   --mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
   --display: var(--ui);
-  /* The width of the page column. It grows with the window in steps, so a wide or ultrawide screen shows more cards
-     per row instead of one narrow strip in the middle. */
-  --col: 1180px;
+  --col: 1280px; /* the one wide page width: a wider window gets margins, not a stretched card */
   --rail-w: 236px;
   --row-h: 32px;
   color-scheme: dark;
@@ -48,7 +46,8 @@ button { cursor: pointer; }
 :root[data-game='star_rail'] .panel::before, :root[data-game='zenless'] .panel::before { content: ''; position: absolute; inset: 1px; background: var(--panel); clip-path: var(--clip-in); z-index: 0; transition: background 0.25s; }
 :root[data-game='star_rail'] .panel > *:not(.orn, .meteor-done), :root[data-game='zenless'] .panel > *:not(.orn, .meteor-done) { position: relative; z-index: 1; }
 .panel.solid::before { background: var(--accent) !important; }
-.panel.lit::before { background: color-mix(in oklab, var(--accent) 14%, var(--panel)) !important; }
+/* The selected card is marked by its outline; a one-step neutral lift, not an accent-coloured fill. */
+.panel.lit::before { background: color-mix(in oklab, var(--text) 4%, var(--panel)) !important; }
 :root[data-game='genshin'] .panel.lit { border-color: color-mix(in oklab, var(--gold) 60%, var(--line)); }
 
 .btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border: 1px solid var(--line2); background: var(--panel2); border-radius: var(--pill); font-weight: 600; transition: transform 0.15s, background 0.15s, box-shadow 0.2s; }
@@ -183,30 +182,37 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 .next li { display: grid; grid-template-columns: 56px 200px minmax(0, 1fr); gap: 16px; align-items: baseline; font-size: 13px; }
 .next li > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.pools { display: grid; gap: 24px; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+/* Running pools share the row: two cards fill it, three split it. Under 400px a card would squeeze its own text. */
+.pools { display: grid; gap: 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); }
 .pools.small { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-.poolwrap { min-width: 0; }
-.pool { display: grid; width: 100%; padding: 20px; gap: 16px 20px; text-align: left; font: inherit; color: inherit; cursor: pointer; align-content: start; transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
+.poolwrap { min-width: 0; display: grid; container-type: inline-size; }
+.pool { display: grid; width: 100%; padding: 24px; gap: 16px 24px; text-align: left; font: inherit; color: inherit; cursor: pointer; align-content: start; transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1); }
 .pool:hover { transform: translateY(-3px); }
 .pool.lit { outline: 2px solid var(--accent); outline-offset: -2px; }
-.pool.live { grid-template-columns: 128px minmax(0, 1fr); grid-template-areas: 'frame info' 'frame read' 'foot foot'; }
+.pool.live { grid-template-columns: clamp(112px, 30cqw, 188px) minmax(0, 1fr); grid-template-rows: auto 1fr auto; grid-template-areas: 'frame info' 'frame read' 'foot foot'; }
 .pool:not(.live) { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'info' 'read' 'foot'; gap: 12px; }
 .pool .frame { grid-area: frame; position: relative; display: flex; gap: 2px; min-height: 176px; overflow: hidden; background: var(--panel3); border-radius: calc(var(--r) * 0.55); }
 .pool .slice { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .pool .slice img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 .pool:hover .slice img { transform: scale(1.04); }
-.pool .frame.weapon .slice img { object-fit: contain; padding: 12px; object-position: center; }
+.pool .frame.weapon .slice img { object-fit: contain; padding: 8px; object-position: center; }
+/* Weapons are small icons: stack them (or two by two) so each stays big, not a sliver side by side. */
+.pool .frame.weapon { flex-direction: column; }
+.pool .frame.weapon:is([data-n="3"], [data-n="4"]) { display: grid; grid-template-columns: 1fr 1fr; }
+.pool .frame.weapon[data-n="3"] .slice:last-child { grid-column: 1 / -1; }
 .pool .slice .fallback { position: absolute; inset: 0; display: grid; place-items: center; font: 700 40px var(--display); color: color-mix(in oklab, var(--accent) 40%, transparent); }
 .pool .info { grid-area: info; display: flex; flex-direction: column; gap: 4px; min-width: 0; align-self: start; }
 .pool .kind { font-size: 12px; font-weight: 600; color: var(--muted); }
-.pool .ttl { font: 700 19px/1.2 var(--display); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* Each featured name on its own line, none cut off. */
+.pool .ttl { font: 700 19px/1.2 var(--display); display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.pool .ttl:is([data-n="3"], [data-n="4"], [data-n="5"]) { font-size: 16px; }
 .pool:not(.live) .ttl { font-size: 16px; }
 .pool .cap { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool .read { grid-area: read; display: flex; align-items: center; gap: 16px; align-self: end; min-width: 0; }
-.pool .gtext { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 0 auto; }
+.pool .gtext { display: flex; flex-direction: column; gap: 4px; font-size: 14px; flex: 1 1 0; min-width: 0; }
 .pool .foot { grid-area: foot; display: grid; gap: 8px; }
 .pool .foot.quiet { font-size: 12px; }
-.pool .when { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
+.pool .when { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; }
 .pool .when b { font-weight: 600; }
 .pool .when .faint { font-size: 12px; }
 .pool .bar { display: block; height: 4px; background: var(--panel3); position: relative; overflow: hidden; border-radius: var(--pill); }
@@ -237,6 +243,8 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 :root[data-game='genshin'] .pool .orn.tr { right: 6px; transform: scaleX(-1); }
 /* Star Rail: a star chart that shrinks away when the row is short, a holographic sweep on hover */
 .pool .chart { flex: 0 100 84px; min-width: 0; overflow: hidden; height: 50px; margin-left: auto; fill: var(--accent); stroke: var(--accent); stroke-width: 0.8; opacity: 0.35; }
+/* A narrow card keeps its room for the numbers: the decoration goes first. */
+@container (max-width: 520px) { .pool .chart { display: none; } }
 :root[data-game='star_rail'] .pool::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(105deg, transparent 35%, color-mix(in oklab, var(--accent) 20%, transparent) 50%, transparent 65%); transform: translateX(-110%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 :root[data-game='star_rail'] .pool:hover::after { transform: translateX(110%); }
 :root[data-game='star_rail'] .pool .frame { border-radius: 0; box-shadow: inset 0 0 0 1px var(--line2); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
@@ -377,6 +385,3 @@ hr.rule { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 }
 /* The title bar shares the page column, so on a wide window the title and the cards keep one left edge. */
 .pagebar { width: 100%; max-width: calc(var(--col) + 56px); margin-left: auto; margin-right: auto; }
-@media (min-width: 1800px) { :root { --col: 1320px; } }
-@media (min-width: 2400px) { :root { --col: 1680px; } }
-@media (min-width: 3200px) { :root { --col: 2040px; } }
