@@ -3,6 +3,7 @@
 // deterministic made-up wish history, so every screen can be looked at without the game.
 import catalog from '../../catalog/catalog.json';
 import banners from '../../catalog/banners.json';
+import rules from '../../catalog/rules.json';
 import type * as T from './types';
 import type { GameId } from './types';
 
@@ -28,11 +29,19 @@ const accounts: T.Account[] = [
   { game: 'zenless', uid: '1300975312', nickname: 'Belle', timezone: 8, pull_count: 0 }
 ];
 
-const FILTERS: Record<GameId, T.BannerFilter[]> = {
-  genshin: [{ key: 'character', label: 'Character Event' }, { key: 'weapon', label: 'Weapon Event' }, { key: 'standard', label: 'Standard' }, { key: 'chronicled', label: 'Chronicled' }],
-  star_rail: [{ key: 'character', label: 'Character Warp' }, { key: 'weapon', label: 'Light Cone Warp' }, { key: 'standard', label: 'Stellar Warp' }, { key: 'collab', label: 'Collaboration Warp' }, { key: 'collab_weapon', label: 'Collaboration Light Cone Warp' }],
-  zenless: [{ key: 'character', label: 'Exclusive Channel' }, { key: 'weapon', label: 'W-Engine Channel' }, { key: 'standard', label: 'Standard Channel' }, { key: 'bangboo', label: 'Bangboo Channel' }, { key: 'rescreening', label: 'Exclusive Rescreening' }, { key: 'reverberation', label: 'W-Engine Reverberation' }]
-};
+// The pools and their pity rules are the real ones (catalog/rules.json), so the mock cannot drift from the core.
+interface Rule { key: string; label: string; hard: number; soft?: number; odds?: number }
+const RULES = Object.fromEntries((Object.keys(KEY) as GameId[]).map((g) => [g, (rules as unknown as { games: Record<string, { banners: Rule[] }> }).games[KEY[g]].banners])) as Record<GameId, Rule[]>;
+const FILTERS = Object.fromEntries((Object.keys(KEY) as GameId[]).map((g) => [g, RULES[g].filter((r) => r.key !== 'beginner').map((r) => ({ key: r.key, label: r.label }))])) as Record<GameId, T.BannerFilter[]>;
+/** Short pool name for the History table, like the core's `pool_label`. */
+const POOL_LABEL: Record<string, string> = { character: 'Character', weapon: 'Weapon', standard: 'Standard', chronicled: 'Chronicled', bangboo: 'Bangboo', collab: 'Collab Character', collab_weapon: 'Collab Light Cone', rescreening: 'Rescreening', reverberation: 'Reverberation' };
+/** "Event name · Featured A / Featured B", the core's `banner_label`, for the banner running at `time`. */
+function bannerNameAt(game: GameId, key: string, time: string): string | null {
+  const entry = bannerList.banners.filter((b) => b.game === game && b.pool === key && !/-(rescreening|reverberation)$/.test(b.id) && b.start <= time && time <= b.end).sort((a, b) => a.end.localeCompare(b.end))[0];
+  if (!entry) return null;
+  const featured = entry.featured_5.map((id) => items.find((i) => i.game === KEY[game] && i.id === id)?.name ?? id);
+  return `${entry.name} · ${featured.join(' / ')}`;
+}
 
 const names = (game: GameId, rarity: number, kind: 'character' | 'weapon') =>
   items.filter((i) => i.game === KEY[game] && i.rarity === rarity && (kind === 'character' ? i.kind === 'character' : i.kind !== 'character')).map((i) => i.name);
@@ -61,8 +70,8 @@ function build(game: GameId, uid: string) {
       const iso = new Date(t + 8 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
       out.push({
         id: `${uid}-${banner}-${n++}`, gacha_type: banner, gacha_id: '', item_id: '', name: nm, item_type: kind === 'weapon' ? 'Weapon' : 'Character',
-        time: iso, rank, pool: FILTERS[game].find((f) => f.key === banner)!.label.split(' ')[0], banner_key: banner,
-        banner_name: rank >= 4 ? `Event · ${nm}` : null, pity
+        time: iso, rank, pool: POOL_LABEL[banner] ?? banner, banner_key: banner,
+        banner_name: rank >= 4 ? bannerNameAt(game, banner, iso) : null, pity
       });
     }
   }
@@ -71,11 +80,9 @@ function build(game: GameId, uid: string) {
 }
 for (const a of accounts) { history[`${a.game}|${a.uid}`] = build(a.game, a.uid); a.pull_count = history[`${a.game}|${a.uid}`].length; }
 
-function pityFor(game: GameId, uid: string): T.BannerPity[] {
+/** Like the core, only the newest 5★ and 4★ are sent (`all` is the "Show all" request). */
+function pityFor(game: GameId, uid: string, all = false): T.BannerPity[] {
   const pulls = history[`${game}|${uid}`] ?? [];
-  const rules: Record<string, [number, number | null, boolean | null, number | null]> = {
-    character: [90, 74, game === 'genshin' ? true : false, 50], weapon: [80, game === 'genshin' ? 63 : 65, null, null], standard: [90, 74, null, null]
-  };
   const now: Record<GameId, Record<string, number>> = {
     genshin: { character: 61, weapon: 33, standard: 12 }, star_rail: { character: 78, weapon: 29, standard: 7 }, zenless: { character: 12, weapon: 41, standard: 3 }
   };
@@ -83,14 +90,16 @@ function pityFor(game: GameId, uid: string): T.BannerPity[] {
     const mine = pulls.filter((p) => p.banner_key === f.key);
     const fives = mine.filter((p) => p.rank === 5).reverse();
     const fours = mine.filter((p) => p.rank === 4).reverse();
-    const r = rules[f.key];
+    const r = RULES[game].find((x) => x.key === f.key)!;
+    // Like the core: a pool with a tracked result reports its odds (50 or 75) and whether the next 5★ is guaranteed.
+    const tracked = r.odds != null;
     return {
-      banner: f.key, label: f.label, pity: now[game][f.key], hard_pity: r[0], soft_pity: r[1], guaranteed: f.key === 'character' ? (game === 'star_rail' ? false : r[2]) : r[2],
-      guarantee_odds: r[3], total: mine.length, five_stars: fives.length, four_stars: fours.length,
+      banner: f.key, label: f.label, pity: now[game][f.key], hard_pity: r.hard, soft_pity: r.soft ?? null,
+      guaranteed: tracked ? (game === 'genshin' && f.key === 'character') : null, guarantee_odds: r.odds ?? null, total: mine.length, five_stars: fives.length, four_stars: fours.length,
       avg_five_pity: fives.length ? fives.reduce((a, p) => a + (p.pity ?? 0), 0) / fives.length : null,
       avg_four_pity: fours.length ? fours.reduce((a, p) => a + (p.pity ?? 0), 0) / fours.length : null,
-      recent_fives: fives.slice(-6).map((p, i) => ({ name: p.name, pity: p.pity ?? 0, time: p.time, off_banner: f.key === 'character' ? i % 3 === 1 : null, outcome: f.key === 'character' ? (['win', 'loss', 'guaranteed', 'win', 'win', 'loss'] as T.PullOutcome[])[i % 6] : null })),
-      recent_fours: fours.slice(-6).map((p) => ({ name: p.name, pity: p.pity ?? 0, time: p.time, is_character: p.item_type === 'Character' }))
+      recent_fives: (all ? fives : fives.slice(-50)).map((p, i) => ({ name: p.name, pity: p.pity ?? 0, time: p.time, off_banner: f.key === 'character' ? i % 3 === 1 : null, outcome: f.key === 'character' ? (['win', 'loss', 'guaranteed', 'win', 'win', 'loss'] as T.PullOutcome[])[i % 6] : null })),
+      recent_fours: (all ? fours : fours.slice(-20)).map((p) => ({ name: p.name, pity: p.pity ?? 0, time: p.time, is_character: p.item_type === 'Character' }))
     };
   });
 }
@@ -152,10 +161,15 @@ async function invokeReal<R>(cmd: string, args: Record<string, any>): Promise<R>
     case 'list_accounts': return r(accounts.map((a) => ({ ...a })));
     case 'get_history': return r((history[`${args.game}|${args.uid}`] ?? []).filter((p) => (!args.banner || p.banner_key === args.banner) && (!args.minRank || p.rank >= args.minRank)));
     case 'get_pity': return r(pityFor(args.game, args.uid));
+    case 'get_banner_pulls': {
+      const full = pityFor(args.game, args.uid, true).find((p) => p.banner === args.banner);
+      return r(args.rank === 5 ? { fives: full?.recent_fives ?? [], fours: [] } : { fives: [], fours: full?.recent_fours ?? [] });
+    }
     case 'get_catalog': return r({ ...catalog, catalog_version: status.components.catalog });
     case 'get_banners': return r(bannerList);
     case 'get_catalog_status': return r(status);
-    case 'check_catalog': return r({ status: 'needs_review', message: null });
+    // The automatic check at start is gated to once a day by the core, so it finds nothing new; the button asks for real.
+    case 'check_catalog': return r({ status: args.force ? 'needs_review' : 'up_to_date', message: null });
     case 'get_catalog_review': return r({
       version: 6, current_version: 5, generated_at: status.waiting!.generated_at, fingerprint: 'mock', total_affected: 3, not_listed: 0, dismissed: false,
       changes: [

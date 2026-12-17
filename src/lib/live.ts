@@ -1,9 +1,35 @@
 import type { BannerEntry, BannerPity, CatalogItem, GameId, BannerList } from './types';
-import { daysLeft, serverNow } from './gameinfo';
+import { dayLabel, remaining, serverNow, timeLeft } from './gameinfo';
 
-export interface LiveCard { banner: BannerEntry; title: string; items: CatalogItem[]; key: string; days: number; hours: number }
+/** One pity pool as a card: the banner running in it now (if any) together with the account's pity in it. */
+export interface PoolCard {
+  key: string;
+  label: string;
+  /** A weapon, Light Cone or W-Engine pool: its art is an object, not a portrait. */
+  weapon: boolean;
+  /** Featured 5★ and 4★ of the banners running now in this pool. */
+  fives: CatalogItem[];
+  fours: CatalogItem[];
+  /** The featured 5★ by name, or the banner's own name when the catalog does not know them. */
+  title: string;
+  /** The soonest-ending running banner's own name; empty for a permanent pool. */
+  caption: string;
+  start: string;
+  end: string;
+  left: string;
+  /** Share of the window still ahead (0 to 1). */
+  ahead: number;
+  live: boolean;
+  /** Always present: a pool nobody pulled in yet (a collaboration banner just opened) shows zero. */
+  pity: BannerPity;
+  /** True when `pity` is that zero stand-in rather than the core's figures. */
+  empty: boolean;
+}
+
+export interface Upcoming { key: string; start: string; end: string; label: string; names: string }
 
 const order = (pool: string) => (pool === 'character' ? 0 : pool === 'weapon' ? 1 : 2);
+const isWeapon = (key: string) => key.includes('weapon') || key === 'reverberation';
 
 /** The pity-engine key a banner entry belongs to (rerun periods are told apart by their id). */
 export function pityKey(b: BannerEntry): string {
@@ -12,23 +38,58 @@ export function pityKey(b: BannerEntry): string {
   return b.pool;
 }
 
-/** Banners running now on the account's server clock, as cards: one per featured character, one per weapon banner. */
-export function liveCards(list: BannerList | null, game: GameId, tz: number, find: (g: string, id: string) => CatalogItem | undefined, gkey: string): LiveCard[] {
-  if (!list) return [];
-  const now = serverNow(tz);
-  const live = list.banners.filter((b) => b.game === game && b.start <= now && now <= b.end);
-  live.sort((a, b) => order(a.pool) - order(b.pool) || (a.end < b.end ? -1 : 1));
-  const out: LiveCard[] = [];
-  for (const b of live) {
-    const items = b.featured_5.map((id) => find(gkey, id)).filter((x): x is CatalogItem => !!x);
-    const names = b.name.split(' / ');
-    const msLeft = Date.parse(b.end.replace(' ', 'T') + 'Z') - Date.parse(now.replace(' ', 'T') + 'Z');
-    const base = { banner: b, days: daysLeft(b.end, now), hours: Math.max(0, Math.floor(msLeft / 3_600_000)) };
-    if (b.pool === 'character' && items.length > 1) {
-      items.forEach((it, i) => out.push({ ...base, title: names.length === items.length ? names[i] : it.name, items: [it], key: `${b.id}-${it.id}` }));
-    } else out.push({ ...base, title: names[0] || b.name, items, key: b.id });
-  }
-  return out;
+const names = (items: CatalogItem[]) => (items.length > 2 ? `${items[0].name} · ${items[1].name} +${items.length - 2}` : items.map((i) => i.name).join(' · '));
+
+function zero(key: string, label: string): BannerPity {
+  return {
+    banner: key, label, pity: 0, hard_pity: isWeapon(key) ? 80 : 90, soft_pity: null, guaranteed: null, guarantee_odds: null, total: 0,
+    five_stars: 0, four_stars: 0, avg_five_pity: null, avg_four_pity: null, recent_fives: [], recent_fours: []
+  };
 }
 
-export const pityOf = (pity: BannerPity[], b: BannerEntry) => pity.find((p) => p.banner === pityKey(b));
+type Find = (g: string, id: string) => CatalogItem | undefined;
+const unique = (items: (CatalogItem | undefined)[]) => [...new Map(items.filter((x): x is CatalogItem => !!x).map((i) => [i.id, i])).values()];
+
+/**
+ * The cards of one game: one per pool with a banner running now, then one per other pool the account has pulls in.
+ * `upcoming` lists announced banners that have not started, nearest first.
+ */
+export function poolCards(
+  list: BannerList | null, game: GameId, tz: number, find: Find, gkey: string, pity: BannerPity[], labels: Map<string, string>
+): { live: PoolCard[]; rest: PoolCard[]; upcoming: Upcoming[] } {
+  if (!list) return { live: [], rest: [], upcoming: [] };
+  const now = serverNow(tz);
+  const mine = list.banners.filter((b) => b.game === game);
+  const running = mine.filter((b) => b.start <= now && now <= b.end).sort((a, b) => order(a.pool) - order(b.pool) || a.end.localeCompare(b.end));
+  const groups = new Map<string, BannerEntry[]>();
+  for (const b of running) groups.set(pityKey(b), [...(groups.get(pityKey(b)) ?? []), b]);
+
+  const live: PoolCard[] = [...groups].map(([key, banners]) => {
+    const first = banners[0];
+    const fives = unique(banners.flatMap((b) => b.featured_5.map((id) => find(gkey, id))));
+    const p = pity.find((x) => x.banner === key);
+    const label = p?.label ?? labels.get(key) ?? key;
+    return {
+      key, label, weapon: isWeapon(key), fives, fours: unique(banners.flatMap((b) => b.featured_4.map((id) => find(gkey, id)))),
+      title: names(fives) || first.name, caption: first.name === names(fives) ? '' : first.name,
+      start: first.start, end: first.end, left: timeLeft(first.end, now), ahead: remaining(first.start, first.end, now),
+      live: true, pity: p ?? zero(key, label), empty: !p
+    };
+  });
+  const rest: PoolCard[] = pity.filter((p) => !groups.has(p.banner)).map((p) => ({
+    key: p.banner, label: p.label, weapon: isWeapon(p.banner), fives: [], fours: [], title: p.label, caption: '', start: '', end: '', left: '', ahead: 0,
+    live: false, pity: p, empty: false
+  }));
+
+  const seen = new Set<string>();
+  const upcoming: Upcoming[] = [];
+  for (const b of mine.filter((x) => x.start > now).sort((a, b) => a.start.localeCompare(b.start) || order(a.pool) - order(b.pool))) {
+    const key = pityKey(b);
+    const id = `${key}|${b.start}`;
+    if (seen.has(id)) continue; // two banners of one pool starting together are one line
+    seen.add(id);
+    const feats = unique(mine.filter((x) => pityKey(x) === key && x.start === b.start).flatMap((x) => x.featured_5.map((i) => find(gkey, i))));
+    upcoming.push({ key, start: b.start, end: b.end, label: labels.get(key) ?? key, names: names(feats) || b.name });
+  }
+  return { live, rest, upcoming: upcoming.slice(0, 3) };
+}

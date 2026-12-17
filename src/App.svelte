@@ -81,13 +81,14 @@
       <div class="brand"><Glyph name={brandIcon} size={26} />{wordmark}</div>
       <div class="label group">Games</div>
       {#each GAMES as g (g)}
-        <button class="nav" class:active={isGamePage && app.game === g} aria-current={isGamePage && app.game === g ? 'page' : undefined} onclick={() => app.openGame(g)}><span class="abbr">{INFO[g].abbr}</span><span>{INFO[g].short}</span></button>
+        <button class="nav" title={INFO[g].short} class:active={isGamePage && app.game === g} aria-current={isGamePage && app.game === g ? 'page' : undefined} onclick={() => app.openGame(g)}><span class="abbr">{INFO[g].abbr}</span><span>{INFO[g].short}</span></button>
       {/each}
       <div class="label group">Manage</div>
       {#each tools as [p, t] (p)}
-        <button class="nav" class:active={app.page === p} aria-current={app.page === p ? 'page' : undefined} onclick={() => app.go(p)}>
+        <button class="nav" title={t} class:active={app.page === p} aria-current={app.page === p ? 'page' : undefined} onclick={() => app.go(p)}>
           <Glyph name={p === 'import' ? 'import' : p} /><span>{t}</span>
           {#if p === 'settings' && app.catalogStatus?.waiting && !app.catalogStatus.waiting.dismissed}<span class="badge" title="A catalog update is waiting"></span>{/if}
+          {#if p === 'about' && app.appUpdate?.available}<span class="badge" title="A new version of Wishtory is available"></span>{/if}
         </button>
       {/each}
       <div class="spacer"></div>

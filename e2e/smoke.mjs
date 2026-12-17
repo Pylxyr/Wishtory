@@ -4,6 +4,7 @@
 import { openBrowser, sleep, startApp } from './harness.mjs';
 
 const GAMES = [['genshin', 'Genshin'], ['star_rail', 'Star Rail'], ['zenless', 'Zenless Zone Zero']];
+const INFO_TITLE = { genshin: 'Genshin Impact', star_rail: 'Honkai: Star Rail', zenless: 'Zenless Zone Zero' };
 const results = [];
 async function check(name, fn) {
   try { const detail = await fn(); results.push([true, name, detail]); }
@@ -56,6 +57,12 @@ try {
   {
     const { browser, page, errors } = await openBrowser({ width: 1240, height: 770 });
     await page.goto(app.url); await page.waitForSelector('.shell'); await sleep(2000);
+
+    await check('the catalog is checked once, quietly, at start', async () => {
+      const c = (await calls(page)).filter((x) => x.cmd === 'check_catalog');
+      must(c.length === 1, `${c.length} catalog checks at start`);
+      must(c[0].args.force !== true, 'the automatic check was forced');
+    });
 
     await check('every checkbox has an accessible name', async () => {
       const bad = [];
@@ -111,19 +118,20 @@ try {
 
     for (const [id, label] of GAMES.slice(1)) {
       await goGame(page, label);
-      await check(`${label}: no infinite animation drives layout or paint`, async () => {
+      await check(`${label}: no keyframes drive layout or paint`, async () => {
+        // Reads every @keyframes in the stylesheet, so an animation that is not running right now is checked too.
         const { bad, inspected } = await page.evaluate(() => {
-          const deny = /^(left|right|top|bottom|width|height|margin.*|padding.*|backgroundPosition|boxShadow|borderWidth)$/;
+          const deny = /^(left|right|top|bottom|width|height|margin.*|padding.*|backgroundPosition|boxShadow|borderWidth|filter)$/;
           const found = new Set();
           let inspected = 0;
-          for (const a of document.getAnimations()) {
-            if (a.effect?.getTiming().iterations !== Infinity) continue;
+          for (const sheet of document.styleSheets) for (const r of sheet.cssRules) {
+            if (!(r instanceof CSSKeyframesRule)) continue;
             inspected++;
-            for (const k of a.effect.getKeyframes()) for (const p of Object.keys(k)) if (deny.test(p)) found.add(`${a.animationName}:${p}`);
+            for (const k of r.cssRules) for (const p of k.style) { const camel = p.replace(/-([a-z])/g, (_, c) => c.toUpperCase()); if (deny.test(camel)) found.add(`${r.name}:${p}`); }
           }
           return { bad: [...found], inspected };
         });
-        must(inspected >= 10, `only ${inspected} animations were running, so nothing was checked`);
+        must(inspected >= 8, `only ${inspected} keyframes were found, so nothing was checked`);
         must(bad.length === 0, bad.join(', '));
       });
       await check(`${label}: keyboard focus is visible`, async () => {
@@ -156,33 +164,51 @@ try {
         }
       });
     }
-    await check('Star Rail: no live card repeats its title as its subtitle', async () => {
-      await goGame(page, 'Star Rail');
-      await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(800); // the previous check may have left History open
-      const cards = await page.$$eval('.livecard', (els) => els.map((e) => [...e.querySelectorAll('.nm, .body > .muted')].map((x) => x.textContent.trim())));
-      must(cards.length >= 3, `only ${cards.length} live cards, so nothing was checked`);
-      const repeated = cards.filter(([title, sub]) => sub !== undefined && sub === title).map(([t]) => t);
-      must(repeated.length === 0, `title repeated as subtitle: ${repeated.join(', ')}`);
-    });
-    await check('Zenless: every channel row, selected or not, rests and hovers inside the page column', async () => {
-      await goGame(page, 'Zenless Zone Zero');
-      await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(800);
-      const n = await page.locator('.channel').count();
-      must(n >= 3, `only ${n} channels`);
-      for (let i = 0; i < n; i++) {
-        await page.locator('.channel').nth(i).click(); await sleep(700);
-        for (const hover of [false, true]) {
-          if (hover) await page.locator('.channel').nth(i).hover(); else await page.mouse.move(2, 2);
-          await sleep(450);
-          const m = await page.evaluate(() => {
-            const r = document.querySelector('.channel.sel').getBoundingClientRect(); const p = document.querySelector('.page').getBoundingClientRect();
+    for (const [, label] of GAMES) {
+      await check(`${label}: a pool card never repeats its title as its label`, async () => {
+        await goGame(page, label);
+        await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(800);
+        const cards = await page.$$eval('.pool', (els) => els.map((e) => [e.querySelector('.kind')?.textContent.trim(), e.querySelector('.ttl')?.textContent.trim()]));
+        must(cards.length >= 3, `only ${cards.length} pool cards, so nothing was checked`);
+        const repeated = cards.filter(([kind, title]) => kind !== undefined && kind === title).map(([, t]) => t);
+        must(repeated.length === 0, `title repeated as label: ${repeated.join(', ')}`);
+      });
+      await check(`${label}: the old route, station and channel widgets are gone, and no card sticks out of the column`, async () => {
+        const gone = await page.locator('.route, .train, .station, .channel, .livecard, .ring').count();
+        must(gone === 0, `${gone} elements of the removed widgets are still on the page`);
+        const n = await page.locator('.pool').count();
+        for (let i = 0; i < n; i++) {
+          await page.locator('.pool').nth(i).hover(); await sleep(350);
+          const m = await page.evaluate((k) => {
+            const r = document.querySelectorAll('.pool')[k].getBoundingClientRect(); const p = document.querySelector('.page').getBoundingClientRect();
             return { left: p.left - r.left, right: r.right - p.right };
-          });
-          must(m.left <= 0.5 && m.right <= 0.5, `channel ${i + 1} ${hover ? 'hovered' : 'at rest'} sticks out ${Math.max(m.left, m.right).toFixed(1)}px past the page column`);
+          }, i);
+          must(m.left <= 0.5 && m.right <= 0.5, `card ${i + 1} hovered sticks out ${Math.max(m.left, m.right).toFixed(1)}px past the page column`);
         }
+        await page.mouse.move(2, 2);
+      });
+    }
+    // The page must never show one game's words while another game is being opened. Sample every frame for 500 ms.
+    {
+      // Case does not matter: Star Rail and Zenless set their titles in capitals with CSS, and innerText reports that.
+      const words = { genshin: /Primogem|Wishing|Wish\b/i, star_rail: /Warp|Stellar Jade|Boarding/i, zenless: /Channel|Polychrome|On air|S-rank/i };
+      const names = Object.fromEntries(GAMES.map(([id, label]) => [id, label]));
+      for (const [from] of GAMES) for (const [to] of GAMES) {
+        if (from === to) continue;
+        await check(`switching ${from} → ${to} never shows ${from}'s words`, async () => {
+          await goGame(page, names[from]); await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(700);
+          await page.evaluate(() => { window.__seen = []; const tick = () => { window.__seen.push(document.querySelector('.main').innerText); window.__raf = requestAnimationFrame(tick); }; tick(); });
+          await page.getByRole('button', { name: new RegExp(names[to]) }).first().click(); await sleep(500);
+          const frames = await page.evaluate(() => { cancelAnimationFrame(window.__raf); return window.__seen; });
+          // a frame may belong wholly to the game being left (before the click lands) or wholly to the new one; never a mix
+          const has = (fr, s) => fr.toLowerCase().includes(s.toLowerCase());
+          must(frames.length >= 10 && has(frames.at(-1), INFO_TITLE[to]), `only ${frames.length} frames were sampled, or the last one is not ${to}'s page`);
+          const mixed = frames.filter((fr) => has(fr, INFO_TITLE[to]) && words[from].test(fr));
+          must(mixed.length === 0, `${mixed.length} of ${frames.length} frames show ${to}'s title together with ${from}'s words`);
+          must(!words[from].test(frames.at(-1)), `${from}'s words are still shown after the switch`);
+        });
       }
-      await page.mouse.move(2, 2);
-    });
+    }
     await check('Zenless: every featured 5-star of every banner has a picture and banner artwork address', async () => {
       // Real data, not the mock: the bundled picture table is a snapshot of Enka's store, so an agent or W-Engine that
       // came after it must be covered by the naming rule in icons.ts, or its banner shows a bare letter.
@@ -242,6 +268,17 @@ try {
         await page.getByRole('tab', { name: 'Overview' }).click(); await sleep(300);
       });
     }
+
+    await check('History: the time column is never clipped at 1024 px', async () => {
+      await page.setViewportSize({ width: 1024, height: 700 });
+      await goGame(page, 'Genshin'); await page.getByRole('tab', { name: 'History' }).click(); await sleep(600);
+      await page.getByRole('button', { name: 'All pulls' }).click(); await sleep(700);
+      const clipped = await page.$$eval('tbody tr:not(.day) td:last-child', (els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+      const over = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
+      await page.setViewportSize({ width: 1240, height: 770 });
+      must(clipped === 0, `${clipped} time cells are clipped`);
+      must(!over, 'the page scrolls sideways');
+    });
 
     await check('Ctrl+R pressed three times starts one refresh', async () => {
       await goGame(page, 'Genshin'); await calls(page);
