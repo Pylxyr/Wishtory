@@ -4,6 +4,7 @@
   import { groupDigits, plural, rankLabel } from '../lib/gameinfo';
   import type { HistoryRank } from '../lib/prefs';
   import { pityBar } from '../lib/pitybar';
+import { csvRow } from '../lib/csv';
   import type { HistoryPull } from '../lib/types';
   import PullIcon from '../components/PullIcon.svelte';
   import RefreshPanel from '../components/RefreshPanel.svelte';
@@ -115,11 +116,7 @@
   );
 
   async function copyCsv() {
-    const esc = (v: string | number) => {
-      const s = String(v);
-      return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-    };
-    const lines = ['time,name,rank,pity,banner', ...shown.map((p) => [p.time, p.name, rankLabel(app.game, p.rank), p.pity ?? '', p.banner_name ?? p.pool].map(esc).join(','))];
+    const lines = [csvRow(['time', 'name', 'rank', 'pity', 'banner']), ...shown.map((p) => csvRow([p.time, p.name, rankLabel(app.game, p.rank), p.pity ?? '', p.banner_name ?? p.pool]))];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       app.toast(`Copied ${plural(shown.length, 'pull')} as CSV.`);
@@ -132,21 +129,20 @@
 <div class="page history">
   <RefreshPanel />
 
-  <div class="row wrap">
+  <div class="toolbar">
     <div class="tabs" role="group" aria-label="Which pulls to list">
       {#each rankChoices as [key, label] (key)}
         <button class:on={app.prefs.historyRank === key} aria-pressed={app.prefs.historyRank === key} onclick={() => app.setPrefs({ historyRank: key })}>{label}</button>
       {/each}
     </div>
-    <span style="flex:1"></span>
-    <input class="field" type="search" placeholder="Search name…" bind:value={query} aria-label="Search pulls" />
+    <select class="field" aria-label="Banner" value={banner ?? ''} onchange={(e) => (banner = e.currentTarget.value || null)}>
+      <option value="">All banners</option>
+      {#each filters as f (f.key)}<option value={f.key}>{f.label}</option>{/each}
+    </select>
+    <input class="field search" type="search" placeholder="Search name" bind:value={query} aria-label="Search pulls" />
+    <span class="gap"></span>
     <label class="row" style="gap:6px"><input type="checkbox" checked={app.prefs.groupByDay} onchange={(e) => app.setPrefs({ groupByDay: e.currentTarget.checked })} />Group by day</label>
     <button class="btn sm" disabled={!shown.length} onclick={copyCsv}>Copy CSV</button>
-  </div>
-
-  <div class="row wrap">
-    <button class="chip" class:on={banner === null} aria-pressed={banner === null} onclick={() => (banner = null)}>All banners</button>
-    {#each filters as f (f.key)}<button class="chip" class:on={banner === f.key} aria-pressed={banner === f.key} onclick={() => (banner = f.key)}>{f.label}</button>{/each}
   </div>
 
   {#if timeline}
@@ -164,10 +160,10 @@
 
   <div class="panel grow">
     {#if !app.account}
-      <div class="empty pad"><h2>Nothing saved yet</h2><p class="muted">Refresh from the game or import a file first.</p></div>
+      <div class="empty pad"><h2>No pulls saved yet</h2><p class="muted">Your pulls show up here, newest first, once Wishtory has read them.</p><div class="row"><button class="btn primary" disabled={app.refreshing} onclick={() => app.refreshGame()}>Refresh from the game</button><button class="btn" onclick={() => app.go('import')}>Import a file</button></div></div>
     {:else}
       <div class="scroll">
-        <table class="table">
+        <table class="table history-table">
           <thead>
             <tr>
               <th>Pull</th><th>Rank</th><th class="num">Pity</th><th>Banner</th>
@@ -196,6 +192,7 @@
                 <td colspan="5" class="muted" style="height:96px;text-align:center">
                   {#if loading}Loading…
                   {:else if q}No {rankMeaning} match “{query.trim()}”.{#if app.prefs.historyRank !== 'all'} <button class="linkbtn" onclick={() => app.setPrefs({ historyRank: 'all' })}>Search all pulls</button>{/if}
+                  {:else if banner}No {rankMeaning} on this banner. <button class="linkbtn" onclick={() => (banner = null)}>Show all banners</button>
                   {:else}No {rankMeaning} here yet.{/if}
                 </td>
               </tr>

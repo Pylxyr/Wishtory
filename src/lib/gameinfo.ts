@@ -55,9 +55,18 @@ export function ago(then: number, now = Date.now()): string {
 
 /** "2026-11-24 18:00:00" is server-local; compare as plain strings against another server-local time. */
 export const shortDate = (t: string) => t.slice(0, 10);
-export function daysLeft(end: string, nowLocal: string): number {
-  const e = Date.parse(end.replace(' ', 'T') + 'Z');
-  const n = Date.parse(nowLocal.replace(' ', 'T') + 'Z');
-  return Math.max(0, Math.ceil((e - n) / 86_400_000));
+const stamp = (t: string) => Date.parse(t.replace(' ', 'T') + 'Z');
+/** Time left as a person reads a clock: "26 d 4 h", and whole hours once under two days ("37 h"). Never rounded up. */
+export function timeLeft(end: string, nowLocal: string): string {
+  const hours = Math.max(0, Math.floor((stamp(end) - stamp(nowLocal)) / 3_600_000));
+  return hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
+/** How much of a banner's window is still ahead, 0 to 1. */
+export function remaining(start: string, end: string, nowLocal: string): number {
+  const span = stamp(end) - stamp(start);
+  return span > 0 ? Math.min(1, Math.max(0, (stamp(end) - stamp(nowLocal)) / span)) : 0;
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "2026-12-15 15:00:00" as "Dec 15". */
+export const dayLabel = (t: string) => `${MONTHS[Number(t.slice(5, 7)) - 1]} ${Number(t.slice(8, 10))}`;
 export const serverNow = (tz: number) => new Date(Date.now() + tz * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
