@@ -2,7 +2,7 @@
   import { countUp } from '../lib/motion';
   // A radial pity gauge: the value arc grows clockwise from the top, and the soft-pity zone is marked on the
   // track so it is clear how far away it is. The arcs are drawn as they are (nothing animates their length).
-  let { value, max, soft = null, size = 92 }: { value: number; max: number; soft?: number | null; size?: number } = $props();
+  let { value, max, soft = null, size = 92, note = '' }: { value: number; max: number; soft?: number | null; size?: number; note?: string } = $props();
   const R = 40;
   const C = 2 * Math.PI * R;
   const share = $derived(Math.min(1, value / Math.max(1, max)));
@@ -10,7 +10,7 @@
   const inSoft = $derived(soft != null && value >= soft);
 </script>
 
-<div class="gauge" style="--size:{size}px" role="img" aria-label="{value} of {max} pulls{soft != null ? `, soft pity from ${soft}` : ''}">
+<div class="gauge" style="--size:{size}px" role="img" aria-label="{value} of {max} pulls{soft != null ? `, soft pity from ${soft}` : ''}{note ? `, ${note}` : ''}">
   <svg viewBox="0 0 100 100" aria-hidden="true">
     <circle class="track" cx="50" cy="50" r={R} />
     {#if softAt != null}<circle class="zone" cx="50" cy="50" r={R} stroke-dasharray="{C * (1 - softAt)} {C}" stroke-dashoffset={-C * softAt} />{/if}

@@ -22,7 +22,8 @@ const settle = async (page) => {
   await sleep(700);
 };
 const GAMES = [['genshin', 'Genshin'], ['star_rail', 'Star Rail'], ['zenless', 'Zenless Zone Zero']];
-const SIZES = [[2560, 1380, '1440p'], [1920, 1000, '1080p'], [1360, 860, 'default'], [1024, 680, 'small laptop']];
+const SIZES = [[2560, 1380, '1440p'], [1920, 1000, '1080p'], [1360, 860, 'default'], [1024, 680, 'small laptop'],
+  [1080, 1840, 'portrait 1080p'], [1440, 2480, 'portrait 1440p']];
 await mkdir(out, { recursive: true });
 
 // Text that does not fit: anything inside a pool card that reaches past the card's own edge, and titles by line count.
@@ -82,7 +83,7 @@ try {
         const lo = await page.evaluate(layout);
         console.log(`${lo.bad.length ? 'BAD' : 'ok '} ${tag} overview (${name}, ${lo.cards} cards)${lo.bad.length ? '\n   ' + lo.bad.join('\n   ') : ''}`);
         if (lo.bad.length) failed = true;
-        if (w === 2560 || w === 1024) {
+        if (w === 2560 || w === 1024 || w === 1080) {
           await page.getByRole('tab', { name: 'History' }).click(); await settle(page);
           await page.screenshot({ path: `${out}${tag}-history.png` });
         }

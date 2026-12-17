@@ -195,9 +195,10 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 .pool .slice { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 .pool .slice img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 10%; transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 .pool:hover .slice img { transform: scale(1.04); }
-.pool .frame.weapon .slice img { object-fit: contain; padding: 8px; object-position: center; }
+.pool .frame.weapon .slice img { object-fit: contain; padding: 4px; object-position: center; }
 /* Weapons are small icons: stack them (or two by two) so each stays big, not a sliver side by side. */
 .pool .frame.weapon { flex-direction: column; }
+.pool .frame.weapon { background: color-mix(in oklab, var(--accent) 9%, var(--panel3)); }
 .pool .frame.weapon:is([data-n="3"], [data-n="4"]) { display: grid; grid-template-columns: 1fr 1fr; }
 .pool .frame.weapon[data-n="3"] .slice:last-child { grid-column: 1 / -1; }
 .pool .slice .fallback { position: absolute; inset: 0; display: grid; place-items: center; font: 700 40px var(--display); color: color-mix(in oklab, var(--accent) 40%, transparent); }
@@ -210,14 +211,14 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 .pool .cap { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool .read { grid-area: read; display: flex; align-items: center; gap: 16px; align-self: end; min-width: 0; }
 .pool .gtext { display: flex; flex-direction: column; gap: 4px; font-size: 14px; flex: 1 1 0; min-width: 0; }
-.pool .foot { grid-area: foot; display: grid; gap: 8px; }
-.pool .foot.quiet { font-size: 12px; }
-.pool .when { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; }
+.pool .gtext .odds { font-size: 16px; font-weight: 500; }
+.pool .foot { grid-area: foot; display: grid; gap: 16px; }
+/* One line: time left, the bar for how much of the window is gone, the end date. */
+.pool .when { display: flex; align-items: center; gap: 16px; font-size: 14px; }
 .pool .when b { font-weight: 600; }
-.pool .when .faint { font-size: 12px; }
-.pool .bar { display: block; height: 4px; background: var(--panel3); position: relative; overflow: hidden; border-radius: var(--pill); }
+.pool .when .faint { font-size: 12px; white-space: nowrap; }
+.pool .bar { display: block; flex: 1; height: 4px; background: var(--panel3); position: relative; overflow: hidden; border-radius: var(--pill); }
 .pool .bar i { position: absolute; inset: 0; background: var(--accent); transform-origin: left; animation: grow 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.pool .extras { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; margin-top: 4px; }
 .pool .fours { display: flex; align-items: center; gap: 6px; }
 .pool .c4 { position: relative; width: 28px; height: 28px; overflow: hidden; border-radius: calc(var(--r) * 0.4); background: var(--panel3); box-shadow: 0 0 0 2px var(--purple); flex: none; }
 .pool .c4 img { width: 100%; height: 100%; object-fit: cover; }
@@ -242,9 +243,6 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 :root[data-game='genshin'] .pool .orn.tl { left: 6px; }
 :root[data-game='genshin'] .pool .orn.tr { right: 6px; transform: scaleX(-1); }
 /* Star Rail: a star chart that shrinks away when the row is short, a holographic sweep on hover */
-.pool .chart { flex: 0 100 84px; min-width: 0; overflow: hidden; height: 50px; margin-left: auto; fill: var(--accent); stroke: var(--accent); stroke-width: 0.8; opacity: 0.35; }
-/* A narrow card keeps its room for the numbers: the decoration goes first. */
-@container (max-width: 520px) { .pool .chart { display: none; } }
 :root[data-game='star_rail'] .pool::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(105deg, transparent 35%, color-mix(in oklab, var(--accent) 20%, transparent) 50%, transparent 65%); transform: translateX(-110%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
 :root[data-game='star_rail'] .pool:hover::after { transform: translateX(110%); }
 :root[data-game='star_rail'] .pool .frame { border-radius: 0; box-shadow: inset 0 0 0 1px var(--line2); clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px); }
