@@ -317,6 +317,7 @@ pub async fn fetch_all(
     let mut failure: Option<(AppError, usize)> = None;
     // Things worth telling the user that did not stop the refresh.
     let mut notes: Vec<String> = Vec::new();
+    let mut unreadable = 0usize;
     let total = game.gacha_types().len();
     for (done, gt) in game.gacha_types().iter().enumerate() {
         let name = banner_name(game, gt);
@@ -326,7 +327,8 @@ pub async fn fetch_all(
             pulls.len()
         ));
         match fetch_banner(&source, gt, &name, progress, &is_known).await {
-            Ok((items, rtz)) => {
+            Ok((items, rtz, skipped)) => {
+                unreadable += skipped;
                 progress(format!("{name}: done, {} pulls", items.len()));
                 wlog!(
                     Level::Debug,
@@ -358,8 +360,11 @@ pub async fn fetch_all(
                 break;
             }
         }
-        sleep(Duration::from_millis(400)).await;
+        if done + 1 < total {
+            sleep(Duration::from_millis(400)).await; // be polite to the API; nothing follows the last banner
+        }
     }
+    notes.extend(unreadable_note(unreadable));
 
     for channel in drop_unseparable_rerun_channels(game, &mut pulls) {
         let name = banner_name(game, channel);
@@ -400,13 +405,22 @@ pub async fn fetch_all(
     })
 }
 
+/// The line for the refresh summary when the server sent rows that could not be stored.
+fn unreadable_note(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 pull could not be read and was not saved.".into()),
+        n => Some(format!("{n} pulls could not be read and were not saved.")),
+    }
+}
+
 async fn fetch_banner(
     source: &Source<'_>,
     gacha_type: &str,
     name: &str,
     progress: &impl Fn(String),
     is_known: &(impl Fn(&str, &str) -> bool + Sync),
-) -> Result<(Vec<Pull>, Option<i32>), AppError> {
+) -> Result<(Vec<Pull>, Option<i32>, usize), AppError> {
     let game = source.game;
     let say = |message: &str| progress(format!("{name}: {message}"));
     let mut out = Vec::new();
@@ -467,7 +481,7 @@ async fn fetch_banner(
             game.as_str()
         );
     }
-    Ok((out, tz))
+    Ok((out, tz, skipped))
 }
 
 /// A rerun channel's records are only kept when none of them also came back from an ordinary
@@ -593,6 +607,19 @@ async fn request_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_rows_are_reported_in_the_summary() {
+        assert_eq!(unreadable_note(0), None);
+        assert_eq!(
+            unreadable_note(1).as_deref(),
+            Some("1 pull could not be read and was not saved.")
+        );
+        assert_eq!(
+            unreadable_note(7).as_deref(),
+            Some("7 pulls could not be read and were not saved.")
+        );
+    }
 
     #[test]
     fn region_fallback_covers_all_games() {

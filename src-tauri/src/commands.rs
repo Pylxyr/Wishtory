@@ -7,7 +7,7 @@ use wishtory_api::api::{
     core_api::{self, Emit, RefreshEvent, WishtoryCore},
     error::ApiError,
     types::{
-        AboutInfo, Account, AffectedPull, AppUpdate, ApplyResult, BannerList, BannerPity,
+        AboutInfo, Account, AffectedPull, AppUpdate, ApplyResult, BannerList, BannerPity, BannerStars,
         CatalogCheck, CatalogHistoryEntry, CatalogReview, CatalogStatus, CloudBackup, CloudStatus,
         GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull, ImportSummary,
         LogEntry,
@@ -116,6 +116,20 @@ pub async fn get_pity(
     uid: String,
 ) -> Result<Vec<BannerPity>, ApiError> {
     shell.core()?.get_pity(game, uid).await
+}
+
+#[tauri::command]
+pub async fn get_banner_pulls(
+    shell: State<'_, Shell>,
+    game: GameId,
+    uid: String,
+    banner: String,
+    rank: u8,
+) -> Result<BannerStars, ApiError> {
+    shell
+        .core()?
+        .get_banner_pulls(game, uid, banner, rank)
+        .await
 }
 
 #[tauri::command]

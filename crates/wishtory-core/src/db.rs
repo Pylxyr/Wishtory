@@ -5,12 +5,19 @@ use crate::{
     error::AppError,
     models::{Account, Pull, is_rerun_gacha_type},
 };
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OpenFlags, Transaction, params};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard, TryLockError,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
+
+/// Read-only connections next to the writer. The database is in WAL mode, so a refresh's merge
+/// does not block `get_pity` and `get_history`, and the two do not wait for each other.
+const READERS: usize = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PullSignature {
@@ -142,16 +149,33 @@ pub struct AccountFingerprint {
     pub content: i64,
 }
 
-/// Cheap to clone; every clone shares the same connection.
+/// Cheap to clone; every clone shares the same connections.
 #[derive(Clone)]
-pub struct Db(Arc<Mutex<Connection>>);
+pub struct Db {
+    writer: Arc<Mutex<Connection>>,
+    readers: Arc<[Mutex<Connection>]>,
+    next_reader: Arc<AtomicUsize>,
+}
 
 impl Db {
     pub fn open(path: &Path) -> Result<Db, AppError> {
         let conn = Connection::open(path)?;
         let user_version: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         conn.execute_batch(SCHEMA)?;
-        let db = Db(Arc::new(Mutex::new(conn)));
+        let mut readers = Vec::with_capacity(READERS);
+        for _ in 0..READERS {
+            let reader = Connection::open_with_flags(
+                path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            reader.execute_batch("PRAGMA busy_timeout = 5000;")?;
+            readers.push(Mutex::new(reader));
+        }
+        let db = Db {
+            writer: Arc::new(Mutex::new(conn)),
+            readers: readers.into(),
+            next_reader: Arc::new(AtomicUsize::new(0)),
+        };
         for (version, migrate) in MIGRATIONS {
             if user_version < *version {
                 let mut conn = db.conn();
@@ -165,7 +189,22 @@ impl Db {
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.0
+        self.writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A read-only connection: the first one that is free, or the next in turn when all are busy.
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        for reader in self.readers.iter() {
+            match reader.try_lock() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        let turn = self.next_reader.fetch_add(1, Ordering::Relaxed) % self.readers.len();
+        self.readers[turn]
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -219,8 +258,8 @@ impl Db {
     }
 
     pub fn list_accounts(&self) -> Result<Vec<Account>, AppError> {
-        let conn = self.conn();
-        let mut st = conn.prepare(
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(
             "SELECT a.game, a.uid, a.nickname, a.timezone,
                     (SELECT COUNT(*) FROM pulls p WHERE p.game = a.game AND p.uid = a.uid)
              FROM accounts a ORDER BY a.game, a.uid",
@@ -252,6 +291,7 @@ impl Db {
             "DELETE FROM accounts WHERE game = ?1 AND uid = ?2",
             params![game, uid],
         )?;
+        forget_assigned(&tx, Some((game, uid)))?;
         tx.commit()?;
         Ok(())
     }
@@ -298,6 +338,7 @@ impl Db {
         let deleted = tx.execute("DELETE FROM pulls", [])?;
         tx.execute("DELETE FROM pull_banners", [])?;
         tx.execute("DELETE FROM accounts", [])?;
+        forget_assigned(&tx, None)?;
         tx.commit()?;
         Ok(deleted)
     }
@@ -310,8 +351,8 @@ impl Db {
         game: &str,
         uid: &str,
     ) -> Result<HashSet<String>, AppError> {
-        let conn = self.conn();
-        let mut st = conn.prepare(
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(
             "SELECT id FROM pulls WHERE game = ?1 AND uid = ?2
                AND name <> '' AND item_type <> '' AND lang <> ''",
         )?;
@@ -319,19 +360,42 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Pulls of one account that have no stored banner yet, oldest → newest.
-    pub fn pulls_without_banner(&self, game: &str, uid: &str) -> Result<Vec<Pull>, AppError> {
-        let conn = self.conn();
-        let mut st = conn.prepare(&format!(
-            "SELECT {} FROM pulls p
+    /// Ids of the pulls of one account that have no stored banner yet.
+    pub fn pulls_without_banner(&self, game: &str, uid: &str) -> Result<Vec<String>, AppError> {
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(
+            "SELECT p.id FROM pulls p
              WHERE p.game = ?1 AND p.uid = ?2
                AND NOT EXISTS (SELECT 1 FROM pull_banners b
-                               WHERE b.game = p.game AND b.uid = p.uid AND b.pull_id = p.id)
-             ORDER BY p.time ASC, CAST(p.id AS INTEGER) ASC",
-            Pull::COLUMNS
-        ))?;
-        let rows = st.query_map(params![game, uid], Pull::from_row)?;
+                               WHERE b.game = p.game AND b.uid = p.uid AND b.pull_id = p.id)",
+        )?;
+        let rows = st.query_map(params![game, uid], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What the banners of an account were last assigned from (`{banner list version}:{pulls}`),
+    /// or nothing when they have to be looked at again. Merges, deletes, applied catalog releases
+    /// and a forgotten banner set clear it.
+    pub fn assigned_stamp(&self, game: &str, uid: &str) -> Result<Option<String>, AppError> {
+        let conn = self.reader();
+        let mut st = conn.prepare_cached("SELECT value FROM derived_state WHERE name = ?1")?;
+        let mut rows = st.query(params![assigned_key(game, uid)])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
+    }
+
+    pub fn set_assigned_stamp(&self, game: &str, uid: &str, value: &str) -> Result<(), AppError> {
+        self.conn().execute(
+            "INSERT OR REPLACE INTO derived_state (name, value) VALUES (?1, ?2)",
+            params![assigned_key(game, uid), value],
+        )?;
+        Ok(())
+    }
+
+    pub fn pull_count_for(&self, game: &str, uid: &str) -> Result<i64, AppError> {
+        let conn = self.reader();
+        let mut st =
+            conn.prepare_cached("SELECT COUNT(*) FROM pulls WHERE game = ?1 AND uid = ?2")?;
+        Ok(st.query_row(params![game, uid], |r| r.get(0))?)
     }
 
     /// Stores `(pull id, banner id)` pairs for one account, replacing any earlier value.
@@ -362,24 +426,29 @@ impl Db {
         game: &str,
         uid: &str,
     ) -> Result<HashMap<String, String>, AppError> {
-        let conn = self.conn();
-        let mut st = conn
-            .prepare("SELECT pull_id, banner_id FROM pull_banners WHERE game = ?1 AND uid = ?2")?;
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(
+            "SELECT pull_id, banner_id FROM pull_banners WHERE game = ?1 AND uid = ?2",
+        )?;
         let rows = st.query_map(params![game, uid], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Forget every stored banner so they are resolved again against a newer banner list.
     pub fn clear_pull_banners(&self) -> Result<(), AppError> {
-        self.conn().execute("DELETE FROM pull_banners", [])?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM pull_banners", [])?;
+        forget_assigned(&tx, None)?;
+        tx.commit()?;
         Ok(())
     }
 
     /// One row per account: game, uid, pull count, newest time and newest id. Cheap, and changes
     /// whenever pulls are added, so an impact review can tell its data went stale.
     pub fn pull_fingerprints(&self) -> Result<Vec<AccountFingerprint>, AppError> {
-        let conn = self.conn();
-        let mut st = conn.prepare(
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(
             "SELECT game, uid, COUNT(*), COALESCE(MAX(time), ''), COALESCE(MAX(id), ''),
                     COALESCE(SUM(LENGTH(name)), 0) + COALESCE(SUM(CAST(gacha_type AS INTEGER)), 0)
              FROM pulls GROUP BY game, uid ORDER BY game, uid",
@@ -415,6 +484,7 @@ impl Db {
         }
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM pull_banners", [])?;
+        forget_assigned(&tx, None)?;
         tx.execute(
             "INSERT OR REPLACE INTO derived_state (name, value) VALUES ('pull_banners', ?1)",
             params![marker],
@@ -435,6 +505,7 @@ impl Db {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         tx.execute("DELETE FROM pull_banners", [])?;
+        forget_assigned(&tx, None)?;
         {
             let mut insert = tx.prepare(
                 "INSERT OR REPLACE INTO pull_banners (game, uid, pull_id, banner_id)
@@ -455,8 +526,8 @@ impl Db {
 
     /// Oldest → newest.
     pub fn pulls_for(&self, game: &str, uid: &str) -> Result<Vec<Pull>, AppError> {
-        let conn = self.conn();
-        let mut st = conn.prepare(&format!(
+        let conn = self.reader();
+        let mut st = conn.prepare_cached(&format!(
             "SELECT {} FROM pulls WHERE game = ?1 AND uid = ?2
              ORDER BY time ASC, CAST(id AS INTEGER) ASC",
             Pull::COLUMNS
@@ -513,6 +584,22 @@ impl CrossSourceCandidates {
     }
 }
 
+fn assigned_key(game: &str, uid: &str) -> String {
+    format!("assigned:{game}:{uid}")
+}
+
+/// Drops the "banners already assigned" stamp of one account, or of every account.
+fn forget_assigned(tx: &Transaction, account: Option<(&str, &str)>) -> Result<(), AppError> {
+    match account {
+        Some((game, uid)) => tx.execute(
+            "DELETE FROM derived_state WHERE name = ?1",
+            params![assigned_key(game, uid)],
+        )?,
+        None => tx.execute("DELETE FROM derived_state WHERE name LIKE 'assigned:%'", [])?,
+    };
+    Ok(())
+}
+
 fn merge_into(
     tx: &Transaction,
     game: &str,
@@ -521,6 +608,7 @@ fn merge_into(
     tz_known: bool,
     pulls: &[Pull],
 ) -> Result<usize, AppError> {
+    forget_assigned(tx, Some((game, uid)))?;
     tx.execute(
         if tz_known {
             "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)
@@ -792,8 +880,7 @@ mod tests {
         db.set_pull_banners("hk4e", "1", &[("a".into(), "banner-1".into())])
             .unwrap();
         let missing = db.pulls_without_banner("hk4e", "1").unwrap();
-        assert_eq!(missing.len(), 1);
-        assert_eq!(missing[0].id, "b");
+        assert_eq!(missing, vec!["b".to_string()]);
         let stored = db.pull_banners_for("hk4e", "1").unwrap();
         assert_eq!(stored.get("a").map(String::as_str), Some("banner-1"));
         // A later value replaces the earlier one.
@@ -812,6 +899,47 @@ mod tests {
             .unwrap();
         db.delete_account("hk4e", "1").unwrap();
         assert!(db.pull_banners_for("hk4e", "1").unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_assigned_stamp_is_cleared_by_merge_delete_and_a_forgotten_banner_set() {
+        let (db, path) = temp_db("stamp");
+        db.merge("hk4e", "1", 8, &[pull("a", "x")]).unwrap();
+        db.merge("hk4e", "2", 8, &[pull("b", "y")]).unwrap();
+        assert_eq!(db.pull_count_for("hk4e", "1").unwrap(), 1);
+        assert_eq!(db.assigned_stamp("hk4e", "1").unwrap(), None);
+        for uid in ["1", "2"] {
+            db.set_assigned_stamp("hk4e", uid, "5:1").unwrap();
+        }
+        assert_eq!(
+            db.assigned_stamp("hk4e", "1").unwrap().as_deref(),
+            Some("5:1")
+        );
+        // A merge into one account forgets only that account's stamp.
+        db.merge("hk4e", "1", 8, &[pull("c", "z")]).unwrap();
+        assert_eq!(db.assigned_stamp("hk4e", "1").unwrap(), None);
+        assert!(db.assigned_stamp("hk4e", "2").unwrap().is_some());
+        db.set_assigned_stamp("hk4e", "1", "5:2").unwrap();
+        db.delete_account("hk4e", "1").unwrap();
+        assert_eq!(db.assigned_stamp("hk4e", "1").unwrap(), None);
+        db.clear_pull_banners().unwrap();
+        assert_eq!(db.assigned_stamp("hk4e", "2").unwrap(), None);
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reads_are_not_blocked_by_a_write_in_progress() {
+        let (db, path) = temp_db("readers");
+        db.merge("hk4e", "1", 8, &[pull("a", "x")]).unwrap();
+        // Hold the writer; every read must still go through on the read-only connections.
+        let writer = db.conn();
+        assert_eq!(db.pulls_for("hk4e", "1").unwrap().len(), 1);
+        assert_eq!(db.list_accounts().unwrap().len(), 1);
+        assert_eq!(db.pull_count_for("hk4e", "1").unwrap(), 1);
+        drop(writer);
         drop(db);
         let _ = std::fs::remove_file(&path);
     }

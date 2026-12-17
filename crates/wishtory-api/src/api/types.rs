@@ -117,6 +117,13 @@ pub struct BannerPity {
     pub recent_fours: Vec<FourStar>,
 }
 
+/// Every 5★ or 4★ pull of one banner, oldest first; only the list of the asked rank is filled.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BannerStars {
+    pub fives: Vec<FiveStar>,
+    pub fours: Vec<FourStar>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BannerFilter {
     pub key: String,

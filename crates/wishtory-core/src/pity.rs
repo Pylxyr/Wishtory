@@ -85,6 +85,117 @@ fn serves(b: &BannerEntry, key: &str) -> bool {
     }
 }
 
+/// The pity pool (`banner_key`) a banner list entry serves, if any; the inverse of `serves`.
+fn pool_of(b: &BannerEntry) -> Option<&str> {
+    if b.pool == "character" && b.id.ends_with("-rescreening") {
+        Some("rescreening")
+    } else if b.pool == "weapon" && b.id.ends_with("-reverberation") {
+        Some("reverberation")
+    } else if is_rerun_entry(b) {
+        None
+    } else {
+        Some(b.pool.as_str())
+    }
+}
+
+/// The banners of one pool: sorted by start, with the latest end seen so far, so the ones whose
+/// window holds a time are found without looking at the rest of the list.
+struct PoolRows<'a> {
+    by_start: Vec<&'a BannerEntry>,
+    latest_end: Vec<&'a str>,
+    /// First entry (in list order) that lists the `gacha_id`.
+    by_gacha_id: HashMap<&'a str, &'a BannerEntry>,
+}
+
+/// A banner list of one game, indexed by pity pool, so placing a pull costs a binary search and a
+/// short walk instead of a scan of the whole list (about 300 rows).
+pub struct BannerIndex<'a> {
+    pools: HashMap<&'a str, PoolRows<'a>>,
+}
+
+impl<'a> BannerIndex<'a> {
+    pub fn new(banners: &'a [BannerEntry], game: Game) -> Self {
+        let mut groups: HashMap<&'a str, Vec<&'a BannerEntry>> = HashMap::new();
+        for b in banners.iter().filter(|b| b.game == game.as_str()) {
+            if let Some(pool) = pool_of(b) {
+                groups.entry(pool).or_default().push(b);
+            }
+        }
+        let pools = groups
+            .into_iter()
+            .map(|(pool, mut rows)| {
+                let mut by_gacha_id = HashMap::new();
+                for b in &rows {
+                    for id in &b.gacha_ids {
+                        by_gacha_id.entry(id.as_str()).or_insert(*b);
+                    }
+                }
+                rows.sort_by(|a, b| a.start.cmp(&b.start));
+                let mut latest = "";
+                let latest_end = rows
+                    .iter()
+                    .map(|b| {
+                        latest = latest.max(b.end.as_str());
+                        latest
+                    })
+                    .collect();
+                let rows = PoolRows {
+                    by_start: rows,
+                    latest_end,
+                    by_gacha_id,
+                };
+                (pool, rows)
+            })
+            .collect();
+        Self { pools }
+    }
+
+    /// Entries of pool `key` whose window holds `time`.
+    fn live(&self, key: &str, time: &str) -> Vec<&'a BannerEntry> {
+        let Some(rows) = self.pools.get(key) else {
+            return Vec::new();
+        };
+        let started = rows.by_start.partition_point(|b| b.start.as_str() <= time);
+        let mut live = Vec::new();
+        for i in (0..started).rev() {
+            if rows.latest_end[i] < time {
+                break; // nothing at or before this one is still running
+            }
+            if time <= rows.by_start[i].end.as_str() {
+                live.push(rows.by_start[i]);
+            }
+        }
+        live.reverse();
+        live
+    }
+
+    /// The banner event a pull was made on; see [`resolve_banner`].
+    pub fn resolve(&self, game: Game, pull: &Pull) -> Option<&'a BannerEntry> {
+        let pool = banner_key(game, &pull.gacha_type)?;
+        let rows = self.pools.get(pool)?;
+        if has_gacha_id(pull)
+            && let Some(found) = rows.by_gacha_id.get(pull.gacha_id.as_str())
+        {
+            return Some(found);
+        }
+        match self.live(pool, pull.time.as_str()).as_slice() {
+            [] => None,
+            [only] => Some(*only),
+            several => {
+                let mut featured = several
+                    .iter()
+                    .filter(|b| b.featured_5.contains(&pull.item_id));
+                let first = featured.next()?;
+                if featured.next().is_some() {
+                    None
+                } else {
+                    Some(*first)
+                }
+            }
+        }
+    }
+}
+
 /// The banner of every pull, in order. Star Rail and Zenless run concurrent banners under one pool
 /// type, and only a featured 5★ can place a pull on one of them. Every pull that carries a
 /// `gacha_id` shared with a placed pull joins that banner, so 3★ and 4★ pulls are labelled as soon
@@ -95,10 +206,9 @@ pub fn resolve_banners<'a>(
     game: Game,
     pulls: &[Pull],
 ) -> Vec<Option<&'a BannerEntry>> {
-    let mut placed: Vec<Option<&'a BannerEntry>> = pulls
-        .iter()
-        .map(|p| resolve_banner(banners, game, p))
-        .collect();
+    let index = BannerIndex::new(banners, game);
+    let mut placed: Vec<Option<&'a BannerEntry>> =
+        pulls.iter().map(|p| index.resolve(game, p)).collect();
     let mut learned: HashMap<&str, Option<&'a BannerEntry>> = HashMap::new();
     for (pull, found) in pulls.iter().zip(placed.iter().copied()) {
         let Some(found) = found else { continue };
@@ -129,9 +239,10 @@ pub fn resolve_banners<'a>(
 
 /// True when the banner list shows this pull's 5★ as featured on the banner it was made on.
 /// Pulls the list cannot place, and records without an `item_id`, never match.
-fn listed_as_featured(banners: &[BannerEntry], game: Game, pull: &Pull) -> bool {
+fn listed_as_featured(index: &BannerIndex, game: Game, pull: &Pull) -> bool {
     !pull.item_id.is_empty()
-        && resolve_banner(banners, game, pull)
+        && index
+            .resolve(game, pull)
             .is_some_and(|banner| banner.featured_5.contains(&pull.item_id))
 }
 
@@ -141,8 +252,7 @@ fn listed_as_featured(banners: &[BannerEntry], game: Game, pull: &Pull) -> bool 
 /// an `item_id` and at least one live agent event in the banner list; otherwise it cannot say.
 fn lost_to_custom_search(
     rules: &GameRules,
-    banners: &[BannerEntry],
-    game: Game,
+    index: &BannerIndex,
     banner: &str,
     pull: &Pull,
 ) -> bool {
@@ -155,11 +265,8 @@ fn lost_to_custom_search(
     {
         return false;
     }
-    let live: Vec<&BannerEntry> = banners
-        .iter()
-        .filter(|b| b.game == game.as_str() && b.pool == "character" && !is_rerun_entry(b))
-        .filter(|b| b.start.as_str() <= pull.time.as_str() && pull.time.as_str() <= b.end.as_str())
-        .collect();
+    // The live agent events: the index holds the game's ordinary character entries under "character".
+    let live = index.live("character", pull.time.as_str());
     if live.is_empty() {
         return false;
     }
@@ -250,36 +357,7 @@ pub fn resolve_banner<'a>(
     game: Game,
     pull: &Pull,
 ) -> Option<&'a BannerEntry> {
-    let pool = banner_key(game, &pull.gacha_type)?;
-    let same_pool = |b: &&BannerEntry| b.game == game.as_str() && serves(b, pool);
-    if has_gacha_id(pull)
-        && let Some(found) = banners
-            .iter()
-            .filter(same_pool)
-            .find(|b| b.gacha_ids.contains(&pull.gacha_id))
-    {
-        return Some(found);
-    }
-    let live: Vec<&BannerEntry> = banners
-        .iter()
-        .filter(same_pool)
-        .filter(|b| b.start.as_str() <= pull.time.as_str() && pull.time.as_str() <= b.end.as_str())
-        .collect();
-    match live.as_slice() {
-        [] => None,
-        [only] => Some(*only),
-        several => {
-            let mut featured = several
-                .iter()
-                .filter(|b| b.featured_5.contains(&pull.item_id));
-            let first = featured.next()?;
-            if featured.next().is_some() {
-                None
-            } else {
-                Some(*first)
-            }
-        }
-    }
+    BannerIndex::new(banners, game).resolve(game, pull)
 }
 
 /// Every gacha type [`banner_key`] knows about, for any game.
@@ -438,15 +516,62 @@ pub fn compute(game: Game, pulls: &[Pull]) -> Vec<BannerPity> {
     compute_with_banners(game, pulls, &[], &RuleSet::bundled())
 }
 
+/// How many of the newest 5★ and 4★ pulls of a banner the pity screen is sent. Everything older
+/// is fetched on request (`ops::get_banner_pulls`), so a 5,000-pull account does not cross the
+/// IPC boundary on every load.
+pub const RECENT_FIVES_SENT: usize = 50;
+pub const RECENT_FOURS_SENT: usize = 20;
+
+/// Drops the oldest entries once the list is twice the wanted length, so memory stays bounded
+/// while the walk goes on; the final trim is `keep_newest`.
+fn bound<T>(list: &mut Vec<T>, keep: usize) {
+    if list.len() >= keep * 2 {
+        list.drain(..list.len() - keep);
+    }
+}
+
+fn keep_newest<T>(list: &mut Vec<T>, keep: usize) {
+    list.drain(..list.len().saturating_sub(keep));
+}
+
 /// Pity counters and win / loss state per banner. `banner_list` lets a permanent-pool item that
-/// the signed list features on its banner count as featured instead of as a loss.
+/// the signed list features on its banner count as featured instead of as a loss. Every 5★ and
+/// 4★ of each banner is listed; see [`compute_for_display`] for the capped form the UI gets.
 pub fn compute_with_banners(
     game: Game,
     pulls: &[Pull],
     banner_list: &[BannerEntry],
     rule_set: &RuleSet,
 ) -> Vec<BannerPity> {
+    compute_banners(game, pulls, banner_list, rule_set, None)
+}
+
+/// Like [`compute_with_banners`], but `recent_fives` and `recent_fours` hold only the newest
+/// ones; the counts and averages still cover the whole history.
+pub fn compute_for_display(
+    game: Game,
+    pulls: &[Pull],
+    banner_list: &[BannerEntry],
+    rule_set: &RuleSet,
+) -> Vec<BannerPity> {
+    compute_banners(
+        game,
+        pulls,
+        banner_list,
+        rule_set,
+        Some((RECENT_FIVES_SENT, RECENT_FOURS_SENT)),
+    )
+}
+
+fn compute_banners(
+    game: Game,
+    pulls: &[Pull],
+    banner_list: &[BannerEntry],
+    rule_set: &RuleSet,
+    caps: Option<(usize, usize)>,
+) -> Vec<BannerPity> {
     let rules = rule_set.game(game);
+    let index = BannerIndex::new(banner_list, game);
     let Walk { steps, open } = walk(game, pulls);
     rules
         .banners
@@ -474,14 +599,17 @@ pub fn compute_with_banners(
                             time: p.time.clone(),
                             is_character: matches!(p.item_type.as_str(), "Character" | "Agent"),
                         });
+                        if let Some((_, keep)) = caps {
+                            bound(&mut recent_fours, keep);
+                        }
                     }
                     5 => {
                         fives += 1;
                         sum_five += step.five;
                         let is_standard = (is_standard_five(rules, &b.key, p)
                             && !was_featured(rules, p)
-                            && !listed_as_featured(banner_list, game, p))
-                            || lost_to_custom_search(rules, banner_list, game, &b.key, p);
+                            && !listed_as_featured(&index, game, p))
+                            || lost_to_custom_search(rules, &index, &b.key, p);
                         let off = b.odds.map(|_| is_standard);
                         let outcome = if b.odds.is_none() {
                             None
@@ -509,12 +637,19 @@ pub fn compute_with_banners(
                             off_banner: off,
                             outcome,
                         });
+                        if let Some((keep, _)) = caps {
+                            bound(&mut recent_fives, keep);
+                        }
                     }
                     _ => {}
                 }
             }
             if total == 0 && hidden_when_empty(&b.key) {
                 return None;
+            }
+            if let Some((fives_kept, fours_kept)) = caps {
+                keep_newest(&mut recent_fives, fives_kept);
+                keep_newest(&mut recent_fours, fours_kept);
             }
             Some(BannerPity {
                 banner: b.key.clone(),
@@ -561,6 +696,32 @@ mod tests {
     }
     fn find<'a>(r: &'a [BannerPity], key: &str) -> &'a BannerPity {
         r.iter().find(|b| b.banner == key).unwrap()
+    }
+
+    #[test]
+    fn the_display_form_sends_only_the_newest_pulls_but_counts_them_all() {
+        let pulls: Vec<Pull> = (1..=5000u32)
+            .map(|i| p(i, if i % 3 == 0 { 5 } else { 4 }, "n"))
+            .collect();
+        let rules = RuleSet::bundled();
+        let shown = compute_for_display(Game::Hk4e, &pulls, &[], &rules);
+        let full = compute_with_banners(Game::Hk4e, &pulls, &[], &rules);
+        let (s, f) = (find(&shown, "character"), find(&full, "character"));
+        assert_eq!(u32::try_from(f.recent_fours.len()), Ok(f.four_stars));
+        assert_eq!(s.recent_fours.len(), RECENT_FOURS_SENT);
+        assert_eq!(s.recent_fives.len(), RECENT_FIVES_SENT);
+        assert_eq!((s.four_stars, s.five_stars), (f.four_stars, f.five_stars));
+        assert_eq!(s.avg_four_pity, f.avg_four_pity);
+        // The ones kept are the newest, in the same order, with the same pity.
+        let tail = &f.recent_fours[f.recent_fours.len() - RECENT_FOURS_SENT..];
+        for (a, b) in s.recent_fours.iter().zip(tail) {
+            assert_eq!((a.pity, &a.time), (b.pity, &b.time));
+        }
+        // Win / loss state is carried through the pulls that were dropped.
+        let tail_fives = &f.recent_fives[f.recent_fives.len() - RECENT_FIVES_SENT..];
+        for (a, b) in s.recent_fives.iter().zip(tail_fives) {
+            assert_eq!(a.outcome, b.outcome);
+        }
     }
 
     #[test]
@@ -992,6 +1153,103 @@ mod tests {
     fn at(mut pull: Pull, time: &str) -> Pull {
         pull.time = time.into();
         pull
+    }
+
+    #[test]
+    fn overlapping_and_long_windows_are_found_by_the_index() {
+        // A long window that started early and still runs, with shorter ones inside and after it.
+        let list = vec![
+            event(
+                "long",
+                "hk4e",
+                "character",
+                "2024-01-01 00:00:00",
+                "2024-12-31 23:59:59",
+                &["a"],
+            ),
+            event(
+                "early",
+                "hk4e",
+                "character",
+                "2024-01-05 00:00:00",
+                "2024-01-10 23:59:59",
+                &["b"],
+            ),
+            event(
+                "later",
+                "hk4e",
+                "character",
+                "2024-03-01 00:00:00",
+                "2024-03-20 23:59:59",
+                &["c"],
+            ),
+            event(
+                "other",
+                "hk4e",
+                "weapon",
+                "2024-01-01 00:00:00",
+                "2024-12-31 23:59:59",
+                &["w"],
+            ),
+        ];
+        let index = BannerIndex::new(&list, Game::Hk4e);
+        let id = |time: &str, item: &str| {
+            let mut pull = at(p(1, 5, item), time);
+            pull.item_id = item.into();
+            index.resolve(Game::Hk4e, &pull).map(|b| b.id.clone())
+        };
+        // Only the long window runs in February, so it is the one banner.
+        assert_eq!(id("2024-02-10 12:00:00", "z").as_deref(), Some("long"));
+        // Two windows run in early January; the featured 5★ tells them apart, anything else cannot.
+        assert_eq!(id("2024-01-07 12:00:00", "b").as_deref(), Some("early"));
+        assert_eq!(id("2024-01-07 12:00:00", "z"), None);
+        // The long window is still found after the later ones have started and ended.
+        assert_eq!(id("2024-06-01 00:00:00", "z").as_deref(), Some("long"));
+        assert_eq!(id("2025-01-01 00:00:00", "z"), None);
+        assert_eq!(id("2023-12-31 23:59:59", "z"), None);
+    }
+
+    /// `cargo test -p wishtory-core --release -- --ignored placing_twenty`: 20,000 pulls against 300 rows.
+    #[test]
+    #[ignore = "timing check, run by hand"]
+    fn placing_twenty_thousand_pulls_is_fast() {
+        let list: Vec<BannerEntry> = (0..300)
+            .map(|i| {
+                let day = i % 28 + 1;
+                let month = i / 28 % 12 + 1;
+                let year = 2020 + i / 336;
+                event(
+                    &format!("e{i}"),
+                    "hk4e",
+                    "character",
+                    &format!("{year}-{month:02}-{day:02} 00:00:00"),
+                    &format!("{year}-{month:02}-{day:02} 23:59:59"),
+                    &["x"],
+                )
+            })
+            .collect();
+        let pulls: Vec<Pull> = (0..20_000u32)
+            .map(|i| {
+                at(
+                    p(i + 1, 3, "n"),
+                    &format!(
+                        "{}-{:02}-{:02} 12:00:00",
+                        2020 + i % 3,
+                        i % 12 + 1,
+                        i % 28 + 1
+                    ),
+                )
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let placed = resolve_banners(&list, Game::Hk4e, &pulls);
+        let took = started.elapsed();
+        println!(
+            "placed {} of {} in {took:?}",
+            placed.iter().flatten().count(),
+            pulls.len()
+        );
+        assert!(took < std::time::Duration::from_millis(250), "{took:?}");
     }
 
     #[test]

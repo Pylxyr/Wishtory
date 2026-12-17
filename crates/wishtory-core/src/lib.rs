@@ -247,6 +247,24 @@ impl Core {
     pub async fn get_pity(&self, game: Game, uid: String) -> Result<Vec<BannerPity>, AppError> {
         ops::get_pity(&self.db, &self.banners, &self.rules, game, uid).await
     }
+    pub async fn get_banner_pulls(
+        &self,
+        game: Game,
+        uid: String,
+        banner: String,
+        rank: u8,
+    ) -> Result<ops::BannerStars, AppError> {
+        ops::get_banner_pulls(
+            &self.db,
+            &self.banners,
+            &self.rules,
+            game,
+            uid,
+            banner,
+            rank,
+        )
+        .await
+    }
     pub async fn import_file(&self, path: String) -> Result<uigf::ImportSummary, AppError> {
         ops::import_file(&self.db, &self.catalog, &self.banners, path).await
     }

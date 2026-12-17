@@ -92,17 +92,40 @@ pub struct FetchSummary {
     pub warning: Option<String>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times the full-history passes ran on this thread (tests only).
+    static ASSIGN_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Records which banner each saved pull of an account was made on. Only pulls without a stored
-/// banner are resolved, so it is cheap to call after every sync, import and banner update.
+/// banner are resolved, and the work is skipped altogether while the account is unchanged: some
+/// pulls (Standard, Beginner, old Star Rail, anything outside a window) can never be placed, so
+/// "has a pull without a banner" alone would send every call through the full history. The stamp
+/// (`{banner list version}:{pull count}`) is cleared by merges, deletes and applied releases.
 fn assign_banners(db: &Db, banners: &BannerSet, game: Game, uid: &str) -> Result<(), AppError> {
+    let stamp = format!(
+        "{}:{}",
+        banners.banners_version,
+        db.pull_count_for(game.as_str(), uid)?
+    );
+    if db.assigned_stamp(game.as_str(), uid)?.as_deref() == Some(stamp.as_str()) {
+        return Ok(());
+    }
+    assign_unplaced(db, banners, game, uid)?;
+    db.set_assigned_stamp(game.as_str(), uid, &stamp)
+}
+
+fn assign_unplaced(db: &Db, banners: &BannerSet, game: Game, uid: &str) -> Result<(), AppError> {
     let missing: HashSet<String> = db
         .pulls_without_banner(game.as_str(), uid)?
         .into_iter()
-        .map(|p| p.id)
         .collect();
     if missing.is_empty() {
         return Ok(());
     }
+    #[cfg(test)]
+    ASSIGN_PASSES.with(|n| n.set(n.get() + 1));
     // Resolved against the whole history, so a gacha_id seen on one placed pull places the rest.
     let pulls = db.pulls_for(game.as_str(), uid)?;
     let placed = pity::resolve_banners(&banners.banners, game, &pulls);
@@ -842,12 +865,55 @@ pub async fn get_pity(
     let (banners, rules) = (banners.current(), rules.current());
     db.run(move |db| {
         let pulls = db.pulls_for(game.as_str(), &uid)?;
-        Ok(pity::compute_with_banners(
+        Ok(pity::compute_for_display(
             game,
             &pulls,
             &banners.banners,
             &rules,
         ))
+    })
+    .await
+}
+
+/// Every 5★ or 4★ pull of one banner, oldest first: what "Show all" needs, since `get_pity` only
+/// carries the newest ones. `rank` is 5 or 4; the list of the other rank stays empty.
+#[derive(Serialize)]
+pub struct BannerStars {
+    pub fives: Vec<pity::FiveStar>,
+    pub fours: Vec<pity::FourStar>,
+}
+
+pub async fn get_banner_pulls(
+    db: &Db,
+    banners: &BannerStore,
+    rules: &RulesStore,
+    game: Game,
+    uid: String,
+    banner: String,
+    rank: u8,
+) -> Result<BannerStars, AppError> {
+    if !matches!(rank, 4 | 5) {
+        return Err(AppError::Message("Pick the 4★ or the 5★ pulls.".into()));
+    }
+    let (banners, rules) = (banners.current(), rules.current());
+    db.run(move |db| {
+        let pulls = db.pulls_for(game.as_str(), &uid)?;
+        let all = pity::compute_with_banners(game, &pulls, &banners.banners, &rules);
+        let found = all.into_iter().find(|b| b.banner == banner);
+        let (fives, fours) = found.map_or((Vec::new(), Vec::new()), |b| {
+            (b.recent_fives, b.recent_fours)
+        });
+        Ok(if rank == 5 {
+            BannerStars {
+                fives,
+                fours: Vec::new(),
+            }
+        } else {
+            BannerStars {
+                fives: Vec::new(),
+                fours,
+            }
+        })
     })
     .await
 }
@@ -1289,6 +1355,34 @@ mod catalog_tests {
                 .map(|p| format!("{p:?}"))
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_second_history_does_no_assignment_work() {
+        let w = World::new("history-settles", false);
+        let (catalog, list) = (Catalog::bundled(), w.ctx.banners.current());
+        let passes = || ASSIGN_PASSES.with(std::cell::Cell::get);
+        let load = || history(&w.ctx.db, &catalog, &list, Game::Hk4e, "1", None, None).unwrap();
+        // Pull 2 lies outside every banner window, so it can never get a banner.
+        assert_eq!(load().len(), 2);
+        assert_eq!(passes(), 1);
+        assert_eq!(w.ctx.db.pulls_without_banner("hk4e", "1").unwrap().len(), 1);
+        for _ in 0..3 {
+            load();
+        }
+        assert_eq!(passes(), 1, "nothing changed, so nothing is resolved again");
+        // New pulls bring the work back, once.
+        w.ctx
+            .db
+            .merge("hk4e", "1", 8, &[pull(3, "2026-01-06 12:00:00")])
+            .unwrap();
+        load();
+        load();
+        assert_eq!(passes(), 2);
+        // So does a new banner list version.
+        let newer = banners(2, "2026-01-20 17:59:59");
+        history(&w.ctx.db, &catalog, &newer, Game::Hk4e, "1", None, None).unwrap();
+        assert_eq!(passes(), 3);
     }
 
     impl Drop for World {

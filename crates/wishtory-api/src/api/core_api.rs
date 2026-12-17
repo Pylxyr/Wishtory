@@ -5,9 +5,9 @@ use super::{
     error::ApiError,
     types::{
         AboutInfo, Account, AffectedPull, AppUpdate, ApplyResult, BannerList, BannerPity,
-        CatalogCheck, CatalogHistoryEntry, CatalogReview, CatalogStatus, CloudBackup, CloudStatus,
-        FetchSummary, GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull,
-        ImportSummary, LogEntry,
+        BannerStars, CatalogCheck, CatalogHistoryEntry, CatalogReview, CatalogStatus, CloudBackup,
+        CloudStatus, FetchSummary, GameCatalog, GameId, GameInstall, GameLocations, GameMeta,
+        HistoryPull, ImportSummary, LogEntry,
     },
 };
 use std::{path::PathBuf, sync::Arc};
@@ -177,6 +177,22 @@ impl WishtoryCore {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+
+    /// Every 5★ (`rank` 5) or 4★ (`rank` 4) pull of one banner, oldest first. `get_pity` only carries
+    /// the newest ones.
+    pub async fn get_banner_pulls(
+        &self,
+        game: GameId,
+        uid: String,
+        banner: String,
+        rank: u8,
+    ) -> Result<BannerStars, ApiError> {
+        Ok(self
+            .inner
+            .get_banner_pulls(game.into(), uid, banner, rank)
+            .await?
+            .into())
     }
 
     pub async fn get_catalog(&self) -> Result<GameCatalog, ApiError> {
