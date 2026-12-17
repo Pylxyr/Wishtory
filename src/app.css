@@ -2,6 +2,9 @@
   --ui: 'Google Sans Variable', 'Segoe UI', system-ui, sans-serif;
   --mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
   --display: var(--ui);
+  /* The width of the page column. It grows with the window in steps, so a wide or ultrawide screen shows more cards
+     per row instead of one narrow strip in the middle. */
+  --col: 1180px;
   --rail-w: 236px;
   --row-h: 32px;
   color-scheme: dark;
@@ -110,7 +113,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width
 .tabs button.on { background: var(--accent); color: var(--accent-ink); }
 .content { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; padding: 8px 28px 28px; position: relative; z-index: 1; scrollbar-gutter: stable; }
 .statusbar { height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 28px; font-size: 12px; color: var(--faint); border-top: 1px solid var(--line); background: var(--rail); position: relative; z-index: 2; }
-.page { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.page { max-width: var(--col); margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .row { display: flex; align-items: center; gap: 12px; }
 .wrap { flex-wrap: wrap; }
 .pad { padding: 18px 20px; }
@@ -274,10 +277,10 @@ h2 { margin: 0 0 10px; font-size: 16px; }
 .icon.r5 { box-shadow: 0 0 0 2px var(--gold); } .icon.r4 { box-shadow: 0 0 0 2px var(--purple); }
 
 /* ---------------------------------------------------------------- history -------------------- */
-.toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .toolbar .gap { flex: 1; }
-.toolbar .search { width: 200px; }
-.toolbar select.field { max-width: 260px; }
+.toolbar .search { width: 150px; }
+.toolbar select.field { max-width: 200px; }
 /* fixed column widths: the time is never clipped, the banner takes what is left and ends in an ellipsis */
 .history-table { table-layout: fixed; width: 100%; }
 .history-table th:nth-child(1) { width: 30%; } .history-table th:nth-child(2) { width: 72px; } .history-table th:nth-child(3) { width: 120px; }
@@ -366,11 +369,14 @@ hr.rule { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 @media (max-width: 1100px) {
   :root { --rail-w: 72px; }
   .rail { padding: 16px 8px; align-items: center; }
-  .rail .brand { font-size: 0; justify-content: center; }
+  .rail .brand { font-size: 0 !important; letter-spacing: 0 !important; justify-content: center; }
   .rail .label.group, .rail .foot { display: none; }
   .rail .nav { justify-content: center; padding-left: 0; padding-right: 0; width: 100%; }
   .rail .nav > span:not(.abbr):not(.badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .rail .nav .badge { position: absolute; top: 6px; right: 10px; margin: 0; }
 }
 /* The title bar shares the page column, so on a wide window the title and the cards keep one left edge. */
-.pagebar { width: 100%; max-width: calc(1180px + 56px); margin-left: auto; margin-right: auto; }
+.pagebar { width: 100%; max-width: calc(var(--col) + 56px); margin-left: auto; margin-right: auto; }
+@media (min-width: 1800px) { :root { --col: 1320px; } }
+@media (min-width: 2400px) { :root { --col: 1680px; } }
+@media (min-width: 3200px) { :root { --col: 2040px; } }
