@@ -12,7 +12,8 @@ const GAMES = [['genshin', 'Genshin'], ['star_rail', 'Star Rail'], ['zenless', '
 const SIZES = [
   [1024, 700, 'small laptop'], [1280, 720, '720p'], [1360, 900, 'default'], [1920, 1080, '1080p'],
   [2560, 1440, '1440p'], [3840, 2160, '2160p'],
-  [2560, 1080, 'ultrawide 21:9'], [3440, 1440, 'ultrawide 21:9 1440'], [5120, 1440, 'super ultrawide 32:9']
+  [2560, 1080, 'ultrawide 21:9'], [3440, 1440, 'ultrawide 21:9 1440'], [5120, 1440, 'super ultrawide 32:9'],
+  [1080, 1920, 'portrait 1080p'], [1440, 2560, 'portrait 1440p'], [2160, 3840, 'portrait 2160p'], [900, 1440, 'portrait 16:10']
 ];
 const app = await startApp();
 const errors = [];
