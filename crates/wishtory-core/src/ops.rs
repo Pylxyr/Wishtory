@@ -5,8 +5,8 @@ use crate::{
     authkey,
     catalog::{
         BannerEntry, BannerSet, BannerStore, Catalog, CatalogStore, ChangeEntry, ChangeScope,
-        CheckOutcome, Components, HistoryEntry, HttpSource, ReleaseStore, Severity, Source,
-        StagedRelease,
+        CheckOutcome, CheckStatus, Components, HistoryEntry, HttpSource, ReleaseStore, Severity,
+        Source, StagedRelease,
     },
     db::Db,
     discover,
@@ -399,9 +399,8 @@ pub struct CatalogStatus {
 
 #[derive(Debug, Clone)]
 pub struct CatalogCheck {
-    /// "up-to-date", "already-checking", "not-ready", "applied" or "needs-review".
-    pub status: String,
-    /// Set for "not-ready": which part is not published yet.
+    pub status: CheckStatus,
+    /// Set for `NotReady`: which part is not published yet.
     pub message: Option<String>,
 }
 
@@ -536,7 +535,7 @@ pub(crate) async fn check_catalog_with(
         .map_err(AppError::Message)?;
     wlog!(Level::Debug, "catalog check: {}", outcome.status());
     let mut check = CatalogCheck {
-        status: outcome.status().into(),
+        status: outcome.status(),
         message: None,
     };
     match &outcome {
@@ -552,9 +551,9 @@ pub(crate) async fn check_catalog_with(
         let impact = impact_for(ctx, &staged).await?;
         if impact.total_affected == 0 && ctx.auto_apply && !changes_pity_rules(&staged) {
             apply_staged(ctx, &staged, true, 0).await?;
-            check.status = "applied".into();
+            check.status = CheckStatus::Applied;
         } else {
-            check.status = "needs-review".into();
+            check.status = CheckStatus::NeedsReview;
         }
     }
     Ok(check)
@@ -1396,7 +1395,7 @@ mod catalog_tests {
         let w = World::new("auto", true);
         let before = w.pulls();
         w.publish("2026-01-20 17:59:59"); // same dates, new versions
-        assert_eq!(w.check(true).status, "applied");
+        assert_eq!(w.check(true).status, CheckStatus::Applied);
         assert_eq!(w.versions(), (2, 5, 6, 3));
         assert!(w.ctx.release.staged().is_none());
         let history = run(get_catalog_history(&w.ctx)).unwrap();
@@ -1442,7 +1441,7 @@ mod catalog_tests {
             r.clone(),
             vec![rule_change(Severity::Minor)],
         ));
-        assert_eq!(w.check(true).status, "applied");
+        assert_eq!(w.check(true).status, CheckStatus::Applied);
         // ... a major one is not.
         let w = World::new("rules-wait-major", true);
         w.source.publish(&envelopes_with_changes(
@@ -1452,7 +1451,7 @@ mod catalog_tests {
             r,
             vec![rule_change(Severity::Major)],
         ));
-        assert_eq!(w.check(true).status, "needs-review");
+        assert_eq!(w.check(true).status, CheckStatus::NeedsReview);
         assert_eq!(w.versions(), (1, 1, 1, 1));
         assert_eq!(
             run(get_catalog_review(&w.ctx))
@@ -1467,7 +1466,7 @@ mod catalog_tests {
     fn the_setting_can_turn_automatic_updates_off() {
         let w = World::new("manual", false);
         w.publish("2026-01-20 17:59:59");
-        assert_eq!(w.check(true).status, "needs-review");
+        assert_eq!(w.check(true).status, CheckStatus::NeedsReview);
         assert_eq!(w.versions(), (1, 1, 1, 1));
         let status = run(get_catalog_status(&w.ctx)).unwrap();
         let waiting = status.waiting.unwrap();
@@ -1481,10 +1480,10 @@ mod catalog_tests {
         let w = World::new("review", true);
         let before = w.pulls();
         w.publish("2026-01-31 17:59:59"); // stretches the banner over pull 2
-        assert_eq!(w.check(true).status, "needs-review");
+        assert_eq!(w.check(true).status, CheckStatus::NeedsReview);
         assert_eq!(w.versions(), (1, 1, 1, 1));
         // Even the next, unforced check (the gate holds) never applies it.
-        assert_eq!(w.check(false).status, "needs-review");
+        assert_eq!(w.check(false).status, CheckStatus::NeedsReview);
         assert_eq!(w.versions(), (1, 1, 1, 1));
         let review = run(get_catalog_review(&w.ctx)).unwrap().unwrap();
         assert_eq!(review.total_affected, 1);
@@ -1590,7 +1589,7 @@ mod catalog_tests {
             .offline
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let check = w.check(false); // gate says not due; nothing is downloaded
-        assert_eq!(check.status, "applied");
+        assert_eq!(check.status, CheckStatus::Applied);
         assert_eq!(w.versions(), (2, 5, 6, 3));
     }
 
