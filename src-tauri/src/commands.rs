@@ -7,10 +7,10 @@ use wishtory_api::api::{
     core_api::{self, Emit, RefreshEvent, WishtoryCore},
     error::ApiError,
     types::{
-        AboutInfo, Account, AffectedPull, AppUpdate, ApplyResult, BannerList, BannerPity, BannerStars,
-        CatalogCheck, CatalogHistoryEntry, CatalogReview, CatalogStatus, CloudBackup, CloudStatus,
-        GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull, ImportSummary,
-        LogEntry,
+        AboutInfo, Account, AffectedPull, AppUpdate, ApplyResult, BannerList, BannerPity,
+        BannerStars, CatalogCheck, CatalogHistoryEntry, CatalogReview, CatalogStatus, CloudBackup,
+        CloudStatus, GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull,
+        ImportSummary, LogEntry,
     },
 };
 
