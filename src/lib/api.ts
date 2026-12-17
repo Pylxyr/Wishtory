@@ -55,6 +55,8 @@ export const api = {
   getHistory: (game: GameId, uid: string, banner: string | null, minRank: number | null = null) =>
     call<T.HistoryPull[]>('get_history', { game, uid, banner, minRank }),
   getPity: (game: GameId, uid: string) => call<T.BannerPity[]>('get_pity', { game, uid }),
+  /** Every 5★ (`rank` 5) or 4★ (`rank` 4) pull of one banner, oldest first; `getPity` only carries the newest ones. */
+  getBannerPulls: (game: GameId, uid: string, banner: string, rank: 4 | 5) => call<T.BannerStars>('get_banner_pulls', { game, uid, banner, rank }),
   getCatalog: () => call<T.GameCatalog>('get_catalog'),
   getBanners: () => call<T.BannerList>('get_banners'),
   getCatalogStatus: () => call<T.CatalogStatus>('get_catalog_status'),

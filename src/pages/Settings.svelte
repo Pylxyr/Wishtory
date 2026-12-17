@@ -16,7 +16,8 @@
     busy = true;
     try {
       const r = await api.checkCatalog(true);
-      app.catalogStatus = await api.getCatalogStatus();
+      if (r.status === 'applied') await app.reloadCatalog(); // the old banners and pity must not stay on screen
+      else app.catalogStatus = await api.getCatalogStatus();
       app.toast(r.status === 'up_to_date' ? 'The game catalog is up to date.' : r.status === 'applied' ? 'A catalog update was applied.' : r.status === 'needs_review' ? 'An update is waiting for your review.' : (r.message ?? 'Try again later.'), 'info');
     } catch (e) { app.toast(asError(e).message, 'err'); }
     busy = false;
@@ -28,8 +29,7 @@
       const r = await api.applyCatalog(review.version, review.fingerprint);
       app.toast(r.stale ? 'Your pulls changed since this review. Review it again.' : 'Catalog updated.', r.applied ? 'ok' : 'info');
       review = r.stale ? await api.getCatalogReview() : null;
-      app.catalogStatus = await api.getCatalogStatus(); app.catalog = await api.getCatalog(); app.banners = await api.getBanners();
-      await app.loadPity();
+      await app.reloadCatalog();
     } catch (e) { app.toast(asError(e).message, 'err'); }
   }
   async function later() { try { await api.dismissCatalog(); review = null; app.catalogStatus = await api.getCatalogStatus(); } catch (e) { app.toast(asError(e).message, 'err'); } }

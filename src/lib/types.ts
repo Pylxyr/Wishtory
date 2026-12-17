@@ -23,6 +23,7 @@ export interface BannerPity {
   guaranteed: boolean | null; guarantee_odds: number | null; total: number; five_stars: number; four_stars: number;
   avg_five_pity: number | null; avg_four_pity: number | null; recent_fives: FiveStar[]; recent_fours: FourStar[];
 }
+export interface BannerStars { fives: FiveStar[]; fours: FourStar[] }
 export interface BannerFilter { key: string; label: string }
 export interface GameMeta { game: GameId; banners: BannerFilter[] }
 

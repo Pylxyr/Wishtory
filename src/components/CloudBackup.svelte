@@ -62,7 +62,6 @@
     try {
       const r = await api.cloudRestore(id, restorePass || null);
       await app.reloadAccounts();
-      await app.loadPity();
       app.toast(`Restored ${plural(r.added, 'new pull')} across ${plural(r.accounts, 'account')}.`, 'ok');
       restoring = null;
       restorePass = '';
