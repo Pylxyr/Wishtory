@@ -4948,7 +4948,7 @@ dependencies = [
 
 [[package]]
 name = "wishtory"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "tauri",
  "tauri-build",
@@ -4958,7 +4958,7 @@ dependencies = [
 
 [[package]]
 name = "wishtory-api"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde",
  "wishtory-core",
@@ -4966,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "wishtory-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "argon2",
  "base64 0.23.1",
