@@ -228,3 +228,8 @@ test('publishing uploads every component before the manifest', () => {
   const uploadsManifest = workflow.slice(components, manifest);
   assert.ok(!/manifest\.envelope\.json/.test(uploadsManifest.replace(/#.*$/gm, '')), 'the component step must not upload the manifest');
 });
+
+test('the summary for GitHub neutralises mentions and links in names and notes', () => {
+  const out = summarize([{ severity: 'info', summary: 'New: “@someone”', note: 'see [here](https://evil.example)' }]);
+  assert.ok(!out.includes('@someone') && !out.includes('evil.example'), out);
+});

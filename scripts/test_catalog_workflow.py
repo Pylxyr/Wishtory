@@ -11,6 +11,7 @@
 Each block is cut out of its workflow file (not copied here, so the two cannot drift apart) and run in temporary
 git repositories, with `gh` replaced by a stub that answers from environment variables.
 """
+import json
 import os
 import re
 import subprocess
@@ -22,8 +23,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "catalog-proposal.yml"
 AUTOMERGE = ROOT / ".github" / "workflows" / "catalog-automerge.yml"
-MATERIALS = "src/data/materials.json"
-FILES = ["catalog/catalog.json", "catalog/banners.json", "catalog/manifest.json", MATERIALS]
+ICONS = "src/data/icons.json"
+FILES = ["catalog/catalog.json", "catalog/banners.json", "catalog/manifest.json", ICONS]
+# What scripts/candidate-fingerprint.mjs reads, as the repository starts.
+BASE = {
+    "catalog/catalog.json": {"catalog_version": 1, "generated_at": "a", "items": []},
+    "catalog/banners.json": {"banners_version": 1, "generated_at": "a", "banners": []},
+    "catalog/rules.json": {"rules_version": 1, "games": {}},
+    "catalog/manifest.json": {},
+    ICONS: {"genshin_icons": {}},
+}
 BODY = "Candidate generated.\n\n### New 5-star characters\n\n- Someone (nap)\n"
 
 
@@ -49,6 +58,10 @@ def write(root, name, text):
     path.write_text(text, newline="\n")  # LF on every system: bash, git and the workflow compare bytes
 
 
+def catalog(*ids, version=2, at="b"):
+    return json.dumps({"catalog_version": version, "generated_at": at, "items": [{"game": "nap", "id": i} for i in ids]}) + "\n"
+
+
 class SkipIfUnchanged(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -59,33 +72,52 @@ class SkipIfUnchanged(unittest.TestCase):
         git(root, "init", "--bare", "-b", "main", str(self.origin))
         git(root, "clone", str(self.origin), str(self.work))
         git(self.work, "checkout", "-b", "main")
-        for name in FILES:
-            write(self.work, name, "{}\n")
+        for name, doc in BASE.items():
+            write(self.work, name, json.dumps(doc) + "\n")
+            write(self.runner / "main", name, json.dumps(doc) + "\n")
+        write(self.work, "scripts/candidate-fingerprint.mjs", (ROOT / "scripts" / "candidate-fingerprint.mjs").read_text())
         git(self.work, "add", "-A")
         git(self.work, "commit", "-m", "base")
         git(self.work, "push", "origin", "main")
         # The branch an earlier run pushed: one commit on main holding the candidate.
         git(self.work, "checkout", "-b", "catalog-refresh")
-        write(self.work, FILES[0], '{"items": ["new"]}\n')
+        write(self.work, FILES[0], catalog("new", at="yesterday"))
         git(self.work, "commit", "-am", "chore: update game catalog and banner list")
         git(self.work, "push", "origin", "catalog-refresh")
-        # Today's run starts from main again and regenerates the same files (unstaged, as the workflow has them).
+        # Today's run starts from main again and regenerates it, with another timestamp.
         git(self.work, "checkout", "main")
         git(self.work, "fetch", "origin")
-        write(self.work, FILES[0], '{"items": ["new"]}\n')
-        # `gh pr list ... --json state|body --jq ...`: answer from the environment, as gh's --jq would.
+        write(self.work, FILES[0], catalog("new", at="today"))
+        # `gh pr list` and `gh issue list`: answer from the environment through the --jq filter, as gh would.
         stub = root / "bin" / "gh"
-        stub.write_text('#!/bin/bash\ncase "$*" in *"--json state"*) printf "%s" "$FAKE_PR_STATE";; *"--json body"*) printf "%s" "$FAKE_PR_BODY";; esac\n', newline="\n")
+        stub.write_text(
+            '#!/bin/bash\nfilter="${@: -1}"\ncase "$1 $2" in\n'
+            '"pr list") case "$*" in *"--state closed"*) jq -r "$filter" <<<"$FAKE_CLOSED_PRS";; *) jq -r "$filter" <<<"$FAKE_PRS";; esac;;\n'
+            '"issue list") jq -r "$filter" <<<"$FAKE_ISSUES";;\n*) exit 9;;\nesac\n',
+            newline="\n",
+        )
         stub.chmod(0o755)
         self.path = f"{root / 'bin'}:{os.environ['PATH']}"
-        write(self.runner, "pr-body.md", BODY)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def skipped(self, state="OPEN", body=BODY.rstrip("\n"), keep="false") -> bool:
-        script = f'set -eo pipefail\nKEEP_BRANCH={keep}\n{block()}\necho CONTINUED\n'
-        env = {**os.environ, "PATH": self.path, "RUNNER_TEMP": str(self.runner), "FAKE_PR_STATE": state, "FAKE_PR_BODY": body}
+    def fingerprint(self) -> str:
+        out = subprocess.run(["node", "scripts/candidate-fingerprint.mjs", str(self.runner / "main"), "."], cwd=self.work, capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+
+    def body(self, fingerprint=None) -> str:
+        return f"{BODY}\n<!-- proposal:{fingerprint or self.fingerprint()} -->"
+
+    def skipped(self, state="OPEN", body=None, keep="false", closed=(), issues=()) -> bool:
+        write(self.runner, "pr-body.md", self.body() + "\n")
+        fingerprint = self.fingerprint()
+        prs = [{"state": state, "body": self.body() if body is None else body}] if state else []
+        script = f'set -eo pipefail\nKEEP_BRANCH={keep}\nfingerprint={fingerprint}\nready_title=t\nmkdir -p "$RUNNER_TEMP/branch"\n{block()}\necho CONTINUED\n'
+        env = {
+            **os.environ, "PATH": self.path, "RUNNER_TEMP": str(self.runner), "GITHUB_STEP_SUMMARY": str(self.runner / "summary"),
+            "FAKE_PRS": json.dumps(prs), "FAKE_CLOSED_PRS": json.dumps(list(closed)), "FAKE_ISSUES": json.dumps(list(issues)),
+        }
         out = subprocess.run(["bash", "-c", script], cwd=self.work, env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return "CONTINUED" not in out.stdout
@@ -97,25 +129,40 @@ class SkipIfUnchanged(unittest.TestCase):
         # New problems or drafts in the report, with identical files, must still reach the pull request.
         self.assertFalse(self.skipped(body="an older description"))
 
-    def test_a_closed_pull_request_with_the_same_candidate_stays_closed(self):
-        self.assertTrue(self.skipped(state="CLOSED", body="anything"))
+    def test_a_closed_proposal_stays_closed_even_after_main_moved(self):
+        closed = [{"state": "CLOSED", "body": self.body()}]
+        self.assertTrue(self.skipped(state="CLOSED", closed=closed))
+        git(self.work, "commit", "--allow-empty", "-m", "unrelated change on main")
+        git(self.work, "push", "origin", "HEAD:main")
+        git(self.work, "fetch", "origin")
+        self.assertTrue(self.skipped(state="", closed=closed))
+
+    def test_a_closed_ready_for_review_issue_counts_too(self):
+        self.assertTrue(self.skipped(state="", issues=[{"body": self.body()}]))
+
+    def test_a_closed_proposal_comes_back_when_its_content_changes(self):
+        closed = [{"state": "CLOSED", "body": self.body()}]
+        write(self.work, FILES[0], catalog("new", "another"))
+        self.assertFalse(self.skipped(state="CLOSED", closed=closed))
+
+    def test_a_merged_pull_request_is_not_an_answer(self):
+        self.assertFalse(self.skipped(state="MERGED", closed=[{"state": "MERGED", "body": self.body()}]))
 
     def test_no_pull_request_yet_is_not_skipped(self):
-        self.assertFalse(self.skipped(state="", body=""))
+        self.assertFalse(self.skipped(state=""))
 
-    def test_a_different_candidate_is_not_skipped(self):
-        write(self.work, FILES[0], '{"items": ["new", "another"]}\n')
+    def test_a_different_candidate_on_the_branch_is_not_skipped(self):
+        write(self.work, FILES[0], catalog("new", "another"))
         self.assertFalse(self.skipped())
 
     def test_a_branch_built_on_an_older_main_is_rebuilt(self):
-        git(self.work, "checkout", "main")
+        git(self.work, "stash")
         write(self.work, "README.md", "main moved\n")
         git(self.work, "add", "README.md")
         git(self.work, "commit", "-m", "unrelated change on main")
         git(self.work, "push", "origin", "main")
         git(self.work, "fetch", "origin")
-        git(self.work, "checkout", "-B", "scratch", "origin/main")
-        write(self.work, FILES[0], '{"items": ["new"]}\n')
+        git(self.work, "stash", "pop")
         self.assertFalse(self.skipped())
 
     def test_a_branch_a_person_worked_on_is_never_skipped(self):
@@ -126,23 +173,9 @@ class SkipIfUnchanged(unittest.TestCase):
         git(self.work, "fetch", "--prune", "origin")
         self.assertFalse(self.skipped())
 
-    def test_a_changed_materials_list_is_not_skipped(self):
-        # Only the farming list differs from the pushed branch: it is part of the candidate, so it must be pushed.
-        write(self.work, MATERIALS, '{"books": ["new"]}\n')
+    def test_changed_picture_names_are_not_skipped(self):
+        write(self.work, ICONS, '{"genshin_icons": {"1": "a"}}\n')
         self.assertFalse(self.skipped())
-
-    def test_the_same_materials_list_on_the_branch_is_skipped(self):
-        git(self.work, "checkout", "--", ".")  # drop the files setUp regenerated; they are written again below
-        git(self.work, "checkout", "-B", "catalog-refresh", "main")  # one commit on main, now with both files
-        write(self.work, FILES[0], '{"items": ["new"]}\n')
-        write(self.work, MATERIALS, '{"books": ["new"]}\n')
-        git(self.work, "commit", "-am", "chore: update game catalog and banner list")
-        git(self.work, "push", "--force", "origin", "catalog-refresh")
-        git(self.work, "checkout", "main")
-        git(self.work, "fetch", "origin")
-        write(self.work, FILES[0], '{"items": ["new"]}\n')
-        write(self.work, MATERIALS, '{"books": ["new"]}\n')
-        self.assertTrue(self.skipped())
 
 
 class OpenPr(unittest.TestCase):
@@ -187,7 +220,7 @@ class AllowedFiles(unittest.TestCase):
         git(root, "init", "--bare", "-b", "main", str(origin))
         git(root, "clone", str(origin), str(self.work))
         git(self.work, "checkout", "-b", "main")
-        for name in [*FILES, "README.md", "catalog/rules.json", "src/data/icons.json"]:
+        for name in [*FILES, "README.md", "catalog/rules.json"]:
             write(self.work, name, "{}\n")
         git(self.work, "add", "-A")
         git(self.work, "commit", "-m", "base")
@@ -214,38 +247,22 @@ class AllowedFiles(unittest.TestCase):
     def test_the_item_catalog_and_its_manifest_are_accepted(self):
         self.assertEqual(self.verdict("catalog/catalog.json", "catalog/manifest.json"), "accepted")
 
-    def test_the_materials_list_may_come_with_them(self):
-        self.assertEqual(self.verdict("catalog/catalog.json", "catalog/manifest.json", MATERIALS), "accepted")
+    def test_the_picture_names_may_come_with_them(self):
+        self.assertEqual(self.verdict("catalog/catalog.json", "catalog/manifest.json", ICONS), "accepted")
 
     def test_any_extra_file_is_held(self):
-        for extra in ["catalog/banners.json", "catalog/rules.json", "README.md", "src/data/icons.json", "src/data/materials.json.bak", "app/assets/data/materials.json"]:
+        for extra in ["catalog/banners.json", "catalog/rules.json", "README.md", "src/data/icons.json.bak", "app/assets/data/icons.json"]:
             with self.subTest(extra=extra):
-                held = self.verdict("catalog/catalog.json", "catalog/manifest.json", MATERIALS, extra)
+                held = self.verdict("catalog/catalog.json", "catalog/manifest.json", ICONS, extra)
                 self.assertTrue(held.startswith("HELD:"), held)
                 self.assertIn(extra, held)
                 held = self.verdict("catalog/catalog.json", "catalog/manifest.json", extra)
                 self.assertTrue(held.startswith("HELD:"), held)
 
-    def test_the_materials_list_alone_or_without_the_manifest_is_held(self):
-        for changed in [(MATERIALS,), ("catalog/catalog.json", MATERIALS), ("catalog/manifest.json", MATERIALS), ("catalog/catalog.json",)]:
+    def test_the_picture_names_alone_or_without_the_manifest_is_held(self):
+        for changed in [(ICONS,), ("catalog/catalog.json", ICONS), ("catalog/manifest.json", ICONS), ("catalog/catalog.json",)]:
             with self.subTest(changed=changed):
                 self.assertTrue(self.verdict(*changed).startswith("HELD:"))
-
-
-class MaterialsPathAgrees(unittest.TestCase):
-    """The script, both workflows and the docs must name one path, and a file must be there."""
-
-    def test_script_workflows_and_the_bundled_file_name_the_same_path(self):
-        script = (ROOT / "scripts" / "update-materials.mjs").read_text()
-        match = re.search(r"export const DEFAULT_OUT = '([^']+)';", script)
-        self.assertTrue(match, "update-materials.mjs has no DEFAULT_OUT")
-        self.assertEqual(match.group(1), MATERIALS)
-        self.assertTrue((ROOT / MATERIALS).is_file(), "the bundled materials file is missing")
-        proposal, automerge = WORKFLOW.read_text(), AUTOMERGE.read_text()
-        self.assertIn("npm run materials:update", proposal)
-        self.assertRegex(proposal, rf"git add [^\n]*{re.escape(MATERIALS)}")
-        self.assertIn(MATERIALS, cut(AUTOMERGE, "ALLOWED-FILES"))
-        self.assertNotIn("app/assets", proposal + automerge + script)
 
 
 if __name__ == "__main__":

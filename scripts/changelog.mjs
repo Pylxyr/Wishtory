@@ -23,6 +23,7 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { plain } from './markdown.mjs';
 
 export const SEVERITIES = ['major', 'minor', 'info'];
 const RANK = { major: 0, minor: 1, info: 2 };
@@ -332,7 +333,7 @@ export function summarize(changes) {
     const group = changes.filter((c) => c.severity === severity);
     if (group.length === 0) continue;
     lines.push(`**${severity[0].toUpperCase()}${severity.slice(1)}** (${group.length})`, '');
-    for (const c of group) lines.push(`- ${c.summary}${c.note ? ` _${c.note}_` : ''}`);
+    for (const c of group) lines.push(`- ${plain(c.summary)}${c.note ? ` _${plain(c.note)}_` : ''}`);
     lines.push('');
   }
   return `${lines.join('\n')}\n`;
