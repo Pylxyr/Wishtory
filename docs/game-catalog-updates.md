@@ -10,7 +10,15 @@ Wishtory separates metadata updates from app releases. The desktop app requests 
 
 These projects and their data remain theirs; Wishtory is an independent, non-affiliated client. Catalog records are factual game metadata, and the source links above are provided for attribution and review.
 
-The **Review game catalog updates** workflow runs each Monday and can also be run manually from GitHub Actions after a game patch. It builds a candidate, checks required metadata and minimum per-game counts, retains known rows omitted by an upstream refresh, and creates or updates a PR. If an earlier run already pushed the `catalog-refresh` branch but no PR was opened (for example Actions was not allowed to create one), the next run opens the PR for that branch even though it finds nothing new to commit. It also tracks the banner schedule (see below). Review the diff before merging. The action never edits wish records, and it never edits the pity rules (`catalog/rules.json`, see below), which are changed by hand in a PR.
+The **Review game catalog updates** workflow runs every day (see below) and can also be run manually from GitHub Actions after a game patch. It builds a candidate, checks required metadata and minimum per-game counts, retains known rows omitted by an upstream refresh, and creates or updates a PR. If an earlier run already pushed the `catalog-refresh` branch but no PR was opened (for example Actions was not allowed to create one), the next run opens the PR for that branch even though it finds nothing new to commit. It also tracks the banner schedule (see below). Review the diff before merging.
+
+Each game is updated on its own, and requests are tried three times with a time limit. A source that cannot be read, or whose shape changed, leaves that game as it was; the rest is still proposed, and the run then fails. A scheduled run that fails (that, or a merge conflict on the review branch) opens or updates one issue, "Scheduled catalog check failed", which the next successful run closes.
+
+A value the released app does not accept (a new element, path or specialty; the lists are in `scripts/lint-catalog.mjs`) is never put into the catalog: the item is left out, or kept as it was, and the report says so. Publish such a value only after an app release that accepts it.
+
+**A closed proposal stays closed.** The PR description ends with a fingerprint of what it changes (without version numbers and timestamps). A candidate with the fingerprint of a PR or "ready for review" issue that you closed is not opened again until what it changes is different. Removing that line from the closed PR lets the proposal come back.
+
+`npm run catalog:lint` checks the catalog and banner list the way the released app does, and also refuses banners that end before they start, unknown featured items, a wrong rarity or kind, duplicate ids, and overlapping banners of one channel that feature the same item. CI runs it, and so does the publishing workflow before it signs. The action never edits wish records, and it never edits the pity rules (`catalog/rules.json`, see below), which are changed by hand in a PR.
 
 ### Automatic merge
 
@@ -18,19 +26,23 @@ The **Merge safe game catalog updates** workflow (`catalog-automerge.yml`) merge
 
 - CI passed on the exact commit that is merged, and the branch is up to date with `main`, so the merged tree is the tree CI tested.
 - Every commit is the bot's own: a commit by a person means a person wants to review it.
-- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (each run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match), and with them, optionally, `src/data/materials.json`, the Genshin materials list (see below). A change to `catalog/banners.json`, a change to the materials list on its own, or any other file always waits for you. `scripts/test_catalog_workflow.py` runs this check from the workflow file.
+- The only files changed are `catalog/catalog.json` and `catalog/manifest.json` (each run keeps the manifest's component versions in step with the feeds through `npm run catalog:sync`; a Rust test requires them to match), and with them, optionally, `src/data/icons.json`, the picture names (see below). A change to `catalog/banners.json`, a change to the picture names on its own, or any other file always waits for you. `scripts/test_catalog_workflow.py` runs this check from the workflow file.
 - Every entry of the change log this release would publish is `info` (new items with a name no other item has). A rename, trait fix, rarity change or removal (`minor` or `major`) waits for you.
 
 New 5★ characters need a banner entry. Only Genshin's banners are drafted from a published schedule (Paimon.moe). Honkai: Star Rail and Zenless Zone Zero banners are entered by hand from the official announcements: for Zenless Zone Zero the report offers draft rows with dates inferred from the version cadence, which are a starting point to check, and for Honkai: Star Rail it only gives context (see below). Rows for a version that is announced but has not started are marked as such in the commit message. When a merged PR listed any, the workflow opens the issue "New 5-star character needs a banner entry" (or adds to the open one) and copies that part of the PR description into it, draft rows included, because the description is gone from view after the merge and the next check no longer reports a character that is already in the catalog.
 
 To switch it off, set the repository variable `CATALOG_AUTOMERGE` to `false` (Settings, Secrets and variables, Actions, Variables). It needs *Allow rebase merging* on, and it cannot merge if a branch rule demands a review, since the workflow token cannot approve its own PR; the run then fails with a message and you merge by hand. Loosen the severity rule in the "Check that the candidate is safe to merge" step if you want minor changes merged too.
 
-After merge, **Publish signed game catalog** sets the versions, signs the catalog, the banner list and the rules using the repository secret and updates the `catalog-v1` release assets (`catalog.envelope.json`, `banners.envelope.json`, `rules.envelope.json`). It only publishes a file whose content differs from what is published now. The app checks once per day when online and keeps its last valid cache when a feed is unavailable or invalid.
+After merge, **Publish signed game catalog** runs the catalog check, the catalog and script tests and the core crate's tests; only when they pass, and only on `main`, it sets the versions, signs the catalog, the banner list and the rules with `CATALOG_SIGNING_KEY` and updates the `catalog-v1` release assets (`catalog.envelope.json`, `banners.envelope.json`, `rules.envelope.json`). It only publishes a file whose content differs from what is published now. The app checks once per day when online and keeps its last valid cache when a feed is unavailable or invalid.
 
 Two details keep the version numbers trustworthy:
 
-- The workflow reads what is published through `scripts/fetch-published.sh`. Only "the release does not exist yet" counts as a first publish; any other failure (network, rate limit) stops the run, because publishing from a wrong baseline could produce a version lower than the live one, which every app ignores.
-- The app prefers a cached feed over the copy bundled in its installer when the cache's version is not lower. The **Release** workflow therefore stamps the published versions into the bundled `catalog/*.json` before building (`prepare-catalog.mjs --stamp`), so a fresh install is never outranked by older cached content after an upgrade.
+- The workflow reads what is published through `scripts/fetch-published.sh`. Only "the release does not exist yet" counts as a first publish; any other failure (network, rate limit), and a release that lacks one of the four envelopes, stops the run, because publishing from a wrong baseline could produce a version lower than the live one, which every app ignores.
+- The app prefers a cached feed over the copy bundled in its installer when the cache's version is not lower. The **Release** workflow therefore stamps the published versions into the bundled `catalog/*.json` before building (`prepare-catalog.mjs --stamp`), so a fresh install is never outranked by older cached content after an upgrade. Linux builds from source do the same with `scripts/stamp-catalog.mjs` (the installer and both PKGBUILDs). It believes only signed published files, and leaves data that is older than what is published at its own number, so that the app downloads the newer one.
+
+### When an upload failed
+
+An upload replaces a file by deleting it first, so a failure half-way can leave the release without it, and the next run stops with "lacks: <file>". The published manifest still names the last version of each feed under `components`. Make sure the version in the matching `catalog/<name>.json` is higher than that number (raise it in a PR if not), then run **Publish signed game catalog** by hand with `allow_missing` ticked. If the manifest itself is what is missing, set `manifest_version` in `catalog/manifest.json` above the last one you know was published (the catalog history in the app, or an earlier run's log).
 
 App versions up to 0.0.2 asked for `catalog.json` and `banners.json`, names the workflow never uploaded, so their update checks always ended in a 404. The workflow keeps a copy of both envelopes under those old names so those apps start receiving updates.
 
@@ -60,12 +72,9 @@ The daily workflow runs `npm run banners:track`. Paimon.moe publishes Genshin Im
 
 Genshin drafts go into the review PR as changes to `catalog/banners.json`. The Zenless drafts and the Star Rail note are only text in the report, on purpose: a row with inferred dates must never reach the published list unless a person checked it, and keeping `banners.json` untouched also keeps an item-only update eligible for automerge. You paste the row you want after checking the notice. When the check changes no file but has something to review, it opens or updates one issue titled "Banner list needs review", and closes it when there is nothing left. Always check drafts against the official notice: Paimon.moe is a community source and can lag or be wrong.
 
-### Genshin materials list
+### Picture names
 
-After the banner tracking, the workflow runs `npm run materials:update` (`scripts/update-materials.mjs`). It reads Paimon.moe's data modules as plain data (never running them) and writes `src/data/materials.json`: which talent books and weapon materials can be farmed on which weekday, and which characters and weapons use them. Items are matched to the catalog through `paimon_key` and written by catalog name; anything that cannot be matched is reported in the log, never guessed. Paimon.moe lists no farm days for the weapon series of the newest regions, so those come from `SERIES_OVERRIDES` in the script; add the three series of a new region there, checked against the in-game domain schedule.
-
-- A failure of this step only prints a warning; the catalog update goes on without it. The script refuses a result with fewer than ten series of either kind, or with far fewer characters and weapons than the file already has.
-- The file is part of the review PR (and of the "identical candidate" comparison above). It is bundled with the app, so it only reaches people with the next app release. The window does not read it yet: it is kept current for the Genshin farming screen, which does not exist.
+`src/data/icons.json` maps item ids to Enka's picture names (Genshin and Zenless) and Genshin character names to elements. `update-catalog.mjs` rebuilds it from the same Enka files as the items, keeping entries upstream no longer lists. It is bundled with the app, so it only reaches people with the next app release.
 
 ## Zenless rerun channels
 
@@ -102,11 +111,19 @@ People see one **Game catalog**, labelled with the day its manifest was publishe
 
 Wishtory downloads and verifies a newer release but does not use it yet, then checks on the person's own PC which saved pulls it would read differently (banner, 50/50 result, pity number, displayed name or rarity). A release that affects no pull is applied by itself (a setting turns that off) and noted in the catalog history. A release that affects even one pull waits: a notice at start-up and a badge on Settings, and a review page with the change log by severity and the affected pulls per account, with **Apply** and **Not now**. Severity does not decide this for items and banners: any affected pull needs a review. The one exception is a `major` change to the pity rules (hard or soft pity, the 50/50 odds): it changes what the Pity page says about every account even when no saved pull is placed differently, so it always waits for a person, whatever the setting says. Nothing about the person's history leaves the PC: the check is a plain request for the fixed public files.
 
+## Known gaps in the data
+
+- No item has `aliases`, so names are matched in English only as the catalog spells them.
+- Few banner entries list their 4★ rate-ups (`featured_4`).
+- The Honkai: Star Rail banner list starts in August 2025 and the Zenless Zone Zero one in July 2024, so older pulls match no banner.
+- A Genshin rerun of a permanent-pool item is recorded twice: as a banner in `banners.json` and as a `featured_windows` date range in `rules.json`. Change both together.
+
 ## One-time setup
 
-1. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
-2. Name the secret `CATALOG_SIGNING_KEY`.
-3. Set its value to the complete PEM text from the ignored local file `catalog/catalog-signing-key.pem`.
+1. In GitHub, open **Settings → Environments** and create `catalog-signing` (GitHub also creates it, unprotected, on the first run).
+2. Under **Deployment branches and tags**, allow only `main`. Add required reviewers if every publish should wait for a person.
+3. Add a secret to the environment named `CATALOG_SIGNING_KEY`, with the complete PEM text from the ignored local file `catalog/catalog-signing-key.pem`.
+4. If a repository secret of the same name exists, delete it. Until then, a workflow on any branch could read the key.
 
 The public half is checked in at `catalog/catalog-public-key.txt` and embedded into the app for signature verification. Never commit or paste the private key into an issue, PR, or chat. The private file is excluded by `.gitignore`.
 
@@ -124,4 +141,4 @@ Replacing the key in a single step (what a one-line change to `catalog-public-ke
 
 If a catalog PR introduced bad metadata, restore the prior item data in a new PR. Merge it to publish a new signed asset: the version is raised automatically, because clients reject lower versions and a rollback must be published as a newer version containing the restored data.
 
-The local scripts are `npm run catalog:test`, `npm run catalog:update`, `npm run catalog:sync`, `npm run banners:track`, `npm run materials:update` and `npm run catalog:sign`. `scripts/prepare-catalog.mjs` and `scripts/fetch-published.sh` are run by the workflows only. A local catalog update needs internet access to the upstream sources; the scheduled GitHub Action has that access.
+The local scripts are `npm run catalog:test`, `npm run catalog:lint`, `npm run catalog:update`, `npm run catalog:sync`, `npm run banners:track` and `npm run catalog:sign`, and `npm run scripts:test` for the Python tests. `scripts/prepare-catalog.mjs` and `scripts/fetch-published.sh` are run by the workflows only. A local catalog update needs internet access to the upstream sources; the scheduled GitHub Action has that access.
