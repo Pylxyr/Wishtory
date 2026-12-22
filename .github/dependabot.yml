@@ -16,6 +16,17 @@ updates:
       interval: weekly
     commit-message:
       prefix: deps
+    # These are released together and break when only some move.
+    groups:
+      tauri:
+        patterns: ["tauri", "tauri-*"]
+  # The Rust version in rust-toolchain.toml, which CI and releases build with.
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
   # The interface's npm packages (package.json at the root).
   - package-ecosystem: npm
     directory: /
@@ -23,6 +34,11 @@ updates:
       interval: weekly
     commit-message:
       prefix: deps
+    groups:
+      tauri:
+        patterns: ["@tauri-apps/*"]
+      svelte:
+        patterns: ["svelte", "svelte-*", "@sveltejs/*", "@tsconfig/svelte"]
     ignore:
       # TypeScript 7 is the native rewrite and has no compiler API that svelte-check and the Svelte language tools can
       # use yet, so `npm run check` would stop working. Stay on ~5.6 and look again when svelte-check supports 7.
