@@ -30,6 +30,20 @@ at the contract `src/lib/backend/types.gen.ts`.
 - Search with `rg`. No new dependency beyond those named in a task without saying why in the report.
 - Comments say why, in plain English, where the code cannot. Line width 140 in Svelte and TypeScript.
 
+## Closing the review
+
+Every finding, low ones included, ends in one of three states, written in the Status column of the review: fixed, with the test or check that proves it;
+not fixed, with the reason; or waiting on the owner, with what they need to do. The branch is not finished while a Status cell is empty.
+
+| Findings | Task |
+| :--- | :--- |
+| D1 to D22, P2, P4, P5, P7 | R1 (the `.xlsx` entry of D22: R2) |
+| S1 to S25, P6 | R2 |
+| P1, P3, P8, F1 to F15 | U1 to U7 |
+| T1 to T14, T16 | T1 |
+| T15 | T2 |
+| T17 | T3 |
+
 ## Review focus
 
 1. An account whose game runs in Japanese or Chinese, stored before the upgrade without item ids: outcomes and icons must be right after it.
@@ -84,7 +98,7 @@ at the contract `src/lib/backend/types.gen.ts`.
   with a warning in `ImportSummary.warnings` or the log. An import that saves nothing creates no account.
 - Safety copies: `VACUUM INTO` a `backups` folder beside the database before upgrade, clear, delete and restore; keep five.
 
-**Tests:** one failing test first for each of D1 to D19 and D21 (the reproductions are in the review folder), then
+**Tests:** one failing test first for each of D1 to D22 (the reproductions are in the review folder), then
 `rates_reproduce_published_overall_rate`, `luck_is_half_at_the_median`, `plan_reaches_certainty_at_the_worst_case`,
 `upgrade_from_every_older_schema_keeps_every_pull`, `history_of_50k_pulls_is_columns_and_under_4_mb`, and the review focus items 1, 2 and 4.
 
@@ -127,7 +141,7 @@ into a folder), `src-tauri/**` except the command bodies R1 changes; create `src
 - Art cache: only the two hosts and `.png`, `.webp`, `.jpg` paths with plain characters; no redirects; 8 MB per picture, 300 MB in all, least
   recently used goes first; type checked by content; served with a long `Cache-Control` and `Access-Control-Allow-Origin` for the page.
 
-**Tests:** S1 to S11 each get a failing test first where the behaviour can be driven on Linux.
+**Tests:** S1 to S25 and P6 each get a failing test first where the behaviour can be driven on Linux.
 
 ### Task U1: Interface foundation
 
