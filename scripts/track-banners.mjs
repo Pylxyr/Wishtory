@@ -2,8 +2,8 @@
 //
 //   node scripts/track-banners.mjs [--previous old-catalog.json] [--report banners-report.md] [--sources sources.json]
 //
-// --sources is the file update-catalog.mjs wrote with --report: what it lists is put into the report, and a
-// Paimon.moe list that cannot be read here is added to it. One unreadable list does not stop the other.
+// --sources is the file update-catalog.mjs wrote with --report: its warnings are put into the report, and a
+// Paimon.moe list that cannot be read here is added to its failures. One unreadable list does not stop the other.
 //
 // Only Genshin Impact has a machine-readable public schedule, so the draft covers its character and weapon
 // events (Paimon.moe's `characters` and `weapons` lists; the Chronicled Wish list is not tracked).
@@ -303,7 +303,8 @@ if (import.meta.main) {
   sources.failures.push(...tracked.failures);
   for (const line of tracked.failures) console.log(`::warning::${line}`);
   if (sourcesPath) await writeFile(sourcesPath, `${JSON.stringify(sources)}\n`);
-  const problems = [...sources.failures, ...sources.warnings, ...tracked.problems];
+  // Failed sources are not listed here: the workflow has an issue of its own for them.
+  const problems = [...sources.warnings, ...tracked.problems];
   if (added.length) await writeFile(bannersPath, insertRows(bannersText, added));
   const newItems = newFiveStarItems(previous, catalog.items);
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');

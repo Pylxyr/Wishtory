@@ -90,6 +90,7 @@ jobs:
         shell: bash
         run: |
           report="$RUNNER_TEMP/banners-report.md"
+          failures="$(jq -r '.failures[] | "- " + .' "$RUNNER_TEMP/sources.json")"
           issue_title="Banner list needs review"
           ready_title="Catalog update ready for review"
 
@@ -128,7 +129,8 @@ jobs:
               else
                 gh issue create --title "$issue_title" --body-file "$report"
               fi
-            elif [ -n "$issue" ]; then
+            # With a source missing, "nothing found" says nothing: the issue stays as it is.
+            elif [ -n "$issue" ] && [ -z "$failures" ]; then
               gh issue close "$issue" --comment "The scheduled check found nothing to review."
             fi
             exit 0
@@ -156,6 +158,7 @@ jobs:
             echo
             cat "$changes"
             echo
+            if [ -n "$failures" ]; then printf '### Not updated in this run\n\n%s\n\n' "$failures"; fi
             if [ -s "$report" ]; then cat "$report"; fi
           } > "$RUNNER_TEMP/pr-body.md"
 
