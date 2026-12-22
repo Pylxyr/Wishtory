@@ -8,9 +8,8 @@
 Three layers, best first:
 
 1. AI summary (only with --ai): a model reads the real diff and writes the notes. Used in this order:
-   ANTHROPIC_API_KEY (Claude) -> AI_API_KEY + AI_BASE_URL + AI_MODEL (any OpenAI-compatible service)
-   -> GITHUB_TOKEN (GitHub Models, free; the workflow needs `models: read`).
-   If nothing is configured or a call fails, the next layers are used.
+   ANTHROPIC_API_KEY (Claude) -> AI_API_KEY + AI_BASE_URL + AI_MODEL (any OpenAI-compatible service).
+   If nothing is configured, a call fails, or the reply is a refusal or cut off, the next layers are used.
 2. Commit messages, grouped by their first word ("Add ..." -> Added, "Fix ..." -> Fixed; conventional
    `feat:` / `fix:` prefixes work too). Release bumps, formatting commits and merges are left out.
 3. For commits whose message says nothing ("Update main.rs", "Add files via upload"), the change is read
@@ -127,7 +126,11 @@ def build_sections(commits: list[tuple[str, str]]) -> dict[str, list[str]]:
     grouped: dict[str, list[str]] = {name: [] for name in SECTIONS}
     seen: set[str] = set()
     for short, subject in commits:
-        if is_generic(subject) or (item := classify(subject)) is None:
+        if is_generic(subject):
+            continue
+        # Published without review: no mentions, links or markup. Before classifying, which would read
+        # "https:" as a commit type.
+        if not (clean := plain(subject)) or (item := classify(clean)) is None:
             continue
         section, text = item
         if text.lower() not in seen:
@@ -206,6 +209,8 @@ def _names(items: set[str]) -> str:
 
 def _label(path: str, group: list[str]) -> str:
     """The file name, with its folder when another file in the group has the same name (two `main.rs`)."""
+    path = path.replace("`", "")  # it goes into a code span, which it must not be able to close
+    group = [p.replace("`", "") for p in group]
     name = path.rsplit("/", 1)[-1]
     if sum(p.rsplit("/", 1)[-1] == name for p in group) == 1:
         return name
@@ -333,14 +338,14 @@ _MAX_HEAD_CHARS = 3_500  # commit list + file summary
 # Files that matter to the people using the app come first; whatever does not fit is only named.
 _LOW_PRIORITY_AREAS = ("Tests", "Build and release", "Documentation", "Icons and artwork", "Other")
 _DEFAULT_MAX_OUTPUT_TOKENS = 3000
+# Claude counts its thinking against the same allowance as the notes, so it gets more.
+_CLAUDE_MAX_OUTPUT_TOKENS = 16_000
 # urllib's default agent is refused by services behind Cloudflare (Groq answers "HTTP 403: error code: 1010").
 _USER_AGENT = "Wishtory-release-notes (+https://github.com/Pylxyr/Wishtory)"
 
 
 class Provider:
-    """Where to send the prompt. `budget` is the most characters of prompt the service accepts:
-    GitHub Models' free tier allows 8,000 input tokens per request, roughly 20,000 characters of code
-    once the instructions are counted, so that budget is kept under it."""
+    """Where to send the prompt. `budget` is the most characters of prompt the service accepts."""
 
     def __init__(self, name: str, kind: str, url: str, key: str, model: str, budget: int) -> None:
         self.name, self.kind, self.url, self.key, self.model, self.budget = name, kind, url, key, model, budget
@@ -352,15 +357,12 @@ def pick_provider(env: dict[str, str] | None = None) -> Provider | None:
     model = env.get("RELEASE_NOTES_MODEL", "").strip()
     if key := env.get("ANTHROPIC_API_KEY", "").strip():
         base = env.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
-        return Provider("Claude", "anthropic", f"{base}/v1/messages", key, model or "claude-sonnet-5-5", 120_000)
+        return Provider("Claude", "anthropic", f"{base}/v1/messages", key, model or "claude-sonnet-5-6", 120_000)
     if (key := env.get("AI_API_KEY", "").strip()) and (base := env.get("AI_BASE_URL", "").strip()):
         chosen = env.get("AI_MODEL", "").strip() or model
         if chosen:
             budget = int(env.get("AI_MAX_INPUT_CHARS", "") or 24_000)
             return Provider("AI", "openai", f"{base.rstrip('/')}/chat/completions", key, chosen, budget)
-    if key := env.get("GITHUB_TOKEN", "").strip():
-        base = env.get("GITHUB_MODELS_BASE_URL", "https://models.github.ai/inference").rstrip("/")
-        return Provider("GitHub Models", "openai", f"{base}/chat/completions", key, model or "openai/gpt-4o-mini", 20_000)
     return None
 
 
@@ -418,7 +420,7 @@ def _post_json(url: str, headers: dict[str, str], payload: dict) -> dict:
         headers={"content-type": "application/json", "user-agent": _USER_AGENT, **headers},
     )
     try:
-        with urllib.request.urlopen(request, timeout=90) as response:  # noqa: S310 (https endpoint chosen by the workflow)
+        with urllib.request.urlopen(request, timeout=180) as response:  # noqa: S310 (https endpoint chosen by the workflow)
             return json.load(response)
     except urllib.error.HTTPError as exc:
         # The status alone ("HTTP Error 429") hides what to fix; the service says why in the body.
@@ -429,12 +431,12 @@ def _post_json(url: str, headers: dict[str, str], payload: dict) -> dict:
         raise ValueError(f"HTTP {exc.code}{': ' + detail if detail else ''}") from exc
 
 
-def _max_output_tokens(env: dict[str, str] | None = None) -> int:
+def _max_output_tokens(default: int = _DEFAULT_MAX_OUTPUT_TOKENS, env: dict[str, str] | None = None) -> int:
     raw = (os.environ if env is None else env).get("AI_MAX_OUTPUT_TOKENS", "").strip()
     try:
-        value = int(raw) if raw else _DEFAULT_MAX_OUTPUT_TOKENS
+        value = int(raw) if raw else default
     except ValueError:
-        value = _DEFAULT_MAX_OUTPUT_TOKENS
+        value = default
     return max(256, min(value, 16_000))
 
 
@@ -445,12 +447,16 @@ def ask_model(provider: Provider, prompt: str) -> str:
             {"x-api-key": provider.key, "anthropic-version": "2023-06-01"},
             {
                 "model": provider.model,
-                "max_tokens": _max_output_tokens(),
-                "temperature": 0.2,
+                "max_tokens": _max_output_tokens(_CLAUDE_MAX_OUTPUT_TOKENS),
+                # Current models refuse sampling settings such as temperature; effort is the control.
+                "output_config": {"effort": "low"},
                 "system": _AI_SYSTEM,
                 "messages": [{"role": "user", "content": prompt}],
             },
         )
+        # A refusal ("refusal") or a reply cut off ("max_tokens") must not be published as the notes.
+        if data.get("stop_reason") != "end_turn":
+            raise ValueError(f"the reply did not finish normally (stop_reason: {data.get('stop_reason')})")
         return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
     data = _post_json(
         provider.url,
@@ -464,8 +470,8 @@ def ask_model(provider: Provider, prompt: str) -> str:
     )
     choice = data["choices"][0]
     text = str(choice["message"]["content"] or "").strip()
-    if not text and choice.get("finish_reason") == "length":
-        raise ValueError("the model used its whole output allowance before it wrote anything - raise AI_MAX_OUTPUT_TOKENS")
+    if choice.get("finish_reason") in ("length", "content_filter"):
+        raise ValueError(f"the reply was cut off ({choice['finish_reason']}); raise AI_MAX_OUTPUT_TOKENS if the model ran out of room")
     return text
 
 
@@ -511,18 +517,22 @@ _MD_REFERENCE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
 _HTML_TAG = re.compile(r"</?[A-Za-z!][^>]*>|<https?://[^>]*>")
 _BARE_URL = re.compile(r"(?:https?|ftp)://\S+|\bwww\.\S+", re.IGNORECASE)
 _MENTION = re.compile(r"@(?=[A-Za-z0-9])")
+_BROKEN_LINK = re.compile(r"\]([(:\[])")
 _MAX_BULLET = 300
 
 
 def plain(text: str) -> str:
-    """One changelog line as plain text. The notes are published without review and the model has
-    read untrusted commit messages and diffs, so a bullet must never carry a link, an image, markup
-    or an @mention (which would notify someone): the link text survives, the target does not."""
+    """One changelog line as plain text. The notes are published without review and hold commit subjects,
+    or bullets from a model that has read them and the diffs, so a line must never carry a link, an image,
+    markup or an @mention (which would notify someone): the link text survives, the target does not.
+    scripts/markdown.mjs applies the same rules to upstream names."""
     text = _MD_IMAGE.sub(r"\1", text)
     text = _MD_LINK.sub(r"\1", text)
     text = _MD_REFERENCE.sub(r"\1", text)
     text = _HTML_TAG.sub("", text)
     text = _BARE_URL.sub("", text)
+    text = text.replace("<", "&lt;")  # whatever is left cannot open a tag
+    text = _BROKEN_LINK.sub(r"] \1", text)  # nor a link the patterns above missed
     text = _MENTION.sub("@\u200b", text)
     text = " ".join(text.split())
     return text if len(text) <= _MAX_BULLET else text[: _MAX_BULLET - 1].rstrip() + "…"
@@ -566,7 +576,7 @@ def ai_summary(prev: str, tag: str, commits: list[tuple[str, str]]) -> str | Non
     provider = pick_provider()
     if provider is None:
         print(
-            "No AI service configured (ANTHROPIC_API_KEY, AI_API_KEY, or GITHUB_TOKEN with models: read);"
+            "No AI service configured (ANTHROPIC_API_KEY, or AI_API_KEY with AI_BASE_URL and AI_MODEL);"
             " using commit messages and code analysis.",
             file=sys.stderr,
         )

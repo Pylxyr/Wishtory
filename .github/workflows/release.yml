@@ -181,7 +181,6 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-      models: read # lets the release-notes step use GitHub Models (free) with the built-in token
     env:
       TAG: ${{ needs.build.outputs.tag }}
       VERSION: ${{ needs.build.outputs.version }}
@@ -216,13 +215,11 @@ jobs:
           # a read of the code (scripts/release_notes.py).
           #  1. ANTHROPIC_API_KEY (optional secret)
           #  2. AI_API_KEY secret + AI_BASE_URL and AI_MODEL variables (any OpenAI-compatible service)
-          #  3. GitHub Models, free, using the built-in token (needs `models: read` above)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
           AI_MODEL: ${{ vars.AI_MODEL }}
           RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
-          GITHUB_TOKEN: ${{ github.token }}
           ATTEST_OUTCOME: ${{ steps.attest.outcome }}
         run: |
           {

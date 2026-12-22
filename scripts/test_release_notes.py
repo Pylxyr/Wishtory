@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(__file__))
 import release_notes as rn  # noqa: E402
@@ -60,6 +61,47 @@ class TidyAiNotes(unittest.TestCase):
         self.assertIsNone(rn.tidy_ai_notes("Sorry, I cannot help with that."))
 
 
+class CommitSubjects(unittest.TestCase):
+    def test_subjects_cannot_mention_link_or_add_markup(self):
+        commits = [("a1", "Fix the crash for @octocat, see [here](https://evil.example) <img src=x>"), ("b2", "https://evil.example/only")]
+        out = rn.render("v1.1.0", "v1.0.0", "o/r", commits)
+        for bad in ("@octocat", "evil.example", "<img", "(b2)"):
+            self.assertNotIn(bad, out)
+        self.assertIn("(a1)", out)
+
+
+class Providers(unittest.TestCase):
+    def test_the_github_token_alone_configures_nothing(self):
+        self.assertIsNone(rn.pick_provider({"GITHUB_TOKEN": "t"}))
+
+    def ask(self, reply, env=None):
+        sent = {}
+
+        def post(url, headers, payload):
+            sent.update(payload)
+            return reply
+
+        provider = rn.pick_provider(env or {"ANTHROPIC_API_KEY": "k"})
+        with mock.patch.object(rn, "_post_json", post), mock.patch.dict(os.environ, {}, clear=True):
+            return rn.ask_model(provider, "hi"), sent
+
+    def test_the_claude_request_is_one_current_models_accept(self):
+        text, sent = self.ask({"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "### Fixed\n- x"}]})
+        self.assertEqual(text, "### Fixed\n- x")
+        self.assertEqual(sent["model"], "claude-sonnet-5-6")
+        self.assertEqual(sent["max_tokens"], 16_000)
+        self.assertEqual(sent["output_config"], {"effort": "low"})
+        self.assertFalse({"temperature", "top_p", "top_k", "thinking"} & set(sent))
+
+    def test_a_refusal_or_a_cut_off_reply_is_not_used(self):
+        for reason in ("refusal", "max_tokens", None):
+            with self.assertRaises(ValueError, msg=str(reason)):
+                self.ask({"stop_reason": reason, "content": [{"type": "text", "text": "### Fixed\n- half"}]})
+        env = {"AI_API_KEY": "k", "AI_BASE_URL": "https://ai.example", "AI_MODEL": "m"}
+        with self.assertRaises(ValueError):
+            self.ask({"choices": [{"finish_reason": "length", "message": {"content": "### Fixed\n- half"}}]}, env)
+
+
 class DetectLogic(unittest.TestCase):
     DIFF = (
         "+++ b/crates/wishtory-api/src/api/core_api.rs\n"
@@ -107,7 +149,7 @@ class DetectLogic(unittest.TestCase):
 
 class AiEndpoint(unittest.TestCase):
     def test_the_key_only_goes_to_https_or_this_machine(self):
-        for url in ["https://api.anthropic.com/v1/messages", "https://models.github.ai/inference/chat/completions",
+        for url in ["https://api.anthropic.com/v1/messages", "https://api.example.com/v1/chat/completions",
                     "http://localhost:11434/v1/chat/completions", "http://127.0.0.1:8080/x", "http://[::1]:8080/x"]:
             rn.require_secure(url)
         for url in ["http://api.example.com/v1", "http://localhost.evil.example/x", "file:///etc/passwd", "ftp://example.com/x", "//example.com/x", "example.com/x", ""]:
