@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Wishtory from this source folder and installs it for the current user. It sets up what it
-# needs by itself, asking before it does, and deletes everything it downloaded or built afterwards,
-# so only the installed app is left.
+# needs by itself, asking before it does, and deletes what it downloaded or created afterwards, so
+# only the installed app is left. A target, node_modules or dist folder that was there before stays.
 #
 #   bash packaging/linux/install.sh                 build, install, clean up
 #   bash packaging/linux/install.sh --yes           the same, without asking questions
@@ -31,9 +31,20 @@ desktop_file="$prefix/share/applications/wishtory.desktop"
 # icon folder : file in src-tauri/icons
 icons=("32x32:32x32.png" "128x128:128x128.png" "256x256:128x128@2x.png" "512x512:icon.png")
 minimum_rust="1.100"
-# The front end is built with Vite, which needs a current Node.js. 26 is what CI builds with.
-minimum_node="22"
-node_major="26"
+# The front end is built with Vite, which needs a current Node.js, and the scripts need 22.18 (older ones
+# run them without doing anything). The downloaded version is the one CI builds with.
+minimum_node="22.18"
+node_major="$(cat "$root/.node-version")"
+
+# Cargo reads a relative CARGO_TARGET_DIR from the folder it is started in, which changes below.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  case "$CARGO_TARGET_DIR" in
+    /*) ;;
+    *) CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR" ;;
+  esac
+  export CARGO_TARGET_DIR
+fi
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
 
 keep=0
 uninstall=0
@@ -128,6 +139,14 @@ elif [ "$manager" = pacman ]; then
   packages+=(nodejs npm)
 else
   node_source=download
+  case "$(uname -m)" in
+    x86_64 | amd64) node_arch=x64 ;;
+    aarch64 | arm64) node_arch=arm64 ;;
+    *)
+      echo "There is no Node.js download for this computer ($(uname -m)). Install Node.js $minimum_node or newer, then run this again." >&2
+      exit 1
+      ;;
+  esac
 fi
 
 # ---- say what will happen, and ask once -------------------------------------------------------------------
@@ -142,7 +161,7 @@ if [ "${#missing_tools[@]}" -gt 0 ] || [ "$rust_source" = pacman ] || [ "$node_s
 fi
 [ "$rust_source" = download ] && plan+=("download Rust $minimum_rust into a temporary folder (about 300 MB)")
 [ "$node_source" = download ] && plan+=("download Node.js $node_major into a temporary folder (about 30 MB)")
-plan+=("build Wishtory (several minutes)" "install it under $prefix" "delete everything it downloaded and built")
+plan+=("build Wishtory (several minutes)" "install it under $prefix" "delete what it downloaded and created")
 
 echo "To build Wishtory this script will:"
 printf '  - %s\n' "${plan[@]}"
@@ -168,12 +187,22 @@ if [ "$keep" -eq 1 ]; then
 else
   work="$(mktemp -d)"
 fi
+# Only what is not there yet is this script's to delete.
+created=()
+for folder in "$target_dir" "$root/node_modules" "$root/dist"; do
+  [ -e "$folder" ] || created+=("$folder")
+done
 cleanup() {
+  # The version stamping below rewrites the bundled catalog files: put the checkout's own back.
+  if [ -d "$work/catalog-before" ]; then
+    cp "$work/catalog-before/"*.json "$root/catalog/"
+    rm -rf "$work/catalog-before"
+  fi
   if [ "$keep" -eq 0 ]; then
     echo "Cleaning up..."
-    rm -rf "$work" "$root/target" "$root/node_modules" "$root/dist"
+    rm -rf "$work" "${created[@]}"
   else
-    echo "Build files kept: $root/target, $root/node_modules and $work"
+    echo "Build files kept: $target_dir, $root/node_modules and $work"
   fi
 }
 trap cleanup EXIT
@@ -186,7 +215,11 @@ if [ "${#missing_tools[@]}" -gt 0 ] || [ "$rust_source" = pacman ] || [ "$node_s
   [ "$(id -u)" -ne 0 ] && as_root=(sudo)
   case "$manager" in
     pacman) "${as_root[@]}" pacman -S --needed "${yes_flag[@]}" "${packages[@]}" ;;
-    apt) "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y "${packages[@]}" ;;
+    apt)
+      # On its own line: in an "a && b" list a failed update would not stop the script.
+      "${as_root[@]}" apt-get update
+      "${as_root[@]}" apt-get install -y "${packages[@]}"
+      ;;
     dnf) "${as_root[@]}" dnf install -y "${packages[@]}" ;;
   esac
 fi
@@ -197,7 +230,7 @@ if [ "$rust_source" = download ]; then
   export PATH="$CARGO_HOME/bin:$PATH"
   if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
     echo "Downloading Rust..."
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+    curl --proto '=https' --tlsv1.2 --retry 3 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
   fi
 fi
 if [ "$rust_source" = download ] || [ "$rust_source" = rustup ]; then
@@ -213,15 +246,15 @@ if [ "$node_source" = download ]; then
   if [ ! -x "$work/node/bin/node" ]; then
     echo "Downloading Node.js..."
     base="https://nodejs.org/dist/latest-v${node_major}.x"
-    sums="$(curl --proto '=https' --tlsv1.2 -fsSL "$base/SHASUMS256.txt")"
-    line="$(printf '%s\n' "$sums" | grep -E ' node-v[0-9.]+-linux-x64\.tar\.xz$' | head -n 1 || true)"
+    sums="$(curl --proto '=https' --tlsv1.2 --retry 3 -fsSL "$base/SHASUMS256.txt")"
+    line="$(printf '%s\n' "$sums" | grep -E " node-v[0-9.]+-linux-${node_arch}\.tar\.xz\$" | head -n 1 || true)"
     if [ -z "$line" ]; then
       echo "Could not find a Node.js $node_major download for this computer." >&2
       exit 1
     fi
     file="${line##* }"
     want="${line%% *}"
-    curl --proto '=https' --tlsv1.2 -fsSL -o "$work/$file" "$base/$file"
+    curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$work/$file" "$base/$file"
     got="$(sha256sum "$work/$file" | awk '{print $1}')"
     if [ "$got" != "$want" ]; then
       echo "The Node.js download does not match its published checksum; not using it." >&2
@@ -237,11 +270,16 @@ fi
 cd "$root"
 echo "Installing the front-end packages..."
 npm ci --no-audit --no-fund
+# The bundled catalog takes the version numbers it is published under (as in the release build), so that an
+# older download on this computer does not replace newer bundled data.
+mkdir -p "$work/catalog-before"
+cp "$root/catalog/"*.json "$work/catalog-before/"
+node scripts/stamp-catalog.mjs || echo "Note: the published catalog versions could not be read; building with the versions in this folder."
 echo "Building the app (several minutes)..."
 # --no-bundle: this script installs the program itself, so no .deb or AppImage is made.
 npm run tauri -- build --no-bundle
 
-binary="$root/target/release/wishtory"
+binary="$target_dir/release/wishtory"
 if [ ! -x "$binary" ]; then
   echo "The build did not produce $binary." >&2
   exit 1
