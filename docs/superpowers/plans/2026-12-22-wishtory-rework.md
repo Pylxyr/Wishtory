@@ -161,23 +161,72 @@ returning `{ hues, box, kind } | null`, off the main thread and cached.
 
 ### Task U3: Overview
 
-**Files:** `src/features/overview/*`, `src/lib/ui/{Dial,MiniDial,Art}.svelte`. **Consumes:** U1, U2. **Reference:** `proto/index.html`, `proto/dial.js`.
+**Files:** `src/features/overview/*`, `src/lib/ui/{Dial,MiniDial,Art}.svelte`, `src/lib/domain/stage.ts` with tests.
+**Consumes:** `library.pity`, `catalog.banners`, `clock.now`, `Backdrop` and `measureArt` (U1, U2). **Reference:** `proto/index.html`, `proto/dial.js`.
+**Produces:** `Dial` `{ rates, pity, fours, label }`, `MiniDial` `{ pity, hard }`, `Art` `{ item, size }`, used again by U4, U5 and U7.
+
+**Decisions**
+- Order of stages: pools with a running banner, in the game's own pool order; then a row of always-open pools; then "Up next" with banners
+  that start within 21 days. Every running banner of a pool shows all its featured 5★. Never a selector, never "+2 more".
+- The figure is centred in its column and its name, banner name and time left are centred under it. Names wrap; they are never cut.
+- Painting (Genshin, Star Rail): position 50% 50%, radial mask. Cut-out (Zenless): placed by the opaque box, no mask. Weapons: contained, no mask.
+- The dial stands beside the art, never behind it, and no text lies on art. Below 1100 px of content width, and in portrait, the dial goes under the art.
+- A stage says in words what the dial shows: pity, "Guaranteed featured" or the featured chance, pulls to soft pity or "In soft pity",
+  4★ counter, 4★ rate-ups as faces, the last five 5★ with pity and result. The same number appears once per stage.
+- `incomplete` shows one plain sentence with what to do. An account without pulls, and no account at all, get a designed first page with both ways to begin.
+- Pictures: the previous one stays until the next has decoded; a failed picture leaves the name and a drawn emblem, and is tried again when
+  the window comes back online, not in a loop.
+- Art leans at most 6 px toward the pointer; the dial fills over 700 ms on a change of account or pity.
+
+**Tests:** ordering and grouping of banners with 0, 1, 2 and 4 featured items; two banners of one pool; a banner that ends while the page is open;
+tick lengths and lit ticks for pity 0, soft pity and hard pity.
 
 ### Task U4: History and Collection
 
-**Files:** `src/features/{history,collection}/*`, `src/lib/ui/VirtualList.svelte` if it needs more than U1 gave it.
+**Files:** `src/features/{history,collection}/*`, `src/lib/domain/{filter,group,csv}.ts` with tests; `src/lib/ui/VirtualList.svelte` if it needs more than U1 gave it.
+
+**Decisions**
+- History is one virtual list over the columns of `HistoryTable`; no array of row objects. Filters: rank, pool, text (accents and case ignored,
+  several words all match), only 50/50 results. Sticky day headings with the day's count. 5★ rows are taller, with face, pity and result.
+- Filtering 50,000 pulls takes under 16 ms per key; scrolling keeps the display rate; no task over 50 ms.
+- "Copy as CSV" copies the filtered rows; cells that begin with `= + - @` are quoted so a spreadsheet does not run them.
+- Collection: a wall of owned 5★ and 4★ with copies (Genshin and Zenless C0 to C6 and M0 to M6, Star Rail E0 to E6; weapons R1 to R5, more copies as a plain count),
+  filter by kind and rank, sort by newest, most copies, name. An item opens a small panel with every time it was pulled.
+- No results says which filters are on and offers to clear them.
 
 ### Task U5: Insights
 
-**Files:** `src/features/insights/*`, `src/lib/ui/charts/*`.
+**Files:** `src/features/insights/*`, `src/lib/ui/charts/*`, `src/lib/domain/plan.ts` with tests. **Consumes:** `library.insights`, `backend.planPulls`.
+
+**Decisions**
+- Order: the planner first ("I have N pulls, I want K copies"), then luck, then where 5★ landed against the expected curve, the 50/50 record, months.
+- Planner: pool, copies 1 to 7, pulls by slider and number field, or by primogems, jades or polychromes (160 each). It says the chance in one large
+  number and draws the curve with marks for 50%, 90% and certain. `cdf` is asked once per pool and copies; moving the slider asks nothing.
+- Luck is said in words: "Luckier than 72 of 100 players with as many pulls". Missing (`luck: null`) says why: under 50 pulls, or gaps in the history.
+- Every chart has a text equivalent, hover and keyboard reading of values, and works in both modes. Chart colours: accent for the person, muted for expected, gold and
+  purple only for 5★ and 4★.
 
 ### Task U6: Import and export, Accounts, Settings, About
 
 **Files:** `src/features/{transfer,accounts,settings,about}/*`.
 
+**Decisions**
+- Import and export: import with its result and warnings, export per account and format, cloud backup with all four `CloudState`s, the list of backups with PC, pulls and
+  date, restore behind a confirmation that says what it changes. `passphrase_mismatch` offers "Enter the right passphrase" and "Start a new set of backups".
+- Accounts: rename, clear, delete, each naming the account and pull count in its confirmation and saying that a safety copy is made.
+- Settings: look (follow the game, ten themes, dark, light, system), motion (full, off), game folders with "Search this PC" on Linux, catalog (state, check, automatic
+  updates, the waiting review with changes **and** the pulls it touches, past updates), safety copies with restore, the log.
+- About: links open in the browser; a new version shows its number, date and "Open the download page".
+
 ### Task U7: Refresh and the reveal
 
-**Files:** `src/features/refresh/*`.
+**Files:** `src/features/refresh/*`. **Consumes:** `refresh` state, `Art`, `Dial`, `scene.burst`.
+
+**Decisions**
+- The refresh panel shows which pool it is on, the pulls found and Cancel. It does not block the app. An error says what to do in the game that is being refreshed,
+  naming that game's own menu, and offers the pasted link field (`autocomplete="off"`, never kept).
+- The reveal: up to 10 new 5★, oldest first; art, name, pity, result; a gold burst; about 2.5 s each or on a key, a click, Space or Enter; Escape skips all;
+  more than 10 are summed up at the end. Off with animations off: a plain list instead. Focus moves in and returns. Nothing flashes.
 
 ### Task T1: Workflows, scripts, packaging
 
@@ -185,8 +234,16 @@ returning `{ hues, box, kind } | null`, off the main thread and cached.
 
 ### Task T2: Tests
 
-**Files:** `e2e/**`, `playwright.config.ts`, `vitest.config.ts`. The browser suite moves to `@playwright/test`, in parallel, without fixed waits.
+**Files:** `e2e/**`, `playwright.config.ts`. The browser suite moves to `@playwright/test`: parallel, no fixed waits, one file per page.
+
+**Decisions**
+- Every check of today's 62 that still has meaning is carried over; the report lists each dropped one with its reason.
+- New: axe on every page in both modes, contrast over the live backdrop, keyboard paths, the review focus items 3, 4 and 5, art after a catalog update (F1),
+  a banner that ends while the page is open (F2), layouts from 1024x700 to 3440x1440 and portrait with no overflow and no cut names.
+- A frame check on 50,000 pulls: no task over 50 ms while scrolling History, typing in search and switching pages.
+- `e2e/real.mjs` starts the built app on Linux under xvfb and on Windows, against a temporary data folder.
 
 ### Task T3: Documents
 
-**Files:** `README.md`, `docs/**`, `PRIVACY.md`. Only what the code now does.
+**Files:** `README.md`, `docs/**`, `PRIVACY.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `.editorconfig`. Only what the code now does. New screenshots. Third-party licence
+notices for the fonts and packages that ship. The old redesign documents say at the top that this design replaces them.
