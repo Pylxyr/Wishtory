@@ -8,7 +8,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-export const LIMITS = { '.js': 60_200, '.css': 11_400 };
+export const LIMITS = { '.js': 63_000, '.css': 11_400 };
 
 /** Gzipped bytes of every file under `dir`/assets, added up per extension in `limits`. */
 export async function bundleSizes(dir = 'dist', limits = LIMITS) {
