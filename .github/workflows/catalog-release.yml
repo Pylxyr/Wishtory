@@ -10,6 +10,10 @@ on:
         description: "Publish again even when the content is unchanged (version goes up by one)"
         type: boolean
         default: false
+      allow_missing:
+        description: "Publish although the release lacks a file (a failed upload). First check the versions: docs/game-catalog-updates.md"
+        type: boolean
+        default: false
 
 # Three signed feeds live on one rolling release: the item catalog, the banner list and the pity
 # rules, and a fourth, the manifest, names the exact versions that make one catalog release and
@@ -17,6 +21,14 @@ on:
 # version above what is published now, and an unchanged one is not published at all
 # (scripts/prepare-catalog.mjs). The components are uploaded first and the manifest last, so a
 # manifest never points at a component that is not there yet (apps treat that as "not ready").
+# Nothing is signed before the tests of the "test" job pass, and only main is ever published.
+#
+# Set up by the owner, on GitHub (until then the job runs with the repository secret, unprotected):
+#   1. Settings, Environments, "catalog-signing": under "Deployment branches and tags" allow only `main`
+#      (and add required reviewers if every publish should wait for a person).
+#   2. Add CATALOG_SIGNING_KEY as a secret of that environment, then delete the repository secret of the
+#      same name. The environment is what keeps a changed workflow on another branch from reading the key;
+#      the `if:` lines below do not, because that branch can remove them.
 concurrency:
   group: catalog-release
   cancel-in-progress: false
@@ -25,21 +37,60 @@ permissions:
   contents: read
 
 jobs:
+  # Say so, instead of quietly doing nothing.
+  wrong-branch:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "::error::The game catalog is only published from main, but this was started on ${GITHUB_REF_NAME}."
+          exit 1
+
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/toolchains
+      - name: Catalog and banner list check
+        run: npm run catalog:lint
+      - name: Catalog tooling tests
+        run: npm run catalog:test
+      - name: Script tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py"
+      # The whole core crate, not only its catalog module: the bundled rules and banners are checked by
+      # tests elsewhere in it, and these feeds are what gets signed.
+      - name: Core tests
+        run: cargo test --locked -p wishtory-core
+
   publish:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    environment: catalog-signing
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      # Stops the job when the release exists but cannot be read, instead of mistaking that for
-      # "first publish" and publishing a version number that may be lower than the live one.
+      # Stops the job when the release exists but cannot be read, or lacks a file, instead of mistaking
+      # that for "first publish" and publishing a version number that may be lower than the live one.
       - name: Fetch what is published now
         env:
           GH_TOKEN: ${{ github.token }}
+          ALLOW_MISSING: ${{ inputs.allow_missing }}
         run: bash scripts/fetch-published.sh published
       - name: Set versions and sign
         id: sign
