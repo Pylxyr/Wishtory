@@ -4,7 +4,7 @@
   "version": "0.8.1",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "description": "Wishtory: a Svelte 5 interface in a Tauri 2 shell over the Rust core. Also holds the catalog and release tooling.",
   "scripts": {
@@ -12,15 +12,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "web:test": "node --test src/lib/pitybar.test.mjs src/lib/csv.test.mjs",
+    "web:test": "node --test \"src/**/*.test.{mjs,js,ts}\"",
     "tauri": "tauri",
     "shots": "node e2e/shots.mjs",
     "e2e": "node e2e/smoke.mjs",
     "catalog:update": "node scripts/update-catalog.mjs",
-    "catalog:test": "node --test scripts/update-catalog.test.mjs scripts/prepare-catalog.test.mjs scripts/track-banners.test.mjs scripts/changelog.test.mjs scripts/sync-manifest.test.mjs scripts/update-materials.test.mjs",
+    "catalog:test": "node --test \"scripts/**/*.test.mjs\"",
+    "catalog:lint": "node scripts/lint-catalog.mjs",
     "banners:track": "node scripts/track-banners.mjs",
     "catalog:sync": "node scripts/sync-manifest.mjs",
-    "materials:update": "node scripts/update-materials.mjs",
     "scripts:test": "python3 -m unittest discover -s scripts -p \"test_*.py\"",
     "catalog:sign": "node scripts/sign-catalog.mjs"
   },
