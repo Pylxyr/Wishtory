@@ -30,6 +30,25 @@ at the contract `src/lib/backend/types.gen.ts`.
 - Search with `rg`. No new dependency beyond those named in a task without saying why in the report.
 - Comments say why, in plain English, where the code cannot. Line width 140 in Svelte and TypeScript.
 
+## UI skills
+
+Every task that builds or changes something a person sees uses the UI skills, and every one is followed by a review with the anti-slop skill.
+`.ux-profile.md` in the project root settles where a skill's default does not fit this app; it is read first.
+
+| Step | Skills |
+| :--- | :--- |
+| Every UI task | `frontend-design`, `adaptive-ui-ux`, `ui-ux-behaves:ui-ux`; from `vectorlab-ux-skills`: `anti-slop`, `spacing`, `typography`, `colour-palette`, `viewports`, `page-patterns`, `motion`, `reduced-motion`, `keyboard`, `verbs`, `loaders`, `empty-states`, `errors`; `design:ux-copy` |
+| U1 foundation, also | `ui-ux-tabs`, `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive`, `surfaces`, `transitions`, `icon-buttons`, `labels`, `defaults`, `design:design-system` |
+| U3 Overview, also | `ui-ux-passive`, `ui-ux-date`, `dataviz` for the dial |
+| U4 History and Collection, also | `ui-ux-table`, `ui-ux-date`, `ui-ux-active`, `surfaces`, `labels` |
+| U5 Insights, also | `ui-ux-chart`, `dataviz`, `ui-ux-date`, `forms`, `labels`, `defaults` |
+| U6 Import, Accounts, Settings, About, also | `ui-ux-form`, `ui-ux-active`, `ui-ux-dialog`, `ui-ux-passive`, `ui-ux-table`, `ui-ux-date`, `ui-ux-tabs`, `forms`, `surfaces`, `labels`, `defaults`, `icon-buttons` |
+| U7 Refresh and reveal, also | `ui-ux-dialog`, `ui-ux-passive`, `ui-ux-active`, `forms`, `surfaces`, `transitions` |
+| **Review after each UI task** (a fresh reviewer, on screenshots and code) | `anti-slop` with its whole checklist first, then `ux-audit`, `ui-ux-behaves:review`, `ui-ux-behaves:copy-check`, `design:accessibility-review`, `design:design-critique` |
+| Before the branch is finished | `ui-ux-behaves:walkthrough` for the main tasks, `ui-ux-behaves:audit`, and one last `anti-slop` review of the whole app |
+
+A task is not done while an anti-slop finding is open, unless `.ux-profile.md` allows it.
+
 ## Closing the review
 
 Every finding, low ones included, ends in one of three states, written in the Status column of the review: fixed, with the test or check that proves it;

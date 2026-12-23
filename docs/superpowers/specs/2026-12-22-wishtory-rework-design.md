@@ -114,7 +114,7 @@ The ten colour themes stay: a theme changes base and accent; "Follow the game" i
   (Linux). A governor watches frame times and lowers resolution, then rate, then holds a still frame. It stops when the
   window is hidden. With pity it warms: the closer to soft pity, the more gold in the light.
 - Everything else moves only `transform`, `opacity` or `clip-path`. No blur filters or `backdrop-filter` on moving things.
-- Motion that answers a person: changing game or page (view transition, at most 350 ms), the dial filling to a new value, art
+- Motion that answers a person: changing game or page (view transition, at most 300 ms), the dial filling to a new value, art
   leaning toward the pointer, a new 5★ revealed after a refresh.
 - The reveal is the one big moment: after a refresh that added a 5★, its art arrives in a gold burst, with pity and result.
   One key, a click or Escape skips it.
@@ -137,7 +137,7 @@ The ten colour themes stay: a theme changes base and accent; "Follow the game" i
 
 Text at least 4.5:1 against what is really behind it, measured in both modes with the backdrop at its brightest. Everything reachable
 by keyboard with a visible focus ring; tabs use arrow keys; menus and dialogs return focus. The dial and charts have text
-equivalents. Targets are at least 32 px. Nothing is said by colour or motion alone.
+equivalents. Targets are 44 px for main controls, 36 px for secondary ones and at least 32 px in dense rows. Nothing is said by colour or motion alone.
 
 ## Constraints
 
