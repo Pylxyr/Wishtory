@@ -1,0 +1,103 @@
+import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
+import type { Args, Command, Invoke, Result } from './commands';
+import type { ApiError, ExportFormat, GameId, PoolKey, RefreshEvent } from './types.gen';
+
+// In the app every call goes to a Rust command. In a plain browser started with VITE_MOCK=1 the mock answers instead;
+// a normal build does not contain it.
+const answer: Invoke = import.meta.env.VITE_MOCK === '1'
+  ? async (command, args) => (await import('./mock')).invoke(command, args)
+  : (command, args) => invoke(command, (args ?? undefined) as Record<string, unknown> | undefined);
+
+/** Calls that take nothing are written without a second argument. */
+const call = <C extends Command>(command: C, ...[args]: Args<C> extends void ? [] : [Args<C>]): Promise<Result<C>> =>
+  answer(command, args as Args<C>);
+
+type OnRefresh = (event: RefreshEvent) => void;
+/** A Tauri channel in the app; in a browser the mock only needs the function. */
+const channel = (onmessage: OnRefresh) => (isTauri() ? new Channel<RefreshEvent>(onmessage) : { onmessage });
+
+/** One function per command of the Rust side. Each rejects with an `ApiError`; read a caught value through `asError`. */
+export const backend = {
+  /** Why Wishtory could not open its data, or null. Ask this first: every other call fails when it is set. */
+  startupError: () => call('startup_error'),
+  gameMeta: () => call('game_meta'),
+
+  listAccounts: () => call('list_accounts'),
+  /** An empty nickname clears it. Refused over 40 characters and with invisible characters. */
+  setAccountNickname: (game: GameId, uid: string, nickname: string) => call('set_account_nickname', { game, uid, nickname }),
+  deleteAccount: (game: GameId, uid: string) => call('delete_account', { game, uid }),
+  /** Answers how many pulls were deleted. */
+  clearAllHistory: () => call('clear_all_history'),
+  listSafetyCopies: () => call('list_safety_copies'),
+  restoreSafetyCopy: (id: string) => call('restore_safety_copy', { id }),
+
+  // The next five belong to one account. Read them through `library`, which never mixes two accounts up.
+  getPity: (game: GameId, uid: string) => call('get_pity', { game, uid }),
+  getPoolStars: (game: GameId, uid: string, pool: PoolKey, rank: 4 | 5) => call('get_pool_stars', { game, uid, pool, rank }),
+  getHistory: (game: GameId, uid: string) => call('get_history', { game, uid }),
+  getInsights: (game: GameId, uid: string) => call('get_insights', { game, uid }),
+  planPulls: (game: GameId, uid: string, pool: PoolKey, copies: number) => call('plan_pulls', { game, uid, pool, copies }),
+
+  // Use the `refresh` store rather than these three: it keeps a second click from starting a second refresh.
+  refreshFromGame: (game: GameId, full: boolean, onEvent: OnRefresh) => call('refresh_from_game', { game, full, onEvent: channel(onEvent) }),
+  /** `url` carries a login key: never log it, show it or keep it. */
+  fetchHistory: (game: GameId, url: string, full: boolean, onEvent: OnRefresh) => call('fetch_history', { game, url, full, onEvent: channel(onEvent) }),
+  cancelRefresh: () => call('cancel_refresh'),
+
+  discoverGames: () => call('discover_games'),
+  getGameLocations: () => call('get_game_locations'),
+  setGameLocations: (locations: string[]) => call('set_game_locations', { locations }),
+
+  getCatalog: () => call('get_catalog'),
+  getBanners: () => call('get_banners'),
+  getCatalogStatus: () => call('get_catalog_status'),
+  /** Without `force` the core asks the network at most once a day. */
+  checkCatalog: (force: boolean) => call('check_catalog', { force }),
+  getCatalogReview: () => call('get_catalog_review'),
+  getImpactPage: (game: GameId, uid: string, offset: number, limit: number) => call('get_impact_page', { game, uid, offset, limit }),
+  applyCatalog: (version: number, fingerprint: string) => call('apply_catalog', { version, fingerprint }),
+  dismissCatalog: () => call('dismiss_catalog'),
+  getCatalogHistory: () => call('get_catalog_history'),
+  setCatalogAutoApply: (enabled: boolean) => call('set_catalog_auto_apply', { enabled }),
+
+  /** Opens the file dialog. null when it was closed without choosing. */
+  importFile: () => call('import_file'),
+  /** Opens the file dialog. false when it was closed without saving. Without an account every account is exported. */
+  exportFile: (format: ExportFormat, game: GameId | null = null, uid: string | null = null) => call('export_file', { format, game, uid }),
+
+  cloudStatus: () => call('cloud_status'),
+  cloudSignIn: (passphrase: string) => call('cloud_sign_in', { passphrase }),
+  cloudCancelSignIn: () => call('cloud_cancel_sign_in'),
+  /** `startOver` keeps the old backups and begins a new set with this passphrase. */
+  cloudSetPassphrase: (passphrase: string, startOver: boolean) => call('cloud_set_passphrase', { passphrase, startOver }),
+  cloudSignOut: (deleteBackups: boolean) => call('cloud_sign_out', { deleteBackups }),
+  cloudSetAutoBackup: (enabled: boolean) => call('cloud_set_auto_backup', { enabled }),
+  cloudBackupNow: () => call('cloud_backup_now'),
+  cloudBackupIfDue: () => call('cloud_backup_if_due'),
+  cloudListBackups: () => call('cloud_list_backups'),
+  /** `passphrase` is only needed for a backup made with another one than the saved. */
+  cloudRestore: (id: string, passphrase: string | null = null) => call('cloud_restore', { id, passphrase }),
+
+  getAbout: () => call('get_about'),
+  checkAppUpdate: () => call('check_app_update'),
+  /** Opens a web address in the person's own browser. */
+  openExternal: (url: string) => call('open_external', { url }),
+  setLoggingEnabled: (enabled: boolean) => call('set_logging_enabled', { enabled }),
+  getLogs: () => call('get_logs'),
+  clearLogs: () => call('clear_logs')
+};
+
+/** Any caught value as an `ApiError`, so there is always a `code` to branch on and a `message` to show. */
+export function asError(e: unknown): ApiError {
+  if (e && typeof e === 'object' && 'code' in e && 'message' in e) return e as ApiError;
+  return { code: 'other', message: typeof e === 'string' && e ? e : e instanceof Error && e.message ? e.message : 'Something went wrong. Try again.' };
+}
+
+/** The app's own address for pictures, "art://localhost/" on Linux and "http://art.localhost/" on Windows; null in a browser. */
+const artBase = isTauri() ? convertFileSrc('', 'art') : null;
+
+/**
+ * A picture's address as the page should load it: through the disk cache behind the `art` scheme in the app, unchanged
+ * in a browser. "https://enka.network/ui/x.png" becomes "art://localhost/enka.network/ui/x.png".
+ */
+export const artSrc = (url: string): string => (artBase && url.startsWith('https://') ? artBase + url.slice('https://'.length) : url);
