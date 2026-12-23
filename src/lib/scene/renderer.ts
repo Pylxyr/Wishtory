@@ -44,8 +44,8 @@ const SPRITES = 520;
 const STARS = 0,
   MOTES = 1,
   STREAKS = 2;
-/** The field is a quarter of the window per side, a little more for the galaxy's finer arms: it only holds soft things. */
-const FIELD_SHARE = { genshin: 4, star_rail: 3.4, zenless: 4 };
+/** How many times smaller than the window the field is, per side. It only holds soft things; the galaxy's arms are the finest of them. */
+const FIELD_SHARE = { genshin: 4.8, star_rail: 3.4, zenless: 4 };
 const FIELD_WIDTH = 480;
 /** More pixels than this add nothing to a picture this soft. */
 const MOST_PIXELS = 2560 * 1600;
