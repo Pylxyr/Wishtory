@@ -59,12 +59,18 @@ ${DISC}
   c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, vB.z) * smoothstep(.2, .9, r);   // faint gas between the arms
   // Quieter on the left, which holds most of the text, and a little of the night mixed into every arm.
   c += mix(tint, uBg * 3., .16) * arm * mix(.26, .56, smoothstep(.08, .66, uv.x));
-  c += (uA * halo * (.10 + .34 * wave * a.y) + mix(uA, uAccent, .45) * core * .62) * (1. + 1.3 * uPulse);
-  // Pity turns the heart to gold, embers further out, and lets the gold run along the inner arms. Its strength falls off from one
-  // bright point: at the brightness limit all over it would be a flat disc.
+  c += uA * halo * (.10 + .34 * wave * a.y) * (1. + 1.3 * uPulse);
+  // Pity lights embers along the inner arms: gold close to the heart, redder further out.
   float warm = smoothstep(.15, 1., uHeat), spot = exp(-r * 9.), reach = exp(-r * mix(7., 3., uHeat));
   vec3 ember = uGold * mix(vec3(.95, .46, .26), vec3(1.), smoothstep(.10, .75, spot));
-  c = mix(c, ember * (.10 + .46 * spot + .42 * wave * a.y * reach), clamp(warm * (reach * (.30 + 1.2 * wave * a.y) + spot * 1.15), 0., .95));
+  c = mix(c, ember * (.12 + .30 * spot + .42 * wave * a.y * reach), clamp(warm * (reach * (.30 + 1.2 * wave * a.y) + spot * .8), 0., .95));
+  // The heart is the cleanest light of the picture: a paler tint of the colour around it, small and with one bright point. It covers
+  // what lies below, since added to red it would turn brown. Pity takes it to amber by way of white, like hot metal; straight from
+  // blue to amber the way leads through grey.
+  float heart = exp(-r * 12.5) * (1. + .5 * uPulse);
+  vec3 pale = mix(uA / max(max(uA.r, uA.g), uA.b), vec3(1., .92, .84), .28 + .50 * smoothstep(0., .5, warm));
+  pale = mix(pale, vec3(1., .62, .35), smoothstep(.35, .9, warm));
+  c = mix(c, pale * (.24 + .36 * heart), clamp(heart * 1.7, 0., 1.));
   c += uGold * burstLight(uv) * .55;
 #endif
   o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);

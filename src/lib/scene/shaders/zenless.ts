@@ -14,7 +14,8 @@ export const zenlessFieldVs = (day: boolean) => fieldVs(day, `
 
 export const zenlessField = (day: boolean) => HEAD(day) + VALUE + BURST + `
 // A ramp that grows along its width and ends in a hard edge.
-float ramp(float x, float width) { float k = x / width; return k > 0. && k < 1. ? k * k * (1. - smoothstep(.985, 1., k)) : 0.; }
+// By day ink is the loud part and paper the quiet one, so there the ramp stays away for longer and rises late.
+float ramp(float x, float width) { float k = x / width; return k > 0. && k < 1. ? ${day ? 'k * k * k * k' : 'k * k'} * (1. - smoothstep(.985, 1., k)) : 0.; }
 uniform vec3 uInkA, uInkB, uInkC, uInkD;              // accent, the art's two colours and gold, as strong as the limit allows
 void main() {
   float t = uTime * .05;
@@ -38,7 +39,7 @@ void main() {
   vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001) + uInkC * uInkC * ring * .55 + uInkD * uInkD * gold * .6) / (sum + .002);
   float burst = burstLight(uv);
   ink = sqrt(mix(ink, uInkD * uInkD, clamp(burst * 1.4, 0., 1.)));
-  float much = min(sum * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
+  float much = min(${day ? 'max(0., sum - .07)' : 'sum'} * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
   // Changing the channel: the ink breaks into wide cells for a moment. Each cell changes only once, at its own time, since cells
   // that flicker together would be a flash.
   if (uPulse > 0.) {
