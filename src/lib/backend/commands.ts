@@ -10,6 +10,7 @@ type Of = { game: T.GameId; uid: string };
  * this list, so a command that one of them forgets does not compile.
  */
 export interface Commands {
+  window_ready: { args: void; result: void };
   startup_error: { args: void; result: T.ApiError | null };
   game_meta: { args: void; result: T.GameMeta[] };
 
@@ -19,6 +20,9 @@ export interface Commands {
   clear_all_history: { args: void; result: number };
   list_safety_copies: { args: void; result: T.SafetyCopy[] };
   restore_safety_copy: { args: { id: string }; result: void };
+  open_safety_folder: { args: void; result: void };
+  get_upgrade_notice: { args: void; result: T.UpgradeNotice | null };
+  dismiss_upgrade_notice: { args: void; result: void };
 
   get_pity: { args: Of; result: T.PoolPity[] };
   get_pool_stars: { args: Of & { pool: T.PoolKey; rank: 4 | 5 }; result: T.PoolStars };

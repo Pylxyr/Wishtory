@@ -2,23 +2,24 @@
 import { toServerTime } from '../../domain/time';
 import type { Account, FetchSummary, GameId, Highlight } from '../types.gen';
 import { Analysis } from './analysis';
-import { bannersAround, itemKind, pools } from './game-data';
+import { bannersAround, isOpen, itemKind, pools } from './game-data';
 import type { MockOptions } from './options';
 import { Dealer, playHistory, type MockPull, type PoolPlan } from './pulls';
 import { Random } from './random';
 
-interface Profile { game: GameId; uid: string; nickname: string; timezone: number; share: number; pools: PoolPlan[] }
+interface Profile { game: GameId; uid: string; nickname: string; timezone: number; share: number; pools: PoolPlan[]; late?: boolean }
 
 /**
  * Between them: a guaranteed featured 5★, a pool in soft pity, a pool with a gap in its history, an account on another
- * server, one without a nickname, and one without a single pull.
+ * server whose history was saved from the middle on (`late`), so that nobody can say what its first 5★ was or whether the
+ * next one is guaranteed, one without a nickname, and one without a single pull.
  */
 const PROFILES: readonly Profile[] = [
   { game: 'genshin', uid: '812345678', nickname: 'Lumine', timezone: 8, share: 1, pools: [
     { pool: 'character', share: 0.5, open: 61, guaranteed: true }, { pool: 'weapon', share: 0.2, open: 33 },
     { pool: 'chronicled', share: 0.08, open: 12 }, { pool: 'standard', share: 0.22, open: 45 }] },
-  { game: 'genshin', uid: '700246813', nickname: 'Aether', timezone: 1, share: 0.3, pools: [
-    { pool: 'character', share: 0.6, open: 5 }, { pool: 'standard', share: 0.4, open: 22 }] },
+  { game: 'genshin', uid: '700246813', nickname: 'Aether', timezone: 1, share: 0.3, late: true, pools: [
+    { pool: 'character', share: 0.6, open: 5 }, { pool: 'weapon', share: 0.04, open: 14 }, { pool: 'standard', share: 0.36, open: 22 }] },
   { game: 'star_rail', uid: '702468135', nickname: 'Stelle', timezone: 8, share: 1, pools: [
     { pool: 'character', share: 0.55, open: 78 }, { pool: 'weapon', share: 0.25, open: 29, guaranteed: true }, { pool: 'standard', share: 0.2, open: 7 }] },
   { game: 'star_rail', uid: '801357924', nickname: '', timezone: 8, share: 0, pools: [] },
@@ -45,11 +46,18 @@ export class MockAccount {
     return { game, uid, nickname: this.nickname, timezone, pull_count: this.#pulls?.length ?? this.#count };
   }
   get pulls(): MockPull[] {
-    const { game, timezone, pools } = this.profile;
-    return (this.#pulls ??= playHistory(game, timezone, this.#count, pools, this.world.banners, this.world.now, this.world.options.seed));
+    const { game, timezone, pools, late } = this.profile;
+    if (this.#pulls) return this.#pulls;
+    const pulls = playHistory(game, timezone, this.#count, pools, this.world.banners, this.world.now, this.world.options.seed);
+    if (late) for (const { pool } of pools) {
+      const first = pulls.find((p) => p.pool === pool && p.item.rarity === 5);
+      if (first && first.outcome !== 'loss') first.outcome = null;
+    }
+    return (this.#pulls = pulls);
   }
   get analysis(): Analysis {
-    return (this.#analysis ??= new Analysis(this.game, this.pulls));
+    const { banners, now } = this.world, here = toServerTime(now, this.profile.timezone);
+    return (this.#analysis ??= new Analysis(this.game, this.pulls, (pool) => isOpen(banners, this.game, pool, here), !this.profile.late));
   }
 
   /** What a refresh brings: a ten-pull on the character banner with a 5★ in it. */
@@ -79,7 +87,7 @@ export class World {
   accounts: MockAccount[];
 
   constructor(readonly options: MockOptions) {
-    this.banners = bannersAround(this.now);
+    this.banners = bannersAround(this.now, options.day);
     this.accounts = options.accounts === 'none' ? [] : PROFILES.map((p) => new MockAccount(p, this));
   }
   account(game: GameId, uid: string): MockAccount | undefined { return this.accounts.find((a) => a.game === game && a.uid === uid); }

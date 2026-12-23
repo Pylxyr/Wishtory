@@ -53,10 +53,11 @@ function curve(base: number, overall: number, soft: number | null, hard: number)
   return rates(soft == null ? 0 : low);
 }
 
-export const pools = Object.fromEntries(GAMES.map((game) => [game, rulesOf(game).banners.map((r): PoolRules => {
+export const pools = Object.fromEntries(GAMES.map((game) => [game, rulesOf(game).banners.map((r, _, all): PoolRules => {
   const [base, overall] = published(game, r.key);
-  const soft = r.soft ?? null;
-  return { key: r.key, label: r.label, hard: r.hard, soft, odds: game === 'genshin' && r.key === 'character' ? 55 : r.odds ?? null, rates: curve(base, overall, soft, r.hard), overall };
+  // Collaboration warps have the odds of the ordinary ones, which the rules file leaves out.
+  const { soft = null, odds = null } = r.key.startsWith('collab') ? all.find((o) => o.key === (r.key === 'collab' ? 'character' : 'weapon'))! : r;
+  return { key: r.key, label: r.label, hard: r.hard, soft, odds: game === 'genshin' && r.key === 'character' ? 55 : odds, rates: curve(base, overall, soft, r.hard), overall };
 })])) as Record<GameId, PoolRules[]>;
 
 const SHORT: Record<PoolKey, string> = {
@@ -73,15 +74,14 @@ export const lossItems = (game: GameId, pool: PoolKey): CatalogItem[] =>
 
 // ---- Banners ----
 
-/**
- * The published schedule moved so that this moment of it is now. Star Rail then has two character banners in their last
- * two days with the next phase announced, and every "time left" is the same on every run.
- */
-const REFERENCE = toMoment('2026-12-21 09:36:00', 8);
 const GAME_OF: Record<string, GameId> = Object.fromEntries(GAMES.map((g) => [INFO[g].key, g]));
 
-export function bannersAround(now: number): BannerEntry[] {
-  const minutes = Math.round((now - REFERENCE) / 60_000);
+/**
+ * The published schedule moved so that the morning of this day of it is now. On 2026-12-21 Star Rail has two character
+ * banners in their last two days with the next phase announced; every "time left" is the same on every run.
+ */
+export function bannersAround(now: number, day: string): BannerEntry[] {
+  const minutes = Math.round((now - toMoment(`${day} 09:36:00`, 8)) / 60_000);
   const move = (time: string) => toServerTime(toMoment(time, 0) + minutes * 60_000, 0);
   return (bannerFile.banners as (Omit<BannerEntry, 'game' | 'gacha_ids' | 'featured_4'> & { game: string; featured_4?: string[] })[]).flatMap((b) => {
     const entry: BannerEntry = { gacha_ids: [], ...b, featured_4: b.featured_4 ?? [], game: GAME_OF[b.game], start: move(b.start), end: move(b.end) };
@@ -94,3 +94,10 @@ export function bannersAround(now: number): BannerEntry[] {
 /** The banners of a pool open at a server time. */
 export const openAt = (banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): BannerEntry[] =>
   banners.filter((b) => b.game === game && poolOf(b) === pool && b.start <= time && time <= b.end);
+
+/** Whether a game has a pool at a server time. Nothing says who is a beginner, so that pool counts as closed. */
+export function isOpen(banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): boolean {
+  if (pool === 'beginner') return false;
+  const comesAndGoes = pool.startsWith('collab') || pool === 'rescreening' || pool === 'reverberation';
+  return !comesAndGoes || openAt(banners, game, pool === 'collab_weapon' ? 'collab' : pool, time).length > 0;
+}

@@ -18,6 +18,8 @@ const channel = (onmessage: OnRefresh) => (isTauri() ? new Channel<RefreshEvent>
 
 /** One function per command of the Rust side. Each rejects with an `ApiError`; read a caught value through `asError`. */
 export const backend = {
+  /** Shows the window, which is hidden until then. The shell calls it once; see `shell/show-window`. */
+  windowReady: () => call('window_ready'),
   /** Why Wishtory could not open its data, or null. Ask this first: every other call fails when it is set. */
   startupError: () => call('startup_error'),
   gameMeta: () => call('game_meta'),
@@ -30,6 +32,11 @@ export const backend = {
   clearAllHistory: () => call('clear_all_history'),
   listSafetyCopies: () => call('list_safety_copies'),
   restoreSafetyCopy: (id: string) => call('restore_safety_copy', { id }),
+  /** Shows the folder of the safety copies in the file manager. Every copy is a file named after its id. */
+  openSafetyFolder: () => call('open_safety_folder'),
+  /** What an upgrade did that the person has not put away yet, or null. The shell shows it; see `shell/UpgradeNotice`. */
+  getUpgradeNotice: () => call('get_upgrade_notice'),
+  dismissUpgradeNotice: () => call('dismiss_upgrade_notice'),
 
   // The next five belong to one account. Read them through `library`, which never mixes two accounts up.
   getPity: (game: GameId, uid: string) => call('get_pity', { game, uid }),

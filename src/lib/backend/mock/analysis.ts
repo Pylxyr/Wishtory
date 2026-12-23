@@ -3,9 +3,6 @@ import type * as T from '../types.gen';
 import { itemKind, pools, shortPoolLabel, type PoolRules } from './game-data';
 import type { MockPull } from './pulls';
 
-/** Pools that exist only for part of a game's life stay out of sight until something was pulled there. */
-const hiddenWhenEmpty = (pool: T.PoolKey) => pool === 'beginner' || pool.startsWith('collab') || pool === 'rescreening' || pool === 'reverberation';
-
 const mean = (list: readonly number[]) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : null);
 
 /** One pool, walked from its oldest pull to its newest. */
@@ -13,7 +10,7 @@ interface Walk {
   rules: PoolRules; total: number;
   fives: T.FiveStar[]; fours: T.FourStar[];
   sinceFive: number; sinceFour: number; currentFours: number[];
-  incomplete: boolean; owed: boolean;
+  incomplete: boolean; owed: boolean | null;
 }
 
 /** Everything about one account, worked out once for as long as its pulls stay the same. */
@@ -24,9 +21,13 @@ export class Analysis {
   #history: T.HistoryTable | null = null;
   #insights: T.Insights | null = null;
 
-  constructor(private game: T.GameId, private pulls: readonly MockPull[]) {
+  /**
+   * Every pool that is open now has a counter, pulled on or not, and so has one that is over but holds pulls. Without
+   * `fromStart` the first run began before the saved pulls, so its length and what is owed after it are not known.
+   */
+  constructor(private game: T.GameId, private pulls: readonly MockPull[], openNow: (pool: T.PoolKey) => boolean, private fromStart: boolean) {
     this.#walks = pools[game].map((rules) => ({
-      rules, total: 0, fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], incomplete: false, owed: false
+      rules, total: 0, fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], incomplete: false, owed: fromStart ? false : null
     }));
     const walkOf = new Map(this.#walks.map((w) => [w.rules.key, w]));
     this.#pity = pulls.map((p) => {
@@ -37,7 +38,7 @@ export class Analysis {
       if (rarity === 5) {
         const pity = w.sinceFive;
         w.fives.push({ item_id, name, pity, time: p.time, outcome: p.outcome });
-        if (p.outcome) w.owed = p.outcome === 'loss';
+        if (p.outcome || w.owed === null) w.owed = p.outcome === 'loss';
         w.sinceFive = 0; w.currentFours = [];
         return pity;
       }
@@ -48,17 +49,18 @@ export class Analysis {
       w.sinceFour = 0;
       return pity;
     });
-    this.#walks = this.#walks.filter((w) => w.total > 0 || !hiddenWhenEmpty(w.rules.key));
+    this.#walks = this.#walks.filter((w) => w.total > 0 || openNow(w.rules.key));
   }
 
-  /** Runs longer than hard pity have pulls missing, so they are left out of averages. */
-  #average(w: Walk) { return mean(w.fives.map((f) => f.pity).filter((p) => p <= w.rules.hard)); }
+  /** The 5★ whose run is saved from its first pull to its last. A run longer than hard pity has pulls missing. */
+  #whole(w: Walk) { return w.fives.filter((f, i) => f.pity <= w.rules.hard && (this.fromStart || i > 0)); }
+  #average(w: Walk) { return mean(this.#whole(w).map((f) => f.pity)); }
 
   pity(): T.PoolPity[] {
     return this.#walks.map((w) => ({
       pool: w.rules.key, label: w.rules.label, pity: w.sinceFive, hard_pity: w.rules.hard, soft_pity: w.rules.soft,
       four_pity: w.sinceFour, current_fours: w.currentFours, rates: w.rules.rates,
-      guaranteed: w.rules.odds == null ? null : w.owed, featured_odds: w.rules.odds,
+      guaranteed: w.rules.odds == null ? null : w.total ? w.owed : false, featured_odds: w.rules.odds,
       total: w.total, five_stars: w.fives.length, four_stars: w.fours.length,
       avg_five_pity: this.#average(w), avg_four_pity: mean(w.fours.map((f) => f.pity)), incomplete: w.incomplete,
       recent_fives: w.fives.slice(-50).reverse(), recent_fours: w.fours.slice(-20).reverse()
@@ -119,8 +121,8 @@ export class Analysis {
   #poolInsight(w: Walk): T.PoolInsight {
     const { rules, fives, total } = w;
     const histogram = Array<number>(rules.hard).fill(0);
-    for (const f of fives) if (f.pity <= rules.hard) histogram[f.pity - 1]++;
-    const whole = fives.filter((f) => f.pity <= rules.hard).sort((a, b) => a.pity - b.pity);
+    const whole = this.#whole(w).sort((a, b) => a.pity - b.pity);
+    for (const f of whole) histogram[f.pity - 1]++;
     return {
       pool: rules.key, label: rules.label, total, five_stars: fives.length, hard_pity: rules.hard, soft_pity: rules.soft, rates: rules.rates, histogram,
       avg_five_pity: this.#average(w), expected_pity: 1 / rules.overall,

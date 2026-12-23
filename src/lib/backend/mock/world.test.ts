@@ -16,6 +16,8 @@ test('the mock covers the cases a page has to handle', () => {
   const all: PoolPity[] = world().accounts.flatMap((a) => a.analysis.pity());
   expect(all.some((p) => p.soft_pity != null && p.pity >= p.soft_pity), 'a pool in soft pity').toBe(true);
   expect(all.some((p) => p.guaranteed), 'a guaranteed featured 5★').toBe(true);
+  expect(all.some((p) => p.featured_odds != null && p.guaranteed === null), 'nobody knows whether it is guaranteed').toBe(true);
+  expect(all.some((p) => p.featured_odds != null && p.recent_fives.some((f) => f.outcome === null)), 'a 5★ nobody can judge').toBe(true);
   expect(all.some((p) => p.incomplete), 'a pool with a gap').toBe(true);
   expect(world().accounts.some((a) => a.summary.pull_count === 0), 'an account without pulls').toBe(true);
 });
@@ -31,6 +33,18 @@ test('the counters are the ones the approved look shows', () => {
   expect(pity('genshin').slice(0, 2)).toEqual([61, 33]);
   expect(pity('star_rail')).toEqual([78, 29, 7]);
   expect(pity('zenless')).toEqual([12, 51, 30, 8]);
+});
+
+test('a pool has a counter while it is open, before the first pull too, and none after it', () => {
+  const shown = (search: string, game: string) => world(search).accounts.filter((a) => a.game === game).map((a) => a.analysis.pity().map((p) => p.pool));
+  const usual = ['character', 'weapon', 'standard'];
+  expect(shown('', 'star_rail')).toEqual([usual, usual]);
+  const warps = shown('?day=2026-09-01', 'star_rail');
+  expect(warps[1], 'an account without pulls').toEqual(expect.arrayContaining([...usual, 'collab', 'collab_weapon']));
+  expect(shown('?day=2026-09-01', 'zenless')[0]).toEqual(expect.arrayContaining(['rescreening', 'reverberation']));
+  expect(shown('?day=2026-09-05', 'star_rail')).toEqual([usual, usual]);
+  const empty = world('?day=2026-09-01').accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
+  expect(empty).toMatchObject({ pity: 0, total: 0, soft_pity: 74, featured_odds: 50, guaranteed: false, avg_five_pity: null, recent_fives: [] });
 });
 
 test('the same seed gives the same pulls and another seed gives others', () => {

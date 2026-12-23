@@ -10,6 +10,10 @@ export interface MockOptions {
   accounts: 'some' | 'none';
   /** Which state of cloud backup to begin in. */
   cloud: 'signed_out' | 'ready' | 'expired' | 'passphrase_mismatch';
+  /** The day of the published banner schedule that is today. On 2026-09-01 a collaboration and a rerun period are open. */
+  day: string;
+  /** Pulls an upgrade found saved twice, which the notice above the page tells about; 0 for no notice. */
+  upgraded: number;
 }
 
 export function readOptions(search: string): MockOptions {
@@ -18,10 +22,11 @@ export function readOptions(search: string): MockOptions {
     const n = Number(q.get(name) ?? fallback);
     return Number.isInteger(n) && n >= 0 ? n : fallback;
   };
-  const cloud = q.get('cloud');
+  const cloud = q.get('cloud'), day = q.get('day') ?? '';
   return {
     seed: count('seed', 7), pulls: count('pulls', 1200), slow: q.get('slow') === '1',
     accounts: q.get('accounts') === '0' ? 'none' : 'some',
-    cloud: cloud === 'ready' || cloud === 'expired' || cloud === 'passphrase_mismatch' ? cloud : 'signed_out'
+    cloud: cloud === 'ready' || cloud === 'expired' || cloud === 'passphrase_mismatch' ? cloud : 'signed_out',
+    day: /^\d{4}-\d\d-\d\d$/.test(day) ? day : '2026-12-21', upgraded: count('upgraded', 0)
   };
 }

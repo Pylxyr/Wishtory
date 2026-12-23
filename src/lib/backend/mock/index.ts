@@ -63,15 +63,15 @@ let backups: T.CloudBackup[] = [
   { id: 'backup-2', created: iso(8), size: 47_020, device: 'Laptop', this_device: false, pulls: 3410 },
   { id: 'backup-1', created: iso(190), size: 31_877, device: '', this_device: false, pulls: null }
 ];
-let copies: T.SafetyCopy[] = [
-  { id: 'copy-2', created: iso(3), size: 1_482_752, reason: 'delete_account' },
-  { id: 'copy-1', created: iso(30), size: 1_310_720, reason: 'upgrade' }
-];
+const safetyCopy = (created: string, size: number, reason: T.SafetyCopy['reason']): T.SafetyCopy =>
+  ({ id: `wishtory-${created.slice(0, 19).replace(/[-:]/g, '')}Z-${reason}`, created: `${created.slice(0, 19)}Z`, size, reason });
+let copies: T.SafetyCopy[] = [safetyCopy(iso(3), 1_482_752, 'delete_account'), safetyCopy(iso(30), 1_310_720, 'upgrade')];
+let notice: T.UpgradeNotice | null = options.upgraded ? { pulls_saved_twice: options.upgraded, safety_copy_id: copies[1].id } : null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
 
 const keepCopy = (reason: T.SafetyCopy['reason']) => {
-  copies = [{ id: `copy-${copies.length + 1}`, created: new Date().toISOString(), size: 1_482_752, reason }, ...copies].slice(0, 5);
+  copies = [safetyCopy(new Date().toISOString(), 1_482_752, reason), ...copies].slice(0, 5);
 };
 
 /** The history link is checked but never repeated, logged or kept, like in the core. */
@@ -91,6 +91,7 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
 }
 
 const handlers: Handlers = {
+  window_ready: () => {},
   startup_error: () => null,
   game_meta: () => (Object.keys(pools) as T.GameId[]).map((game) => ({ game, pools: pools[game].map(({ key, label }) => ({ key, label })) })),
 
@@ -118,6 +119,9 @@ const handlers: Handlers = {
     keepCopy('restore');
     world.accounts = new World({ ...options, accounts: 'some' }).accounts;
   },
+  open_safety_folder: () => {},
+  get_upgrade_notice: () => notice,
+  dismiss_upgrade_notice: () => { notice = null; },
 
   get_pity: (args) => accountOf(args).analysis.pity(),
   get_pool_stars: (args) => accountOf(args).analysis.stars(args.pool, args.rank),
