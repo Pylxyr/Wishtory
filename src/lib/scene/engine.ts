@@ -25,6 +25,7 @@ export class Engine implements SceneCalls {
   private warm: Kind[] = [];
   private warmAt = Infinity;
   private dead = false;
+  private half = false;
 
   constructor(private canvas: SceneCanvas, private tell: (news: SceneNews) => void, level = 0) {
     this.renderer = new Renderer(canvas);
@@ -137,7 +138,9 @@ export class Engine implements SceneCalls {
     this.director.step(dt);
     if (this.fade && this.director.time - this.fade.from > this.fade.time) { this.fade = null; this.renderer.release(); }
     if (this.waiting && this.renderer.prepare(this.wanted)) this.change(false);
-    this.paint();
+    // The soft field is redrawn every second time, except when it has something quick to show.
+    this.half = !this.half;
+    this.paint(this.half || this.director.lively || !!this.fade || this.quality.fps === 30);
     this.warmUp();
   };
 
@@ -157,10 +160,10 @@ export class Engine implements SceneCalls {
     this.governor.reset();
   }
 
-  private paint() {
+  private paint(soft = true) {
     if (this.lost || !this.sized) return;
     const veil = this.fade ? { gone: Math.min(1, (this.director.time - this.fade.from) / this.fade.time), way: this.fade.way } : null;
-    this.renderer.draw(this.director.frame(this.renderer.aspect, this.renderer.heightCss), this.want!.motion ? this.quality : { ...this.quality, scale: 1, sprites: 1 }, veil);
+    this.renderer.draw(this.director.frame(this.renderer.aspect, this.renderer.heightCss), this.want!.motion ? this.quality : { ...this.quality, scale: 1, sprites: 1 }, veil, soft);
     if (this.drawnOnce) return;
     this.drawnOnce = true;
     this.warmAt = this.director.time + WARM_AFTER;

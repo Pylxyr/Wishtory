@@ -1,17 +1,17 @@
 import type { Frame, Kind } from './director';
 import type { Quality } from './governor';
-import type { RGB } from './types';
-import { FULL_VS } from './shaders/common';
-import { genshinComp, genshinField } from './shaders/genshin';
-import { ORBITS, ORBIT_FS, ORBIT_STEPS, ORBIT_VS, starRailComp, starRailField } from './shaders/star_rail';
-import { zenlessComp, zenlessField } from './shaders/zenless';
+import type { RGB, SceneGame } from './types';
+import { FULL_VS, GRID, SOFT_FS, gridCells } from './shaders/common';
+import { genshinComp, genshinField, genshinFieldVs } from './shaders/genshin';
+import { ORBITS, ORBIT_FS, ORBIT_STEPS, ORBIT_VS, PLANET_FS, PLANET_VS, starRailField, starRailFieldVs } from './shaders/star_rail';
+import { zenlessComp, zenlessField, zenlessFieldVs } from './shaders/zenless';
 import { SPRITE_FS, SPRITE_VS, STROKE_FLOATS, STROKE_FS, STROKE_VS } from './shaders/sprites';
 
 type GL = WebGL2RenderingContext;
 export type SceneCanvas = HTMLCanvasElement | OffscreenCanvas;
 
 interface Program { p: WebGLProgram; ready: boolean; u: Record<string, WebGLUniformLocation | null> }
-interface Pair { field: Program; comp: Program }
+interface Set { field: Program; comp: Program; over: Program | null }
 
 /** The picture before a change of game or mode lies over the new one and leaves in the way of the world that arrives. */
 const VEIL_FS = `#version 300 es
@@ -34,7 +34,8 @@ void main() {
 
 const SPRITES = 520;
 const STARS = 0, MOTES = 1, STREAKS = 2;
-/** The field is about a third of the window per side: it only holds soft things. */
+/** The field is a quarter of the window per side, a little more for the galaxy's finer arms: it only holds soft things. */
+const FIELD_SHARE = { genshin: 4, star_rail: 3.4, zenless: 4 };
 const FIELD_WIDTH = 480;
 /** More pixels than this add nothing to a picture this soft. */
 const MOST_PIXELS = 2560 * 1600;
@@ -43,11 +44,12 @@ const MOST_PIXELS = 2560 * 1600;
 export class Renderer {
   readonly gl: GL;
   private programs = new Map<string, Program>();
-  private sprites!: WebGLVertexArrayObject; private strokes!: WebGLVertexArrayObject; private empty!: WebGLVertexArrayObject;
+  private sprites!: WebGLVertexArrayObject; private strokes!: WebGLVertexArrayObject; private empty!: WebGLVertexArrayObject; private grid!: WebGLVertexArrayObject;
   private strokeData!: WebGLBuffer;
   private noise!: WebGLTexture; private ridge!: WebGLTexture;
-  private field!: WebGLTexture; private fieldAt!: WebGLFramebuffer; private fieldKey = ''; private fw = 1; private fh = 1;
-  private old: WebGLTexture | null = null; private oldSize = '';
+  private field!: WebGLTexture; private fieldAt!: WebGLFramebuffer; private fieldKey = ''; private fieldHolds = ''; private fw = 1; private fh = 1;
+  private old: WebGLTexture | null = null;
+  private deep = false;
   private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
   private w = 1; private h = 1; private dpr = 1; private scale = 1;
 
@@ -62,12 +64,18 @@ export class Renderer {
   build() {
     const gl = this.gl;
     this.programs.clear();
-    this.fieldKey = this.oldSize = '';
+    this.fieldKey = this.fieldHolds = '';
     this.old = null;
     this.parallel = gl.getExtension('KHR_parallel_shader_compile');
+    this.deep = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
     gl.disable(gl.DEPTH_TEST);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     this.empty = gl.createVertexArray()!;
+
+    this.grid = gl.createVertexArray()!;
+    gl.bindVertexArray(this.grid);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, gridCells(), gl.STATIC_DRAW);
 
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -140,9 +148,12 @@ export class Renderer {
     return (made.ready = true);
   }
 
-  private pair({ game, day }: Kind): Pair {
-    const [field, comp] = { genshin: [genshinField, genshinComp], star_rail: [starRailField, starRailComp], zenless: [zenlessField, zenlessComp] }[game];
-    return { field: this.program(`${game} ${day} field`, FULL_VS, field(day)), comp: this.program(`${game} ${day} comp`, FULL_VS, comp(day)) };
+  /** The programs of one game and mode: the soft field, the full-size pass, and what stands in front of it. */
+  private programsOf({ game, day }: Kind): Set {
+    const field = (vs: string, fs: string) => this.program(`${game} ${day} field`, vs, fs);
+    if (game === 'genshin') return { field: field(genshinFieldVs(day), genshinField(day)), comp: this.program(`genshin ${day} comp`, FULL_VS, genshinComp(day)), over: null };
+    if (game === 'star_rail') return { field: field(starRailFieldVs(day), starRailField(day)), comp: this.program('soft', FULL_VS, SOFT_FS), over: this.program('planet', PLANET_VS, PLANET_FS) };
+    return { field: field(zenlessFieldVs(day), zenlessField(day)), comp: this.program(`zenless ${day} comp`, FULL_VS, zenlessComp(day)), over: null };
   }
 
   private small() {
@@ -154,9 +165,8 @@ export class Renderer {
 
   /** Starts building what a kind needs and says whether it can be drawn without a pause. */
   prepare(kind: Kind, wait = false): boolean {
-    const { field, comp } = this.pair(kind);
     let ok = true;
-    for (const p of [field, comp, ...Object.values(this.small())]) ok = this.finish(p, wait) && ok;
+    for (const p of [...Object.values(this.programsOf(kind)), ...Object.values(this.small())]) if (p) ok = this.finish(p, wait) && ok;
     return ok;
   }
 
@@ -169,23 +179,24 @@ export class Renderer {
   get aspect() { return this.w / this.h; }
   get heightCss() { return this.h / this.dpr; }
 
-  private fit(scale: number, zenless: boolean) {
-    const gl = this.gl, k = Math.min(scale, Math.sqrt(MOST_PIXELS / (this.w * this.h)));
+  private fit(scale: number, game: SceneGame) {
+    const gl = this.gl, zenless = game === 'zenless', k = Math.min(scale, Math.sqrt(MOST_PIXELS / (this.w * this.h)));
     const w = Math.max(1, Math.round(this.w * k)), h = Math.max(1, Math.round(this.h * k));
     this.scale = k;
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
-    const cssW = this.w / this.dpr, fw = Math.max(16, Math.round(Math.min(FIELD_WIDTH, cssW / 3) * (scale < 0.6 ? 0.8 : 1))), fh = Math.max(9, Math.round((fw * this.h) / this.w));
+    const cssW = this.w / this.dpr, fw = Math.max(16, Math.round(Math.min(FIELD_WIDTH, cssW / FIELD_SHARE[game]) * (scale < 0.6 ? 0.8 : 1))), fh = Math.max(9, Math.round((fw * this.h) / this.w));
     const key = `${fw} ${fh} ${zenless}`;
     if (key === this.fieldKey) return;
     this.fieldKey = key;
+    this.fieldHolds = '';
     this.fw = fw;
     this.fh = fh;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.field);
-    // Ten bits a channel keep slow gradients smooth; Zenless needs the fourth channel instead, and its dots hide the steps.
-    if (zenless) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, fw, fh, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
+    // Half floats keep slow gradients smooth. Zenless reads flat inks from the field, so bytes are enough there.
+    if (zenless || !this.deep) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, fw, fh, 0, gl.RGBA, gl.HALF_FLOAT, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldAt);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.field, 0);
   }
@@ -205,46 +216,54 @@ export class Renderer {
     this.old = null;
   }
 
-  private set(u: Program['u'], f: Frame, w: number, h: number) {
+  private give(u: Program['u'], f: Frame, w: number, h: number) {
     const gl = this.gl;
     const one = (k: string, v: number) => { if (u[k]) gl.uniform1f(u[k], v); };
     const two = (k: string, x: number, y: number) => { if (u[k]) gl.uniform2f(u[k], x, y); };
     const rgb = (k: string, c: RGB) => { if (u[k]) gl.uniform3f(u[k], c[0], c[1], c[2]); };
     two('uRes', w, h); two('uPtr', f.pointer[0], f.pointer[1]);
     one('uAspect', this.aspect); one('uTime', f.time); one('uHeat', f.heat); one('uDim', f.dim); one('uLimit', f.limit);
-    one('uPulse', f.pulse); one('uPulseAge', f.pulseAge); one('uDpr', this.dpr * this.scale);
+    one('uDay', f.kind.day ? 1 : 0); one('uPulse', f.pulse); one('uPulseAge', f.pulseAge); one('uDpr', this.dpr * this.scale);
     rgb('uBg', f.bg); rgb('uAccent', f.accent); rgb('uA', f.a); rgb('uB', f.b); rgb('uGold', f.gold); rgb('uRim', f.rim); rgb('uShade', f.shade);
     const inks = f.kind.game === 'zenless' ? f.prints : f.inks;
     ['uInkA', 'uInkB', 'uInkC', 'uInkD'].forEach((k, i) => { if (inks[i]) rgb(k, inks[i]); });
     if (u.uBurst) gl.uniform4f(u.uBurst, ...f.burst);
   }
 
-  /** `veil` is how far the held picture has gone, 0 to 1, or null without one. */
-  draw(f: Frame, quality: Quality, veil: { gone: number; way: number } | null) {
-    const gl = this.gl, { game, day } = f.kind, { field, comp } = this.pair(f.kind), { sprite, stroke, orbit, veil: cover } = this.small();
-    for (const p of [field, comp, sprite, stroke, orbit, cover]) this.finish(p, true);
-    this.fit(quality.scale, game === 'zenless');
+  /**
+   * `veil` is how far the held picture has gone, 0 to 1, or null without one. `soft` false keeps the field of the picture before:
+   * it moves by a fraction of a pixel per frame, so in quiet moments every second one is enough.
+   */
+  draw(f: Frame, quality: Quality, veil: { gone: number; way: number } | null, soft = true) {
+    const gl = this.gl, { game, day } = f.kind, { field, comp, over } = this.programsOf(f.kind), { sprite, stroke, orbit, veil: cover } = this.small();
+    this.prepare(f.kind, true);
+    this.fit(quality.scale, game);
     const W = this.canvas.width, H = this.canvas.height, dpr = this.dpr * this.scale;
     [this.noise, this.field, this.ridge].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, i === 1 ? null : t); });
 
     gl.disable(gl.BLEND);
-    gl.bindVertexArray(this.empty);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldAt);
-    gl.viewport(0, 0, this.fw, this.fh);
-    gl.useProgram(field.p);
-    this.set(field.u, f, this.fw, this.fh);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const holds = `${this.fieldKey} ${game} ${day}`;
+    if (soft || holds !== this.fieldHolds) {
+      this.fieldHolds = holds;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldAt);
+      gl.viewport(0, 0, this.fw, this.fh);
+      gl.useProgram(field.p);
+      this.give(field.u, f, this.fw, this.fh);
+      gl.bindVertexArray(this.grid);
+      gl.drawElements(gl.TRIANGLES, GRID.x * GRID.y * 6, gl.UNSIGNED_SHORT, 0);
+    }
 
+    gl.bindVertexArray(this.empty);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.field);
     gl.viewport(0, 0, W, H);
     gl.useProgram(comp.p);
-    this.set(comp.u, f, W, H);
+    this.give(comp.u, f, W, H);
     if (game === 'zenless') {
       gl.uniform1f(comp.u.uCell, Math.max(2, Math.round(6.2 * dpr)));
       const line = Math.max(2, Math.round(3.2 * dpr));
-      gl.uniform2f(comp.u.uLine, (Math.PI * 2) / line, day ? 0.022 : 0.10);
+      gl.uniform2f(comp.u.uLine, 1 / line, day ? 0.022 : 0.1);
       gl.uniform2f(comp.u.uBand, f.band[0], f.band[1] * dpr);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -252,9 +271,14 @@ export class Renderer {
     // Small things are laid over with colours inside the limit, never added, so they cannot push the picture past it.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (over) {
+      gl.useProgram(over.p);
+      this.give(over.u, f, W, H);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
     if (game === 'star_rail') {
       gl.useProgram(orbit.p);
-      this.set(orbit.u, f, W, H);
+      this.give(orbit.u, f, W, H);
       gl.uniform3f(orbit.u.uInk, ...f.orbitInk);
       ORBITS.forEach((o, i) => {
         gl.uniform4f(orbit.u.uOrbit, o.r, f.orbits[i], Math.sign(o.turns), (day ? 0.8 : 0.95) * (1 - 0.6 * f.dim));
@@ -264,7 +288,7 @@ export class Renderer {
     if (game !== 'zenless') {
       gl.bindVertexArray(this.sprites);
       gl.useProgram(sprite.p);
-      this.set(sprite.u, f, W, H);
+      this.give(sprite.u, f, W, H);
       gl.uniform3f(sprite.u.uLoop, ...f.loops);
       gl.uniform1f(sprite.u.uSky, game === 'genshin' ? 1 : 0);
       const lay = (kind: number, count: number, strength: number) => {
@@ -283,7 +307,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.strokeData);
       gl.bufferData(gl.ARRAY_BUFFER, f.strokes, gl.STREAM_DRAW, 0, f.strokeCount * STROKE_FLOATS);
       gl.useProgram(stroke.p);
-      this.set(stroke.u, f, W, H);
+      this.give(stroke.u, f, W, H);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.strokeCount);
     }
     if (veil && this.old) {

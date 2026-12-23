@@ -1,18 +1,25 @@
-import { BURST, DITHER, HEAD, NOISE } from './common';
+import { BURST, DITHER, HEAD, VALUE, fieldVs } from './common';
 
 /**
  * A broadcast printed in dots. The field holds the ink colour, and how much of it, for every point; the composite turns that into
  * a halftone. Slanted ramps with one hard edge slide across, so the dots always run from fine to bold and never pool into a
  * flat patch.
  */
-export const zenlessField = (day: boolean) => HEAD(day) + NOISE + BURST + `
+export const zenlessFieldVs = (day: boolean) => fieldVs(day, `
+  float t = uTime * .05;
+  vec2 q = vec2(uv.x * uAspect, uv.y) + uPtr * .015;
+  vA = n4(q * 1.1 + vec2(t * .5, -t * .35));
+  vB = n4(q * 2.3 + vec2(-t * .4, t * .6) + 9.);
+`);
+
+export const zenlessField = (day: boolean) => HEAD(day) + VALUE + BURST + `
 // A ramp that grows along its width and ends in a hard edge.
 float ramp(float x, float width) { float k = x / width; return k > 0. && k < 1. ? k * k * (1. - smoothstep(.985, 1., k)) : 0.; }
 uniform vec3 uInkA, uInkB, uInkC, uInkD;              // accent, the art's two colours and gold, as strong as the limit allows
 void main() {
   float t = uTime * .05;
   vec2 q = vec2(uv.x * uAspect, uv.y) + uPtr * .015;
-  vec4 w = n4(q * 1.1 + vec2(t * .5, -t * .35)), v = n4(q * 2.3 + vec2(-t * .4, t * .6) + 9.);
+  vec4 w = vA, v = vB;
   float slant = q.x + q.y * .42;
   // Two layers of ramps at their own speeds. The noise only opens and closes them.
   float a = fract(slant * .46 - t * .30), b = fract(-slant * .31 - q.y * .10 - t * .17 + .35);
@@ -32,37 +39,33 @@ void main() {
   ink = mix(ink, uInkD, clamp(burst * 1.4, 0., 1.));
   float much = min(sum, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
   // Changing the channel: the ink breaks into wide cells for a moment.
-  float cell = n4(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 9.)).x;
-  much = mix(much, .10 + .42 * cell, uPulse * .75);
+  if (uPulse > 0.) much = mix(much, .10 + .42 * vn(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 9.)), uPulse * .75);
   much *= 1. - uDim * .62;
-  o = vec4(ink, clamp(much, 0., .56));
+  o = vec4(ink, sqrt(clamp(much, 0., .56)));               // as the dots' radius, so that no pixel needs a root
 }`;
 
 /**
  * The dots stand on a lattice of whole screen pixels turned by 45 degrees: every dot meets the pixel grid in the same way, so
  * none shimmers, whatever the display's scale.
  */
-export const zenlessComp = (day: boolean) => HEAD(day) + DITHER + `
+export const zenlessComp = (day: boolean) => HEAD(day, false) + DITHER + `
+#define WASH ${day ? '.20' : '.16'}
 uniform sampler2D uField;
 uniform float uCell;                                  // half the lattice's diagonal, a whole number of pixels
-uniform vec2 uLine;                                   // scan lines: angle per pixel, strength
+uniform vec2 uLine;                                   // scan lines: turns per pixel, strength
 uniform vec2 uBand;                                   // tracking band: height, sideways shift in pixels
 void main() {
   vec2 px = gl_FragCoord.xy;
-  float band = uBand.y * exp(-pow((uv.y - uBand.x) * 16., 2.));
-  px.x += floor(band + .5);
-  vec2 g = vec2(px.x + px.y, px.x - px.y) / (2. * uCell), id = floor(g) + .5, off = g - id;
-  vec2 mid = vec2(id.x + id.y, id.x - id.y) * uCell;
-  vec4 ink = texture(uField, mid / uRes);
-  float soft = .75 / uCell, size = sqrt(ink.a * .5);
-  float dot_ = smoothstep(soft, -soft, length(off) - size) * min(1., ink.a * 60.);
+  px.x += floor(uBand.y * max(0., 1. - abs(uv.y - uBand.x) * 11.) + .5);
+  vec2 g = vec2(px.x + px.y, px.x - px.y) * (.5 / uCell), id = floor(g) + .5, off = g - id;
+  vec4 ink = texture(uField, vec2(id.x + id.y, id.x - id.y) * uCell / uRes);
+  float size = ink.a * .7071, wash = ink.a * ink.a * WASH;
+  float dot_ = clamp((size - length(off)) * uCell * .8 + .5, 0., 1.) * min(1., ink.a * 9.);
 #if DAY
   vec3 paper = mix(uBg, vec3(1.), .16 + .30 * uv.y);
-  vec3 c = mix(paper, ink.rgb, dot_ + (1. - dot_) * ink.a * .20);
-  c *= 1. - uLine.y * .5 * (.5 + .5 * cos(px.y * uLine.x));
 #else
-  vec3 c = mix(uBg, ink.rgb, dot_ + (1. - dot_) * ink.a * .16);
-  c *= 1. - uLine.y * (.5 + .5 * cos(px.y * uLine.x));
+  vec3 paper = uBg;
 #endif
-  o = vec4(c + grain(gl_FragCoord.xy) / 255., 1.);
+  float line = abs(fract(px.y * uLine.x) - .5) * 2.;
+  o = vec4(mix(paper, ink.rgb, wash + dot_ * (1. - wash)) * (1. - uLine.y * line) + grain(gl_FragCoord.xy) / 255., 1.);
 }`;

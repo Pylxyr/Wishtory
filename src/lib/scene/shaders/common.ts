@@ -3,6 +3,57 @@
  * sharp, and instanced sprites. Each program is built once per game and mode: DAY is 0 or 1 at compile time.
  */
 
+/**
+ * Two kinds of smooth noise. `n4` reads four independent values from a small texture of random bytes, for the grid. `vn` works one
+ * value out from the cell number: for single values a pixel needs, that is cheaper than a filtered read.
+ */
+export const NOISE = `
+uniform sampler2D uNoise;
+vec4 n4(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  f = f * f * (3. - 2. * f);
+  return textureLod(uNoise, (i + f + .5) / 256., 0.);
+}
+const mat2 TURN = mat2(.8, .6, -.6, .8);
+vec4 fbm(vec2 p) {
+  vec4 s = n4(p) * .60;
+  p = TURN * p * 2.03 + 17.1; s += n4(p) * .28;
+  p = TURN * p * 2.01 + 31.7; s += n4(p) * .12;
+  return s;
+}
+`;
+export const VALUE = `
+float vn(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  f = f * f * (3. - 2. * f);
+  vec2 x = fract(vec2(i.x, i.x + 1.) * .1031), y = fract(vec2(i.y, i.y + 1.) * .1031), a = x * (x + 66.66), b = y * 33.33;
+  vec4 d = 2. * x.xyxy * y.xxyy + a.xyxy + b.xxyy;
+  d = fract((x.xyxy + y.xxyy + 2. * d) * (x.xyxy + d));
+  vec2 m = mix(d.xy, d.zw, f.y);
+  return mix(m.x, m.y, f.x);
+}
+`;
+
+/**
+ * The field is drawn as a grid. Everything slow and wide (warps, veils, where a colour lives) is worked out at the grid's points
+ * and only blended between them; a pixel then has to add nothing but detail. That is most of the scene's cost saved.
+ */
+export const GRID = { x: 32, y: 20 };
+export const fieldVs = (day: boolean, body: string) => `#version 300 es
+#define DAY ${day ? 1 : 0}
+precision highp float;
+precision highp sampler2D;
+out vec2 uv;
+out vec4 vA, vB, vC;
+uniform vec2 uPtr;
+uniform float uAspect, uTime;
+${NOISE}
+void main() {
+  uv = vec2(gl_VertexID % ${GRID.x + 1}, gl_VertexID / ${GRID.x + 1}) / vec2(${GRID.x}, ${GRID.y});
+  gl_Position = vec4(uv * 2. - 1., 0., 1.);
+  ${body}
+}`;
+
 /** One triangle that covers the view, made from the vertex number alone. */
 export const FULL_VS = `#version 300 es
 out vec2 uv;
@@ -11,38 +62,18 @@ void main() {
   gl_Position = vec4(uv * 2. - 1., 0., 1.);
 }`;
 
-export const HEAD = (day: boolean) => `#version 300 es
+export const HEAD = (day: boolean, field = true) => `#version 300 es
 #define DAY ${day ? 1 : 0}
 #define SATURATION ${day ? '1.08' : '1.22'}
 precision highp float;
 precision highp sampler2D;
 in vec2 uv;
+${field ? 'in vec4 vA, vB, vC;' : ''}
 out vec4 o;
 uniform vec2 uRes, uPtr;
 uniform float uAspect, uTime, uHeat, uDim, uPulse, uPulseAge, uLimit;
 uniform vec3 uBg, uAccent, uA, uB, uGold;               // base, accent, the art's two lights, five-star gold
 uniform vec4 uBurst;
-`;
-
-/**
- * Smooth noise from a small texture of random bytes: four independent values for one read. The texture repeats after 256 cells,
- * far more than a window ever shows.
- */
-export const NOISE = `
-uniform sampler2D uNoise;
-vec4 n4(vec2 p) {
-  vec2 i = floor(p), f = p - i;
-  f = f * f * (3. - 2. * f);
-  return texture(uNoise, (i + f + .5) / 256.);
-}
-const mat2 TURN = mat2(.8, .6, -.6, .8);
-vec4 fbm(vec2 p) {
-  vec4 s = n4(p) * .53;
-  p = TURN * p * 2.03 + 17.1; s += n4(p) * .27;
-  p = TURN * p * 2.01 + 31.7; s += n4(p) * .135;
-  p = TURN * p * 2.02 + 53.3; s += n4(p) * .065;
-  return s;
-}
 `;
 
 /**
@@ -53,23 +84,21 @@ vec4 fbm(vec2 p) {
  */
 export const CAP = `
 const vec3 LUMA = vec3(.2126, .7152, .0722);
-vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
-vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
+// Relative luminance of a screen colour, by a cubic that stays within a percent of the real curve where it matters here.
+float light(vec3 c) { return dot(c * (c * (c * .305306011 + .682171111) + .012522878), LUMA); }
 vec3 cap(vec3 c) {
   c = max(mix(vec3(dot(c, LUMA)), c, SATURATION), 0.);  // light at the limit is dark, and dark colours need to be purer to look alive
 #if DAY
-  vec3 l = toLinear(min(c, 1.));
-  float y = dot(l, LUMA), k = uLimit + (1. - uLimit) * .5;
-  if (y < k) {
-    float t = uLimit + (k - uLimit) * exp(-(k - y) / (k - uLimit));
-    l = mix(l, vec3(1.), (t - y) / (1. - y));
-  }
+  c = min(c, 1.);
+  float y = light(c), k = uLimit + (1. - uLimit) * .5;
+  // Washing out in screen colours gains light more slowly than the arithmetic says, hence the 1.35.
+  if (y < k) c = mix(c, vec3(1.), min(1., (uLimit + (k - uLimit) * exp(-(k - y) / (k - uLimit)) - y) / (1. - y) * 1.35));
+  return c;
 #else
-  vec3 l = toLinear(c);
-  float y = dot(l, LUMA) + 1e-5;
-  l *= uLimit * (1. - exp(-y / uLimit)) / y;
+  // Screen colours times the root of the wanted ratio: the curve is steeper than a square, so this never overshoots.
+  float y = light(c) + 1e-5;
+  return c * sqrt(uLimit * (1. - exp(-y / uLimit)) / y);
 #endif
-  return toSrgb(l);
 }
 `;
 
@@ -87,3 +116,19 @@ float burstLight(vec2 p) {
   return uBurst.w * (exp(-d * (3. + 4. * a)) * 1.1 + ring * .55);
 }
 `;
+
+/** The full-size pass of the soft worlds: the field drawn large, with the grain that hides 8-bit steps. */
+export const SOFT_FS = `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 o;
+uniform sampler2D uField;
+${DITHER}
+void main() { o = vec4(texture(uField, uv).rgb + grain(gl_FragCoord.xy) / 255., 1.); }`;
+
+/** Two triangles for every cell of the grid. */
+export function gridCells(): Uint16Array {
+  const { x: nx, y: ny } = GRID, out = new Uint16Array(nx * ny * 6), row = nx + 1;
+  for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i += 6) { const a = y * row + x; out.set([a, a + 1, a + row, a + row, a + 1, a + row + 1], i); }
+  return out;
+}

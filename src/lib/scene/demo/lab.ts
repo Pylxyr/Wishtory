@@ -32,7 +32,7 @@ function open(s: Shot, time = 40, seed = 1) {
   canvas.style.height = `${h}px`;
   level = s.level ?? 0;
 }
-const draw = () => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null);
+const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null, soft);
 const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds; t += dt) director.step(dt); };
 
 /** Reads the whole picture. `per` true gives every pixel's luminance histogram extremes and the mean. */
@@ -56,19 +56,22 @@ function measure(s: Shot) {
   return { worst, rgb: [px[at], px[at + 1], px[at + 2]], mean: sum / (px.length / 4) };
 }
 
-/** Milliseconds per picture, with the queue emptied after each one. */
+/** Milliseconds per picture, with the queue emptied after each one: as in quiet moments, and when everything is redrawn. */
 function cost(n = 40) {
-  const one = new Uint8Array(4), out: number[] = [], wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
-  for (let i = 0; i < 5; i++) { draw(); wait(); }
-  for (let i = 0; i < n; i++) {
-    director.step(1 / 60);
-    const t = performance.now();
-    draw();
-    wait();
-    out.push(performance.now() - t);
-  }
-  out.sort((a, b) => a - b);
-  return { min: out[0], median: out[n >> 1], p90: out[Math.floor(n * 0.9)] };
+  const one = new Uint8Array(4), wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+  const series = (every: boolean) => {
+    const out: number[] = [];
+    for (let i = -6; i < n; i++) {
+      director.step(1 / 60);
+      const t = performance.now();
+      draw(every || i % 2 === 0);
+      wait();
+      if (i >= 0) out.push(performance.now() - t);
+    }
+    out.sort((a, b) => a - b);
+    return { min: out[0], median: out[n >> 1], p90: out[Math.floor(n * 0.9)], mean: out.reduce((a, b) => a + b, 0) / n };
+  };
+  return { quiet: series(false), full: series(true) };
 }
 
 Object.assign(window, { lab: { open, draw, run, read, measure, cost, contrast, get director() { return director; }, renderer } });

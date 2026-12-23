@@ -110,6 +110,11 @@ export class Director {
     });
   }
 
+  /** True while the soft light itself moves fast: a pulse, a burst, or colours on their way. */
+  get lively() {
+    return this.busy || Math.abs(this.want[0] - this.lean[0]) + Math.abs(this.want[1] - this.lean[1]) > 0.02;
+  }
+
   /** True while something is still on its way to where it was asked to be. */
   get busy() {
     return this.settled < 1.6 || this.time - this.pulseAt < PULSE_TIME + 0.1 || this.time - this.burstAt < BURST_TIME + 0.1;

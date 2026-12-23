@@ -1,4 +1,4 @@
-import { BURST, CAP, DITHER, HEAD, NOISE } from './common';
+import { BURST, CAP, DITHER, HEAD, VALUE, fieldVs } from './common';
 
 /** The galaxy's heart, its tilt and how flat its disc looks. Orbits lie in the same plane. */
 export const HEART = { x: 0.62, y: 0.55, tilt: -0.3, flat: 2.7 };
@@ -20,20 +20,29 @@ const float FLAT = ${f(HEART.flat)};
 const vec2 TILT = vec2(${f(Math.cos(HEART.tilt))}, ${f(Math.sin(HEART.tilt))});
 `;
 
-export const starRailField = (day: boolean) => HEAD(day) + NOISE + CAP + BURST + PLACE + `
-void main() {
+/** Where a point lies in the galaxy: its distance from the heart and its angle along the winding arms. */
+const DISC = `
   float t = uTime * .02;
   vec2 q = (uv - HEART) * vec2(uAspect, 1.) + uPtr * .02;
   vec2 p = vec2(TILT.x * q.x + TILT.y * q.y, -TILT.y * q.x + TILT.x * q.y);
   p.y *= FLAT * .62;                                  // the disc is thick, so it looks less flat than the orbits
-  float r = length(p), th = atan(p.y, p.x);
-  float turn = th + 1.9 * log(r + .16) - t * 1.7;
+  float r = length(p), turn = atan(p.y, p.x) + 1.9 * log(r + .16) - t * 1.7;
   vec2 s = vec2(cos(turn), sin(turn));
-  vec4 a = fbm(s * (r * 1.5 + .45) * 1.4 + vec2(t * .5, 3.));
-  vec4 b = fbm(s * (r * 1.7 + .3) * 2.6 + 11. - t * .4);
+`;
+export const starRailFieldVs = (day: boolean) => fieldVs(day, DISC + `
+  vA = fbm(s * (r * 1.5 + .45) * 1.4 + vec2(t * .5, 3.));
+  vB = n4(s * (r * 1.7 + .3) * 2.6 + 11. - t * .4);
+`).replace('void main', PLACE + 'void main');
+
+export const starRailField = (day: boolean) => HEAD(day) + VALUE + CAP + BURST + PLACE + `
+void main() {
+${DISC}
+  vec4 a = vA;
+  vec2 k = s * (r * 1.7 + .3) * 5.3 + 28. - t * .4;
+  float grit = vB.x * .50 + vn(k) * .32 + vn(k * 2.1 + 7.) * .18;
   float wave = .5 + .5 * cos(2. * turn + (a.x - .5) * 4.2);
   float arm = wave * wave * (.35 + 1.3 * smoothstep(.28, .75, a.y)) * smoothstep(1.35, .1, r) * smoothstep(.0, .26, r);
-  arm *= .30 + .95 * smoothstep(.34, .66, b.x);
+  arm *= .30 + .95 * smoothstep(.34, .66, grit);
   float core = exp(-r * r * 34.), halo = exp(-r * 4.6);
   // One colour lives near the heart, the other in the outer arms. They meet once instead of alternating.
   float outer = smoothstep(.16, .74, r + (a.w - .5) * .5);
@@ -47,7 +56,7 @@ void main() {
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(burstLight(uv), 0., .9));
 #else
   vec3 c = uBg * mix(1.15, .62, smoothstep(0., 1., uv.y * .6 + uv.x * .4));
-  c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, b.z) * smoothstep(.2, .9, r);   // faint gas between the arms
+  c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, vB.z) * smoothstep(.2, .9, r);   // faint gas between the arms
   c += tint * arm * mix(.34, .60, smoothstep(.10, .62, uv.x));                                    // quieter on the side that holds most text
   c += (mix(uA, uAccent, .3) * core * .80 + uA * halo * .30) * (1. + .9 * uPulse);
   // Pity turns the heart to gold and lets the gold run out along the inner arms.
@@ -58,34 +67,49 @@ void main() {
   o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);
 }`;
 
-/** The planet's edge, at full size. */
-export const starRailComp = (day: boolean) => HEAD(day) + DITHER + PLACE + `
-uniform sampler2D uField;
-uniform vec3 uRim, uShade;
+/** The planet's edge at full size, drawn over the field inside the box it fills. */
+export const PLANET_VS = `#version 300 es
+precision highp float;
+uniform float uAspect;
+out vec2 v;
+${PLACE}
 void main() {
-  vec3 c = texture(uField, uv).rgb;
-  vec2 v = (uv - PLANET.xy) * vec2(uAspect, 1.) + uPtr * .008;
-  float d = length(v) - PLANET.z;
-  if (d < .34) {
-    float px = 1.5 / uRes.y, calm = 1. - .55 * uDim;
-    // Light comes from the galaxy's heart, so the edge is bright on that side and dies away along the limb.
-    float face = smoothstep(-.15, 1., dot(v / (d + PLANET.z), vec2(-.52, .854)));
-    float in_ = smoothstep(px, -px, d);
-#if DAY
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1), top = PLANET.xy + (PLANET.z + .24) * vec2(1. / uAspect, 1.), from = vec2(PLANET.x - (PLANET.z + .24) / uAspect, 0.);
+  vec2 at = mix(max(from, 0.), min(top, 1.), q);
+  v = (at - PLANET.xy) * vec2(uAspect, 1.);
+  gl_Position = vec4(at * 2. - 1., 0., 1.);
+}`;
+export const PLANET_FS = `#version 300 es
+precision highp float;
+in vec2 v;
+out vec4 o;
+uniform vec2 uRes, uPtr;
+uniform float uDim, uDay;
+uniform vec3 uBg, uRim, uShade;
+${PLACE}
+${DITHER}
+void main() {
+  vec2 p = v + uPtr * .008;
+  float R = length(p), d = R - PLANET.z;
+  if (d > .23) discard;
+  float px = 1.5 / uRes.y, calm = 1. - .55 * uDim;
+  // Light comes from the galaxy's heart, so the edge is bright on that side and dies away along the limb.
+  float face = smoothstep(-.15, 1., dot(p, vec2(-.52, .854)) / R), in_ = smoothstep(px, -px, d), out_ = max(d, 0.);
+  float haze = 1. - out_ / .23, line = smoothstep(px * 1.25, 0., abs(d));
+  vec4 c;
+  if (uDay > .5) {
     // A day moon: paler than the sky, its far side melting into it.
-    vec3 body = mix(vec3(1.), uShade, smoothstep(.0, .62, -d + (1. - face) * .30));
-    c = mix(c, vec3(1.), exp(-max(d, 0.) * 13.) * .60 * face * calm * (1. - in_));
-    c = mix(c, body, in_ * (.45 + .5 * face) * calm);
-    c = mix(c, uRim, smoothstep(px * 1.3, 0., abs(d)) * .55 * face * calm);
-#else
-    vec3 body = uBg * (.42 + .25 * face);
-    c = mix(c, body, in_ * .96);
-    float air = d > 0. ? exp(-d * 17.) * .62 : exp(d * 26.) * .80;
-    c = mix(c, uRim, air * face * face * calm);
-    c = mix(c, uRim, smoothstep(px * 1.2, 0., abs(d)) * face * calm);
-#endif
+    float glow = haze * haze * haze * .60 * face * calm * (1. - in_), body = in_ * (.45 + .5 * face) * calm;
+    c = vec4(vec3(1.), 1.) * glow;
+    c = mix(c, vec4(mix(vec3(1.), uShade, smoothstep(.0, .62, -d + (1. - face) * .30)), 1.), body);
+    c = mix(c, vec4(uRim, 1.), line * .55 * face * calm);
+  } else {
+    c = vec4(uBg * (.42 + .25 * face), 1.) * in_ * .96;
+    float air = d > 0. ? haze * haze * haze * haze * .62 : .80 * exp(d * 26.);
+    c = mix(c, vec4(uRim, 1.), air * face * face * calm);
+    c = mix(c, vec4(uRim, 1.), line * face * calm);
   }
-  o = vec4(c + grain(gl_FragCoord.xy) / 255., 1.);
+  o = c + vec4(vec3(grain(gl_FragCoord.xy) / 255.), 0.) * step(.004, c.a);
 }`;
 
 /** Orbits as thin ribbons: one strip per orbit, bent into an ellipse here. Costs only the pixels it covers. */
