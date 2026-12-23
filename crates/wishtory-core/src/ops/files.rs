@@ -7,7 +7,7 @@ use crate::{
     error::AppError,
     logging::Level,
     models::Game,
-    uigf::{self, ExportFormat, ImportSummary},
+    uigf::{self, ExportFormat, ExportSummary, ImportSummary},
 };
 use std::{
     io::Write,
@@ -113,14 +113,14 @@ fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
         .inspect_err(|e| wlog!(Level::Warn, "import failed: {e}"))
 }
 
-/// Writes the chosen accounts to a file (all of them when `game` and `uid` are `None`).
+/// Writes the chosen accounts to a file (all of them when `game` and `uid` are `None`), and says what it holds.
 pub async fn export_file(
     db: &Db,
     path: String,
     format: ExportFormat,
     game: Option<Game>,
     uid: Option<String>,
-) -> Result<(), AppError> {
+) -> Result<ExportSummary, AppError> {
     // Discovery, the database read, serialization and the fsync'd write are all blocking.
     db.run(move |db| {
         let roots: Vec<String> = discover::known_game_roots()
@@ -138,11 +138,18 @@ pub async fn export_file(
         );
         ensure_not_game_dir(&path, &roots)
             .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
-        let json = uigf::export(db, format, game, uid.as_deref())
+        let (json, summary) = uigf::export(db, format, game, uid.as_deref())
             .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
         write_export(Path::new(&path), json.as_bytes())
-            .inspect(|()| wlog!(Level::Info, "export written ({} bytes)", json.len()))
-            .inspect_err(|e| wlog!(Level::Error, "export could not be saved: {e}"))
+            .inspect_err(|e| wlog!(Level::Error, "export could not be saved: {e}"))?;
+        wlog!(
+            Level::Info,
+            "export written ({} bytes, {} pulls, {} left out)",
+            json.len(),
+            summary.pulls,
+            summary.left_out
+        );
+        Ok(summary)
     })
     .await
 }

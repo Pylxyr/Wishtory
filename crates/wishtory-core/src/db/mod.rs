@@ -3,18 +3,22 @@
 //! What is stored is only what cannot be worked out: accounts, items, pulls and how far each download got. Every
 //! write that changes an account raises its revision, which is how the analysis in memory knows it is out of date.
 
+mod coverage;
 mod items;
 mod merge;
+mod merge_file;
 mod safety;
 mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use merge::{Saved, SyncMarks};
+pub use coverage::Stretch;
+pub use merge::{Download, Said, Saved, SyncMarks, Ticket, second_copies};
 pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{
     catalog::Catalog,
+    clock,
     error::AppError,
     identity::{Item, Names},
     models::{Account, Game, Kind, Pull},
@@ -41,6 +45,14 @@ pub struct AccountPulls {
     /// The server's clock, in hours from UTC. A file only gets to say it for an account that is new.
     pub tz: i32,
     pub pulls: Vec<Pull>,
+}
+
+/// An account as a file has it. Rows the file gives no usable id have an empty one.
+#[derive(Debug, Clone)]
+pub struct FileAccount {
+    pub account: AccountPulls,
+    /// What the file itself says about where no pull is missing; only Wishtory's own files do.
+    pub coverage: Vec<Stretch>,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -72,6 +84,8 @@ pub struct SavedAccount {
     pub items: Vec<Item>,
     /// Oldest first.
     pub pulls: Vec<SavedPull>,
+    /// The stretches of time in which no pull of a pool is missing, oldest first in each pool.
+    pub coverage: Vec<Stretch>,
 }
 
 #[cfg(test)]
@@ -106,16 +120,8 @@ impl SavedAccount {
             timezone,
             items,
             pulls,
+            coverage: Vec::new(),
         }
-    }
-}
-
-/// Where a pull goes among those of the same second: by its number for the ids the games (and other tools) use, and
-/// before all of those, in the order they came, for ids that are not numbers.
-fn order_in_second(id: &str, position: u32) -> i64 {
-    match id.parse::<i64>() {
-        Ok(number) if number >= 0 => number,
-        _ => i64::from(position) - 1_000_000,
     }
 }
 
@@ -128,7 +134,12 @@ pub struct Db {
     next_reader: Arc<AtomicUsize>,
     names: Arc<RwLock<Arc<Names>>>,
     generation: Arc<AtomicU64>,
+    /// Everything that was removed while this is open. It only changes while the writer is held.
+    removed: Arc<Mutex<Vec<Removed>>>,
 }
+
+/// An account that was removed, or with `None` the whole history.
+type Removed = Option<(Game, String)>;
 
 /// What a person can do about a file `SQLite` cannot read.
 fn damaged(path: &Path) -> AppError {
@@ -210,7 +221,8 @@ impl Db {
             readers: readers.into(),
             next_reader: Arc::new(AtomicUsize::new(0)),
             names: Arc::new(RwLock::new(names)),
-            generation: Arc::new(AtomicU64::new(0)),
+            generation: Arc::default(),
+            removed: Arc::default(),
         })
     }
 
@@ -257,53 +269,90 @@ impl Db {
     /// it knows now.
     pub fn use_catalog(&self, catalog: Arc<Catalog>) -> Result<usize, AppError> {
         let names = Arc::new(Names::new(catalog));
+        // Changed while nothing can be saved, so that no pull is saved with the old one after this has looked.
+        let mut conn = self.conn();
         *self.names.write().unwrap_or_else(PoisonError::into_inner) = names.clone();
-        items::identify(&mut self.conn(), &names)
+        items::identify(&mut conn, &names)
     }
 
     // ---- Saving ----
+
+    fn removed(&self) -> MutexGuard<'_, Vec<Removed>> {
+        self.removed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// To be called before a download looks at what is saved. Its pulls are only saved as long as nothing was taken
+    /// away from the account since: it stopped where the history was complete, and that may be gone.
+    pub fn begin_download(&self) -> Ticket {
+        Ticket(self.removed().len())
+    }
 
     /// Saves pulls the game's own history server returned. Returns how many were not saved before.
     pub fn merge(&self, game: &str, uid: &str, tz: i32, pulls: &[Pull]) -> Result<usize, AppError> {
         let game = Game::parse(game)
             .ok_or_else(|| AppError::Format(format!("unknown game \"{game}\"")))?;
-        let block = AccountPulls {
-            game,
-            uid: uid.into(),
-            tz,
-            pulls: pulls.to_vec(),
+        let download = Download {
+            account: AccountPulls {
+                game,
+                uid: uid.into(),
+                tz,
+                pulls: pulls.to_vec(),
+            },
+            marks: SyncMarks::new(),
+            empty: Vec::new(),
+            read_at: clock::utc_now(),
+            began: self.begin_download(),
         };
-        Ok(self.save_download(&block, &SyncMarks::new())?.added.len())
+        Ok(self.save_download(&download)?.added.len())
     }
 
     /// Saves a download and, in the same transaction, how far each finished wish type is now complete.
-    pub fn save_download(
-        &self,
-        block: &AccountPulls,
-        marks: &SyncMarks,
-    ) -> Result<Saved, AppError> {
-        let names = self.names();
+    ///
+    /// # Errors
+    /// [`AppError::Cancelled`] when the account or the history was removed or replaced while it ran.
+    pub fn save_download(&self, download: &Download) -> Result<Saved, AppError> {
         let mut conn = self.conn();
+        let account = &download.account;
+        let taken_away = self.removed()[download.began.0..].iter().any(|removed| {
+            removed
+                .as_ref()
+                .is_none_or(|(game, uid)| *game == account.game && *uid == account.uid)
+        });
+        if taken_away {
+            return Err(AppError::Cancelled);
+        }
+        let names = self.names();
         let tx = conn.transaction()?;
-        let saved = merge::save(&tx, &names, block, true, marks)?;
+        let saved = merge::save_download(&tx, &names, download)?;
         tx.commit()?;
         Ok(saved)
     }
 
     /// Saves the accounts of a file in one transaction: either everything is stored or nothing is. An account without
-    /// a pull is not created. Returns the number of pulls that were not saved before.
-    pub fn merge_many(&self, blocks: &[AccountPulls]) -> Result<usize, AppError> {
-        let names = self.names();
+    /// a pull is not created. Returns what became of each.
+    pub fn save_file(&self, accounts: &[FileAccount]) -> Result<Vec<Saved>, AppError> {
         let mut conn = self.conn();
+        let names = self.names();
         let tx = conn.transaction()?;
-        let mut added = 0;
-        for block in blocks {
-            added += merge::save(&tx, &names, block, false, &SyncMarks::new())?
-                .added
-                .len();
-        }
+        let saved = accounts
+            .iter()
+            .map(|account| merge_file::save_file(&tx, &names, account))
+            .collect::<Result<_, _>>()?;
         tx.commit()?;
-        Ok(added)
+        Ok(saved)
+    }
+
+    /// The same for pulls that come with nothing else. Returns the number that was not saved before.
+    pub fn merge_many(&self, blocks: &[AccountPulls]) -> Result<usize, AppError> {
+        let accounts: Vec<FileAccount> = blocks
+            .iter()
+            .map(|account| FileAccount {
+                account: account.clone(),
+                coverage: Vec::new(),
+            })
+            .collect();
+        let saved = self.save_file(&accounts)?;
+        Ok(saved.iter().map(|saved| saved.added.len()).sum())
     }
 
     /// Up to which id each wish type of an account is completely saved.
@@ -376,6 +425,7 @@ impl Db {
             "DELETE FROM accounts WHERE game = ?1 AND uid = ?2",
             params![game.as_str(), uid],
         )?;
+        self.removed().push(Some((game, uid.to_owned())));
         Ok(())
     }
 
@@ -396,6 +446,7 @@ impl Db {
         tx.execute("DELETE FROM accounts", [])?;
         tx.execute("DELETE FROM items", [])?;
         tx.commit()?;
+        self.removed().push(None);
         Ok(deleted)
     }
 
@@ -436,22 +487,25 @@ impl Db {
 
     // ---- Reading ----
 
-    fn stamp_from(&self, account: i64, revision: i64) -> Stamp {
-        Stamp {
-            account,
-            revision,
-            generation: self.generation.load(Ordering::Acquire),
-        }
+    /// Read before the rows it belongs to: when a safety copy is brought back in between, what was read is then out of
+    /// date and not mistaken for the new history.
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     /// The present state of an account, or `None` when it is not saved.
     pub fn stamp(&self, game: Game, uid: &str) -> Result<Option<Stamp>, AppError> {
+        let generation = self.generation();
         let conn = self.reader();
         let mut query =
             conn.prepare_cached("SELECT id, revision FROM accounts WHERE game = ?1 AND uid = ?2")?;
         Ok(query
             .query_row(params![game.as_str(), uid], |r| {
-                Ok(self.stamp_from(r.get(0)?, r.get(1)?))
+                Ok(Stamp {
+                    account: r.get(0)?,
+                    revision: r.get(1)?,
+                    generation,
+                })
             })
             .optional()?)
     }
@@ -459,15 +513,23 @@ impl Db {
     /// The state of every account, in the order of [`Db::list_accounts`]. Anything worked out from all of them (what
     /// a catalog release would change) is out of date as soon as this differs.
     pub fn stamps(&self) -> Result<Vec<Stamp>, AppError> {
+        let generation = self.generation();
         let conn = self.reader();
         let mut query =
             conn.prepare_cached("SELECT id, revision FROM accounts ORDER BY game, uid")?;
-        let rows = query.query_map([], |r| Ok(self.stamp_from(r.get(0)?, r.get(1)?)))?;
+        let rows = query.query_map([], |r| {
+            Ok(Stamp {
+                account: r.get(0)?,
+                revision: r.get(1)?,
+                generation,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Reads a whole account.
     pub fn load(&self, game: Game, uid: &str) -> Result<Option<SavedAccount>, AppError> {
+        let generation = self.generation();
         let mut conn = self.reader();
         // One transaction, so the revision is the one the pulls belong to.
         let tx = conn.transaction()?;
@@ -485,7 +547,7 @@ impl Db {
         let mut known = Vec::new();
         {
             let mut query = tx.prepare_cached(
-                "SELECT id, item_id, name, kind, rank, lang FROM items WHERE game = ?1",
+                "SELECT id, item_id, name, kind, rank, guessed, lang FROM items WHERE game = ?1",
             )?;
             for row in query.query_map([game.as_str()], |r| Ok((r.get(0)?, items::read(r, 1)?)))? {
                 let (id, item) = row?;
@@ -514,12 +576,30 @@ impl Db {
             }
         }
         Ok(Some(SavedAccount {
-            stamp: self.stamp_from(account, revision),
+            stamp: Stamp {
+                account,
+                revision,
+                generation,
+            },
             game,
             timezone,
             items: known,
             pulls,
+            coverage: coverage::load(&tx, account)?,
         }))
+    }
+
+    /// The stretches of time in which no pull of an account is missing.
+    pub fn coverage(&self, game: Game, uid: &str) -> Result<Vec<Stretch>, AppError> {
+        let conn = self.reader();
+        let account: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE game = ?1 AND uid = ?2",
+                params![game.as_str(), uid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        account.map_or(Ok(Vec::new()), |account| coverage::load(&conn, account))
     }
 
     /// The pulls of an account as whole records, oldest first, for files and backups.
@@ -595,6 +675,7 @@ impl Db {
         let restored = safety::restore(&mut conn, &safety::folder(&self.path), id, &names);
         self.generation.fetch_add(1, Ordering::AcqRel);
         restored?;
+        self.removed().push(None);
         items::identify(&mut conn, &names)?;
         Ok(())
     }

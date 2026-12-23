@@ -1,18 +1,23 @@
 //! Saving pulls. A pull can arrive from the game's own history server and from any number of files, and each source
 //! may give it another id, another name and another idea of its rarity. The rules:
 //!
-//! * Two pulls from the game are the same pull only when their ids are equal: the server's ids are unique, and a
-//!   ten-pull really can hold the same weapon twice.
-//! * A pull from the game and one from a file, or two from files, are the same pull when their ids are equal, or when
-//!   the same item came out of the same pool in the same second. When that second holds the item more than once, the
-//!   first one here is the first one there.
+//! * An id of the game names one pull, and two such ids are two pulls: a ten-pull really can hold the same weapon
+//!   twice.
+//! * Any other id says something only together with the rest of the row. A pull from the game and one from a file, or
+//!   two from files, are the same pull when the same item came out of the same pool in the same second. When that
+//!   second holds the item more than once, the first one here is the first one there.
 //! * What the game says wins: its row replaces the file's and keeps the real id. What a file says only fills gaps.
+//!
+//! This module saves what the game says; `merge_file.rs` saves files.
 
-use super::{AccountPulls, items, items::ItemTable, order_in_second};
+use super::{AccountPulls, coverage, items, items::ItemTable};
 use crate::{
+    clock,
     error::AppError,
     identity::{Item, Names, same_item},
+    logging::Level,
     models::{Game, Pull, is_rerun_gacha_type, shared_wish_type},
+    pull_id,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use std::collections::{HashMap, HashSet};
@@ -20,123 +25,260 @@ use std::collections::{HashMap, HashSet};
 /// Newest id of each wish type up to which a finished download saved everything the server still had.
 pub type SyncMarks = HashMap<String, String>;
 
-#[derive(Debug, Default)]
+/// A finished download.
+#[derive(Debug, Clone)]
+pub struct Download {
+    pub account: AccountPulls,
+    /// The newest id of every wish type that was read without a gap, to its end or to where it was complete already.
+    pub marks: SyncMarks,
+    /// The wish types the server has nothing of.
+    pub empty: Vec<String>,
+    /// When it was read, in seconds of UTC.
+    pub read_at: i64,
+    /// From before the first look at what is saved; see [`super::Db::begin_download`].
+    pub began: Ticket,
+}
+
+#[cfg(test)]
+impl Download {
+    /// A download that begins and ends now.
+    pub fn of(db: &super::Db, account: AccountPulls, marks: &SyncMarks) -> Self {
+        Self {
+            account,
+            marks: marks.clone(),
+            empty: Vec::new(),
+            read_at: clock::utc_now(),
+            began: db.begin_download(),
+        }
+    }
+}
+
+/// How many times pulls had been removed from the history at some moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(pub(super) usize);
+
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Saved {
     /// Ids of the pulls that were not saved before, in the order they came.
     pub added: Vec<String>,
-    /// Second copies of a pull that the game's own list exposed: rows an older version saved twice, once from a file
-    /// and once from the game.
+    /// Second copies of a pull that the game's own list exposed: rows saved twice, once from a file and once from the
+    /// game.
     pub repeats_removed: usize,
+    /// Rows of a file that were not saved because the game's complete list of that second does not have them.
+    pub not_in_the_games_list: usize,
+    /// Rows that were in a file twice.
+    pub listed_twice: usize,
+    /// Rows of a file with the id of a saved pull that is another item. The saved one stays.
+    pub contradicting: usize,
+    /// Rows of a file without an id beyond the thousandth of one second and pool.
+    pub too_many_in_a_second: usize,
+}
+
+/// Who said that a pull was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    File = 0,
+    /// The game's own server.
+    Game = 1,
+    /// The game's own server, in a list with every pull it has of that wish.
+    CompleteList = 2,
+}
+
+impl Source {
+    pub fn is_official(self) -> bool {
+        self != Self::File
+    }
+
+    fn read(stored: u8) -> Self {
+        match stored {
+            0 => Self::File,
+            1 => Self::Game,
+            _ => Self::CompleteList,
+        }
+    }
 }
 
 /// One row as it is in the database.
 #[derive(Debug, Clone)]
-struct Stored {
-    id: String,
-    time: String,
-    wish_type: String,
-    gacha_id: String,
-    official: bool,
-    item_row: i64,
-    item: Item,
+pub struct Stored {
+    pub id: String,
+    pub time: String,
+    pub wish_type: String,
+    pub gacha_id: String,
+    pub source: Source,
+    pub count: u32,
+    pub item_row: i64,
+    pub item: Item,
 }
 
-const STORED: &str = "SELECT p.id, p.time, p.wish_type, p.gacha_id, p.official, p.item,
-        i.item_id, i.name, i.kind, i.rank, i.lang
+pub const STORED: &str =
+    "SELECT p.id, p.time, p.wish_type, p.gacha_id, p.official, p.count, p.item,
+        i.item_id, i.name, i.kind, i.rank, i.guessed, i.lang
      FROM pulls p JOIN items i ON i.id = p.item";
 
-fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
+pub fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
         time: row.get(1)?,
         wish_type: row.get(2)?,
         gacha_id: row.get(3)?,
-        official: row.get(4)?,
-        item_row: row.get(5)?,
-        item: items::read(row, 6)?,
+        source: Source::read(row.get(4)?),
+        count: row.get(5)?,
+        item_row: row.get(6)?,
+        item: items::read(row, 7)?,
     })
+}
+
+/// Every pull of an account, oldest first.
+pub fn all_stored(tx: &Transaction<'_>, account: i64) -> Result<Vec<Stored>, AppError> {
+    let mut query = tx.prepare_cached(&format!(
+        "{STORED} WHERE p.account_id = ?1 ORDER BY p.time, p.seq, p.id"
+    ))?;
+    let rows = query.query_map([account], stored)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), AppError> {
+    tx.prepare_cached(
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, official, count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?
+    .execute(params![
+        account,
+        row.time,
+        pull_id::place(&row.id),
+        row.id,
+        row.wish_type,
+        row.gacha_id,
+        row.item_row,
+        row.source as u8,
+        row.count
+    ])?;
+    Ok(())
+}
+
+// The statements for single pulls hold the number of the account as text and are never given it as a value. SQLite
+// plans a statement again on every run when a value in its condition is 0 or 1, and the first account is number 1:
+// planning took five times as long as looking the pull up.
+pub fn delete(tx: &Transaction<'_>, account: i64, id: &str) -> Result<(), AppError> {
+    tx.prepare_cached(&format!(
+        "DELETE FROM pulls WHERE account_id = {account} AND id = ?1"
+    ))?
+    .execute([id])?;
+    Ok(())
+}
+
+/// The number and clock of an account that is saved.
+pub fn account_of(
+    tx: &Transaction<'_>,
+    game: Game,
+    uid: &str,
+) -> Result<Option<(i64, i32)>, AppError> {
+    Ok(tx
+        .query_row(
+            "SELECT id, timezone FROM accounts WHERE game = ?1 AND uid = ?2",
+            params![game.as_str(), uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn add_account(tx: &Transaction<'_>, account: &AccountPulls) -> Result<i64, AppError> {
+    tx.execute(
+        "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)",
+        params![account.game.as_str(), account.uid, account.tz],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
+/// Tells everything worked out from an account that it is out of date.
+pub fn raise_revision(tx: &Transaction<'_>, account: i64) -> Result<(), AppError> {
+    tx.execute(
+        "UPDATE accounts SET revision = revision + 1 WHERE id = ?1",
+        [account],
+    )?;
+    Ok(())
 }
 
 struct Merge<'a> {
     tx: &'a Transaction<'a>,
     game: Game,
     account: i64,
-    official: bool,
-    /// Ids of the batch: a saved row with one of them is that pull, and must not be taken for another.
+    zone: i32,
+    /// Ids of the download: a saved row with one of them is that pull, and must not be taken for another.
     ids: HashSet<&'a str>,
     items: ItemTable,
-    /// The saved rows of a second that could be a pull of the batch under another id.
+    /// The rows of a second that came from files and could be a pull of the download under another id.
     seconds: HashMap<String, Vec<Stored>>,
     /// False for a new account, which has nothing to compare with.
     look_for_copies: bool,
-    /// Where this download was read without a gap, see [`Merge::is_complete`].
     marks: &'a SyncMarks,
     changed: bool,
 }
 
-/// Saves the pulls of one account and raises its revision when anything changed.
-pub fn save(
+/// Saves a download and raises the revision of its account when anything changed.
+pub fn save_download(
     tx: &Transaction<'_>,
     names: &Names,
-    block: &AccountPulls,
-    official: bool,
-    marks: &SyncMarks,
+    download: &Download,
 ) -> Result<Saved, AppError> {
-    let code = block.game.as_str();
-    let known: Option<(i64, i32)> = tx
-        .query_row(
-            "SELECT id, timezone FROM accounts WHERE game = ?1 AND uid = ?2",
-            params![code, block.uid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let block = &download.account;
+    let known = account_of(tx, block.game, &block.uid)?;
     if known.is_none() && block.pulls.is_empty() {
         return Ok(Saved::default()); // nothing to remember an account for
     }
-    let account = if let Some((id, zone)) = known {
+    let mut changed = false;
+    let account = if let Some((account, zone)) = known {
         // Only the server knows its own clock for sure.
-        if official && zone != block.tz {
+        if zone != block.tz {
+            move_to_the_servers_clock(tx, names, account, zone, block)?;
             tx.execute(
-                "UPDATE accounts SET timezone = ?2, revision = revision + 1 WHERE id = ?1",
-                params![id, block.tz],
+                "UPDATE accounts SET timezone = ?2 WHERE id = ?1",
+                params![account, block.tz],
             )?;
+            changed = true;
         }
-        id
+        account
     } else {
-        tx.execute(
-            "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)",
-            params![code, block.uid, block.tz],
-        )?;
-        tx.last_insert_rowid()
+        add_account(tx, block)?
     };
     let mut merge = Merge {
         tx,
         game: block.game,
         account,
-        official,
+        zone: block.tz,
         ids: block.pulls.iter().map(|p| p.id.as_str()).collect(),
         items: ItemTable::load(tx)?,
         seconds: HashMap::new(),
         look_for_copies: known.is_some(),
-        marks,
-        changed: false,
+        marks: &download.marks,
+        changed,
     };
     let mut saved = Saved::default();
     let mut seen = HashSet::new();
-    let mut place = ("", 0u32);
-    for pull in &block.pulls {
-        if !seen.insert(pull.id.as_str()) {
-            continue;
-        }
-        place = if place.0 == pull.time {
-            (place.0, place.1 + 1)
-        } else {
-            (pull.time.as_str(), 0)
-        };
-        let item = names.describe(block.game, pull, official);
-        merge.one(pull, &item, place.1, &mut saved)?;
+    let pulls: Vec<(&Pull, Item)> = block
+        .pulls
+        .iter()
+        .filter(|pull| seen.insert(pull.id.as_str()))
+        .map(|pull| (pull, names.describe(block.game, pull, true)))
+        .collect();
+    for (pull, item) in &pulls {
+        merge.one(pull, item, &mut saved)?;
     }
-    for (wish_type, id) in marks {
+    // Every pull of the game has its row now. Where its list is complete, a file row that is left and says the same as
+    // one of them is a copy too many.
+    if merge.look_for_copies {
+        for (pull, item) in &pulls {
+            while merge.is_complete(&pull.gacha_type)
+                && let Some(repeat) = merge.take_copy(pull, item)?
+            {
+                merge.delete(&repeat)?;
+                saved.repeats_removed += 1;
+            }
+        }
+    }
+    merge.changed |= coverage::add_download(tx, account, download)?;
+    for (wish_type, id) in &download.marks {
         tx.execute(
             "INSERT INTO sync_marks (account_id, wish_type, complete_to) VALUES (?1, ?2, ?3)
              ON CONFLICT (account_id, wish_type) DO UPDATE SET complete_to = excluded.complete_to",
@@ -144,25 +286,13 @@ pub fn save(
         )?;
     }
     if merge.changed {
-        tx.execute(
-            "UPDATE accounts SET revision = revision + 1 WHERE id = ?1",
-            [account],
-        )?;
+        raise_revision(tx, account)?;
     }
     Ok(saved)
 }
 
-// The statements below hold the number of the account as text and are never given it as a value. SQLite plans a
-// statement again on every run when a value in its condition is 0 or 1, and the first account is number 1: planning
-// took five times as long as looking the pull up.
 impl Merge<'_> {
-    fn one(
-        &mut self,
-        pull: &Pull,
-        item: &Item,
-        position: u32,
-        saved: &mut Saved,
-    ) -> Result<(), AppError> {
+    fn one(&mut self, pull: &Pull, item: &Item, saved: &mut Saved) -> Result<(), AppError> {
         let by_id = if self.look_for_copies {
             self.tx
                 .prepare_cached(&format!(
@@ -175,23 +305,16 @@ impl Merge<'_> {
             None
         };
         if let Some(row) = by_id {
-            // Where the game's list of this second is complete, a file row that says the same is this same pull again.
-            if self.official
-                && self.is_complete(&pull.gacha_type)
-                && let Some(repeat) = self.take_copy(pull, item)?
-            {
-                self.delete(&repeat)?;
-                saved.repeats_removed += 1;
-            }
-            return self.update(&row, pull, item, position);
+            return self.update(&row, pull, item);
         }
         if self.look_for_copies
             && let Some(row) = self.take_copy(pull, item)?
         {
-            return self.update(&row, pull, item, position);
+            return self.update(&row, pull, item);
         }
         let item = self.items.save(self.tx, self.game.as_str(), item)?;
-        self.insert(pull, &pull.gacha_type, &pull.gacha_id, item, position)?;
+        let source = self.source_of(pull);
+        self.insert(pull, (&pull.gacha_type, &pull.gacha_id), item, source)?;
         saved.added.push(pull.id.clone());
         Ok(())
     }
@@ -200,13 +323,19 @@ impl Merge<'_> {
     /// pull a file row stands for, so without this nothing is taken for a repeat.
     fn is_complete(&self, wish_type: &str) -> bool {
         self.game
-            .pools()
-            .iter()
-            .find(|pool| pool.wish_types.contains(&wish_type))
+            .pool_of(wish_type)
             .is_some_and(|pool| self.marks.contains_key(pool.wish_types[0]))
     }
 
-    /// Takes the first saved row of the same second that is the same pull under another id.
+    fn source_of(&self, pull: &Pull) -> Source {
+        if self.is_complete(&pull.gacha_type) {
+            Source::CompleteList
+        } else {
+            Source::Game
+        }
+    }
+
+    /// Takes the first row from a file that is the same pull of the same second under another id.
     fn take_copy(&mut self, pull: &Pull, item: &Item) -> Result<Option<Stored>, AppError> {
         if !self.seconds.contains_key(&pull.time) {
             let rows = self
@@ -219,11 +348,12 @@ impl Merge<'_> {
                 .collect::<Result<Vec<_>, _>>()?;
             let open = rows
                 .into_iter()
-                .filter(|row| !self.ids.contains(row.id.as_str()))
-                .filter(|row| !(self.official && row.official))
+                .filter(|row| !row.source.is_official() && !self.ids.contains(row.id.as_str()))
                 .collect();
             self.seconds.insert(pull.time.clone(), open);
         }
+        // An id of the game in the file is another pull, unless the game's complete list does not know it.
+        let another = !self.is_complete(&pull.gacha_type);
         let Some(rows) = self.seconds.get_mut(&pull.time) else {
             return Ok(None);
         };
@@ -232,68 +362,49 @@ impl Merge<'_> {
         Ok(rows
             .iter()
             .position(|row| {
-                shared_wish_type(game, &row.wish_type) == wish && same_item(&row.item, item)
+                shared_wish_type(game, &row.wish_type) == wish
+                    && same_item(&row.item, item)
+                    && !(another && pull_id::is_the_games(&row.id, &row.time, self.zone))
             })
             .map(|at| rows.remove(at)))
     }
 
-    /// Brings a saved row in line with another record of the same pull.
-    fn update(
-        &mut self,
-        row: &Stored,
-        pull: &Pull,
-        item: &Item,
-        position: u32,
-    ) -> Result<(), AppError> {
+    /// Brings a saved row in line with what the game says about the same pull.
+    fn update(&mut self, row: &Stored, pull: &Pull, item: &Item) -> Result<(), AppError> {
         let game = self.game.as_str();
-        let rerun = is_rerun_gacha_type(game, &pull.gacha_type);
         let same_wish =
             shared_wish_type(game, &row.wish_type) == shared_wish_type(game, &pull.gacha_type);
-        let gacha_id = if pull.gacha_id.is_empty() || (!self.official && !row.gacha_id.is_empty()) {
+        let gacha_id = if pull.gacha_id.is_empty() {
             &row.gacha_id
         } else {
             &pull.gacha_id
         };
         // The ordinary channel's number never replaces a rerun channel's: other tools, and the server's own records,
         // call both by the ordinary one.
-        let wish_type = if rerun
-            || (self.official && !(same_wish && is_rerun_gacha_type(game, &row.wish_type)))
+        let wish_type = if same_wish
+            && is_rerun_gacha_type(game, &row.wish_type)
+            && !is_rerun_gacha_type(game, &pull.gacha_type)
         {
-            &pull.gacha_type
-        } else {
             &row.wish_type
+        } else {
+            &pull.gacha_type
         };
-        if !self.official {
-            // A file fills gaps: an item nobody could name, a banner id, a rerun channel.
-            let item = if row.item.item_id.is_empty()
-                && same_item(&row.item, item)
-                && !item.item_id.is_empty()
-            {
-                self.items.save(self.tx, game, item)?
-            } else {
-                row.item_row
-            };
-            if item != row.item_row || *gacha_id != row.gacha_id || *wish_type != row.wish_type {
-                self.tx
-                    .prepare_cached(&format!(
-                        "UPDATE pulls SET item = ?2, gacha_id = ?3, wish_type = ?4 WHERE account_id = {} AND id = ?1",
-                        self.account
-                    ))?
-                    .execute(params![row.id, item, gacha_id, wish_type])?;
-                self.changed = true;
-            }
-            return Ok(());
-        }
         // The server may not send an item id. An id known from elsewhere is kept when it is the same item.
         let item = if item.item_id.is_empty()
             && !row.item.item_id.is_empty()
             && same_item(&row.item, item)
         {
-            row.item_row
+            &Item {
+                rank: item.rank,
+                guessed: item.guessed,
+                ..row.item.clone()
+            }
         } else {
-            self.items.save(self.tx, game, item)?
+            item
         };
-        let unchanged = row.official
+        let item = self.items.save(self.tx, game, item)?;
+        let source = row.source.max(self.source_of(pull));
+        let unchanged = row.source == source
             && row.id == pull.id
             && row.time == pull.time
             && row.item_row == item
@@ -301,29 +412,22 @@ impl Merge<'_> {
             && *gacha_id == row.gacha_id;
         if !unchanged {
             self.delete(row)?;
-            self.insert(pull, wish_type, gacha_id, item, position)?;
+            self.insert(pull, (wish_type, gacha_id), item, source)?;
         }
         Ok(())
     }
 
     fn delete(&mut self, row: &Stored) -> Result<(), AppError> {
         self.changed = true;
-        self.tx
-            .prepare_cached(&format!(
-                "DELETE FROM pulls WHERE account_id = {} AND id = ?1",
-                self.account
-            ))?
-            .execute([&row.id])?;
-        Ok(())
+        delete(self.tx, self.account, &row.id)
     }
 
     fn insert(
         &mut self,
         pull: &Pull,
-        wish_type: &str,
-        gacha_id: &str,
+        (wish_type, gacha_id): (&str, &str),
         item: i64,
-        position: u32,
+        source: Source,
     ) -> Result<(), AppError> {
         self.changed = true;
         self.tx
@@ -334,14 +438,135 @@ impl Merge<'_> {
             .execute(params![
                 self.account,
                 pull.time,
-                order_in_second(&pull.id, position),
+                pull_id::place(&pull.id),
                 pull.id,
                 wish_type,
                 gacha_id,
                 item,
-                self.official,
+                source as u8,
                 pull.count
             ])?;
         Ok(())
     }
+}
+
+/// For the first download of an account known from files: the clock the files were read with may have been a wrong
+/// one. When more of the saved pulls agree with the game after moving them to its clock, they are all moved.
+fn move_to_the_servers_clock(
+    tx: &Transaction<'_>,
+    names: &Names,
+    account: i64,
+    zone: i32,
+    download: &AccountPulls,
+) -> Result<(), AppError> {
+    let rows = all_stored(tx, account)?;
+    if rows.iter().any(|row| row.source.is_official()) {
+        return Ok(());
+    }
+    let moved = i64::from(download.tz - zone) * 3_600;
+    let said = Said::new(
+        download.game,
+        rows.iter().map(|r| {
+            (
+                r.time.as_str(),
+                r.wish_type.as_str(),
+                r.id.as_str(),
+                &r.item,
+            )
+        }),
+    );
+    let (mut as_saved, mut if_moved) = (0, 0);
+    for pull in &download.pulls {
+        let item = names.describe(download.game, pull, true);
+        as_saved += usize::from(said.agrees(&pull.time, pull, &item));
+        // The pull as a file on the other clock would have it.
+        let there = clock::parse(&pull.time).map(|at| clock::format(at - moved));
+        if_moved += usize::from(there.is_some_and(|time| said.agrees(&time, pull, &item)));
+    }
+    if if_moved <= as_saved {
+        return Ok(());
+    }
+    for row in rows {
+        let Some(at) = clock::parse(&row.time) else {
+            continue;
+        };
+        delete(tx, account, &row.id)?;
+        let time = clock::format(at + moved);
+        let (game, uid) = (download.game, download.uid.as_str());
+        // An own id follows from the time, so it changes with it.
+        let id = if pull_id::is_own(&row.id, game, uid, &row.wish_type, &row.time) {
+            let place = row.id.get(16..).and_then(|n| n.parse().ok()).unwrap_or(0);
+            pull_id::own(game, uid, &row.wish_type, &time, place)
+        } else {
+            row.id.clone()
+        };
+        insert(tx, account, &Stored { id, time, ..row })?;
+    }
+    coverage::shift(tx, account, moved)?;
+    wlog!(
+        Level::Info,
+        "{}: the pulls saved from files were moved from UTC{zone:+} to the server's clock, UTC{:+}",
+        download.game.as_str(),
+        download.tz
+    );
+    Ok(())
+}
+
+/// What one side says happened in each second, to count how often another side agrees.
+pub struct Said<'a> {
+    game: Game,
+    seconds: HashMap<(&'a str, &'a str), Vec<&'a Item>>,
+    ids: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'a> Said<'a> {
+    /// Takes the time, wish type, id and item of every pull.
+    pub fn new(
+        game: Game,
+        pulls: impl Iterator<Item = (&'a str, &'a str, &'a str, &'a Item)>,
+    ) -> Self {
+        let mut said = Self {
+            game,
+            seconds: HashMap::new(),
+            ids: HashSet::new(),
+        };
+        for (time, wish_type, id, item) in pulls {
+            let wish = shared_wish_type(game.as_str(), wish_type);
+            said.seconds.entry((time, wish)).or_default().push(item);
+            said.ids.insert((time, id));
+        }
+        said
+    }
+
+    /// Whether the pull is there at this time, by its id or by its item and pool.
+    pub fn agrees(&self, time: &str, pull: &Pull, item: &Item) -> bool {
+        let wish = shared_wish_type(self.game.as_str(), &pull.gacha_type);
+        (!pull.id.is_empty() && self.ids.contains(&(time, pull.id.as_str())))
+            || self
+                .seconds
+                .get(&(time, wish))
+                .is_some_and(|there| there.iter().any(|other| same_item(other, item)))
+    }
+}
+
+/// Of rows from two sources, the ones Wishtory once read from a Paimon.moe file that the other source has too:
+/// `true` for each of them. Takes the rows of one second, with their item; every row stands for one copy at most, so
+/// as many stay as the source with more of them has.
+pub fn second_copies(game: Game, rows: &[(&Pull, &Item, bool)]) -> Vec<bool> {
+    let wish = |pull: &Pull| shared_wish_type(game.as_str(), &pull.gacha_type).to_owned();
+    let mut used = vec![false; rows.len()];
+    rows.iter()
+        .map(|(pull, item, from_paimon)| {
+            if !from_paimon {
+                return false;
+            }
+            let other = rows.iter().enumerate().position(|(at, (p, i, paimon))| {
+                !paimon && !used[at] && wish(p) == wish(pull) && same_item(i, item)
+            });
+            if let Some(at) = other {
+                used[at] = true;
+            }
+            other.is_some()
+        })
+        .collect()
 }

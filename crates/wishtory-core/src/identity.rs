@@ -55,6 +55,8 @@ pub struct Item {
     pub kind: String,
     /// 5, 4 or 3 in every game.
     pub rank: u8,
+    /// Whether `rank` is only what a file said of an item the catalog does not know. The catalog's word replaces it.
+    pub guessed: bool,
     /// The language `name` is in, as the record had it.
     pub lang: String,
 }
@@ -133,7 +135,7 @@ impl Names {
 
     /// The item a record means, or `None` when the catalog does not know it (yet).
     pub fn find(&self, game: Game, item_id: &str, name: &str, rank: u8) -> Option<&CatalogItem> {
-        let item_id = item_id.trim();
+        let item_id = stated_id(item_id);
         if let Some(item) = self.get(game, item_id) {
             return Some(item);
         }
@@ -159,39 +161,55 @@ impl Names {
     pub fn describe(&self, game: Game, pull: &Pull, official: bool) -> Item {
         match self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
             Some(item) => Item {
-                item_id: item.id.clone(),
-                name: item.name.clone(),
-                kind: kind_word(&item.kind),
                 rank: if official && (3..=5).contains(&pull.rank_type) {
                     pull.rank_type
                 } else {
                     item.rarity
                 },
-                lang: "en-us".into(),
+                ..known(item)
             },
             None => Item {
-                item_id: pull.item_id.trim().into(),
+                item_id: stated_id(&pull.item_id).into(),
                 name: pull.name.trim().into(),
                 kind: kind_word(&pull.item_type),
                 rank: pull.rank_type,
+                guessed: !official,
                 lang: pull.lang.trim().into(),
             },
         }
     }
 
-    /// The same for a stored item the catalog did not know when it was saved; `None` when it still does not.
+    /// What the catalog says now about an item that is stored already; `None` when it has nothing to add. The rank is
+    /// the game's own word unless it was guessed.
     pub fn identify(&self, game: Game, item: &Item) -> Option<Item> {
-        if self.get(game, &item.item_id).is_some() {
-            return None;
-        }
         let found = self.find(game, &item.item_id, &item.name, item.rank)?;
-        Some(Item {
-            item_id: found.id.clone(),
-            name: found.name.clone(),
-            kind: kind_word(&found.kind),
-            rank: item.rank,
-            lang: "en-us".into(),
-        })
+        let mut better = known(found);
+        if !item.guessed {
+            better.rank = item.rank;
+        }
+        (better != *item).then_some(better)
+    }
+}
+
+/// A catalog item as it is stored.
+fn known(item: &CatalogItem) -> Item {
+    Item {
+        item_id: item.id.clone(),
+        name: item.name.clone(),
+        kind: kind_word(&item.kind),
+        rank: item.rarity,
+        guessed: false,
+        lang: "en-us".into(),
+    }
+}
+
+/// The id a record gives its item, without the zeros some tools write for "none".
+fn stated_id(item_id: &str) -> &str {
+    let item_id = item_id.trim();
+    if item_id.bytes().all(|b| b == b'0') {
+        ""
+    } else {
+        item_id
     }
 }
 

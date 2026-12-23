@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     analysis::Outcome,
-    db::{AccountPulls, SyncMarks},
+    db::{AccountPulls, Download, SyncMarks},
     models::Pull,
 };
 
@@ -175,12 +175,15 @@ async fn a_finished_refresh_names_the_new_five_stars() {
             tz: 8,
             pulls,
         };
-        let saved = app.db.save_download(&block, &SyncMarks::new()).unwrap();
+        let fetched = block.pulls.len();
+        let download = Download::of(&app.db, block, &SyncMarks::new());
+        let saved = app.db.save_download(&download).unwrap();
         Refreshed {
             game: Game::Hk4e,
             uid: UID.into(),
-            fetched: block.pulls.len(),
+            fetched,
             added: saved.added,
+            repeats_removed: saved.repeats_removed,
             warning: None,
         }
     };

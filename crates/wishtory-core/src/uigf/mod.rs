@@ -1,6 +1,7 @@
 //! Wish histories as files: UIGF v4.x import and export, the older UIGF v2/v3 (Genshin) and SRGF v1.0 (Star Rail),
 //! and Paimon.moe's own backup. Text in, text out: where the files lie is `ops.rs`' business.
 
+mod coverage;
 mod export;
 mod import;
 mod paimon;
@@ -9,8 +10,8 @@ mod tests;
 
 pub use export::{export, export_backup, restore_backup_extras};
 pub use import::import;
-pub use paimon::stable_id as paimon_stable_id;
 
+use crate::{clock, db::Saved, identity::Names};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,6 +35,15 @@ pub enum ExportFormat {
     Paimon,
 }
 
+/// What a written file holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ExportSummary {
+    pub pulls: usize,
+    /// Pulls the file does not have, because Paimon.moe does not know their item. Always 0 in the other formats.
+    pub left_out: usize,
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImportSummary {
@@ -44,6 +54,56 @@ pub struct ImportSummary {
     pub skipped: usize,
     /// What the person should know about pulls that were left out or could not be read in full.
     pub warnings: Vec<String>,
+}
+
+/// The name this app has in its own files.
+const APP_NAME: &str = "Wishtory";
+
+const YEAR: i64 = 365 * 86_400;
+
+/// Whether a pull can have been made at this time. The first of the three games opened in September 2020. The clock of
+/// this PC may be years behind, so the day the game catalog was made counts as well: every build brings one, and it is
+/// only ever replaced by a newer one.
+fn is_possible(time: &str, names: &Names) -> bool {
+    let made = clock::read(&names.catalog().generated_at, 0).and_then(|time| clock::parse(&time));
+    let latest = clock::utc_now().max(made.unwrap_or(0)) + YEAR;
+    time >= "2020-01-01 00:00:00" && clock::parse(time).is_some_and(|at| at <= latest)
+}
+
+impl ImportSummary {
+    /// Counts pulls that are not saved, and says why.
+    fn leave_out(&mut self, count: usize, uid: &str, why: &str) {
+        self.skipped += count;
+        if count > 0 {
+            self.warnings
+                .push(format!("{} of UID {uid} left out: {why}", pulls(count)));
+        }
+    }
+
+    /// Counts what became of the pulls of an account.
+    fn saved(&mut self, uid: &str, saved: &Saved) {
+        self.added += saved.added.len();
+        self.leave_out(
+            saved.listed_twice,
+            uid,
+            "the file has the same pull more than once. It was saved once.",
+        );
+        self.leave_out(
+            saved.not_in_the_games_list,
+            uid,
+            "the game's own history of the same moment is complete and does not have them.",
+        );
+        self.leave_out(
+            saved.contradicting,
+            uid,
+            "another item is already saved under the same id of the game. The saved one stays.",
+        );
+        self.leave_out(
+            saved.too_many_in_a_second,
+            uid,
+            "they have no id, and no game lets anyone make more than a thousand pulls in one second.",
+        );
+    }
 }
 
 /// The text of a field that some tools write as a number.

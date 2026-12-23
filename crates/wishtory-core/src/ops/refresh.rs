@@ -1,8 +1,8 @@
 //! Downloading a history and saving it.
 
 use crate::{
-    authkey,
-    db::{AccountPulls, Db, SyncMarks},
+    authkey, clock,
+    db::{AccountPulls, Db, Download, SyncMarks, Ticket},
     error::AppError,
     fetch::{self, Fetched, Report},
     logging::Level,
@@ -20,6 +20,8 @@ pub struct Refreshed {
     pub fetched: usize,
     /// Ids of the pulls that were not saved before.
     pub added: Vec<String>,
+    /// Second copies of a pull, saved from a file, that the game's own list exposed.
+    pub repeats_removed: usize,
     /// Present when something is missing; the saved part is still usable.
     pub warning: Option<String>,
 }
@@ -36,6 +38,7 @@ pub struct Refresh<'a> {
 impl Refresh<'_> {
     /// With a link the person pasted.
     pub async fn from_link(&self, game: Game, url: &str) -> Result<Refreshed, AppError> {
+        let began = self.db.begin_download();
         self.say("Checking your link…".into());
         wlog!(
             Level::Debug,
@@ -46,12 +49,13 @@ impl Refresh<'_> {
             .download(game, url)
             .await
             .inspect_err(|e| wlog!(Level::Warn, "{}: fetch failed: {e}", game.as_str()))?;
-        self.save(game, fetched).await
+        self.save(game, fetched, began).await
     }
 
     /// Reads the game's cache (read-only), then tries the cached links newest first until one is still valid. A stale
     /// link can sit in front of a fresh one in the cache file.
     pub async fn from_game(&self, game: Game) -> Result<Refreshed, AppError> {
+        let began = self.db.begin_download();
         self.say("Looking for your game's cache…".into());
         wlog!(
             Level::Debug,
@@ -85,7 +89,7 @@ impl Refresh<'_> {
             match self.download(game, &url).await {
                 Ok(fetched) => {
                     wlog!(Level::Debug, "{}: link {} accepted", game.as_str(), i + 1);
-                    return self.save(game, fetched).await;
+                    return self.save(game, fetched, began).await;
                 }
                 Err(AppError::AuthExpired) => {
                     wlog!(
@@ -126,39 +130,46 @@ impl Refresh<'_> {
         fetch::fetch_all(game, url, self.report, &known, self.cancel).await
     }
 
-    /// Saves a finished download, which is no longer cancelled: either all of it is saved or nothing.
-    async fn save(&self, game: Game, fetched: Fetched) -> Result<Refreshed, AppError> {
-        let Fetched {
-            uid,
-            timezone,
-            pulls,
-            marks,
-            warning,
-        } = fetched;
-        self.say(format!("Saving {} pulls to this PC…", pulls.len()));
-        let block = AccountPulls {
-            game,
-            uid,
-            tz: timezone,
-            pulls,
+    /// Saves a finished download, which is no longer cancelled: either all of it is saved or nothing. Nothing is when
+    /// pulls were taken out of the history since `began`.
+    async fn save(
+        &self,
+        game: Game,
+        fetched: Fetched,
+        began: Ticket,
+    ) -> Result<Refreshed, AppError> {
+        self.say(format!("Saving {} pulls to this PC…", fetched.pulls.len()));
+        let warning = fetched.warning;
+        let download = Download {
+            account: AccountPulls {
+                game,
+                uid: fetched.uid,
+                tz: fetched.timezone,
+                pulls: fetched.pulls,
+            },
+            marks: fetched.marks,
+            empty: fetched.empty,
+            read_at: clock::utc_now(),
+            began,
         };
         self.db
             .run(move |db| {
-                let saved = db.save_download(&block, &marks)?;
+                let saved = db.save_download(&download)?;
+                let AccountPulls { uid, pulls, .. } = download.account;
                 wlog!(
                     Level::Info,
-                    "{}: saved UID {} ({} fetched, {} new, {} repeated from a file)",
+                    "{}: saved UID {uid} ({} fetched, {} new, {} repeated from a file)",
                     game.as_str(),
-                    block.uid,
-                    block.pulls.len(),
+                    pulls.len(),
                     saved.added.len(),
                     saved.repeats_removed
                 );
                 Ok(Refreshed {
                     game,
-                    uid: block.uid,
-                    fetched: block.pulls.len(),
+                    uid,
+                    fetched: pulls.len(),
                     added: saved.added,
+                    repeats_removed: saved.repeats_removed,
                     warning,
                 })
             })

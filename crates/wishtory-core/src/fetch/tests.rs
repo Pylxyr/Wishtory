@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::Download;
 use std::sync::{Arc, Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -447,7 +448,9 @@ async fn pulls_known_only_from_a_file_do_not_end_a_download_early() {
     let newest: Vec<Pull> = download().await.pulls.into_iter().take(30).collect();
     assert_eq!(db.merge_many(&[block(newest)]).unwrap(), 30);
     let first = download().await;
-    let saved = db.save_download(&block(first.pulls), &first.marks).unwrap();
+    let saved = db
+        .save_download(&Download::of(&db, block(first.pulls), &first.marks))
+        .unwrap();
     assert_eq!(saved.added.len(), 30);
     assert_eq!(db.pulls_for("hk4e", "800000009").unwrap().len(), 60);
     // Now it is complete, and only then a refresh is short.

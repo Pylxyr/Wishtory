@@ -1,4 +1,5 @@
 use super::*;
+use crate::pull_id;
 use std::collections::HashSet;
 
 /// A folder of its own for one test, removed when the test is over.
@@ -207,16 +208,16 @@ fn merge_many_is_all_or_nothing() {
         pulls: vec![pull(id, "Jean")],
     };
     assert_eq!(
-        db.merge_many(&[block(Game::Hk4e, "1", "a"), block(Game::Hkrpg, "2", "b")])
+        db.merge_many(&[block(Game::Hk4e, "1", "1"), block(Game::Hkrpg, "2", "2")])
             .unwrap(),
         2
     );
     // A failure in a later block must leave earlier blocks of the batch unsaved.
     db.conn()
-        .execute_batch("CREATE TRIGGER fail_c BEFORE INSERT ON pulls WHEN NEW.id = 'c' BEGIN SELECT RAISE(ABORT, 'nope'); END;")
+        .execute_batch("CREATE TRIGGER fail_4 BEFORE INSERT ON pulls WHEN NEW.id = '4' BEGIN SELECT RAISE(ABORT, 'nope'); END;")
         .unwrap();
     assert!(
-        db.merge_many(&[block(Game::Nap, "3", "ok"), block(Game::Nap, "4", "c")])
+        db.merge_many(&[block(Game::Nap, "3", "3"), block(Game::Nap, "4", "4")])
             .is_err()
     );
     assert_eq!(
@@ -333,9 +334,9 @@ fn what_the_game_says_repairs_a_wrong_row_and_a_file_never_does_the_reverse() {
     let folder = Folder::new("repair");
     let db = folder.open();
     // The file had the wrong item, rank, wish and time for this id.
-    let wrong = stamped("77", "Wrong", "2024-01-05 11:04:05");
+    let wrong = stamped("1704395045000000077", "Wrong", "2024-01-05 11:04:05");
     db.merge_many(&file("1", 8, vec![wrong.clone()])).unwrap();
-    let mut right = stamped("77", "Jean", "2024-01-05 03:04:05");
+    let mut right = stamped("1704395045000000077", "Jean", "2024-01-05 03:04:05");
     (right.rank_type, right.gacha_type) = (5, "400".into());
     assert_eq!(db.merge("hk4e", "1", 8, &[right]).unwrap(), 0);
     let check = |db: &Db| {
@@ -425,10 +426,19 @@ fn pulls_of_one_second_are_ordered_by_number_not_by_text() {
     )
     .unwrap();
     assert_eq!(ids(&db, "hk4e", "1"), ["9", "10", "100"]);
-    // Ids that are not numbers keep the order they came in, before the numbered ones.
+    // Ids that are not numbers say nothing. Those pulls keep the order they came in.
     db.merge_many(&file("1", 8, vec![pull("b", "Mona"), pull("a", "Qiqi")]))
         .unwrap();
-    assert_eq!(ids(&db, "hk4e", "1"), ["b", "a", "9", "10", "100"]);
+    let names: Vec<String> = db.pulls_for("hk4e", "1").unwrap()[3..]
+        .iter()
+        .map(|p| p.name.clone())
+        .collect();
+    assert_eq!(names, ["Mona", "Qiqi"]);
+    assert!(
+        ids(&db, "hk4e", "1")
+            .iter()
+            .all(|id| pull_id::is_usable(id))
+    );
 }
 
 // ---- Items ----
@@ -704,6 +714,7 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
 fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
     // Older versions matched copies by name. This also has to reach pulls too old for the game to send again.
     let (one, two) = ("2021-01-05 03:04:05", "2021-01-06 03:04:05");
+    let own = |wish: &str, place| pull_id::own(Game::Hk4e, "600000001", wish, one, place);
     let paimon = |n: u32, time: &str, wish: &str, name: &str| {
         old_pull(
             "hk4e",
@@ -744,7 +755,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 paimon(2, one, "301", "Jean"),
                 game(1, one, "301", "Jean"),
             ],
-            &["pmoe-2", "1609815845000000001"],
+            &["1609815845000000001", &own("301", 0)],
         ),
         (
             vec![
@@ -764,7 +775,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(4, one, "302", "Jean"),
             ],
             &[
-                "pmoe-1",
+                &own("301", 0),
                 "1609815845000000001",
                 "1609815845000000003",
                 "1609815845000000004",
@@ -774,7 +785,11 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
     ] {
         let folder = Folder::new("upgrade-twice");
         old_file(&folder, 5, &rows);
-        assert_eq!(ids(&folder.open(), "hk4e", "600000001"), left);
+        let mut found = ids(&folder.open(), "hk4e", "600000001");
+        let mut left: Vec<String> = left.iter().map(ToString::to_string).collect();
+        found.sort();
+        left.sort();
+        assert_eq!(found, left);
     }
 }
 
@@ -802,16 +817,16 @@ fn an_upgrade_takes_ids_of_any_letters() {
     let folder = Folder::new("upgrade-id");
     // As long as an id Wishtory gave a Paimon row, with a letter of two bytes where the counter would begin.
     let id = format!("{}é00", "1".repeat(15));
-    let made =
-        crate::uigf::paimon_stable_id("600000001", "character-event", "2024-01-05 03:04:05", 0);
-    assert_eq!(id.len(), made.len());
     let time = "2024-01-05 03:04:05";
+    let made = pull_id::own(Game::Hk4e, "600000001", "301", time, 0);
+    assert_eq!(id.len(), made.len());
     old_file(
         &folder,
         5,
         &[old_pull("hk4e", "600000001", "301", &id, 5, "Jean", time)],
     );
-    assert_eq!(ids(&folder.open(), "hk4e", "600000001"), [id]);
+    // An id that cannot be sorted is replaced by one that can.
+    assert_eq!(ids(&folder.open(), "hk4e", "600000001"), [made]);
 }
 
 #[test]
@@ -825,12 +840,19 @@ fn a_download_with_a_gap_never_takes_a_file_row_for_a_repeat() {
     db.merge_many(&file("1", 8, vec![first.clone(), second]))
         .unwrap();
     let [block] = file("1", 8, vec![first]);
-    let saved = db.save_download(&block, &SyncMarks::new()).unwrap();
+    let saved = db
+        .save_download(&Download::of(&db, block.clone(), &SyncMarks::new()))
+        .unwrap();
     assert_eq!((saved.added.len(), saved.repeats_removed), (0, 0));
     assert_eq!(ids(&db, "hk4e", "1").len(), 2);
     // Read without a gap, the second row is known to be a repeat.
     let marks = SyncMarks::from([("301".into(), "1700000000000000001".into())]);
-    assert_eq!(db.save_download(&block, &marks).unwrap().repeats_removed, 1);
+    assert_eq!(
+        db.save_download(&Download::of(&db, block.clone(), &marks))
+            .unwrap()
+            .repeats_removed,
+        1
+    );
 }
 
 #[test]
@@ -855,7 +877,9 @@ fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
             .collect(),
     };
     let marks = SyncMarks::from([("301".into(), "1704395046000000001".into())]);
-    let saved = db.save_download(&block, &marks).unwrap();
+    let saved = db
+        .save_download(&Download::of(&db, block.clone(), &marks))
+        .unwrap();
     assert_eq!((saved.added.len(), saved.repeats_removed), (0, 1));
     let left = ids(&db, "hk4e", "600000001");
     assert_eq!(left.len(), 6);
@@ -1157,3 +1181,5 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert!(db.delete_account(Game::Hk4e, "1").is_err());
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
+
+mod upgrade;

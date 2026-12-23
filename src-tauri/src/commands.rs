@@ -18,7 +18,7 @@ use wishtory_core::{
     logging,
     models::{Account, Game, GameInstall, GameLocations, Pool},
     ops::releases::{ApplyResult, CatalogCheck, CatalogReview, CatalogStatus},
-    uigf::{ExportFormat, ImportSummary},
+    uigf::{ExportFormat, ExportSummary, ImportSummary},
     update::{self, AppUpdate},
 };
 
@@ -285,7 +285,7 @@ pub async fn export_file(
     format: ExportFormat,
     game: Option<Game>,
     uid: Option<String>,
-) -> Reply<()> {
+) -> Reply<ExportSummary> {
     Ok(shell.app()?.export_file(path, format, game, uid).await?)
 }
 

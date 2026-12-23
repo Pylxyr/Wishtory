@@ -43,6 +43,7 @@ pub mod nickname;
 pub mod odds;
 pub mod ops;
 pub mod paimon_items;
+pub mod pull_id;
 pub mod rules;
 pub mod settings;
 pub mod uigf;

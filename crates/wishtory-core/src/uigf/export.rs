@@ -1,6 +1,6 @@
 //! Writing UIGF and SRGF files, and the nicknames a cloud backup carries on top.
 
-use super::{ExportFormat, normalize_lang, paimon};
+use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, paimon};
 use crate::{
     catalog::Catalog,
     clock,
@@ -12,17 +12,17 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-const APP_NAME: &str = "Wishtory";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UIGF_VERSION: &str = "v4.2";
 
-/// Writes the chosen accounts (all when `game` and `uid` are `None`). Every format but UIGF v4 holds exactly one.
+/// Writes the chosen accounts (all when `game` and `uid` are `None`), and says what the file holds. Every format but
+/// UIGF v4 holds exactly one account.
 pub fn export(
     db: &Db,
     format: ExportFormat,
     game: Option<Game>,
     uid: Option<&str>,
-) -> Result<String, AppError> {
+) -> Result<(String, ExportSummary), AppError> {
     let mut accounts = db.list_accounts()?;
     accounts.retain(|a| game.is_none_or(|g| g == a.game) && uid.is_none_or(|u| u == a.uid));
     if accounts.is_empty() {
@@ -45,7 +45,35 @@ pub fn export(
     }
 }
 
-fn uigf4(db: &Db, accounts: &[Account]) -> Result<String, AppError> {
+type Exported = Result<(String, ExportSummary), AppError>;
+
+/// The pulls of an account as rows of a file, together with the fields that belong to all of them.
+fn rows_of(
+    db: &Db,
+    account: &Account,
+    summary: &mut ExportSummary,
+) -> Result<(Value, Value), AppError> {
+    // Read before the pulls: when a refresh finishes in between, the file promises too little and not too much.
+    let coverage = db.coverage(account.game, &account.uid)?;
+    let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
+    let lang = lang_of(&pulls);
+    let mut fields = json!({ "uid": account.uid, "lang": lang });
+    coverage::write(&mut fields, &coverage, &pulls);
+    summary.pulls += pulls.len();
+    let list: Vec<Value> = pulls.iter().map(|p| row(account.game, p, &lang)).collect();
+    Ok((fields, Value::Array(list)))
+}
+
+/// Adds the fields of `more` to an object.
+fn with(mut object: Value, more: Value) -> Value {
+    if let (Some(fields), Value::Object(more)) = (object.as_object_mut(), more) {
+        fields.extend(more);
+    }
+    object
+}
+
+fn uigf4(db: &Db, accounts: &[Account]) -> Exported {
+    let mut summary = ExportSummary::default();
     let mut root = Map::new();
     root.insert(
         "info".into(),
@@ -56,50 +84,57 @@ fn uigf4(db: &Db, accounts: &[Account]) -> Result<String, AppError> {
     );
     let mut by_game = BTreeMap::<&str, Vec<Value>>::new();
     for account in accounts {
-        let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
-        let list: Vec<Value> = pulls.iter().map(|p| row(account.game, p)).collect();
+        let (fields, list) = rows_of(db, account, &mut summary)?;
+        // A number, unless that would not be the same UID any more.
         let uid = account
             .uid
             .parse::<u64>()
-            .map_or_else(|_| Value::from(account.uid.clone()), Value::from);
-        by_game.entry(account.game.as_str()).or_default().push(
-            json!({ "uid": uid, "timezone": account.timezone, "lang": lang_of(&pulls), "list": list }),
-        );
+            .ok()
+            .filter(|number| number.to_string() == account.uid)
+            .map_or_else(|| Value::from(account.uid.clone()), Value::from);
+        by_game.entry(account.game.as_str()).or_default().push(with(
+            fields,
+            json!({ "uid": uid, "timezone": account.timezone, "list": list }),
+        ));
     }
     for (game, entries) in by_game {
         root.insert(game.into(), Value::Array(entries));
     }
-    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+    Ok((serde_json::to_string_pretty(&Value::Object(root))?, summary))
 }
 
-fn uigf3(db: &Db, account: &Account) -> Result<String, AppError> {
-    let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
+fn uigf3(db: &Db, account: &Account) -> Exported {
     let now = clock::utc_now();
-    let info = json!({
-        "uid": account.uid, "lang": lang_of(&pulls), "export_time": clock::format(now), "export_timestamp": now,
-        "export_app": APP_NAME, "export_app_version": APP_VERSION,
-        "uigf_version": "v3.0", "region_time_zone": account.timezone
-    });
-    let list: Vec<Value> = pulls.iter().map(|p| row(account.game, p)).collect();
-    Ok(serde_json::to_string_pretty(
-        &json!({ "info": info, "list": list }),
-    )?)
+    one_account(
+        db,
+        account,
+        json!({ "export_time": clock::format(now), "export_timestamp": now, "uigf_version": "v3.0" }),
+    )
 }
 
-fn srgf1(db: &Db, account: &Account) -> Result<String, AppError> {
-    let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
-    let info = json!({
-        "uid": account.uid, "lang": lang_of(&pulls), "region_time_zone": account.timezone,
-        "export_timestamp": clock::utc_now(),
-        "export_app": APP_NAME, "export_app_version": APP_VERSION, "srgf_version": "v1.0"
-    });
-    let list: Vec<Value> = pulls.iter().map(|p| row(account.game, p)).collect();
-    Ok(serde_json::to_string_pretty(
-        &json!({ "info": info, "list": list }),
-    )?)
+fn srgf1(db: &Db, account: &Account) -> Exported {
+    one_account(
+        db,
+        account,
+        json!({ "export_timestamp": clock::utc_now(), "srgf_version": "v1.0" }),
+    )
 }
 
-fn row(game: Game, pull: &Pull) -> Value {
+fn one_account(db: &Db, account: &Account, format: Value) -> Exported {
+    let mut summary = ExportSummary::default();
+    let (fields, list) = rows_of(db, account, &mut summary)?;
+    let info = with(
+        with(fields, format),
+        json!({
+            "region_time_zone": account.timezone,
+            "export_app": APP_NAME, "export_app_version": APP_VERSION
+        }),
+    );
+    let text = serde_json::to_string_pretty(&json!({ "info": info, "list": list }))?;
+    Ok((text, summary))
+}
+
+fn row(game: Game, pull: &Pull, account_lang: &str) -> Value {
     let shared = shared_wish_type(game.as_str(), &pull.gacha_type);
     // An unknown item may only have the key another tool gave it, which is not a HoYoverse id.
     let is_id = pull.item_id.bytes().all(|b| b.is_ascii_digit());
@@ -120,12 +155,18 @@ fn row(game: Game, pull: &Pull) -> Value {
             fields.insert(key.into(), Value::from(value));
         }
     };
+    // Other tools ignore the fields of our own; an import of our own file is then the same history again.
+    if !is_id {
+        add("wishtory_item_id", &pull.item_id);
+    }
+    if !pull.lang.is_empty() && normalize_lang(&pull.lang) != account_lang {
+        add("wishtory_lang", &pull.lang);
+    }
     if game == Game::Hk4e {
         add("uigf_gacha_type", shared);
     } else {
         add("gacha_id", &pull.gacha_id);
         if is_rerun_gacha_type(game.as_str(), &pull.gacha_type) {
-            // Other tools ignore this; Wishtory uses it to restore the channel on import.
             add("wishtory_gacha_type", &pull.gacha_type);
         }
     }
@@ -154,7 +195,7 @@ const MAX_BACKUP_NICKNAMES: usize = 500;
 /// The UIGF v4 export plus a `wishtory` section holding the nicknames, for cloud backups. The catalog is the one the
 /// history was saved with, so the argument only remains for the callers in `cloud`.
 pub fn export_backup(db: &Db, _catalog: &Catalog) -> Result<String, AppError> {
-    let text = export(db, ExportFormat::Uigf4, None, None)?;
+    let (text, _) = export(db, ExportFormat::Uigf4, None, None)?;
     let nicknames: Vec<Value> = db
         .list_accounts()?
         .into_iter()

@@ -224,6 +224,7 @@ impl Analysis {
             timezone,
             items: stored,
             pulls: saved,
+            coverage: _,
         } = account;
         let items: Vec<ShownItem> = stored
             .iter()

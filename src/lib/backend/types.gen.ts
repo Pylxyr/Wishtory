@@ -225,6 +225,8 @@ export type FetchSummary = {
   uid: string,
   fetched: number,
   added: number,
+  /** Rows that were removed because they repeated a pull. They came from a file, and the game's own complete history showed that they are none of their own. */
+  repeats_removed: number,
   /** Present when something is missing; the saved part is still usable. */
   warning: string | null,
   /** The 5★ among the added pulls, oldest first. */
@@ -448,6 +450,13 @@ export type CatalogHistoryEntry = {
 
 /** What an export is written as. */
 export type ExportFormat = "uigf4" | "uigf3" | "srgf1" | "paimon";
+
+/** What a written file holds. */
+export type ExportSummary = {
+  pulls: number,
+  /** Pulls the file does not have, because Paimon.moe does not know their item. Always 0 in the other formats. */
+  left_out: number,
+};
 
 export type ImportSummary = {
   format: string,

@@ -2,15 +2,12 @@
 //! count three numbers per wish: `legendary` and `rare` are the pulls since the last 5★ and the last 4★, and `pity` on
 //! a 5★ or 4★ is what that counter had reached. A 5★ does not start the 4★ counter again.
 
-use super::{
-    ImportSummary, import::ReadFile, import::zone_of, normalize_lang, pulls as count_pulls, text_of,
-};
+use super::{ExportSummary, ImportSummary, import::ReadFile, is_possible, normalize_lang, text_of};
 use crate::{
     clock,
-    db::{AccountPulls, Db},
+    db::{AccountPulls, Db, FileAccount},
     error::AppError,
     identity::Names,
-    logging::Level,
     models::{Account, Game, Kind, Pull, is_uid},
     paimon_items,
 };
@@ -32,19 +29,6 @@ pub fn is_backup(root: &Value) -> bool {
             .keys()
             .any(|key| key == "wish-uid" || key.starts_with("wish-counter-"))
     })
-}
-
-/// The id a pull from a backup is stored under. Pulls of one second share everything but the last three digits, which
-/// count them, so ids sort in the order of the backup.
-pub fn stable_id(uid: &str, collection: &str, time: &str, seq: u32) -> String {
-    let source = format!("{uid}\0{collection}\0{time}");
-    let hash = source.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    (1_000_000_000_000_000_000_u64
-        + (hash % 7_000_000_000_000_000u64) * 1_000
-        + u64::from(seq.min(999)))
-    .to_string()
 }
 
 pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
@@ -86,7 +70,10 @@ pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
             continue;
         }
         let account = read_account(db, &mut file.summary, root, &prefix, uid)?;
-        file.keep(account);
+        file.keep(FileAccount {
+            account,
+            coverage: Vec::new(),
+        });
     }
     if !found {
         return Err(AppError::Format("it contains no wish history".into()));
@@ -128,18 +115,21 @@ fn read_account(
     uid: String,
 ) -> Result<AccountPulls, AppError> {
     let names = db.names();
-    let zone = zone_of(db, Game::Hk4e, &uid, None)?;
+    // The file does not say it: what the game said when it was downloaded, else the region in the UID.
+    let zone = db
+        .timezone_of(Game::Hk4e, &uid)?
+        .unwrap_or_else(|| Game::Hk4e.server_zone(&uid));
     let lang = normalize_lang(&text_of(root, "locale"));
     let mut pulls = Vec::new();
     let mut unreadable = 0;
     let mut unknown: Vec<String> = Vec::new();
-    for ((collection, types), rows) in rows_of(root, prefix) {
+    for ((_, types), rows) in rows_of(root, prefix) {
         let ranks = ranks(&rows, &names);
-        let mut same_second = HashMap::<String, u32>::new();
         for (row, rank) in rows.into_iter().zip(ranks) {
             let key = text_of(row, "id");
-            let Some(time) = clock::read(&text_of(row, "time"), zone).filter(|_| !key.is_empty())
-            else {
+            let time = clock::read(&text_of(row, "time"), zone)
+                .filter(|time| !key.is_empty() && is_possible(time, &names));
+            let Some(time) = time else {
                 unreadable += 1;
                 continue;
             };
@@ -159,12 +149,8 @@ fn read_account(
                     name
                 });
             let code = text_of(row, "code");
-            let seq = same_second
-                .entry(time.clone())
-                .and_modify(|n| *n += 1)
-                .or_insert(0);
             pulls.push(Pull {
-                id: stable_id(&uid, collection, &time, *seq),
+                id: String::new(), // it gets one by its place when it is saved
                 game: Game::Hk4e.as_str().into(),
                 uid: uid.clone(),
                 gacha_type: if types.contains(&code.as_str()) {
@@ -185,13 +171,11 @@ fn read_account(
             });
         }
     }
-    summary.skipped += unreadable;
-    if unreadable > 0 {
-        summary.warnings.push(format!(
-            "{} of UID {uid} left out: no item, or a time that cannot be read.",
-            count_pulls(unreadable)
-        ));
-    }
+    summary.leave_out(
+        unreadable,
+        &uid,
+        "no item, or a time that cannot be read or cannot be right.",
+    );
     if !unknown.is_empty() {
         summary.warnings.push(format!(
             "The game catalog does not know {} yet. The pulls were saved with the rarity that fits the counters in the file, and get their picture once a catalog update knows them.",
@@ -275,12 +259,12 @@ fn ranks(rows: &[&Value], names: &Names) -> Vec<u8> {
         .collect()
 }
 
-pub fn write(db: &Db, account: &Account) -> Result<String, AppError> {
+pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppError> {
     let names = db.names();
     let pulls = db.pulls_for(Game::Hk4e.as_str(), &account.uid)?;
     let mut root = Map::new();
     root.insert("wish-uid".into(), Value::from(account.uid.clone()));
-    let mut left_out = 0usize;
+    let mut summary = ExportSummary::default();
     for (collection, types) in COLLECTIONS {
         let (mut legendary, mut rare) = (0u32, 0u32);
         let mut list = Vec::new();
@@ -297,13 +281,14 @@ pub fn write(db: &Db, account: &Account) -> Result<String, AppError> {
             };
             let Some((key, kind)) = key_of(&names, pull) else {
                 // The counters above still count it, so the pity of the pulls around it stays right.
-                left_out += 1;
+                summary.left_out += 1;
                 continue;
             };
             list.push(json!({
                 "type": kind, "code": pull.gacha_type, "id": key, "time": pull.time, "pity": pity
             }));
         }
+        summary.pulls += list.len();
         if !list.is_empty() {
             root.insert(
                 format!("wish-counter-{collection}"),
@@ -311,21 +296,13 @@ pub fn write(db: &Db, account: &Account) -> Result<String, AppError> {
             );
         }
     }
-    if left_out > 0 {
-        wlog!(
-            Level::Warn,
-            "Paimon.moe export of UID {}: {} left out, because Paimon.moe has no key for the item",
-            account.uid,
-            count_pulls(left_out)
-        );
-    }
     if root.len() == 1 {
         return Err(AppError::Format(
             "there is nothing to export: none of the saved pulls is of an item Paimon.moe knows"
                 .into(),
         ));
     }
-    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+    Ok((serde_json::to_string_pretty(&Value::Object(root))?, summary))
 }
 
 /// Paimon.moe's key and kind of an item.

@@ -1,14 +1,18 @@
 //! The tables, and the upgrades that bring an older history to them.
 
-use super::{items::ItemTable, order_in_second};
+use super::{coverage, items::ItemTable, merge};
 use crate::{
+    clock,
     error::AppError,
-    identity::Names,
+    identity::{Item, Names},
     logging::Level,
     models::{Game, Pull, shared_wish_type},
-    uigf::paimon_stable_id,
+    pull_id,
 };
-use rusqlite::{Connection, Statement, Transaction, params};
+use rusqlite::{
+    Connection, Row, Statement, Transaction, params,
+    types::{Value, ValueRef},
+};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 /// `PRAGMA user_version` of the tables below.
@@ -17,9 +21,13 @@ pub const VERSION: u32 = 6;
 // A pull is found by its place in time (the primary key, which is also how the table is laid out, so reading an
 // account is one walk) or by its id (the index). Both name the account by a number: the game and UID are written once.
 //
-// `seq` orders the pulls of one second. `official` is 1 for a pull the game's own history server returned: it can
-// never be another official pull, while a pull from a file, or one saved before version 6 (which did not record
-// where a pull came from), may be the same pull as one that arrives later under another id.
+// `seq` orders the pulls of one second. `official` is 1 for a pull the game's own history server returned, and 2 when
+// that list had every pull of the wish: such a pull can never be another official one, while a pull from a file, or one
+// saved before version 6 (which did not record where a pull came from), may be the same pull as one that arrives later
+// under another id.
+//
+// `guessed` is 1 for an item whose rank is only what a file said, until the catalog knows the item. `coverage` holds the
+// stretches of time in which no pull is missing, in seconds on the server's clock.
 //
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
 //
@@ -36,8 +44,8 @@ const TABLES: &str = "
     CREATE TABLE items (
         id INTEGER PRIMARY KEY,
         game TEXT NOT NULL, item_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
-        rank INTEGER NOT NULL, lang TEXT NOT NULL,
-        UNIQUE (game, item_id, name, kind, rank, lang)) STRICT;
+        rank INTEGER NOT NULL, guessed INTEGER NOT NULL, lang TEXT NOT NULL,
+        UNIQUE (game, item_id, name, kind, rank, guessed, lang)) STRICT;
     CREATE TABLE pulls (
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         time TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
@@ -50,6 +58,10 @@ const TABLES: &str = "
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         wish_type TEXT NOT NULL, complete_to TEXT NOT NULL,
         PRIMARY KEY (account_id, wish_type)) STRICT, WITHOUT ROWID;
+    CREATE TABLE coverage (
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        wish_type TEXT NOT NULL, from_at INTEGER NOT NULL, to_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, wish_type, from_at)) STRICT, WITHOUT ROWID;
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         pulls_saved_twice INTEGER NOT NULL, safety_copy_id TEXT NOT NULL) STRICT;";
@@ -121,14 +133,37 @@ fn columns(tx: &Transaction, table: &str) -> Result<HashSet<String>, AppError> {
     Ok(names.collect::<Result<_, _>>()?)
 }
 
-/// `column` when the old table has it, else a constant in its place.
-fn or_default(columns: &HashSet<String>, column: &str, default: &str) -> String {
+/// `column` when the old table has it, else nothing in its place.
+fn or_null<'a>(columns: &HashSet<String>, column: &'a str) -> &'a str {
     if columns.contains(column) {
-        format!("COALESCE({column}, {default})")
+        column
     } else {
-        default.into()
+        "NULL"
     }
 }
+
+/// A text of an old row. Its columns could hold a value of any type, and one odd row must not keep the whole history
+/// from opening.
+fn text(row: &Row<'_>, at: usize) -> rusqlite::Result<String> {
+    Ok(match row.get_ref(at)? {
+        ValueRef::Null => String::new(),
+        ValueRef::Text(text) | ValueRef::Blob(text) => String::from_utf8_lossy(text).into_owned(),
+        ValueRef::Integer(number) => number.to_string(),
+        ValueRef::Real(number) => number.to_string(),
+    })
+}
+
+/// A whole number of an old row, when it is one and fits.
+fn number<T: TryFrom<i64>>(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<T>> {
+    let number = match row.get(at)? {
+        Value::Integer(number) => Some(number),
+        Value::Text(text) => text.trim().parse().ok(),
+        Value::Real(_) | Value::Null | Value::Blob(_) => None,
+    };
+    Ok(number.and_then(|number| T::try_from(number).ok()))
+}
+
+type Accounts = HashMap<(String, String), i64>;
 
 /// Copies every pull of an older history into the new tables, in its old order, and fills in the item ids the
 /// catalog can tell.
@@ -154,21 +189,25 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<usize, AppError> {
     )?;
     tx.execute_batch(TABLES)?;
 
-    let mut accounts = HashMap::<(String, String), i64>::new();
+    let mut accounts = Accounts::new();
     if !account_columns.is_empty() {
-        let nickname = or_default(&account_columns, "nickname", "''");
-        let timezone = or_default(&account_columns, "timezone", "8");
-        tx.execute(
-            &format!(
-                "INSERT INTO accounts (game, uid, nickname, timezone)
-                 SELECT game, uid, {nickname}, {timezone} FROM old_accounts ORDER BY game, uid"
-            ),
-            [],
-        )?;
-        let mut query = tx.prepare("SELECT game, uid, id FROM accounts")?;
-        for row in query.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))? {
-            let (key, id) = row?;
-            accounts.insert(key, id);
+        let mut query = tx.prepare(&format!(
+            "SELECT game, uid, {}, {} FROM old_accounts ORDER BY game, uid",
+            or_null(&account_columns, "timezone"),
+            or_null(&account_columns, "nickname"),
+        ))?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let account = add_account(
+                tx,
+                &mut accounts,
+                (text(row, 0)?, text(row, 1)?),
+                number(row, 2)?,
+            )?;
+            tx.execute(
+                "UPDATE accounts SET nickname = ?2 WHERE id = ?1",
+                params![account, text(row, 3)?],
+            )?;
         }
     }
     let mut copies = 0;
@@ -185,29 +224,58 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<usize, AppError> {
     if !account_columns.is_empty() {
         tx.execute_batch("DROP TABLE old_accounts;")?;
     }
+    for ((game, _), account) in accounts {
+        if let Some(game) = Game::parse(&game) {
+            coverage::add_upgraded(tx, account, game)?;
+        }
+    }
     Ok(copies)
+}
+
+/// The number of an account, which is added when it is new.
+fn add_account(
+    tx: &Transaction,
+    accounts: &mut Accounts,
+    account: (String, String),
+    zone: Option<i32>,
+) -> Result<i64, AppError> {
+    Ok(match accounts.entry(account) {
+        Entry::Occupied(known) => *known.get(),
+        Entry::Vacant(new) => {
+            let (game, uid) = new.key();
+            let zone = zone
+                .filter(|zone| clock::ZONES.contains(zone))
+                .unwrap_or_else(|| Game::parse(game).map_or(8, |g| g.server_zone(uid)));
+            tx.execute(
+                "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)",
+                params![game, uid, zone],
+            )?;
+            *new.insert(tx.last_insert_rowid())
+        }
+    })
 }
 
 fn carry_pulls(
     tx: &Transaction,
     names: &Names,
     columns: &HashSet<String>,
-    accounts: &mut HashMap<(String, String), i64>,
+    accounts: &mut Accounts,
 ) -> Result<usize, AppError> {
-    let optional = |column: &str| or_default(columns, column, "''");
+    let optional = |column| or_null(columns, column);
     let mut query = tx.prepare(&format!(
         "SELECT id, game, uid, gacha_type, {}, {}, {}, {}, rank_type, time, {}, {}
-         FROM old_pulls ORDER BY game, uid, time, CAST(id AS INTEGER), id",
+         FROM old_pulls ORDER BY game, uid, time",
         optional("gacha_id"),
         optional("item_id"),
         optional("name"),
         optional("item_type"),
         optional("lang"),
-        or_default(columns, "count", "1"),
+        optional("count"),
     ))?;
     let mut insert = tx.prepare(
         "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, official, count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
+         ON CONFLICT DO NOTHING",
     )?;
     let mut items = ItemTable::load(tx)?;
     let mut rows = query.query([])?;
@@ -215,131 +283,151 @@ fn carry_pulls(
     let mut copies = 0usize;
     while let Some(row) = rows.next()? {
         let mut pull = Pull {
-            id: row.get(0)?,
-            game: row.get(1)?,
-            uid: row.get(2)?,
-            gacha_type: row.get(3)?,
-            gacha_id: row.get(4)?,
-            item_id: row.get(5)?,
-            name: row.get(6)?,
-            item_type: row.get(7)?,
-            rank_type: row.get(8)?,
-            time: row.get(9)?,
-            lang: row.get(10)?,
-            count: row.get(11)?,
+            id: text(row, 0)?,
+            game: text(row, 1)?,
+            uid: text(row, 2)?,
+            gacha_type: text(row, 3)?,
+            gacha_id: text(row, 4)?,
+            item_id: text(row, 5)?,
+            name: text(row, 6)?,
+            item_type: text(row, 7)?,
+            rank_type: number(row, 8)?.unwrap_or(0),
+            time: text(row, 9)?,
+            lang: text(row, 10)?,
+            count: number(row, 11)?.unwrap_or(1),
         };
-        let account = match accounts.entry((pull.game.clone(), pull.uid.clone())) {
-            Entry::Occupied(known) => *known.get(),
-            Entry::Vacant(new) => {
-                // A pull without its account row: give it one instead of leaving it behind.
-                let zone = Game::parse(&pull.game).map_or(8, |g| g.server_zone(&pull.uid));
-                tx.execute(
-                    "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)",
-                    params![pull.game, pull.uid, zone],
-                )?;
-                *new.insert(tx.last_insert_rowid())
-            }
-        };
+        // A pull without its account row gets one instead of being left behind.
+        let key = (pull.game.clone(), pull.uid.clone());
+        let account = add_account(tx, accounts, key, None)?;
         if second.account != account || second.time != pull.time {
             copies += second.save(&mut insert)?;
             (second.account, second.time) = (account, pull.time.clone());
         }
-        let item = match Game::parse(&pull.game) {
-            Some(game) => {
-                let known = names.find(game, &pull.item_id, &pull.name, pull.rank_type);
-                pull.rank_type = old_rank(game, pull.rank_type, known.map(|i| i.rarity));
-                items.save(tx, &pull.game, &names.describe(game, &pull, false))?
-            }
-            None => items.save_raw(tx, &pull)?,
+        let (item, row) = if let Some(game) = Game::parse(&pull.game) {
+            pull.rank_type = old_rank(game, pull.rank_type);
+            let item = names.describe(game, &pull, false);
+            let row = items.save(tx, &pull.game, &item)?;
+            (item, row)
+        } else {
+            items.save_raw(tx, &pull)?
         };
-        second.rows.push((pull, item));
+        second.rows.push(OldRow { pull, item, row });
     }
     copies += second.save(&mut insert)?;
     Ok(copies)
 }
 
-/// The old rows of one account in one second, with the row number of their item.
+struct OldRow {
+    pull: Pull,
+    item: Item,
+    /// The number of the item.
+    row: i64,
+}
+
+/// The old rows of one account in one second.
 #[derive(Default)]
 struct Second {
     account: i64,
     time: String,
-    rows: Vec<(Pull, i64)>,
+    rows: Vec<OldRow>,
 }
 
 impl Second {
     /// Writes the rows, and leaves out one Paimon row for every other row that is the same pull. Returns how many.
+    ///
+    /// Ids that are no numbers, such as the `pmoe-` ones of the first versions, become the ones Wishtory makes now.
     fn save(&mut self, insert: &mut Statement<'_>) -> Result<usize, AppError> {
-        // What the rows from elsewhere hold, by pool and item.
-        let mut elsewhere: HashMap<(String, i64), usize> = HashMap::new();
-        let what = |pull: &Pull, item: i64| {
-            let shared = shared_wish_type(&pull.game, &pull.gacha_type);
-            (shared.to_owned(), item)
+        self.rows
+            .sort_by(|a, b| pull_id::order(&a.pull.id).cmp(&pull_id::order(&b.pull.id)));
+        let game = self.rows.first().and_then(|r| Game::parse(&r.pull.game));
+        let Some(game) = game else {
+            for (at, row) in self.rows.drain(..).enumerate() {
+                let place = row.pull.id.parse();
+                let place = place.unwrap_or_else(|_| i64::try_from(at).unwrap_or(0) - 1_000_000);
+                write(insert, self.account, place, &row.pull.id, &row)?;
+            }
+            return Ok(0);
         };
-        let from_paimon: Vec<bool> = self
+        let is_own = |p: &Pull| pull_id::is_own(&p.id, game, &p.uid, &p.gacha_type, &p.time);
+        let rows: Vec<(&Pull, &Item, bool)> = self
             .rows
             .iter()
-            .map(|(pull, _)| is_paimon_row(pull))
+            .map(|row| (&row.pull, &row.item, is_own(&row.pull)))
             .collect();
-        for ((pull, item), _) in self
-            .rows
-            .iter()
-            .zip(&from_paimon)
-            .filter(|(_, paimon)| !**paimon)
-        {
-            *elsewhere.entry(what(pull, *item)).or_default() += 1;
-        }
-        let mut copies = 0;
-        let mut position = 0;
-        for ((pull, item), paimon) in self.rows.drain(..).zip(from_paimon) {
-            if paimon
-                && let Some(left) = elsewhere.get_mut(&what(&pull, item))
-                && *left > 0
-            {
-                *left -= 1;
-                copies += 1;
+        let copies = merge::second_copies(game, &rows);
+        let mut next: HashMap<String, usize> = HashMap::new();
+        let mut left_out = 0;
+        for (row, is_copy) in self.rows.drain(..).zip(copies) {
+            if is_copy {
+                left_out += 1;
                 continue;
             }
-            insert.execute(params![
-                self.account,
-                pull.time,
-                order_in_second(&pull.id, position),
-                pull.id,
-                pull.gacha_type,
-                pull.gacha_id,
-                item,
-                pull.count
-            ])?;
-            position += 1;
+            let pull = &row.pull;
+            if pull_id::is_usable(&pull.id)
+                && !is_own(pull)
+                && write(
+                    insert,
+                    self.account,
+                    pull_id::place(&pull.id),
+                    &pull.id,
+                    &row,
+                )?
+            {
+                continue;
+            }
+            // Counted per pool, because the ids are. A number that is taken belongs to a row that was read with
+            // another type of value in its time, and the next one is free.
+            let next = next
+                .entry(shared_wish_type(game.as_str(), &pull.gacha_type).to_owned())
+                .or_default();
+            let written = (*next..pull_id::MOST_IN_A_SECOND).find_map(|place| {
+                let id = pull_id::own(game, &pull.uid, &pull.gacha_type, &pull.time, place);
+                match write(insert, self.account, pull_id::place(&id), &id, &row) {
+                    Ok(true) => Some(Ok(place)),
+                    Ok(false) => None,
+                    Err(e) => Some(Err(e)),
+                }
+            });
+            match written {
+                Some(place) => *next = place? + 1,
+                // More than a thousand in one second: the old id is as good as any.
+                None => {
+                    write(insert, self.account, i64::MAX, &pull.id, &row)?;
+                }
+            }
         }
-        Ok(copies)
+        Ok(left_out)
     }
 }
 
-/// The rank on the 3, 4, 5 scale. Zenless rows were stored as they came: 2, 3, 4 from the game and most files, but
-/// 3, 4, 5 from others. The catalog's rarity settles it for a known item; a 5 can only be the second scale.
-fn old_rank(game: Game, stored: u8, rarity: Option<u8>) -> u8 {
-    match (game, rarity) {
-        (_, Some(rarity)) => rarity,
-        (Game::Nap, None) if (2..=4).contains(&stored) => stored + 1,
-        _ => stored,
-    }
+/// Returns whether the row was written; it is not when its id is taken.
+fn write(
+    insert: &mut Statement<'_>,
+    account: i64,
+    place: i64,
+    id: &str,
+    row: &OldRow,
+) -> Result<bool, AppError> {
+    let pull = &row.pull;
+    Ok(insert.execute(params![
+        account,
+        pull.time,
+        place,
+        id,
+        pull.gacha_type,
+        pull.gacha_id,
+        row.row,
+        pull.count
+    ])? > 0)
 }
 
-/// Whether an older version imported this row from a Paimon.moe file: it gave such pulls an id of its own making.
-fn is_paimon_row(pull: &Pull) -> bool {
-    if pull.game != Game::Hk4e.as_str() {
-        return false;
-    }
-    let banner = match pull.gacha_type.as_str() {
-        "100" => "beginners",
-        "200" => "standard",
-        "301" | "400" => "character-event",
-        "302" => "weapon-event",
-        "500" => "chronicled",
-        _ => return false,
-    };
-    pull.id.starts_with("pmoe-") || {
-        let first = paimon_stable_id(&pull.uid, banner, &pull.time, 0);
-        pull.id.len() == first.len() && pull.id.starts_with(&first[..first.len() - 3])
+/// The rank on the 3, 4, 5 scale, for an item the catalog does not know; it settles the others. Zenless rows were
+/// stored as they came: 2, 3, 4 from the game and most files, but 3, 4, 5 from others, and a 5 can only be the second
+/// scale. A rank that is none counts as the lowest until the catalog knows the item.
+fn old_rank(game: Game, stored: u8) -> u8 {
+    match game {
+        Game::Nap if (2..=4).contains(&stored) => stored + 1,
+        _ if (3..=5).contains(&stored) => stored,
+        _ => 3,
     }
 }

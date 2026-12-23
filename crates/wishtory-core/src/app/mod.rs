@@ -27,7 +27,7 @@ use crate::{
     },
     rules::RulesStore,
     settings::SettingsStore,
-    uigf::{ExportFormat, ImportSummary},
+    uigf::{ExportFormat, ExportSummary, ImportSummary},
 };
 use analyses::Analyses;
 use serde::Serialize;
@@ -56,6 +56,9 @@ pub struct FetchSummary {
     pub uid: String,
     pub fetched: usize,
     pub added: usize,
+    /// Rows that were removed because they repeated a pull. They came from a file, and the game's own complete history
+    /// showed that they are none of their own.
+    pub repeats_removed: usize,
     /// Present when something is missing; the saved part is still usable.
     pub warning: Option<String>,
     /// The 5★ among the added pulls, oldest first.
@@ -240,6 +243,7 @@ impl App {
             uid: done.uid,
             fetched: done.fetched,
             added,
+            repeats_removed: done.repeats_removed,
             warning: done.warning,
             highlights,
         }
@@ -492,7 +496,7 @@ impl App {
         format: ExportFormat,
         game: Option<Game>,
         uid: Option<String>,
-    ) -> Result<(), AppError> {
+    ) -> Result<ExportSummary, AppError> {
         ops::export_file(&self.db, path, format, game, uid).await
     }
 

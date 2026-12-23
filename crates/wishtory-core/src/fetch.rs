@@ -50,6 +50,8 @@ pub struct Fetched {
     pub pulls: Vec<Pull>,
     /// The newest id of every wish type that was read to its end, or to where it was saved already.
     pub marks: SyncMarks,
+    /// The wish types the server has nothing of.
+    pub empty: Vec<String>,
     /// Set when something is missing. Only wishes that were read to their end are in `pulls`.
     pub warning: Option<String>,
 }
@@ -334,6 +336,7 @@ async fn read_all(
     };
     let mut pulls: Vec<Pull> = Vec::new();
     let mut marks = SyncMarks::new();
+    let mut empty: Vec<String> = Vec::new();
     // Asked once, when the first record says whose history this is.
     let mut saved: Option<SyncMarks> = None;
     let mut tz: Option<i32> = None;
@@ -366,8 +369,12 @@ async fn read_all(
                 );
                 tz = tz.or(read.tz);
                 // With a record missing the wish is not complete, so the next refresh reads it again.
-                if read.skipped == 0 {
-                    marks.extend(read.newest.map(|id| (channel.to_owned(), id)));
+                match read.newest {
+                    Some(id) if read.skipped == 0 => {
+                        marks.insert(channel.to_owned(), id);
+                    }
+                    None if read.skipped == 0 => empty.push(channel.to_owned()),
+                    _ => {}
                 }
                 pulls.extend(read.pulls);
             }
@@ -432,6 +439,7 @@ async fn read_all(
         timezone: tz.unwrap_or_else(|| tz_from_region(&link.region)),
         pulls,
         marks,
+        empty,
         warning: (!lines.is_empty()).then(|| lines.join(" ")),
     })
 }

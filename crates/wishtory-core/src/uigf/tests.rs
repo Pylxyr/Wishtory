@@ -36,7 +36,7 @@ fn pull(id: &str, gt: &str, rank: u8) -> Pull {
 }
 
 fn exported(db: &Db, format: ExportFormat, game: Game, uid: &str) -> Value {
-    serde_json::from_str(&export(db, format, Some(game), Some(uid)).unwrap()).unwrap()
+    serde_json::from_str(&export(db, format, Some(game), Some(uid)).unwrap().0).unwrap()
 }
 
 fn v4(game: &str, uid: &str, rows: &Value) -> String {
@@ -96,8 +96,8 @@ fn backups_carry_nicknames_but_standard_exports_do_not() {
     a.set_nickname(Game::Hk4e, "800000001", "Lumine").unwrap();
 
     // The standard export has no place for a nickname and must not leak it.
-    let plain = export(&a, ExportFormat::Uigf4, None, None).unwrap();
-    assert!(!plain.contains("Lumine") && !plain.contains(BACKUP_SECTION));
+    let plain = export(&a, ExportFormat::Uigf4, None, None).unwrap().0;
+    assert!(!plain.contains("Lumine") && !plain.contains(&format!("\"{BACKUP_SECTION}\"")));
 
     let backup = export_backup(&a, &Catalog::bundled()).unwrap();
     assert!(backup.contains("Lumine"));
@@ -146,7 +146,7 @@ fn uigf4_roundtrip_is_idempotent() {
         &[pull("1", "301", 5), pull("2", "400", 5)],
     )
     .unwrap();
-    let json = export(&a, ExportFormat::Uigf4, None, None).unwrap();
+    let json = export(&a, ExportFormat::Uigf4, None, None).unwrap().0;
     let b = temp_db("b");
     let s = import(&b, &json).unwrap();
     assert_eq!((s.accounts, s.added), (1, 2));
@@ -727,7 +727,7 @@ fn uigf4_export_only_contains_games_with_data_and_valid_types() {
     a.merge("hkrpg", "100000001", 8, &[pull("5", "11", 4)])
         .unwrap();
     let v: Value =
-        serde_json::from_str(&export(&a, ExportFormat::Uigf4, None, None).unwrap()).unwrap();
+        serde_json::from_str(&export(&a, ExportFormat::Uigf4, None, None).unwrap().0).unwrap();
     assert!(v.get("hk4e").is_none() && v.get("nap").is_none());
     let acc = &v["hkrpg"][0];
     assert!(acc["uid"].is_u64() && acc["timezone"].is_i64());
@@ -768,3 +768,5 @@ fn an_empty_history_says_what_to_do_first() {
         .to_string();
     assert!(text.contains("nothing to export yet"), "{text}");
 }
+
+mod files;
