@@ -87,6 +87,8 @@ choosing, because the strip shows every pool's pity, guarantee and what is runni
 pulls there were, and one switch shows them all. Collection scrolls as a wall of faces. Insights answers luck and planning on its first screen, and the rest is
 below for those who want it. What was spent is counted in pulls and currency, never in money, and never on the Overview.
 
+**Never more than we know.** People spend money on these numbers. Where pulls are missing or the history starts in the middle, the app says that it does not know, and never shows a certainty.
+
 **Their words:** pity, 50/50, guaranteed, soft pity, and each game's own names (Wish, Warp, Signal Search; Constellation, Eidolon, Mindscape).
 **Screenshots:** people share this page. The UID is not on it; the account's nickname is.
 

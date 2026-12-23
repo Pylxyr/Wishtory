@@ -217,6 +217,8 @@ returning `{ hues, box, kind } | null`, off the main thread and cached.
 - Beside the dial, in this order: "Next 5★ is guaranteed" or "Next 5★ is a 50/50"; soft pity; "With [62] pulls saved, 91% chance" (a number field, kept per account in `prefs`, answered by
   `library.plan(pool, 1)` for one named 5★, and empty until filled in: "How many pulls have you saved?"); the last five 5★ with pity, gold when won, and the word for screen readers.
 - "Next" is one quiet line: who comes and when, if known.
+- The page never says more than the saved pulls prove. An unknown guarantee reads "Not known yet", with the reason on request; a counter that began before the history reads "at least 12"; missing
+  pulls are named. In Genshin's weapon pool a guarantee is for one of the two weapons, so it reads "One of the two is guaranteed", and the chance is for the one a person wants.
 - The figure is centred in its column and its name, banner name and time left are centred under it. Names wrap; they are never cut.
 - Painting (Genshin, Star Rail): position 50% 50%, radial mask. Cut-out (Zenless): placed by the opaque box, no mask. Weapons: contained, no mask.
 - The dial stands beside the art, never behind it, and no text lies on art. Only in tall windows does it go under the art, and the art stays the larger part.
