@@ -8,7 +8,7 @@ use crate::{
     models::{Game, Pull, shared_wish_type},
     uigf::paimon_stable_id,
 };
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Statement, Transaction, params};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 /// `PRAGMA user_version` of the tables below.
@@ -110,8 +110,12 @@ fn or_default(columns: &HashSet<String>, column: &str, default: &str) -> String 
 }
 
 /// Copies every pull of an older history into the new tables, in its old order, and fills in the item ids the
-/// catalog can tell. No pull is dropped: two rows that look like one pull stored twice are only counted here. The
-/// next refresh settles them, because it reads the game's own list of the same second.
+/// catalog can tell.
+///
+/// Older versions compared names, so a Paimon.moe file in English and a game in any other language stored every pull
+/// twice. The ids Wishtory gave the file's rows say which is which, and the rule for one pull in two sources (see
+/// `merge.rs`) settles them here: a refresh could only do it for the year the game still keeps. As many rows stay as
+/// the source with more of them has, so nothing is lost when one source knew less.
 fn carry_over(tx: &Transaction, names: &Names) -> Result<(), AppError> {
     let account_columns = columns(tx, "accounts")?;
     let pull_columns = columns(tx, "pulls")?;
@@ -146,11 +150,11 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<(), AppError> {
         }
     }
     if !pull_columns.is_empty() {
-        let twice = carry_pulls(tx, names, &pull_columns, &mut accounts)?;
-        if twice > 0 {
+        let copies = carry_pulls(tx, names, &pull_columns, &mut accounts)?;
+        if copies > 0 {
             wlog!(
-                Level::Warn,
-                "{twice} saved pull(s) look like a second copy of another one, from a file and from the game. All were kept; a refresh compares them with the game's own list."
+                Level::Info,
+                "{copies} pull(s) were saved twice, from a Paimon.moe file and from the game. Each is kept once; the history as it was is in the safety copy."
             );
         }
         tx.execute_batch("DROP TABLE old_pulls;")?;
@@ -184,16 +188,8 @@ fn carry_pulls(
     )?;
     let mut items = ItemTable::load(tx)?;
     let mut rows = query.query([])?;
-    let mut place = (0i64, String::new(), 0u32);
-    // The Paimon rows and the other rows of the second being read, by what they are.
-    let mut second: HashMap<(String, i64), [u32; 2]> = HashMap::new();
-    let mut twice = 0usize;
-    let mut settle = |second: &mut HashMap<(String, i64), [u32; 2]>| {
-        twice += second
-            .drain()
-            .map(|(_, [paimon, other])| paimon.min(other) as usize)
-            .sum::<usize>();
-    };
+    let mut second = Second::default();
+    let mut copies = 0usize;
     while let Some(row) = rows.next()? {
         let mut pull = Pull {
             id: row.get(0)?,
@@ -221,9 +217,9 @@ fn carry_pulls(
                 *new.insert(tx.last_insert_rowid())
             }
         };
-        if place.0 != account || place.1 != pull.time {
-            settle(&mut second);
-            place = (account, pull.time.clone(), 0);
+        if second.account != account || second.time != pull.time {
+            copies += second.save(&mut insert)?;
+            (second.account, second.time) = (account, pull.time.clone());
         }
         let item = match Game::parse(&pull.game) {
             Some(game) => {
@@ -233,23 +229,67 @@ fn carry_pulls(
             }
             None => items.save_raw(tx, &pull)?,
         };
-        let from_paimon = is_paimon_row(&pull);
-        let shared = shared_wish_type(&pull.game, &pull.gacha_type).to_owned();
-        second.entry((shared, item)).or_default()[usize::from(!from_paimon)] += 1;
-        insert.execute(params![
-            account,
-            pull.time,
-            order_in_second(&pull.id, place.2),
-            pull.id,
-            pull.gacha_type,
-            pull.gacha_id,
-            item,
-            pull.count
-        ])?;
-        place.2 += 1;
+        second.rows.push((pull, item));
     }
-    settle(&mut second);
-    Ok(twice)
+    copies += second.save(&mut insert)?;
+    Ok(copies)
+}
+
+/// The old rows of one account in one second, with the row number of their item.
+#[derive(Default)]
+struct Second {
+    account: i64,
+    time: String,
+    rows: Vec<(Pull, i64)>,
+}
+
+impl Second {
+    /// Writes the rows, and leaves out one Paimon row for every other row that is the same pull. Returns how many.
+    fn save(&mut self, insert: &mut Statement<'_>) -> Result<usize, AppError> {
+        // What the rows from elsewhere hold, by pool and item.
+        let mut elsewhere: HashMap<(String, i64), usize> = HashMap::new();
+        let what = |pull: &Pull, item: i64| {
+            let shared = shared_wish_type(&pull.game, &pull.gacha_type);
+            (shared.to_owned(), item)
+        };
+        let from_paimon: Vec<bool> = self
+            .rows
+            .iter()
+            .map(|(pull, _)| is_paimon_row(pull))
+            .collect();
+        for ((pull, item), _) in self
+            .rows
+            .iter()
+            .zip(&from_paimon)
+            .filter(|(_, paimon)| !**paimon)
+        {
+            *elsewhere.entry(what(pull, *item)).or_default() += 1;
+        }
+        let mut copies = 0;
+        let mut position = 0;
+        for ((pull, item), paimon) in self.rows.drain(..).zip(from_paimon) {
+            if paimon
+                && let Some(left) = elsewhere.get_mut(&what(&pull, item))
+                && *left > 0
+            {
+                *left -= 1;
+                copies += 1;
+                continue;
+            }
+            insert.execute(params![
+                self.account,
+                pull.time,
+                order_in_second(&pull.id, position),
+                pull.id,
+                pull.gacha_type,
+                pull.gacha_id,
+                item,
+                pull.count
+            ])?;
+            position += 1;
+        }
+        Ok(copies)
+    }
 }
 
 /// The rank on the 3, 4, 5 scale. Zenless rows were stored as they came: 2, 3, 4 from the game and most files, but

@@ -646,10 +646,11 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
             .collect();
         accounts.dedup();
         for (game, uid) in accounts {
-            // Every pull is there with its own id, time, wish type and count, in the old order.
+            // Every pull is there with its own id, time, wish type and count, in the old order. Only the Paimon copy
+            // of a pull that is there from the game as well is gone.
             let mut expected: Vec<&Pull> = rows
                 .iter()
-                .filter(|p| p.game == game && p.uid == uid)
+                .filter(|p| p.game == game && p.uid == uid && !p.id.starts_with("pmoe-"))
                 .collect();
             expected.sort_by_key(|p| {
                 (
@@ -694,8 +695,86 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
         assert_eq!(usize::try_from(pulls), Ok(rows.len()));
         drop(db);
         let again = folder.open();
-        assert_eq!(again.pulls_for("hk4e", "600000001").unwrap().len(), 7);
+        assert_eq!(again.pulls_for("hk4e", "600000001").unwrap().len(), 6);
         assert_eq!(again.list_safety_copies().len(), 1);
+    }
+}
+
+#[test]
+fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
+    // D2, for the histories it already happened to: also those older than what a refresh can still read.
+    let (one, two) = ("2021-01-05 03:04:05", "2021-01-06 03:04:05");
+    let paimon = |n: u32, time: &str, wish: &str, name: &str| {
+        old_pull(
+            "hk4e",
+            "600000001",
+            wish,
+            &format!("pmoe-{n}"),
+            5,
+            name,
+            time,
+        )
+    };
+    let game = |n: u32, time: &str, wish: &str, name: &str| {
+        old_pull(
+            "hk4e",
+            "600000001",
+            wish,
+            &format!("160981584500000000{n}"),
+            5,
+            name,
+            time,
+        )
+    };
+    for (rows, left) in [
+        // A game that ran in Japanese, on the second banner of the pool, with one item twice in a ten-pull.
+        (
+            vec![
+                paimon(1, one, "301", "Jean"),
+                paimon(2, one, "301", "Jean"),
+                game(1, one, "400", "ジン"),
+                game(2, one, "400", "ジン"),
+            ],
+            &["1609815845000000001", "1609815845000000002"][..],
+        ),
+        // One source knew one more than the other, either way round.
+        (
+            vec![
+                paimon(1, one, "301", "Jean"),
+                paimon(2, one, "301", "Jean"),
+                game(1, one, "301", "Jean"),
+            ],
+            &["pmoe-2", "1609815845000000001"],
+        ),
+        (
+            vec![
+                paimon(1, one, "301", "Jean"),
+                game(1, one, "301", "Jean"),
+                game(2, one, "301", "Jean"),
+            ],
+            &["1609815845000000001", "1609815845000000002"],
+        ),
+        // Another item, second or pool is another pull, and so are two rows from the game.
+        (
+            vec![
+                paimon(1, one, "301", "Jean"),
+                game(1, one, "301", "Diluc"),
+                game(2, two, "301", "Jean"),
+                game(3, one, "302", "Jean"),
+                game(4, one, "302", "Jean"),
+            ],
+            &[
+                "pmoe-1",
+                "1609815845000000001",
+                "1609815845000000003",
+                "1609815845000000004",
+                "1609815845000000002",
+            ],
+        ),
+    ] {
+        let folder = Folder::new("upgrade-twice");
+        old_file(&folder, 5, &rows);
+        assert_eq!(ids(&folder.open(), "hk4e", "600000001"), left);
     }
 }
 
@@ -756,9 +835,15 @@ fn a_download_with_a_gap_never_takes_a_file_row_for_a_repeat() {
 
 #[test]
 fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
+    // A row another tool gave an id of its own. Nothing in the old file tells it from a pull of the game.
     let folder = Folder::new("upgrade-refresh");
-    old_file(&folder, 5, &old_rows());
+    let mut rows = old_rows();
+    let mut copy = rows[2].clone();
+    copy.id = "1000000000000000001".into();
+    rows.push(copy);
+    old_file(&folder, 5, &rows);
     let db = folder.open();
+    assert_eq!(ids(&db, "hk4e", "600000001").len(), 7);
     assert!(db.sync_marks(Game::Hk4e, "600000001").unwrap().is_empty());
     let block = AccountPulls {
         game: Game::Hk4e,
@@ -774,7 +859,7 @@ fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
     assert_eq!((saved.added.len(), saved.repeats_removed), (0, 1));
     let left = ids(&db, "hk4e", "600000001");
     assert_eq!(left.len(), 6);
-    assert!(!left.iter().any(|id| id.starts_with("pmoe-")));
+    assert!(!left.iter().any(|id| id == "1000000000000000001"));
     assert_eq!(db.sync_marks(Game::Hk4e, "600000001").unwrap(), marks);
 }
 
@@ -919,7 +1004,7 @@ fn a_safety_copy_from_an_older_version_is_brought_up_to_date() {
     let copy = db.list_safety_copies()[0].id.clone();
     db.clear_all_history().unwrap();
     db.restore_safety_copy(&copy).unwrap();
-    assert_eq!(ids(&db, "hk4e", "600000001").len(), 7);
+    assert_eq!(ids(&db, "hk4e", "600000001").len(), 6);
     assert_eq!(
         db.names().catalog().items.len(),
         Catalog::bundled().items.len()
