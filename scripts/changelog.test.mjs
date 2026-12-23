@@ -220,6 +220,32 @@ test('the command line reads the new and published feeds and writes the manifest
   assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')).changes, []);
 });
 
+test('a manifest missing from the release is published only with its lowest number given by hand', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'changelog-'));
+  const newDir = join(dir, 'new');
+  const pubDir = join(dir, 'pub');
+  mkdirSync(newDir);
+  mkdirSync(pubDir);
+  const feeds = feedsAt(3, 4, 5);
+  for (const name of ['catalog', 'banners', 'rules']) writeFileSync(join(newDir, `${name}.json`), JSON.stringify(feeds[name]));
+  writeFileSync(join(newDir, 'manifest.json'), JSON.stringify({ manifest_version: 1 }));
+  const out = join(dir, 'manifest.json');
+  const run = (...extra) =>
+    spawnSync(process.execPath, [fileURLToPath(new URL('./changelog.mjs', import.meta.url)), '--new', newDir, '--published', pubDir, '--out', out, ...extra], { encoding: 'utf8' });
+  for (const extra of [['--allow-missing'], ['--allow-missing', '--min-version', ''], ['--allow-missing', '--min-version', '1.5']]) {
+    const refused = run(...extra);
+    assert.notEqual(refused.status, 0, extra.join(' '));
+    assert.match(refused.stderr, /manifest_min/);
+  }
+  const given = run('--allow-missing', '--min-version', '11');
+  assert.equal(given.status, 0, given.stderr);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).manifest_version, 11);
+  // A published manifest decides by itself.
+  writeFileSync(join(pubDir, 'manifest.envelope.json'), envelope({ manifest_version: 20, components: {}, changes: [] }));
+  assert.equal(run('--allow-missing', '--min-version', '').status, 0);
+  assert.equal(JSON.parse(readFileSync(out, 'utf8')).manifest_version, 21);
+});
+
 test('publishing uploads every component before the manifest', () => {
   const workflow = readFileSync(new URL('../.github/workflows/catalog-release.yml', import.meta.url), 'utf8');
   const components = workflow.indexOf('Publish component feeds');
@@ -227,4 +253,9 @@ test('publishing uploads every component before the manifest', () => {
   assert.ok(components > 0 && manifest > components, 'the manifest step must come after the component step');
   const uploadsManifest = workflow.slice(components, manifest);
   assert.ok(!/manifest\.envelope\.json/.test(uploadsManifest.replace(/#.*$/gm, '')), 'the component step must not upload the manifest');
+});
+
+test('the summary for GitHub neutralises mentions and links in names and notes', () => {
+  const out = summarize([{ severity: 'info', summary: 'New: “@someone”', note: 'see [here](https://evil.example)' }]);
+  assert.ok(!out.includes('@someone') && !out.includes('evil.example'), out);
 });

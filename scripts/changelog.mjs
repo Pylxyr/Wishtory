@@ -3,6 +3,10 @@
 //
 //   node scripts/changelog.mjs --new <dir> --published <dir> --out <manifest.json>
 //        [--notes catalog/changes.json] [--summary <file.md>] [--force] [--stamp]
+//        [--allow-missing] [--min-version <number>]
+//
+// With --allow-missing, a manifest that is not published counts as lost (a failed upload), and the lowest
+// number it may have must be given with --min-version.
 //
 // <dir> for --new holds `catalog.json`, `banners.json` and `rules.json` (what will be published: the
 // prepared file when it changed, otherwise the published one). <dir> for --published holds the
@@ -23,6 +27,7 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { plain } from './markdown.mjs';
 
 export const SEVERITIES = ['major', 'minor', 'info'];
 const RANK = { major: 0, minor: 1, info: 2 };
@@ -332,7 +337,7 @@ export function summarize(changes) {
     const group = changes.filter((c) => c.severity === severity);
     if (group.length === 0) continue;
     lines.push(`**${severity[0].toUpperCase()}${severity.slice(1)}** (${group.length})`, '');
-    for (const c of group) lines.push(`- ${c.summary}${c.note ? ` _${c.note}_` : ''}`);
+    for (const c of group) lines.push(`- ${plain(c.summary)}${c.note ? ` _${plain(c.note)}_` : ''}`);
     lines.push('');
   }
   return `${lines.join('\n')}\n`;
@@ -371,12 +376,18 @@ if (import.meta.main) {
   const notesPath = option('notes');
   const notes = notesPath ? await readIfPresent(notesPath, readJson) : null;
   const floorFile = await readIfPresent(join(newDir, 'manifest.json'), readJson);
+  let minimum = 1;
+  if (!published && args.includes('--allow-missing')) {
+    const given = option('min-version') ?? '';
+    if (!/^[1-9][0-9]*$/.test(given)) throw new Error('The release lacks the manifest. Give the lowest number it may have as manifest_min.');
+    minimum = Number(given);
+  }
   const result = buildManifest({
     published,
     publishedFeeds,
     newFeeds,
     notes,
-    floor: floorFile?.manifest_version ?? 1,
+    floor: Math.max(floorFile?.manifest_version ?? 1, minimum),
     force: args.includes('--force'),
   });
   for (const id of result.unused) console.error(`catalog/changes.json: note for ${id} matches nothing in this release.`);

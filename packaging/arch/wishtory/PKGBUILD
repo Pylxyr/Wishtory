@@ -2,14 +2,13 @@
 #
 # Builds Wishtory from a release tag for Arch Linux and derivatives (CachyOS, EndeavourOS, Manjaro).
 #   cd packaging/arch/wishtory && makepkg -si
-# The checksum below belongs to the tag in _tag: after every change of _tag, run `updpkgsums` to fill in the
-# new one. scripts/bump_version.py does not touch this file, so change _tag by hand at each release. To build
-# the current source instead, use ../wishtory-git. Not on the AUR yet.
+# scripts/bump_version.py sets _tag to each new release. To build the current source instead, use
+# ../wishtory-git. Not on the AUR yet.
 #
 # The app is a Tauri program: Rust for the core, Svelte for the window, WebKitGTK to show it. The first
 # build downloads the Rust crates and the npm packages, so it needs the network.
 pkgname=wishtory
-_tag=0.7.0
+_tag=0.8.1
 # Arch versions cannot contain a hyphen.
 pkgver=${_tag//-/}
 pkgrel=1
@@ -18,10 +17,12 @@ arch=('x86_64')
 url='https://github.com/Pylxyr/Wishtory'
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'xdg-utils')
-makedepends=('rust' 'nodejs' 'npm' 'pkgconf')
+makedepends=('rust' 'nodejs>=22.18' 'npm' 'pkgconf')
 options=('!lto')
 source=("$pkgname-$_tag.tar.gz::$url/archive/refs/tags/v$_tag.tar.gz")
-sha256sums=('d53cdb55d99706fc8dfc47008437ef210bb85b09b95fc9c7d2c953fdb42ed33f')
+# The checksum of the tag's archive, which exists only once the tag does, so a release cannot write it. To
+# refresh it after _tag changed, run `updpkgsums` here (package pacman-contrib) and commit the result.
+sha256sums=('650f6fa57baedafa75442c5aec51da2e4ff168a46dd82810b9b5810e2c17f084')
 
 _src() { echo "$srcdir/Wishtory-$_tag"; }
 
@@ -33,6 +34,11 @@ prepare() {
 
 build() {
   cd "$(_src)"
+  # The bundled catalog takes the version numbers it is published under (as in the release build), so that an
+  # older downloaded catalog does not replace newer bundled data. Tags up to v0.8.1 do not have the script.
+  if [ -f scripts/stamp-catalog.mjs ]; then
+    node scripts/stamp-catalog.mjs || echo 'Warning: the published catalog versions could not be read.' >&2
+  fi
   # --no-bundle: this PKGBUILD installs the files itself, so no .deb or AppImage is made.
   npm run tauri -- build --no-bundle
 }

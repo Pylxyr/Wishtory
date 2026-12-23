@@ -1,6 +1,9 @@
 // Tracks the banner schedule that Paimon.moe publishes and drafts what the banner list is missing.
 //
-//   node scripts/track-banners.mjs [--previous old-catalog.json] [--report banners-report.md]
+//   node scripts/track-banners.mjs [--previous old-catalog.json] [--report banners-report.md] [--sources sources.json]
+//
+// --sources is the file update-catalog.mjs wrote with --report: its warnings are put into the report, and a
+// Paimon.moe list that cannot be read here is added to its failures. One unreadable list does not stop the other.
 //
 // Only Genshin Impact has a machine-readable public schedule, so the draft covers its character and weapon
 // events (Paimon.moe's `characters` and `weapons` lists; the Chronicled Wish list is not tracked).
@@ -8,6 +11,8 @@
 // --previous) and still need a banner entry. Existing entries are never rewritten: differences are only
 // reported, because the list was checked by hand against HoYoverse's notices.
 import { readFile, writeFile } from 'node:fs/promises';
+import { plain } from './markdown.mjs';
+import { fetchRetry } from './net.mjs';
 
 const PAIMON_BANNERS = 'https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/src/data/banners.js';
 // The first update whose windows were checked against the official schedule. Earlier rows are left alone.
@@ -90,15 +95,15 @@ export function trackBanners(upstream, ours, items, pool = 'character') {
     const date = row.start.slice(0, 10);
     if (date < FROM) continue;
     const id = `hk4e-${pool}-${date}`;
-    const label = `${row.name} (${date})`;
+    const label = plain(`${row.name} (${date})`);
     const window = toWindow(row, launchDates);
     if (!window) {
-      problems.push(`${label}: Paimon.moe lists times this check does not recognise (${row.start} to ${row.end}).`);
+      problems.push(`${label}: Paimon.moe lists times this check does not recognise (${plain(row.start)} to ${plain(row.end)}).`);
       continue;
     }
     const unmapped = row.featured.filter((key) => !idByKey.has(key));
     if (unmapped.length) {
-      problems.push(`${label}: the item catalog has no entry for ${unmapped.join(', ')}. Update the item catalog first.`);
+      problems.push(`${label}: the item catalog has no entry for ${unmapped.map(plain).join(', ')}. Update the item catalog first.`);
       continue;
     }
     const featured = row.featured.map((key) => idByKey.get(key));
@@ -113,8 +118,8 @@ export function trackBanners(upstream, ours, items, pool = 'character') {
     }
     const diff = [];
     if ([...mine.featured_5].sort().join() !== [...featured].sort().join()) diff.push(`featured ${mine.featured_5.join('/')} against ${featured.join('/')}`);
-    if (mine.start !== window.start) diff.push(`start ${mine.start} against ${window.start}`);
-    if (mine.end !== window.end) diff.push(`end ${mine.end} against ${window.end}`);
+    if (mine.start !== window.start) diff.push(`start ${mine.start} against ${plain(window.start)}`);
+    if (mine.end !== window.end) diff.push(`end ${mine.end} against ${plain(window.end)}`);
     if (diff.length) problems.push(`${label}: the banner list differs from Paimon.moe (${diff.join('; ')}).`);
   }
   return { added, problems };
@@ -207,7 +212,7 @@ export function scheduleNotes(ours, newItems, now) {
   if (newItems.some((i) => i.game === 'hkrpg')) {
     const last = ours.filter((b) => b.game === 'hkrpg' && b.pool === 'character').sort((a, b) => a.end.localeCompare(b.end)).at(-1);
     notes.push(
-      `**Honkai: Star Rail.** No dates are drafted: its windows vary in length, and a new version has opened between 0 and 20 hours after the last one ended, so neither end can be inferred.${last ? ` The list's latest window is "${last.name}", which ends ${last.end}.` : ''} Add the entry from the official notice.`,
+      `**Honkai: Star Rail.** No dates are drafted: its windows vary in length, and a new version has opened between 0 and 20 hours after the last one ended, so neither end can be inferred.${last ? ` The list's latest window is "${plain(last.name)}", which ends ${last.end}.` : ''} Add the entry from the official notice.`,
     );
   }
   return notes;
@@ -238,7 +243,7 @@ export function buildReport({ added, problems, newFives, notes = [] }) {
     out.push('### Drafted banner events', '', 'Added to `catalog/banners.json` from Paimon.moe. Each needs a check against the official notice before merging.');
     if (added.some((r) => r.pool === 'character')) out.push('', 'A character event also needs the second banner\'s title (the draft has only the first).');
     out.push('');
-    for (const row of added) out.push(`- ${row.pool === 'weapon' ? 'Weapon: ' : ''}${row.name}: ${row.start} to ${row.end}`);
+    for (const row of added) out.push(`- ${row.pool === 'weapon' ? 'Weapon: ' : ''}${plain(row.name)}: ${plain(row.start)} to ${plain(row.end)}`);
     out.push('');
   }
   if (problems.length) {
@@ -248,15 +253,33 @@ export function buildReport({ added, problems, newFives, notes = [] }) {
     // Everything here, notes included, is copied into the "New 5-star character needs a banner entry" issue when the
     // item update is merged (catalog-automerge.yml takes the text from this heading to the next "### " one), so it
     // must never contain another "### " heading.
-    out.push('### New 5-star characters in the item catalog', '', 'Add a banner entry for each when its schedule is announced. Honkai: Star Rail and Zenless Zone Zero have no public schedule to track, so these lists are how new characters get noticed.', '', ...newFives.map((n) => `- ${n}`), '', ...notes.flatMap((n) => [n, '']));
+    out.push('### New 5-star characters in the item catalog', '', 'Add a banner entry for each when its schedule is announced. Honkai: Star Rail and Zenless Zone Zero have no public schedule to track, so these lists are how new characters get noticed.', '', ...newFives.map((n) => `- ${plain(n)}`), '', ...notes.flatMap((n) => [n, '']));
   }
   return out.length ? `${out.join('\n')}\n` : '';
 }
 
+/** Both Genshin lists, each on its own: `upstreamText` null or one list in a new shape leaves the other. */
+export function trackAll(upstreamText, list, items) {
+  const added = [];
+  const problems = [];
+  const failures = [];
+  for (const [pool, parse] of [['character', parsePaimonCharacters], ['weapon', parsePaimonWeapons]]) {
+    if (upstreamText === null) break;
+    try {
+      const tracked = trackBanners(parse(upstreamText), list, items, pool);
+      added.push(...tracked.added);
+      problems.push(...tracked.problems);
+    } catch (error) {
+      failures.push(`The Genshin ${pool} banners were not tracked: ${plain(error.message)}`);
+    }
+  }
+  return { added, problems, failures };
+}
+
 async function loadText(url) {
-  const response = await fetch(url, { headers: { 'user-agent': 'Wishtory catalog maintenance' } });
+  const { response, body } = await fetchRetry(url, { headers: { 'user-agent': 'Wishtory catalog maintenance' } }, { read: (r) => r.text() });
   if (!response.ok) throw new Error(`Upstream request failed (${response.status}): ${url}`);
-  return response.text();
+  return body;
 }
 
 if (import.meta.main) {
@@ -267,14 +290,21 @@ if (import.meta.main) {
   const catalog = JSON.parse(await readFile('catalog/catalog.json', 'utf8'));
   const previousPath = option('--previous');
   const previous = previousPath ? JSON.parse(await readFile(previousPath, 'utf8')).items : catalog.items;
-  const upstreamText = await loadText(PAIMON_BANNERS);
-  const list = JSON.parse(bannersText).banners;
-  const tracked = [
-    trackBanners(parsePaimonCharacters(upstreamText), list, catalog.items, 'character'),
-    trackBanners(parsePaimonWeapons(upstreamText), list, catalog.items, 'weapon'),
-  ];
-  const added = tracked.flatMap((t) => t.added);
-  const problems = tracked.flatMap((t) => t.problems);
+  const sourcesPath = option('--sources');
+  const sources = sourcesPath ? JSON.parse(await readFile(sourcesPath, 'utf8')) : { failures: [], warnings: [] };
+  let upstreamText = null;
+  try {
+    upstreamText = await loadText(PAIMON_BANNERS);
+  } catch (error) {
+    sources.failures.push(`The Genshin banners were not tracked: ${plain(error.message)}`);
+  }
+  const tracked = trackAll(upstreamText, JSON.parse(bannersText).banners, catalog.items);
+  const { added } = tracked;
+  sources.failures.push(...tracked.failures);
+  for (const line of tracked.failures) console.log(`::warning::${line}`);
+  if (sourcesPath) await writeFile(sourcesPath, `${JSON.stringify(sources)}\n`);
+  // Failed sources are not listed here: the workflow has an issue of its own for them.
+  const problems = [...sources.warnings, ...tracked.problems];
   if (added.length) await writeFile(bannersPath, insertRows(bannersText, added));
   const newItems = newFiveStarItems(previous, catalog.items);
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');

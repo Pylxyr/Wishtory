@@ -41,6 +41,29 @@ test('keeps the file version when it is already ahead of the published one', () 
   assert.equal(prepare(items(12, 'B'), items(7, 'A'), { now }).doc.catalog_version, 12);
 });
 
+test('a feed missing from the release goes above what the published manifest names', () => {
+  const manifest = JSON.stringify({ payload: Buffer.from(JSON.stringify({ components: { catalog: 8, banners: 16, rules: 3 } })).toString('base64'), signature: 'x' });
+  const low = cli((p) => [p['in.json'], p['out.json'], '--allow-missing', '--manifest', p['manifest.json']], {
+    'out.json': '', 'in.json': JSON.stringify(banners(5)),
+    'manifest.json': manifest,
+  });
+  assert.equal(low.run.status, 0, low.run.stderr);
+  assert.equal(low.run.stdout.trim(), 'publish');
+  assert.equal(JSON.parse(low.read('out.json')).banners_version, 17);
+  const high = cli((p) => [p['in.json'], p['out.json'], '--allow-missing', '--manifest', p['manifest.json']], { 'out.json': '', 'in.json': JSON.stringify(banners(30)), 'manifest.json': manifest });
+  assert.equal(JSON.parse(high.read('out.json')).banners_version, 30);
+});
+
+test('a feed and the manifest both missing needs the number by hand', () => {
+  const without = cli((p) => [p['in.json'], p['out.json'], '--allow-missing'], { 'out.json': '', 'in.json': JSON.stringify(banners(5)) });
+  assert.notEqual(without.run.status, 0);
+  assert.match(without.run.stderr, /feed_min/);
+  const given = cli((p) => [p['in.json'], p['out.json'], '--allow-missing', '--feed-min', '20'], { 'out.json': '', 'in.json': JSON.stringify(banners(5)) });
+  assert.equal(JSON.parse(given.read('out.json')).banners_version, 20);
+  const bad = cli((p) => [p['in.json'], p['out.json'], '--allow-missing', '--feed-min', 'twenty'], { 'out.json': '', 'in.json': JSON.stringify(banners(5)) });
+  assert.notEqual(bad.run.status, 0);
+});
+
 test('force publishes unchanged content with a new version', () => {
   const result = prepare(items(7), items(7), { now, force: true });
   assert.equal(result.publish, true);

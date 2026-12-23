@@ -5,6 +5,11 @@ on:
     - cron: '24 8 * * *'
   workflow_dispatch:
 
+# One run at a time: two would push the same review branch.
+concurrency:
+  group: catalog-proposal
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -21,10 +26,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # Kept from main, before the review branch is checked out: that one may be older than the script.
+      - name: Keep the issue helper
+        run: cp scripts/bot-issue.sh "$RUNNER_TEMP/bot-issue.sh"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .node-version
       - name: Prepare review branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           bot_email="41898282+github-actions[bot]@users.noreply.github.com"
@@ -47,7 +57,25 @@ jobs:
           if [ "$keep" = true ]; then
             echo "The review branch has a commit by a person; keeping it and merging main into it."
             git checkout -B catalog-refresh origin/catalog-refresh
-            git merge --no-edit origin/main
+            # CONFLICT-REPORT (tested by scripts/test_catalog_workflow.py)
+            if ! git merge --no-edit origin/main; then
+              # Said in the issue the last steps open: otherwise this fails every day with nobody told.
+              {
+                echo "main could not be merged into the \`catalog-refresh\` branch, which has a commit by a person. Resolve it there (or delete the branch) so the daily check can go on."
+                echo
+                echo "Files in conflict:"
+                git diff --name-only --diff-filter=U | sed 's/^/- /'
+              } > "$RUNNER_TEMP/failure.md"
+              git merge --abort
+              # Deleting the branch closes its pull request. Without this line that close would count as a
+              # person's answer, and the proposal would not come back.
+              if [ "$(gh pr view catalog-refresh --json state,isCrossRepository --jq 'select(.isCrossRepository == false) | .state' 2>/dev/null)" = OPEN ]; then
+                body="$(gh pr view catalog-refresh --json body,isCrossRepository --jq 'select(.isCrossRepository == false) | .body')"
+                gh pr edit catalog-refresh --body "$(sed '/<!-- proposal:/d' <<<"$body")"
+              fi
+              exit 1
+            fi
+            # END CONFLICT-REPORT
           else
             git checkout -B catalog-refresh origin/main
           fi
@@ -57,42 +85,60 @@ jobs:
           # Authenticates the one api.github.com request (anonymous ones share a small per-IP limit).
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          git show origin/main:catalog/catalog.json > "$RUNNER_TEMP/previous-catalog.json"
-          npm run catalog:update
-          npm run banners:track -- --previous "$RUNNER_TEMP/previous-catalog.json" --report "$RUNNER_TEMP/banners-report.md"
+          # main's copies, to compare the candidate with.
+          for file in catalog/catalog.json catalog/banners.json catalog/rules.json src/data/icons.json; do
+            mkdir -p "$RUNNER_TEMP/main/$(dirname "$file")"
+            git show "origin/main:$file" > "$RUNNER_TEMP/main/$file"
+          done
+          # A source that cannot be read is written to sources.json instead of stopping the run; the step
+          # "Report broken sources" fails the run for it afterwards.
+          npm run catalog:update -- --report "$RUNNER_TEMP/sources.json"
+          npm run banners:track -- --previous "$RUNNER_TEMP/main/catalog/catalog.json" --report "$RUNNER_TEMP/banners-report.md" \
+            --sources "$RUNNER_TEMP/sources.json"
           # The bundled manifest must name the versions of the bundled feeds (a Rust test checks it).
           npm run catalog:sync
-          # The Genshin farming list (which talent books and weapon materials are farmable on which weekday).
-          # A failure here must not stop the catalog update.
-          npm run materials:update || echo "::warning::The materials update failed; the catalog update goes on without it."
       - name: Open or update the review PR, or the review issue
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           report="$RUNNER_TEMP/banners-report.md"
+          failures="$(jq -r '.failures[] | "- " + .' "$RUNNER_TEMP/sources.json")"
           issue_title="Banner list needs review"
           ready_title="Catalog update ready for review"
 
-          # Number of the open issue with exactly this title, or nothing.
-          find_issue() {
-            gh issue list --state open --search "in:title \"$1\"" --json number,title \
-              --jq "map(select(.title == \"$1\")) | .[0].number // empty"
+          # Only the bot's own issue with exactly this title counts (scripts/bot-issue.sh).
+          bot_issue="$RUNNER_TEMP/bot-issue.sh"
+          issue="$(bash "$bot_issue" number "$issue_title")"
+          ready="$(bash "$bot_issue" number "$ready_title")"
+
+          # OPEN-PR (tested by scripts/test_catalog_workflow.py)
+          # `gh pr view <branch>` also finds a closed or merged pull request. Editing one of those tells nobody
+          # (every candidate from 2026-11-05 to 2026-12-16 went into merged #11 that way), so only an OPEN pull
+          # request is updated; otherwise a new one is opened. One from a fork is never ours.
+          open_pr() {
+            [ "$(gh pr view catalog-refresh --json state,isCrossRepository --jq 'select(.isCrossRepository == false) | .state' 2>/dev/null)" = OPEN ]
           }
-          issue="$(find_issue "$issue_title")"
-          ready="$(find_issue "$ready_title")"
+          # END OPEN-PR
+
+          # Closing by the workflow is not a person's answer, so the proposal line is taken out first.
+          close_ready() {
+            gh issue edit "$ready" --body "$(gh issue view "$ready" --json body --jq .body | sed '/<!-- proposal:/d')"
+            gh issue close "$ready" --comment "$1"
+          }
 
           # A candidate exists when this run changed the files, or when the review branch already
           # differs from main (an earlier run pushed it but no pull request was opened, for example
           # because Actions was not allowed to create one). Without the second check that commit
           # would sit on the branch with nobody told, because this run finds nothing new to commit.
-          if git diff --quiet -- catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/materials.json \
-            && git diff --quiet origin/main HEAD -- catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/materials.json; then
+          if git diff --quiet -- catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/icons.json \
+            && git diff --quiet origin/main HEAD -- catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/icons.json; then
             echo "No catalog changes found."
             # A pull request left over from an earlier candidate has nothing left to propose once
             # main has it all (a person's own branch is never closed from here).
-            if [ "$KEEP_BRANCH" != true ] \
-              && [ "$(gh pr view catalog-refresh --json state --jq .state 2>/dev/null)" = "OPEN" ]; then
+            if [ "$KEEP_BRANCH" != true ] && open_pr; then
+              body="$(gh pr view catalog-refresh --json body,isCrossRepository --jq 'select(.isCrossRepository == false) | .body')"
+              gh pr edit catalog-refresh --body "$(sed '/<!-- proposal:/d' <<<"$body")"
               gh pr close catalog-refresh --comment "Nothing is left to propose: main already has everything the scheduled check found."
             fi
             # Nothing to merge, but there may still be something a person should look at.
@@ -102,7 +148,8 @@ jobs:
               else
                 gh issue create --title "$issue_title" --body-file "$report"
               fi
-            elif [ -n "$issue" ]; then
+            # With a source missing, "nothing found" says nothing: the issue stays as it is.
+            elif [ -n "$issue" ] && [ -z "$failures" ]; then
               gh issue close "$issue" --comment "The scheduled check found nothing to review."
             fi
             exit 0
@@ -130,28 +177,51 @@ jobs:
             echo
             cat "$changes"
             echo
+            if [ -n "$failures" ]; then printf '### Not updated in this run\n\n%s\n\n' "$failures"; fi
             if [ -s "$report" ]; then cat "$report"; fi
           } > "$RUNNER_TEMP/pr-body.md"
 
+          # What this run proposes, without version numbers and timestamps. It goes into the description, so that
+          # a later run can tell that a person already closed exactly this proposal.
+          mkdir -p "$RUNNER_TEMP/branch"
+          fingerprint="$(node scripts/candidate-fingerprint.mjs "$RUNNER_TEMP/main" .)"
+          printf '\n<!-- proposal:%s -->\n' "$fingerprint" >> "$RUNNER_TEMP/pr-body.md"
+
           # SKIP-IF-UNCHANGED (tested by scripts/test_catalog_workflow.py)
-          # The review branch already holds this exact candidate on top of today's main, and the pull request has
-          # the same description (or was closed, which counts as an answer): leave the branch, the pull request and
-          # its CI result alone. Run every day, this would otherwise replace an identical commit each time and
-          # restart CI for nothing. Not done when a person has worked on the branch (it is kept and merged with
-          # main), nor when main has moved, so the branch is still rebuilt in those cases.
-          pr_state="$(gh pr list --head catalog-refresh --state all --limit 1 --json state --jq '.[0].state // empty')"
-          pr_body="$(gh pr list --head catalog-refresh --state all --limit 1 --json body --jq '.[0].body // empty')"
-          if [ "$KEEP_BRANCH" != true ] \
-            && git show-ref --verify --quiet refs/remotes/origin/catalog-refresh \
-            && [ "$(git rev-parse origin/catalog-refresh^ 2>/dev/null)" = "$(git rev-parse origin/main)" ] \
-            && git diff --quiet origin/catalog-refresh -- catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/materials.json \
-            && { [ "$pr_state" = CLOSED ] || { [ "$pr_state" = OPEN ] && [ "$pr_body" = "$(cat "$RUNNER_TEMP/pr-body.md")" ]; }; }; then
-            echo "The review branch already holds today's candidate; leaving it as it is."
+          # A closed pull request (or "ready for review" issue) with this fingerprint is an answer: the proposal
+          # does not come back until its content changes. Merged pull requests are not an answer of that kind,
+          # and the workflow removes the line before it closes one itself.
+          # Only this repository's pull requests and the bot's own issues are read: anyone can open the others and
+          # copy the line into them.
+          answered="$(gh pr list --head catalog-refresh --state closed --limit 100 --json state,body,isCrossRepository --jq '.[] | select(.isCrossRepository == false and .state == "CLOSED") | .body')"
+          answered+=$'\n'"$(bash "$RUNNER_TEMP/bot-issue.sh" closed-bodies "$ready_title")"
+          if grep -qF "<!-- proposal:$fingerprint -->" <<<"$answered"; then
+            echo "This proposal was closed before and has not changed since; not proposing it again."
+            echo "This proposal was closed before and has not changed since." >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          # The review branch already holds this candidate on top of today's main and the pull request has the
+          # same description: leave the branch, the pull request and its CI result alone. Run every day, this
+          # would otherwise replace the commit each time (the timestamps differ) and restart CI for nothing. Not
+          # done when a person has worked on the branch (it is kept and merged with main), nor when main has
+          # moved, so the branch is still rebuilt in those cases.
+          pr_state="$(gh pr list --head catalog-refresh --state all --limit 100 --json state,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].state // empty')"
+          pr_body="$(gh pr list --head catalog-refresh --state all --limit 100 --json body,isCrossRepository --jq 'map(select(.isCrossRepository == false)) | .[0].body // empty')"
+          if [ "$KEEP_BRANCH" != true ] && [ "$pr_state" = OPEN ] && [ "$pr_body" = "$(cat "$RUNNER_TEMP/pr-body.md")" ] \
+            && git show-ref --verify --quiet refs/remotes/origin/catalog-refresh \
+            && [ "$(git rev-parse origin/catalog-refresh^ 2>/dev/null)" = "$(git rev-parse origin/main)" ]; then
+            for file in catalog/catalog.json catalog/banners.json catalog/rules.json src/data/icons.json; do
+              mkdir -p "$RUNNER_TEMP/branch/$(dirname "$file")"
+              git show "origin/catalog-refresh:$file" > "$RUNNER_TEMP/branch/$file"
+            done
+            if [ "$(node scripts/candidate-fingerprint.mjs "$RUNNER_TEMP/main" "$RUNNER_TEMP/branch")" = "$fingerprint" ]; then
+              echo "The review branch already holds today's candidate; leaving it as it is."
+              exit 0
+            fi
           fi
           # END SKIP-IF-UNCHANGED
 
-          git add catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/materials.json
+          git add catalog/catalog.json catalog/banners.json catalog/manifest.json src/data/icons.json
           # Nothing is staged when the branch already holds the candidate from an earlier run.
           if ! git diff --cached --quiet; then
             git commit -m "chore: update game catalog and banner list"
@@ -160,14 +230,6 @@ jobs:
           # is replaced. The lease refuses if anyone pushed to it since this run fetched it.
           git push --force-with-lease origin catalog-refresh
 
-          # OPEN-PR (tested by scripts/test_catalog_workflow.py)
-          # `gh pr view <branch>` also finds a closed or merged pull request. Editing one of those tells nobody
-          # (every candidate from 2026-11-05 to 2026-12-16 went into merged #11 that way), so only an OPEN pull
-          # request is updated; otherwise a new one is opened.
-          open_pr() {
-            [ "$(gh pr view catalog-refresh --json state --jq .state 2>/dev/null)" = OPEN ]
-          }
-          # END OPEN-PR
           if open_pr; then
             gh pr edit catalog-refresh --title "Review updated game catalog and banner list" --body-file "$RUNNER_TEMP/pr-body.md"
           elif ! created="$(gh pr create --base main --head catalog-refresh --title "Review updated game catalog and banner list" --body-file "$RUNNER_TEMP/pr-body.md" 2>&1)"; then
@@ -206,8 +268,46 @@ jobs:
             || echo "::warning::Could not start CI on catalog-refresh; run it from the Actions tab before merging."
           # A pull request exists now, so the "ready for review" issue is obsolete.
           if [ -n "$ready" ]; then
-            gh issue close "$ready" --comment "The review PR for catalog-refresh now covers this."
+            close_ready "The review PR for catalog-refresh now covers this."
           fi
           if [ -n "$issue" ]; then
             gh issue close "$issue" --comment "The review PR for catalog-refresh now covers this."
           fi
+      # The pull request or issue above is made from what could be read. A source that could not is a failure
+      # of this run all the same, so that it is not lost in a description.
+      - name: Report broken sources
+        shell: bash
+        run: |
+          failures="$(jq -r '.failures[] | "- " + .' "$RUNNER_TEMP/sources.json")"
+          if [ -z "$failures" ]; then exit 0; fi
+          {
+            echo "Part of the daily catalog check could not use its source. The other parts were updated."
+            echo
+            echo "$failures"
+          } > "$RUNNER_TEMP/failure.md"
+          cat "$RUNNER_TEMP/failure.md"
+          exit 1
+      # One issue for a scheduled run that failed, updated while it keeps failing and closed when a run succeeds.
+      - name: Open or update the failure issue
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          title="Scheduled catalog check failed"
+          {
+            if [ -s "$RUNNER_TEMP/failure.md" ]; then cat "$RUNNER_TEMP/failure.md"; else echo "The daily catalog check did not finish."; fi
+            echo
+            echo "[The run]($RUN_URL)"
+          } > "$RUNNER_TEMP/failure-issue.md"
+          bash "$RUNNER_TEMP/bot-issue.sh" report "$title" "$RUNNER_TEMP/failure-issue.md"
+      - name: Close the failure issue
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          bash "$RUNNER_TEMP/bot-issue.sh" resolve "Scheduled catalog check failed" "The catalog check ran through again."

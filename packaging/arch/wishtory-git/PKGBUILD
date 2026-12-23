@@ -14,7 +14,7 @@ arch=('x86_64')
 url='https://github.com/Pylxyr/Wishtory'
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'xdg-utils')
-makedepends=('git' 'rust' 'nodejs' 'npm' 'pkgconf')
+makedepends=('git' 'rust' 'nodejs>=22.18' 'npm' 'pkgconf')
 provides=('wishtory')
 conflicts=('wishtory')
 options=('!lto')
@@ -37,6 +37,11 @@ prepare() {
 
 build() {
   cd "$(_src)"
+  # The bundled catalog takes the version numbers it is published under (as in the release build), so that an
+  # older downloaded catalog does not replace newer bundled data. Tags up to v0.8.1 do not have the script.
+  if [ -f scripts/stamp-catalog.mjs ]; then
+    node scripts/stamp-catalog.mjs || echo 'Warning: the published catalog versions could not be read.' >&2
+  fi
   # --no-bundle: this PKGBUILD installs the files itself, so no .deb or AppImage is made.
   npm run tauri -- build --no-bundle
 }

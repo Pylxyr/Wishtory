@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItems, getJSON } from './update-catalog.mjs';
+import { buildIcons, buildItems, getJSON, loadSources } from './update-catalog.mjs';
 
 const sources = {
   giLocs: { en: { 1: 'Kamisato Ayaka', 2: 'Cool Steel' } },
@@ -102,10 +102,73 @@ test('normalizes the new Zenless Armorer specialty', () => {
   assert.equal(claret.traits.specialty, 'armorer');
 });
 
-test('rejects incomplete or malformed upstream data instead of publishing it', () => {
-  assert.throws(() => buildItems({ ...sources, zzzAvatars: {}, zzzWeapons: {} }, [], fixtureMinimum), /incomplete for nap/);
-  const bad = { ...sources, hsrAvatars: { ...sources.hsrAvatars, 1001: { ...sources.hsrAvatars['1001'], AvatarBaseType: 'UnknownPath' } } };
-  assert.throws(() => buildItems(bad, [], fixtureMinimum), /missing traits/);
+const build = (source, old = []) => {
+  const report = { failures: [], warnings: [] };
+  return { items: buildItems(source, old, fixtureMinimum, report), report };
+};
+const full = build(sources).items;
+
+test('a game with incomplete data keeps its old items, and the other games are still updated', () => {
+  const { items, report } = build({ ...sources, zzzAvatars: {}, zzzWeapons: {} }, full);
+  assert.equal(report.failures.length, 1);
+  assert.match(report.failures[0], /Zenless Zone Zero .* was not updated.*incomplete/);
+  assert.equal(items.length, full.length);
+});
+
+test('a source that changed shape stops only its game', () => {
+  const { items, report } = build({ ...sources, hsrLocs: {} });
+  assert.match(report.failures.join(), /Star Rail .* was not updated/);
+  assert.deepEqual([...new Set(items.map(i => i.game))], ['hk4e', 'nap']);
+});
+
+test('a value released apps refuse leaves the item out, or as it was, with a warning', () => {
+  const bad = { ...sources, hsrAvatars: { 1001: { ...sources.hsrAvatars['1001'], AvatarBaseType: 'UnknownPath' } } };
+  const fresh = build(bad);
+  assert.ok(!fresh.items.some(i => i.game === 'hkrpg' && i.id === '1001'));
+  assert.match(fresh.report.warnings.join(), /March 7th.*path "UnknownPath".*left out.*app release/);
+  const kept = build(bad, full);
+  assert.equal(kept.items.find(i => i.game === 'hkrpg' && i.id === '1001').traits.path, 'preservation');
+  assert.match(kept.report.warnings.join(), /old entry is kept/);
+});
+
+test('a new element is a warning, not a catalog entry', () => {
+  const { items, report } = build({ ...sources, zzzAvatars: { 1011: { ...sources.zzzAvatars['1011'], ElementTypes: ['Void'] } } });
+  assert.ok(!items.some(i => i.game === 'nap' && i.id === '1011'));
+  assert.match(report.warnings.join(), /element "void"/);
+});
+
+test('an unreadable source is reported and the rest are loaded', async () => {
+  const report = { failures: [] };
+  const out = await loadSources(report, async url => {
+    if (url.includes('/hsr/') || url.includes('characterData')) throw new Error('boom');
+    return url.includes('paimon') ? {} : { en: {} };
+  });
+  assert.equal(out.hsrAvatars, undefined);
+  assert.ok(out.giAvatars && out.zzzLocs);
+  assert.deepEqual(out.paimonCharacters, []);
+  assert.equal(report.failures.length, 4);
+});
+
+const pictured = {
+  ...sources,
+  giAvatars: { 10000002: { ...sources.giAvatars['10000002'], SideIconName: '/ui/UI_AvatarIcon_Side_Ayaka.png' } },
+  giWeapons: { 11101: { ...sources.giWeapons['11101'], Icon: '/ui/UI_EquipIcon_Sword_Blunt.png' } },
+  zzzAvatars: { 1011: { ...sources.zzzAvatars['1011'], CircleIcon: '/ui/zzz/IconRoleCircle01.png' } },
+  zzzWeapons: { 2001: { ...sources.zzzWeapons['2001'], ImagePath: '/ui/zzz/Weapon_S_1.png' } }
+};
+
+test('the picture table is read from the same upstream files and keeps what upstream dropped', () => {
+  const old = { element_by_name: { gone: 'geo' }, genshin_icons: { 999: 'Old', 11101: 'Stale' }, zenless_icons: {} };
+  assert.deepEqual(buildIcons(pictured, full, old), {
+    element_by_name: { gone: 'geo', 'kamisato ayaka': 'cryo' },
+    genshin_icons: { 999: 'Old', 11101: 'Sword_Blunt', 10000002: 'Ayaka' },
+    zenless_icons: { 1011: 'IconRoleCircle01', 2001: 'Weapon_S_1' }
+  });
+});
+
+test('a picture path that is not a plain name is not taken', () => {
+  const hostile = { ...pictured, giWeapons: { 11101: { Icon: '/ui/UI_EquipIcon_../../x.png' } } };
+  assert.equal(buildIcons(hostile, full).genshin_icons['11101'], undefined);
 });
 
 const reply = (status, body = {}) => ({ ok: status < 400, status, json: async () => body });

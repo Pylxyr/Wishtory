@@ -8,6 +8,7 @@ name: Release
 #   - Run workflow here                                            -> dry run: builds and uploads the installer as
 #                                                                    artifacts; publishes nothing
 #   - called by cut-release.yml with the tag it just pushed        -> build, publish
+# A published release is only built from a commit that is on main, after all of ci.yml has passed on it.
 # A release is the Windows setup .exe and .zip and SHA256SUMS.txt, with build provenance attached when the
 # repository allows it.
 
@@ -53,46 +54,69 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    # Compiled into the app (option_env! in crates/wishtory-core/src/cloud/oauth.rs). Unset: the release
-    # is built without cloud backup. Job level, so every step that compiles Rust sees the same values.
-    env:
-      WISHTORY_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-      WISHTORY_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  # Which commit is released, pinned here so that every later job uses the same one.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
-      version: ${{ steps.ver.outputs.version }}
-      tag: ${{ steps.ver.outputs.tag }}
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       # inputs.tag is empty for a tag push or a manual run, which build the triggering ref.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only a commit on main is published
+        id: commit
+        env:
+          PUBLISHING: ${{ github.event_name == 'push' || inputs.tag != '' }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          if [ "$PUBLISHING" = true ] && ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::The commit $sha is not on main, so it is not released. Merge it first, then tag it."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: guard
+    if: ${{ !inputs.skip_checks }}
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.guard.outputs.sha }}
+
+  build:
+    needs: [guard, ci]
+    # ci is skipped only when the caller has just run it.
+    if: ${{ !cancelled() && needs.guard.result == 'success' && (needs.ci.result == 'success' || (inputs.skip_checks && needs.ci.result == 'skipped')) }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .node-version
 
       - uses: ./.github/actions/toolchains
 
-      # The app bundles catalog/*.json and prefers a cached update whose version is not lower, so the
-      # bundled copies must carry the versions CI publishes (a file that kept an old number would lose
-      # to older cached content after an upgrade). A repository without a catalog release yet is fine.
+      # The app bundles catalog/*.json and prefers a downloaded update whose version is not lower, so the
+      # bundled copies must carry the versions CI publishes, and data older than what is published (a re-run,
+      # an older commit) must be numbered below it. A repository without a catalog release yet is fine.
       - name: Stamp bundled feed versions
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/fetch-published.sh published
-          for name in catalog banners rules; do
-            if [ -f "published/$name.envelope.json" ]; then
-              node scripts/prepare-catalog.mjs "catalog/$name.json" "catalog/$name.json" "published/$name.envelope.json" --stamp
-            fi
-          done
-          # The bundled manifest names the bundled component versions and carries the version the
-          # release workflow publishes (the app starts from it and asks for newer ones).
-          node scripts/changelog.mjs --new catalog --published published --out catalog/manifest.json --stamp
+          node scripts/stamp-catalog.mjs catalog --published published
 
       - name: Check versions
         id: ver
@@ -117,20 +141,17 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: Rust tests
-        if: ${{ !inputs.skip_checks }}
-        run: cargo test --locked --workspace
-
       - name: App dependencies
         run: npm ci
-
-      - name: App checks
-        if: ${{ !inputs.skip_checks }}
-        run: npm run check
 
       # `tauri build` runs `npm run build` for the Svelte front end, compiles the Rust shell in release mode
       # and bundles the per-user NSIS installer (see src-tauri/tauri.conf.json).
       - name: Build the app and the installer
+        # Compiled into the app (option_env! in crates/wishtory-core/src/cloud/oauth.rs). Unset: the release
+        # is built without cloud backup. Only this step compiles, so only it gets them.
+        env:
+          WISHTORY_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          WISHTORY_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: npm run tauri -- build
 
       - name: Collect the installer and the zip
@@ -170,7 +191,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build]
+    needs: [guard, build]
     # A tag push, or a call from cut-release.yml. A manual dry run has neither.
     # The explicit status check is required: without one GitHub applies an implicit success() over the whole
     # dependency chain.
@@ -181,16 +202,15 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-      models: read # lets the release-notes step use GitHub Models (free) with the built-in token
     env:
       TAG: ${{ needs.build.outputs.tag }}
       VERSION: ${{ needs.build.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.guard.outputs.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
@@ -216,13 +236,11 @@ jobs:
           # a read of the code (scripts/release_notes.py).
           #  1. ANTHROPIC_API_KEY (optional secret)
           #  2. AI_API_KEY secret + AI_BASE_URL and AI_MODEL variables (any OpenAI-compatible service)
-          #  3. GitHub Models, free, using the built-in token (needs `models: read` above)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
           AI_MODEL: ${{ vars.AI_MODEL }}
           RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
-          GITHUB_TOKEN: ${{ github.token }}
           ATTEST_OUTCOME: ${{ steps.attest.outcome }}
         run: |
           {
@@ -246,6 +264,8 @@ jobs:
       # The release is created as a draft, filled, and only then made public, so nobody ever sees a half-uploaded
       # release. Safe to re-run: an existing release for the tag is updated instead of failing.
       - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac

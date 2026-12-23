@@ -7,8 +7,19 @@ on:
   # Started by catalog-proposal.yml on the review branch: a pull request opened with the workflow
   # token does not trigger the pull_request event above.
   workflow_dispatch:
-  # Called by cut-release.yml before it bumps anything.
+  # Called by cut-release.yml before it bumps anything, and by release.yml for the commit it releases.
   workflow_call:
+    inputs:
+      ref:
+        description: "Commit to check; empty means the one that started the calling workflow"
+        type: string
+        default: ""
+
+# A newer push or pull request update makes the older run pointless. Only direct runs are cancelled: one
+# called by a release (where github.workflow is the caller's name) always finishes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'CI' }}
 
 permissions:
   contents: read
@@ -28,6 +39,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       # The Tauri shell links the system web view and GTK on Linux.
       - name: System libraries
         if: runner.os == 'Linux'
@@ -52,17 +66,36 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       - run: npm run check
       - run: npm run web:test
       - run: npm run build
+      - name: Size budget of the built JavaScript and CSS
+        run: node scripts/check-bundle-size.mjs
+      # The browser is the one of the Playwright version in the lock file.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       # Renders the window in a real browser on the mock backend (see e2e/smoke.mjs).
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+      # Screenshots and traces of a failed browser run.
+      - name: Upload what the browser test saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-output
+          path: e2e/out/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The release automation is code too: the scripts have unit tests, the catalog tooling has its own, and
   # every workflow is linted (expression typos, undefined outputs, shell mistakes) before it can break a release.
@@ -71,15 +104,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .node-version
+      - name: Catalog and banner list check
+        run: npm run catalog:lint
       - name: Catalog tooling tests
         run: npm run catalog:test
       - name: Script tests
         run: python3 -m unittest discover -s scripts -p "test_*.py" -v
-      - name: Lint the Linux install script
-        run: shellcheck packaging/linux/install.sh
+      - name: Lint the shell scripts
+        run: shellcheck packaging/linux/install.sh scripts/*.sh
       - name: Every version file agrees
         run: python3 scripts/bump_version.py --check "v$(python3 scripts/bump_version.py --current)"
       - name: Lint workflows

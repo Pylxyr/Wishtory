@@ -27,3 +27,5 @@ __pycache__/
 
 # Tools downloaded by packaging/linux/install.sh --keep-build
 /.wishtory-tools/
+# The catalog files install.sh sets aside while it builds (left only when it was killed)
+/.wishtory-catalog-before*/

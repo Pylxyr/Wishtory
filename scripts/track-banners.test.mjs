@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildReport, draftZenlessRows, insertRows, newFiveStarItems, newFiveStars, nextZenlessWindows, parsePaimonCharacters, parsePaimonWeapons, scheduleNotes, toWindow, trackBanners } from './track-banners.mjs';
+import { buildReport, draftZenlessRows, insertRows, newFiveStarItems, newFiveStars, nextZenlessWindows, parsePaimonCharacters, parsePaimonWeapons, scheduleNotes, toWindow, trackAll, trackBanners } from './track-banners.mjs';
 
 const text = `export const banners = {
   characters: [
@@ -296,4 +296,18 @@ test('the notes stay inside the section the automerge workflow copies into the r
   assert.equal(notes.join('\n').split('\n').filter((l) => /^### /.test(l)).length, 0, 'a note must not start a new section');
   // newFiveStarItems keeps the objects the notes need, newFiveStars still gives the plain list.
   assert.deepEqual(newFiveStarItems([], items), items);
+});
+
+test('one list in a new shape does not stop the other', () => {
+  const broken = text.replace('weapons: [', 'arms: [');
+  const out = trackAll(broken, ours, items);
+  assert.equal(out.failures.length, 1);
+  assert.match(out.failures[0], /weapon banners were not tracked/);
+  assert.ok(out.added.length > 0);
+  assert.deepEqual(trackAll(null, ours, items), { added: [], problems: [], failures: [] });
+});
+
+test('names from upstream cannot mention or link in the report', () => {
+  const report = buildReport({ added: [{ name: 'Hi @someone [x](https://evil.example)', pool: 'character', start: 's', end: 'e' }], problems: [], newFives: ['@other'] });
+  assert.ok(!report.includes('@someone') && !report.includes('@other') && !report.includes('evil.example'), report);
 });

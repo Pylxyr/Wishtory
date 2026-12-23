@@ -1,17 +1,21 @@
 name: Dependency audit
 
-# Checks Cargo.lock against the RustSec advisory database. It fails on a known vulnerability; crates that
-# are merely unmaintained are reported but do not fail the run. Weekly too, because new advisories appear
-# without any change here.
+# Checks Cargo.lock against the RustSec advisory database and package-lock.json against npm's. It fails on a
+# known vulnerability (npm: moderate or worse); crates that are merely unmaintained are reported but do not
+# fail the run. Weekly too, because new advisories appear without any change here.
 on:
   push:
     branches: [main]
-    paths: [Cargo.lock]
+    paths: [Cargo.lock, package-lock.json]
   pull_request:
-    paths: [Cargo.lock]
+    paths: [Cargo.lock, package-lock.json]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,11 +23,37 @@ permissions:
 jobs:
   cargo-audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
+    env:
+      # The released program, checked against this digest. To update, change both (the digest is that of
+      # the .tgz on the release page of rustsec/rustsec).
+      CARGO_AUDIT_VERSION: "0.23.0"
+      CARGO_AUDIT_SHA256: "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/toolchains
+        with:
+          persist-credentials: false
       - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.23.0 --locked
+        run: |
+          set -euo pipefail
+          name="cargo-audit-x86_64-unknown-linux-gnu-v$CARGO_AUDIT_VERSION"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/$name.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$CARGO_AUDIT_VERSION/$name.tgz"
+          echo "$CARGO_AUDIT_SHA256  $RUNNER_TEMP/$name.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$name.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - name: Audit
-        run: cargo audit
+        run: cargo-audit audit
+
+  npm-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Audit
+        run: npm audit --audit-level=moderate

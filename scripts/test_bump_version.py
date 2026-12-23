@@ -19,6 +19,9 @@ LOCK = (
 )
 
 
+PKGBUILD = "pkgname=wishtory\n_tag={v}\npkgver=${_tag//-/}\n"
+
+
 class Repo(unittest.TestCase):
     """A throw-away copy of the version files, with the script pointed at it."""
 
@@ -32,6 +35,7 @@ class Repo(unittest.TestCase):
             "tauri.conf.json": TAURI,
             "Cargo.toml": CARGO,
             "Cargo.lock": LOCK,
+            "PKGBUILD": PKGBUILD,
         }
         self.paths = {}
         for name, template in files.items():
@@ -39,7 +43,7 @@ class Repo(unittest.TestCase):
             path.write_bytes(template.replace("{v}", "0.2.1").replace("\n", self.newline).encode())
             self.paths[name] = path
         self.saved = bv.TARGETS
-        names = ["package.json", "tauri.conf.json", "Cargo.toml", "Cargo.lock"]
+        names = ["package.json", "tauri.conf.json", "Cargo.toml", "Cargo.lock", "PKGBUILD"]
         bv.TARGETS = [(self.paths[name], label, pattern, expected) for name, (_, label, pattern, expected) in zip(names, bv.TARGETS)]
 
     def tearDown(self):
@@ -66,6 +70,8 @@ class Bump(Repo):
         self.assertIn('"version": "0.3.0"', self.text("package.json"))
         self.assertIn('"version": "0.3.0"', self.text("tauri.conf.json"))
         self.assertRegex(self.text("Cargo.toml"), r'\[workspace\.package\]\r?\nversion = "0\.3\.0"')
+        self.assertIn("_tag=0.3.0", self.text("PKGBUILD"))
+        self.assertIn("pkgver=${_tag//-/}", self.text("PKGBUILD"))
         lock = self.text("Cargo.lock")
         self.assertEqual(lock.count('version = "0.3.0"'), 3)
         self.assertRegex(lock, r'name = "serde"\r?\nversion = "1\.0\.1"')
@@ -80,6 +86,15 @@ class Bump(Repo):
         self.assertEqual(bv.bump("0.3.0-rc1"), 0)
         self.assertIn('"version": "0.3.0-rc1"', self.text("tauri.conf.json"))
         self.assertEqual(bv.check("v0.3.0-rc1"), 0)
+
+    def test_a_pre_release_leaves_the_arch_package_alone(self):
+        self.assertEqual(bv.bump("0.3.0-rc1"), 0)
+        self.assertIn("_tag=0.2.1", self.text("PKGBUILD"))
+        self.assertIn('"version": "0.3.0-rc1"', self.text("package.json"))
+        self.assertEqual(bv.check("v0.3.0-rc1"), 0)
+        self.assertEqual(len(set(bv.read_versions().values())), 1)
+        self.assertEqual(bv.bump("0.3.0"), 0)
+        self.assertIn("_tag=0.3.0", self.text("PKGBUILD"))
 
     def test_a_bad_version_changes_nothing(self):
         self.assertEqual(bv.bump("three"), 1)
