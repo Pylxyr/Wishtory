@@ -1,5 +1,6 @@
 import type { Account, GameId, PoolKey } from '../backend/types.gen';
 import { GAMES, INFO, type GameInfo } from '../domain/games';
+import { accountName } from '../domain/nickname';
 import { isForward, isGamePage, isPage, type GamePage, type PageId } from '../domain/pages';
 import { likelyServerZone } from '../domain/time';
 import { navigate, type Move } from '../motion/navigate';
@@ -44,6 +45,8 @@ class Session {
   /** The accounts saved for the open game, and the one being looked at; null when there is none yet. */
   gameAccounts = $derived(accounts.list.filter((a) => a.game === this.#game));
   account = $derived<Account | null>(this.gameAccounts.find((a) => a.uid === prefs.accountOf[this.#game]) ?? this.gameAccounts[0] ?? null);
+  /** What the open account is called on screen. Its UID does not belong on a page that people share pictures of. */
+  accountName = $derived(this.account && accountName(this.account, this.gameAccounts));
   /** The hours ahead of UTC to count this game's banners in. */
   timezone = $derived(this.account?.timezone ?? likelyServerZone());
 

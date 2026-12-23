@@ -32,11 +32,19 @@ describe('saved preferences', () => {
     expect(JSON.parse(localStorage.getItem('wishtory.prefs.v1')!)).toMatchObject({ mode: 'dark', lastRefresh: { 'genshin|1': 42 } });
   });
 
+  it('drop one damaged entry and keep the others', () => {
+    const got = parsePrefs(JSON.stringify({ pullsToSpend: { 'genshin|1': 62, 'genshin|2': null, 'genshin|3': '9' }, poolOf: { genshin: 'weapon', zenless: 4 } }));
+    expect(got).toMatchObject({ pullsToSpend: { 'genshin|1': 62 }, poolOf: { genshin: 'weapon' } });
+    expect(Object.keys(got.pullsToSpend)).toHaveLength(1);
+  });
+
   it('forget a deleted account and nobody else', () => {
     prefs.lastRefresh = { 'genshin|1': 1, 'genshin|2': 2 };
+    prefs.pullsToSpend = { 'genshin|1': 62, 'genshin|2': 24 };
     prefs.aliases = { 'genshin|1': 'One' };
     forgetAccounts(['genshin|1']);
     expect(prefs.lastRefresh).toEqual({ 'genshin|2': 2 });
+    expect(prefs.pullsToSpend).toEqual({ 'genshin|2': 24 });
     expect(prefs.aliases).toEqual({});
     forgetAccounts('all');
     expect(prefs.lastRefresh).toEqual({});
