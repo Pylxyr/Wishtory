@@ -1,12 +1,13 @@
-//! Authkey / history URL extraction.
-//! SAFETY: READ-ONLY. We open the game's Chromium cache file (`data_2`) for reading only
-//! (with full share flags so a running game is never blocked). If that fails we copy it to
-//! OUR temp directory and read the copy. Nothing is ever written to the game directory.
+//! Finding the history link in a game's cache.
+//! SAFETY: READ-ONLY. The game's Chromium cache file (`data_2`) is opened for reading only, with full share flags so
+//! a running game is never blocked. The link carries a login key, so the file is never copied and the link never
+//! leaves the memory of this process except in the request to the game's own server.
 
 use crate::{discover, error::AppError, fsutil, models::Game};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use url::Url;
 
@@ -22,66 +23,89 @@ fn read_cache(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     fsutil::read_shared_head(path, limit)
 }
 
-/// Candidate history URLs for a game, best guess first.
+/// A game update starts a new cache folder and leaves the old ones behind. Links in those have expired.
+const MAX_CACHES_PER_INSTALL: usize = 3;
+
+/// The history links in the caches of every install of a game, best guess first. A pure cache read; the caller finds
+/// out which of them still works by trying one after the other while a link is refused.
 ///
-/// Walks the installs found in the game's logs (newest first), and inside each install the
-/// `webCaches/<version>/.../data_2` files (newest first). The first cache that contains any
-/// history URL wins. A pure cache read; the caller decides which candidate actually works.
+/// The newest link of each install comes before the second one of any: with a global and a Chinese install, or two
+/// copies of the game, a cache full of expired links must not keep the other install from being tried.
 pub fn extract_all(game: Game) -> Result<Vec<String>, AppError> {
     let dirs = discover::find_data_dirs(game);
     if dirs.is_empty() {
         return Err(AppError::GameNotFound(game.display()));
     }
-    let mut read_error: Option<std::io::Error> = None;
+    let (links, read_error) = links_in(game, &dirs);
+    match (links.is_empty(), read_error) {
+        (false, _) => Ok(links),
+        (true, Some(e)) => Err(e.into()),
+        (true, None) => Err(AppError::HistoryPageNotOpened),
+    }
+}
+
+/// The links of these installs in the order to try them, and why a cache could not be read when none could.
+fn links_in(game: Game, dirs: &[PathBuf]) -> (Vec<String>, Option<io::Error>) {
     let mut read_any = false;
-    for dir in &dirs {
-        for cache in data_2_candidates(dir) {
+    let mut read_error = None;
+    let mut installs: Vec<(std::time::SystemTime, std::vec::IntoIter<String>)> = Vec::new();
+    for dir in dirs {
+        let mut links = Vec::new();
+        let mut newest = std::time::UNIX_EPOCH;
+        for (changed, cache) in data_2_candidates(dir)
+            .into_iter()
+            .take(MAX_CACHES_PER_INSTALL)
+        {
             match read_cache(&cache, MAX_CACHE_BYTES) {
                 Ok(bytes) => {
                     read_any = true;
-                    let urls = find_history_urls(game, &bytes);
-                    if !urls.is_empty() {
-                        return Ok(urls);
+                    let found = find_history_urls(game, &bytes);
+                    if links.is_empty() && !found.is_empty() {
+                        newest = changed;
                     }
+                    links.extend(found);
                 }
                 Err(e) => read_error = Some(e),
             }
         }
+        installs.push((newest, links.into_iter()));
     }
-    match (read_any, read_error) {
-        (false, Some(e)) => Err(e.into()),
-        _ => Err(AppError::HistoryPageNotOpened),
+    installs.sort_by_key(|(newest, _)| std::cmp::Reverse(*newest));
+    let mut ordered = Vec::new();
+    loop {
+        let before = ordered.len();
+        ordered.extend(installs.iter_mut().filter_map(|(_, links)| links.next()));
+        if ordered.len() == before {
+            break;
+        }
     }
+    let mut seen = std::collections::HashSet::new();
+    ordered.retain(|link| seen.insert(authkey_of(link)));
+    (ordered, read_error.filter(|_| !read_any))
 }
 
-/// The single most likely URL (kept for the manual "find link" command).
-pub fn extract(game: Game) -> Result<String, AppError> {
-    extract_all(game)?
+fn authkey_of(link: &str) -> Option<String> {
+    let url = Url::parse(link).ok()?;
+    url.query_pairs()
+        .find(|(name, _)| name == "authkey")
+        .map(|(_, key)| key.into_owned())
+}
+
+/// `webCaches/<version>/Cache/Cache_Data/data_2` files with the time they last changed, newest first.
+fn data_2_candidates(data_dir: &Path) -> Vec<(std::time::SystemTime, PathBuf)> {
+    let mut caches: Vec<_> = fs::read_dir(data_dir.join("webCaches"))
         .into_iter()
-        .next()
-        .ok_or(AppError::HistoryPageNotOpened)
-}
-
-/// `webCaches/<version>/Cache/Cache_Data/data_2` files, newest first by modification time.
-fn data_2_candidates(data_dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = fs::read_dir(data_dir.join("webCaches")) else {
-        return vec![];
-    };
-    let mut v: Vec<(std::time::SystemTime, PathBuf)> = rd
-        .filter_map(std::result::Result::ok)
+        .flatten()
+        .flatten()
         .map(|e| e.path().join("Cache").join("Cache_Data").join("data_2"))
         .filter(|p| p.is_file())
         .map(|p| {
-            (
-                fs::metadata(&p)
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH),
-                p,
-            )
+            let changed = fs::metadata(&p).and_then(|m| m.modified());
+            (changed.unwrap_or(std::time::UNIX_EPOCH), p)
         })
         .collect();
-    v.sort_by_key(|a| std::cmp::Reverse(a.0));
-    v.into_iter().map(|(_, p)| p).collect()
+    caches.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
+    caches
 }
 
 /// Heuristic scan: the cache stores request URLs as plain ASCII. Returns every URL that carries
@@ -89,12 +113,12 @@ fn data_2_candidates(data_dir: &Path) -> Vec<PathBuf> {
 /// The file position is only a hint for recency (the cache reuses blocks), so callers should be
 /// ready to try the next candidate when one has expired.
 fn find_history_urls(game: Game, bytes: &[u8]) -> Vec<String> {
-    let Ok(re) = regex::bytes::Regex::new(r"https://[\x21-\x7e]+") else {
-        return vec![];
-    };
+    static LINK: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+        regex::bytes::Regex::new(r"https://[\x21-\x7e]+").expect("the pattern is valid")
+    });
     let mut seen: Vec<String> = Vec::new();
     let mut out: Vec<String> = Vec::new();
-    for m in re.find_iter(bytes).collect::<Vec<_>>().into_iter().rev() {
+    for m in LINK.find_iter(bytes).collect::<Vec<_>>().into_iter().rev() {
         let Ok(text) = std::str::from_utf8(m.as_bytes()) else {
             continue;
         };
@@ -121,6 +145,7 @@ fn find_history_urls(game: Game, bytes: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fsutil::testkit::Scratch;
 
     fn blob(parts: &[&str]) -> Vec<u8> {
         let mut b = vec![0u8, 1, 2, 0xff];
@@ -147,15 +172,73 @@ mod tests {
         let cut = data.len() as u64 + 16;
         data.extend(std::iter::repeat_n(0u8, 4096));
         data.extend_from_slice(far.as_bytes());
-        let path =
-            std::env::temp_dir().join(format!("wishtory-cache-limit-{}.bin", std::process::id()));
-        fs::write(&path, &data).unwrap();
+        let dir = Scratch::new("cache-limit");
+        let path = dir.file("data_2", &data);
         let whole = read_cache(&path, u64::MAX).unwrap();
         assert_eq!(find_history_urls(Game::Hk4e, &whole).len(), 2);
         let head = read_cache(&path, cut).unwrap();
         assert_eq!(head.len() as u64, cut);
         assert_eq!(find_history_urls(Game::Hk4e, &head), vec![near.to_string()]);
-        fs::remove_file(&path).unwrap();
+    }
+
+    /// An install whose cache for `version` last changed `age` seconds ago and holds these links, newest last.
+    fn cache(dir: &Scratch, install: &str, version: &str, age: u64, keys: &[&str]) -> PathBuf {
+        let links: Vec<String> = keys
+            .iter()
+            .map(|key| format!("https://gs.hoyoverse.com/x?authkey={key}&game_biz=hk4e_global"))
+            .collect();
+        let parts: Vec<&str> = links.iter().map(String::as_str).collect();
+        let file = dir.file(
+            &format!("{install}/webCaches/{version}/Cache/Cache_Data/data_2"),
+            blob(&parts),
+        );
+        let changed = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(changed)
+            .unwrap();
+        dir.join(install)
+    }
+
+    fn keys(links: &[String]) -> Vec<String> {
+        links.iter().filter_map(|link| authkey_of(link)).collect()
+    }
+
+    #[test]
+    fn every_install_gets_its_turn_before_a_second_link_of_the_first() {
+        let dir = Scratch::new("installs");
+        let global = cache(
+            &dir,
+            "global",
+            "2.30",
+            10,
+            &["old4", "old3", "old2", "old1"],
+        );
+        cache(&dir, "global", "2.29", 5_000, &["ancient"]);
+        let chinese = cache(&dir, "cn", "2.30", 60, &["old", "works"]);
+        let empty = cache(&dir, "empty", "2.30", 1, &[]);
+        let (links, error) = links_in(
+            Game::Hk4e,
+            &[empty, chinese, global, dir.join("no-such-install")],
+        );
+        assert_eq!(
+            keys(&links),
+            ["old1", "works", "old2", "old", "old3", "old4", "ancient"]
+        );
+        assert!(error.is_none());
+    }
+
+    #[test]
+    fn a_link_in_two_caches_is_tried_once() {
+        let dir = Scratch::new("twice");
+        let one = cache(&dir, "one", "2.30", 10, &["b", "same"]);
+        let two = cache(&dir, "two", "2.30", 20, &["c", "same"]);
+        let (links, _) = links_in(Game::Hk4e, &[one, two]);
+        assert_eq!(keys(&links), ["same", "b", "c"]);
+        let (none, error) = links_in(Game::Nap, &[dir.join("one")]);
+        assert!(none.is_empty() && error.is_none());
     }
 
     #[test]

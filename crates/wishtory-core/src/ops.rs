@@ -75,13 +75,6 @@ pub async fn set_game_locations(
     game_locations_view(settings).await
 }
 
-/// Returns the most likely history URL found in the game's web cache (read-only).
-pub async fn extract_authkey(game: Game) -> Result<String, AppError> {
-    spawn_blocking(move || authkey::extract(game))
-        .await
-        .map_err(|e| join_err(&e))?
-}
-
 #[derive(Serialize)]
 pub struct FetchSummary {
     pub game: String,

@@ -135,9 +135,6 @@ impl Core {
     ) -> Result<GameLocations, AppError> {
         ops::set_game_locations(&self.settings, locations).await
     }
-    pub async fn extract_authkey(&self, game: Game) -> Result<String, AppError> {
-        ops::extract_authkey(game).await
-    }
     pub async fn fetch_history(
         &self,
         game: Game,

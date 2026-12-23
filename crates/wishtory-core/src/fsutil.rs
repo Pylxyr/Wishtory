@@ -100,6 +100,19 @@ pub(crate) mod testkit {
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
+        /// A folder inside, created with everything above it.
+        pub fn dir(&self, path: &str) -> PathBuf {
+            let dir = self.0.join(path);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+        /// A file inside, created with everything above it.
+        pub fn file(&self, path: &str, contents: impl AsRef<[u8]>) -> PathBuf {
+            let file = self.0.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, contents).unwrap();
+            file
+        }
         /// The names of the files directly inside, sorted.
         pub fn names(&self) -> Vec<String> {
             let mut names: Vec<String> = std::fs::read_dir(&self.0)
