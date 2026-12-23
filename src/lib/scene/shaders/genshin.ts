@@ -1,4 +1,4 @@
-import { BURST, CAP, DITHER, HEAD, VALUE, fieldVs } from './common';
+import { BURST, CAP, DITHER, HEAD, VALUE, WARM, fieldVs } from './common';
 
 /** Night over Teyvat: aurora in the art's colours over a sea of cloud. By day: a clear morning above the same clouds. */
 export const genshinFieldVs = (day: boolean) =>
@@ -30,6 +30,7 @@ export const genshinField = (day: boolean) =>
   HEAD(day) +
   VALUE +
   CAP +
+  WARM +
   BURST +
   `
 uniform sampler2D uRidge;
@@ -80,6 +81,15 @@ void main() {
     c *= 1. - .66 * open;
 #endif
   }
+  // Pity brings the dawn: gold behind the far peaks, rose above it, higher and wider the closer it gets. Like a real one it stands
+  // where the sun will rise, not along the whole horizon.
+  float east = (uv.x - .66) * uAspect, near_ = exp(-east * east * mix(1.1, .32, uHeat));
+  float dawn = min(1., uHeat * 1.25) * exp(-max(y - .33, 0.) * mix(11., 5.6, uHeat)) * (.30 + .70 * near_);
+#if DAY
+  c = mix(c, warmed(c, min(1., dawn * 1.3)), min(.9, dawn * 1.7));
+#else
+  c = mix(c, warmed(c, min(1., dawn * 1.25)) * (.26 + .95 * dawn * dawn), min(.96, dawn * 2.1));
+#endif
   if (y < .52) {
     // The sea of cloud: three banks at their own speeds. Their tops catch the light, the depth between them is mist.
     for (int i = 0; i < 3; i++) {
@@ -92,24 +102,24 @@ void main() {
       float glint = .25 + 1.1 * smoothstep(.30, .72, detail * .5 + w.y * .5);
 #if DAY
       vec3 shade = mix(mix(uBg, uA, .70), uB, clamp(side * .9 + f * .1 - .1, 0., 1.) * .8);
-      c = mix(c, mix(mix(shade, horizon, .20 + .16 * f), vec3(1.), clamp(rim * glint * 1.35, 0., 1.)), d * (.70 + .08 * f));
+      vec3 top_ = mix(vec3(1.), mix(uGold, vec3(1., .97, .88), .35), dawn * (1. - .3 * f));
+      c = mix(c, mix(mix(shade, horizon, .20 + .16 * f), top_, clamp(rim * glint * 1.35, 0., 1.)), d * (.70 + .08 * f));
 #else
       vec3 lit = mix(uA, uB, clamp(side + (w.y - .5) * .7, 0., 1.));
+      lit = warmed(lit, dawn * (.9 - .34 * f));                                         // the near banks still lie in the night
       vec3 deep = mix(uBg * (.80 - .15 * f), lit, .13 - .03 * f);
       c = mix(c, deep, d * (.84 + .05 * f)) + lit * rim * glint * (.44 - .08 * f);
 #endif
     }
   }
-  // Pity warms the horizon: gold comes up from below, through the cloud.
-  float dawn = uHeat * uHeat * smoothstep(.42, -.08, y + (w.y - .5) * .34);
   // Entering the game: light blooms along the horizon and runs up into the sky in the art's colours.
   float rise = uPulse > 0. ? uPulse * exp(-pow((uv.x - .55) * uAspect * .62, 2.)) * exp(-abs(y - .36) * (y > .36 ? 5.5 : 9.)) : 0.;
   float b = burstLight(uv);
 #if DAY
-  c = mix(c, mix(vec3(1., .955, .85), uGold, .40), clamp(dawn * .80 + rise * .95, 0., .95));
+  c = mix(c, mix(vec3(1., .955, .85), uGold, .40), clamp(rise * .95, 0., .95));
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(b, 0., .9));
 #else
-  c = mix(c, uGold * (.22 + .42 * w.x), dawn * .85) + uGold * b * .55;
+  c = mix(c, warmed(c, b) * (.25 + .6 * b), b * .9);
   c += mix(uGold * .8, mix(uA, uB, side), smoothstep(.34, .60, y)) * rise * .95;
 #endif
   c = cap(mix(c, uBg, uDim * .62));

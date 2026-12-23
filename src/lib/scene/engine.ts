@@ -1,26 +1,40 @@
 import { Director, type Kind } from './director';
 import { Governor, LADDER, STILL, type Quality } from './governor';
 import { Renderer, type SceneCanvas } from './renderer';
-import type { Look, SceneCalls, SceneNews } from './types';
+import type { Look, Memory, SceneCalls, SceneNews } from './types';
 
 const GAME_FADE = 0.95;
 const DAY_FADE = 0.55;
 /** The other games' programs are built in quiet moments, one kind at a time, so that changing game never waits. */
 const WARM_AFTER = 1.5;
+/** A window with more pixels than this starts one step down: whether the card can do better shows within seconds. */
+const MANY_PIXELS = 4_000_000;
+/** The clock starts over at a change of game once it is an hour old, and by itself, under a slow fade, after half a day. */
+const OLD = 3600;
+const VERY_OLD = 12 * 3600;
+const RENEW_FADE = 4;
+
+export type Painter = Pick<
+  Renderer,
+  'size' | 'aspect' | 'heightUnits' | 'draw' | 'prepare' | 'hold' | 'release' | 'build' | 'destroy'
+>;
 
 /** Runs a scene on a canvas: the clock, the governor, lost contexts and crossfades. The same in a worker and on the page. */
 export class Engine implements SceneCalls {
-  private renderer: Renderer;
-  private director = new Director();
   private governor: Governor;
   private want: Look | null = null;
   private raf = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private last = -1;
   private visible = true;
+  private front = true;
   private lost = false;
   private sized = false;
   private drawnOnce = false;
+  private telling = 0;
+  private told: Memory;
+  /** A pulse that was asked for. It starts with the next picture, or with the new game if one is on its way. */
+  private due = false;
   private fade: { from: number; time: number; way: number } | null = null;
   private warm: Kind[] = [];
   private warmAt = Infinity;
@@ -30,34 +44,35 @@ export class Engine implements SceneCalls {
   constructor(
     private canvas: SceneCanvas,
     private tell: (news: SceneNews) => void,
-    level = 0
+    private memory: Memory | null = null,
+    private renderer: Painter = new Renderer(canvas),
+    private director = new Director()
   ) {
-    this.renderer = new Renderer(canvas);
     // A scene that ended on a still picture tries again with the lightest moving one.
-    this.governor = new Governor(Math.min(level, STILL - 1));
+    this.governor = new Governor(memory ? { ...memory, level: Math.min(memory.level, STILL - 1) } : undefined);
+    this.told = this.governor.memory;
     canvas.addEventListener('webglcontextlost', this.onLost as EventListener);
     canvas.addEventListener('webglcontextrestored', this.onBack as EventListener);
   }
 
   look(look: Look) {
-    const first = !this.want,
-      was = this.want;
+    const was = this.want;
     this.want = look;
-    if (first) this.director.kind = { game: look.game, day: look.day };
-    const same = this.director.kind.game === look.game && this.director.kind.day === look.day;
-    // Another game or mode waits for its programs; `advance` then starts the crossfade.
-    if (same) this.director.setLook(look, first || !look.motion);
+    if (!was) this.director.kind = { game: look.game, day: look.day };
+    if (was?.motion && !look.motion) this.calm();
+    // Another game or mode waits for its programs; `move` then starts the crossfade.
+    if (!this.waiting) this.director.setLook(look, !was || !look.motion);
     if (was && !was.motion && look.motion) this.governor.reset();
     this.refresh();
   }
 
-  size(width: number, height: number, dpr: number) {
+  /** Only noted here: while a window is dragged several sizes can arrive between two pictures. */
+  size(width: number, height: number, unit: number) {
     if (width < 1 || height < 1) return;
-    this.renderer.size(width, height, dpr);
+    if (!this.sized && !this.memory && width * height > MANY_PIXELS) this.governor.level = Math.max(1, this.governor.level);
+    this.renderer.size(width, height, unit);
     this.sized = true;
     this.governor.reset();
-    // Draw in the same task: a canvas that changed size is empty until the next draw.
-    if (!this.lost && this.want && this.visible) this.paint();
     this.refresh();
   }
 
@@ -68,13 +83,20 @@ export class Engine implements SceneCalls {
     this.refresh();
   }
 
+  focus(on: boolean) {
+    this.front = on;
+    this.governor.ease(!on);
+    // What was found out while a game had the graphics card says nothing about the next start.
+    this.told = this.governor.memory;
+  }
+
   pointer(x: number, y: number) {
     this.director.point(x, y);
   }
 
   pulse() {
     if (!this.want?.motion) return;
-    this.director.pulse();
+    this.due = true;
     this.refresh();
   }
 
@@ -99,117 +121,152 @@ export class Engine implements SceneCalls {
     const { kind } = this.director;
     return !!this.want && (kind.game !== this.want.game || kind.day !== this.want.day);
   }
-  /** A scene the governor has stilled still moves while something changes, at the lightest moving level. */
-  private get quality(): Quality {
-    return this.governor.level === STILL ? LADDER[STILL - 1] : this.governor.quality;
-  }
   private get moving() {
-    return !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting);
+    return (
+      !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting || this.due)
+    );
   }
 
-  /** Starts, stops or draws one picture, whichever the present state asks for. */
+  /** Books the next picture, moving or still, or stops. All changes that arrive before it are drawn once, together. */
   private refresh() {
-    if (!this.able) return this.stop();
-    if (this.moving) {
-      this.run();
-      return;
-    }
-    this.stop();
-    if (this.want!.motion) {
-      this.rest();
-      return;
-    }
-    if (this.waiting) this.change(true);
-    this.paint();
-  }
-
-  private run() {
     clearTimeout(this.timer);
-    if (this.raf) return;
-    this.last = -1;
-    this.raf = requestAnimationFrame(this.onFrame);
+    if (!this.able) return this.stop();
+    if (!this.raf) this.raf = requestAnimationFrame(this.onFrame);
   }
 
   private stop() {
     clearTimeout(this.timer);
     if (this.raf) cancelAnimationFrame(this.raf);
-    this.raf = 0;
-  }
-
-  /** Still because the computer could not keep up: try again after a rest. */
-  private rest() {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.governor.wake(performance.now());
-      this.tell({ kind: 'level', level: this.governor.level });
-      this.refresh();
-    }, this.governor.rest);
+    if (this.telling) cancelAnimationFrame(this.telling);
+    this.raf = this.telling = 0;
+    this.last = -1;
   }
 
   private onFrame = (now: number) => {
     this.raf = 0;
-    if (!this.able || !this.moving) return this.refresh();
-    this.raf = requestAnimationFrame(this.onFrame);
-    const level = this.governor.level;
-    const draw = level === STILL ? this.last < 0 || now - this.last > 30 : this.governor.tick(now);
-    if (this.governor.level !== level) this.tell({ kind: 'level', level: this.governor.level });
+    if (!this.able) return;
+    try {
+      if (this.moving) {
+        this.move(now);
+        this.refresh();
+      } else this.settle();
+    } catch {
+      // A driver that refuses a program, for example. A frozen scene of the wrong game must not stay behind the page.
+      this.dead = true;
+      this.stop();
+      this.tell({ kind: 'failed' });
+    }
+  };
+
+  private move(now: number) {
+    // A scene the governor has stilled still moves while something changes, at the lightest moving level.
+    const still = this.governor.level === STILL,
+      quality = still ? LADDER[STILL - 1] : this.governor.quality;
+    const draw = still ? this.last < 0 || now - this.last > 30 : this.governor.tick(now);
+    this.remember();
     if (!draw) return;
     // A held-up frame slows the scene down for a moment instead of making it jump.
     const dt = this.last < 0 ? 0 : Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
-    this.director.step(dt);
-    if (this.fade && this.director.time - this.fade.from > this.fade.time) {
+    const { director } = this;
+    director.step(dt);
+    if (this.fade && director.time - this.fade.from > this.fade.time) {
       this.fade = null;
       this.renderer.release();
     }
-    if (this.waiting && this.renderer.prepare(this.wanted)) this.change(false);
+    if (this.waiting) {
+      if (this.renderer.prepare(this.wanted)) this.change(quality);
+    } else if (director.time > VERY_OLD && !this.fade && !director.busy) {
+      this.cover(quality, RENEW_FADE, 3, () => director.rewind());
+    }
+    if (this.due && !this.waiting) {
+      this.due = false;
+      director.pulse();
+    }
     // The soft field is redrawn every second time, except when it has something quick to show.
     this.half = !this.half;
-    this.paint(this.half || this.director.lively || !!this.fade || this.quality.fps === 30);
+    this.paint(quality, this.half || director.busy || !!this.fade || this.governor.gap > 25);
     this.warmUp();
-  };
+  }
+
+  /** One picture that stays: motion is off, or the computer could not keep up. In that case it tries again after a rest. */
+  private settle() {
+    this.last = -1;
+    if (this.waiting) this.turn();
+    this.paint(LADDER[STILL]);
+    if (!this.want!.motion) return;
+    this.timer = setTimeout(() => {
+      this.governor.wake(performance.now());
+      this.remember();
+      this.refresh();
+    }, this.governor.memory.wait);
+  }
+
+  /** Ends everything that is only passing, so that motion can stop at any moment on a clean picture. */
+  private calm() {
+    this.due = false;
+    this.fade = null;
+    this.renderer.release();
+    this.director.calm();
+  }
+
+  private remember() {
+    const now = this.governor.memory;
+    if (!this.front || (now.level === this.told.level && now.wait === this.told.wait)) return;
+    this.told = now;
+    this.tell({ kind: 'level', ...now });
+  }
 
   private get wanted(): Kind {
     return { game: this.want!.game, day: this.want!.day };
   }
 
-  /** Puts the other game or mode on. The picture before stays on top and fades. */
-  private change(cut: boolean) {
-    const before = this.director.kind,
-      next = this.wanted;
-    if (!cut && this.drawnOnce) {
-      this.paint();
-      this.renderer.hold();
-      const game = before.game !== next.game;
-      this.fade = {
-        from: this.director.time,
-        time: game ? GAME_FADE : DAY_FADE,
-        way: game ? { genshin: 0, star_rail: 1, zenless: 2 }[next.game] : 3
-      };
-    }
-    this.director.kind = next;
+  private turn() {
+    this.director.kind = this.wanted;
     this.director.setLook(this.want!, true);
+  }
+
+  /** Puts the other game or mode on. */
+  private change(quality: Quality) {
+    const game = this.director.kind.game !== this.want!.game,
+      way = game ? { genshin: 0, star_rail: 1, zenless: 2 }[this.want!.game] : 3;
+    this.cover(quality, game ? GAME_FADE : DAY_FADE, way, () => {
+      this.turn();
+      if (this.director.time > OLD) this.director.rewind();
+    });
     this.governor.reset();
   }
 
-  private paint(soft = true) {
-    if (this.lost || !this.sized) return;
-    const veil = this.fade ? { gone: Math.min(1, (this.director.time - this.fade.from) / this.fade.time), way: this.fade.way } : null;
-    this.renderer.draw(
-      this.director.frame(this.renderer.aspect, this.renderer.heightCss),
-      this.want!.motion ? this.quality : { ...this.quality, scale: 1, sprites: 1 },
-      veil,
-      soft
-    );
+  /** Changes the scene under the picture before, which stays on top and fades. */
+  private cover(quality: Quality, time: number, way: number, change: () => void) {
+    const before = this.drawnOnce;
+    if (before) {
+      this.paint(quality);
+      this.renderer.hold();
+    }
+    change();
+    this.fade = before ? { from: this.director.time, time, way } : null;
+  }
+
+  private paint(quality: Quality, soft = true) {
+    const { director, renderer, fade } = this;
+    const veil = fade ? { gone: Math.min(1, (director.time - fade.from) / fade.time), way: fade.way } : null;
+    renderer.draw(director.frame(renderer.aspect, renderer.heightUnits), quality, veil, soft);
     if (this.drawnOnce) return;
     this.drawnOnce = true;
-    this.warmAt = this.director.time + WARM_AFTER;
-    const { game, day } = this.director.kind;
+    this.warmAt = director.time + WARM_AFTER;
+    const { game, day } = director.kind;
     this.warm = [
       { game, day: !day },
       ...(['genshin', 'star_rail', 'zenless'] as const).filter((g) => g !== game).map((g) => ({ game: g, day }))
     ];
-    this.tell({ kind: 'drawn' });
+    // The picture reaches the screen a frame or two after it was drawn, later still from a worker.
+    this.telling = requestAnimationFrame(() => {
+      this.telling = requestAnimationFrame(() => {
+        this.telling = 0;
+        this.tell({ kind: 'drawn' });
+      });
+    });
   }
 
   private warmUp() {

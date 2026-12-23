@@ -1,15 +1,11 @@
 // Draws single, repeatable pictures and measures them: contrast against the text colours, light over time, cost per picture.
-import { DEFAULT_INK, contrast, hex, luminance } from '../color';
+import { contrast, hex, luminance } from '../color';
 import { Director } from '../director';
 import { LADDER } from '../governor';
 import { Renderer } from '../renderer';
+import { paintStill } from '../still';
 import type { Look, RGB, SceneGame } from '../types';
-
-const BASE: Record<SceneGame, { bg: [string, string]; accent: [string, string] }> = {
-  genshin: { bg: ['#0C1020', '#DFE8F4'], accent: ['#E3CF9C', '#38568C'] },
-  star_rail: { bg: ['#0A0918', '#E4E5F3'], accent: ['#8AD7FF', '#4048C4'] },
-  zenless: { bg: ['#121310', '#E9EBE0'], accent: ['#D6F633', '#4D6A00'] }
-};
+import { GOLD, THEMES, rem } from './themes';
 export interface Shot {
   game: SceneGame;
   day: boolean;
@@ -19,29 +15,33 @@ export interface Shot {
   w?: number;
   h?: number;
   dpr?: number;
+  /** Units per CSS pixel; as the app would have it at this size unless given. */
+  unit?: number;
   level?: number;
   bg?: string;
   accent?: string;
 }
 
+const inkOf = (s: Shot) => [THEMES[s.game].muted, GOLD].map((c) => hex(c[s.day ? 1 : 0])!);
 const canvas = document.querySelector('canvas')!;
 const renderer = new Renderer(canvas);
 const { gl } = renderer;
 let director = new Director();
 let level = 0;
+let look: Look;
 
 function open(s: Shot, time = 40, seed = 1) {
   const i = s.day ? 1 : 0;
   let n = seed * 7919;
   director = new Director(() => (n = (n * 16807) % 2147483647) / 2147483647);
   director.time = time;
-  const look: Look = {
+  look = {
     game: s.game,
     day: s.day,
-    bg: hex(s.bg ?? BASE[s.game].bg[i])!,
-    accent: hex(s.accent ?? BASE[s.game].accent[i])!,
+    bg: hex(s.bg ?? THEMES[s.game].bg[i])!,
+    accent: hex(s.accent ?? THEMES[s.game].accent[i])!,
     hues: s.hues ?? null,
-    ink: hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!,
+    ink: inkOf(s),
     heat: s.heat ?? 0.4,
     dim: s.dim ?? 0,
     motion: true
@@ -51,17 +51,17 @@ function open(s: Shot, time = 40, seed = 1) {
   const w = s.w ?? 1360,
     h = s.h ?? 900,
     dpr = s.dpr ?? 1;
-  renderer.size(w * dpr, h * dpr, dpr);
+  renderer.size(w * dpr, h * dpr, dpr * (s.unit ?? rem(w, h) / 16));
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
   level = s.level ?? 0;
 }
-const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null, soft);
+const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, renderer.heightUnits), LADDER[level], null, soft);
 /** Lets time pass; rare events are decided while pictures are made, so it makes them too. */
 const run = (seconds: number, dt = 1 / 30) => {
   for (let t = 0; t < seconds - 1e-6; t += dt) {
     director.step(dt);
-    director.frame(renderer.aspect, renderer.heightCss);
+    director.frame(renderer.aspect, renderer.heightUnits);
   }
 };
 
@@ -75,17 +75,18 @@ function read() {
 }
 const LIN = Float64Array.from({ length: 256 }, (_, i) => luminance([i / 255, i / 255, i / 255]));
 
-/** The lowest contrast of the text colours against any pixel, and the mean luminance. */
+/** The lowest contrast of the faintest text colour against any pixel, and the mean luminance. */
 function measure(s: Shot) {
   const { px } = read(),
-    muted = luminance(hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!);
+    inks = inkOf(s).map(luminance),
+    faint = s.day ? Math.max(...inks) : Math.min(...inks);
   let worst = Infinity,
     at = 0,
     sum = 0,
     under = 0;
   for (let i = 0; i < px.length; i += 4) {
     const y = 0.2126 * LIN[px[i]] + 0.7152 * LIN[px[i + 1]] + 0.0722 * LIN[px[i + 2]];
-    const c = (Math.max(y, muted) + 0.05) / (Math.min(y, muted) + 0.05);
+    const c = (Math.max(y, faint) + 0.05) / (Math.min(y, faint) + 0.05);
     if (c < worst) {
       worst = c;
       at = i;
@@ -124,6 +125,12 @@ Object.assign(window, {
     measure,
     cost,
     contrast,
+    still: (s: Shot, w: number, h: number, unit = rem(w, h) / 16) => {
+      open(s);
+      const at = document.createElement('canvas');
+      paintStill(at, look, w, h, unit);
+      return at;
+    },
     get director() {
       return director;
     },

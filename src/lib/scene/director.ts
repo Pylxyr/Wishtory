@@ -1,4 +1,4 @@
-import { atLuminance, brightnessLimit, fromLab, GOLD, inkOf, lights, mix, toLab } from './color';
+import { brightnessLimit, fromLab, GOLD, ROSE, inkOf, lights, mix, toLab } from './color';
 import { HEART, ORBITS } from './shaders/star_rail';
 import { STROKE_FLOATS } from './shaders/sprites';
 import type { Look, RGB, SceneGame } from './types';
@@ -21,10 +21,11 @@ export interface Frame {
   a: RGB;
   b: RGB;
   gold: RGB;
+  rose: RGB;
   /** Colours of small bright things, already within the brightness limit. */
   inks: [RGB, RGB, RGB];
-  /** Flat inks at the limit: accent, the art's two colours, gold. */
-  prints: [RGB, RGB, RGB, RGB];
+  /** Flat inks at the limit: accent, the art's two colours, gold, rose. */
+  prints: [RGB, RGB, RGB, RGB, RGB];
   rim: RGB;
   shade: RGB;
   orbitInk: RGB;
@@ -45,6 +46,8 @@ export interface Frame {
 }
 
 const SPARK: Record<'night' | 'day', RGB> = { night: [1, 0.84, 0.46], day: [0.86, 0.58, 0.06] };
+/** Seconds the clock shows at the beginning: by then every slow drift is under way. */
+const START = 40;
 export const PULSE_TIME = 0.9;
 export const BURST_TIME = 1.6;
 const SPARKS = 170;
@@ -193,7 +196,7 @@ interface Spark {
 
 /** Turns what the page wants into what each picture shows: it glides, it keeps time and it decides when something rare happens. */
 export class Director {
-  time = 40;
+  time = START;
   /** What the canvas shows now. The engine changes it once the next game's programs are ready. */
   kind: Kind = { game: 'genshin', day: false };
   private look: Look | null = null;
@@ -275,12 +278,32 @@ export class Director {
     });
   }
 
-  /** True while the soft light itself moves fast: a pulse, a burst, or colours on their way. */
-  get lively() {
-    return this.busy || Math.abs(this.want[0] - this.lean[0]) + Math.abs(this.want[1] - this.lean[1]) > 0.02;
+  /** Ends everything that is only passing: a still picture must not hold half a meteor. */
+  calm() {
+    this.pulseAt = this.burstAt = this.trainAt = this.bandAt = -99;
+    this.drawing = this.meteor = null;
+    this.nextDrawing = Math.max(this.nextDrawing, this.time + 4);
+    this.nextMeteor = Math.max(this.nextMeteor, this.time + 8);
+    this.nextTrain = Math.max(this.nextTrain, this.time + 6);
+    this.nextBand = Math.max(this.nextBand, this.time + 8);
   }
 
-  /** True while something is still on its way to where it was asked to be. */
+  /**
+   * Sets the clock back to its start, everything under way included. Shaders count in 32 bits: after some days a step from one
+   * picture to the next gets lost in rounding, and movement turns uneven.
+   */
+  rewind() {
+    const by = this.time - START;
+    for (const k of ['time', 'pulseAt', 'burstAt', 'nextDrawing', 'nextMeteor', 'trainAt', 'nextTrain', 'bandAt', 'nextBand'] as const)
+      this[k] -= by;
+    if (this.drawing) this.drawing.born -= by;
+    if (this.meteor) this.meteor.born -= by;
+  }
+
+  /**
+   * True while something is still on its way to where it was asked to be. The lean towards the pointer does not count: it moves the
+   * soft light by less than a pixel between two pictures, and it would keep everything busy whenever someone uses the app.
+   */
   get busy() {
     return this.settled < 1.6 || this.time - this.pulseAt < PULSE_TIME + 0.1 || this.time - this.burstAt < BURST_TIME + 0.1;
   }
@@ -306,7 +329,8 @@ export class Director {
     for (const i of [0, 1]) this.lean[i] += (this.want[i] - this.lean[i]) * slow * 0.7;
   }
 
-  frame(aspect: number, heightCss: number): Frame {
+  /** `height` in units, see `SceneCalls.size`. */
+  frame(aspect: number, height: number): Frame {
     const { time, kind } = this,
       day = kind.day,
       limit = this.limit;
@@ -314,7 +338,8 @@ export class Director {
       accent = fromLab(this.now.accent),
       a = fromLab(this.now.a),
       b = fromLab(this.now.b);
-    const gold = GOLD[day ? 'day' : 'night'];
+    const gold = GOLD[day ? 'day' : 'night'],
+      rose = ROSE[day ? 'day' : 'night'];
     const ink = (c: RGB, strength = 1) => inkOf(c, limit, day, strength),
       white: RGB = [1, 1, 1];
     // At night small lights take all the brightness there is, and strong colour makes them look brighter still.
@@ -337,7 +362,7 @@ export class Director {
       }
       if (kind.game === 'star_rail') this.train(aspect, inks);
     }
-    if (blast > 0) this.sparkle(boom, aspect, heightCss, SPARK[day ? 'day' : 'night']);
+    if (blast > 0) this.sparkle(boom, aspect, height, SPARK[day ? 'day' : 'night']);
 
     return {
       kind,
@@ -347,10 +372,11 @@ export class Director {
       a,
       b,
       gold,
+      rose,
       inks,
       limit,
       loops: [wrap(time / 64, 1), wrap(time / 240, 1), this.travel],
-      prints: [ink(accent), ink(a), ink(b), ink(gold)],
+      prints: [ink(accent), ink(a), ink(b), ink(gold), ink(rose)],
       rim: ink(mix(accent, a, 0.5)),
       shade: kind.game === 'genshin' ? (day ? ink(mix(a, b, 0.4), 0.72) : mix(bg, [0, 0, 0], 0.3)) : day ? ink(mix(a, b, 0.5), 0.6) : bg,
       orbitInk: ink(mix(accent, a, day ? 0.25 : 0.1)),
@@ -496,7 +522,7 @@ export class Director {
     return t >= 0 && t < 1 ? [-0.15 + 1.3 * t, 14 * Math.sin(Math.PI * t)] : [0, 0];
   }
 
-  private sparkle(age: number, aspect: number, heightCss: number, c: RGB) {
+  private sparkle(age: number, aspect: number, height: number, c: RGB) {
     const [ox, oy] = this.burstPos,
       drag = 2.6;
     for (const s of this.sparks) {
@@ -509,7 +535,7 @@ export class Director {
       const fade = smooth(s.life, s.life * 0.45, t) * smooth(0, 0.06, t),
         [x, y] = go(t);
       if (s.star) this.stroke(x, y, x, y, 14 + s.width * 5, 0, fade, 1, c);
-      else this.stroke(...go(Math.max(0, t - 0.05 - 0.05 * s.speed)), x, y, s.width * Math.max(1, heightCss / 900), 0, fade, 0, c);
+      else this.stroke(...go(Math.max(0, t - 0.05 - 0.05 * s.speed)), x, y, s.width * Math.max(1, height / 900), 0, fade, 0, c);
     }
   }
 }

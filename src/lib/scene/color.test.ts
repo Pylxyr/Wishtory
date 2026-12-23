@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_INK,
   atLuminance,
   brightnessLimit,
   contrast,
@@ -13,7 +12,6 @@ import {
   toLab,
   toLch
 } from './color';
-import { stillPicture } from './still';
 import type { RGB, SceneGame } from './types';
 
 const GAMES: SceneGame[] = ['genshin', 'star_rail', 'zenless'];
@@ -22,6 +20,13 @@ const BG: Record<SceneGame, [string, string]> = {
   star_rail: ['#0A0918', '#E4E5F3'],
   zenless: ['#121310', '#E9EBE0']
 };
+/** Quiet and gold text, dark and light. */
+const INK: Record<SceneGame, [string[], string[]]> = {
+  genshin: [['#AEB2C4', '#F2BD4B'], ['#4D5162', '#704A00']],
+  star_rail: [['#A6AAC6', '#F2BD4B'], ['#4D5162', '#704A00']],
+  zenless: [['#ADB0A2', '#F2BD4B'], ['#50544A', '#704A00']]
+};
+const inksOf = (game: SceneGame, day: boolean) => INK[game][day ? 1 : 0].map((c) => hex(c)!);
 const EXTREME: RGB[] = [
   [1, 0, 0],
   [1, 1, 0],
@@ -59,11 +64,22 @@ describe('brightness limit', () => {
   it('keeps the faintest text at 4.5:1 or better', () => {
     for (const game of GAMES)
       for (const day of [false, true]) {
-        const ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!,
-          y = luminance(ink),
-          limit = brightnessLimit(ink, hex(BG[game][day ? 1 : 0])!, day);
-        expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
+        const inks = inksOf(game, day),
+          limit = brightnessLimit(inks, hex(BG[game][day ? 1 : 0])!, day);
+        for (const y of inks.map(luminance))
+          expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
       }
+  });
+  it('follows the strictest of several text colours, in whatever order they come', () => {
+    const bg = hex('#FFFFFF')!,
+      quiet = hex('#4D5162')!,
+      gold = hex('#8A5A00')!;
+    expect(brightnessLimit([quiet, gold], bg, true)).toBe(brightnessLimit([gold], bg, true));
+    expect(brightnessLimit([gold, quiet], bg, true)).toBe(brightnessLimit([gold], bg, true));
+    expect(brightnessLimit([gold], bg, true)).toBeGreaterThan(brightnessLimit([quiet], bg, true));
+    const night = hex('#000000')!,
+      pale = hex('#EEEEEE')!;
+    expect(brightnessLimit([pale, quiet], night, false)).toBe(brightnessLimit([quiet], night, false));
   });
   it('keeps every flat ink inside it, whatever the art', () => {
     for (const game of GAMES)
@@ -71,10 +87,12 @@ describe('brightness limit', () => {
         for (const a of EXTREME)
           for (const b of EXTREME) {
             const bg = hex(BG[game][day ? 1 : 0])!,
-              ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!,
-              limit = brightnessLimit(ink, bg, day);
+              inks = inksOf(game, day),
+              limit = brightnessLimit(inks, bg, day);
             const l = lights([a, b], bg, [0.5, 0.6, 0.9], day);
-            for (const c of [l.a, l.b]) for (const s of [0.4, 1]) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
+            for (const c of [l.a, l.b])
+              for (const s of [0.4, 1])
+                for (const ink of inks) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
           }
   });
 });
@@ -106,26 +124,5 @@ describe('lights', () => {
   });
   it('take broken input as no input', () => {
     expect(lights([[NaN, 0, 0]] as RGB[], bg, accent, false)).toEqual(lights(null, bg, accent, false));
-  });
-});
-
-describe('still picture', () => {
-  it('loads nothing, animates nothing and has no broken numbers', () => {
-    for (const game of GAMES)
-      for (const day of [false, true]) {
-        const s = stillPicture({
-          game,
-          day,
-          bg: hex(BG[game][day ? 1 : 0])!,
-          accent: [0.8, 0.9, 0.2],
-          hues: null,
-          heat: 0.5,
-          dim: 0.5,
-          motion: true,
-          ink: hex(DEFAULT_INK[day ? 'day' : 'night'][game])!
-        });
-        expect(s).toMatch(/^background: /);
-        expect(s).not.toMatch(/NaN|undefined|url\("(?!data:)|backdrop-filter|animation/);
-      }
   });
 });

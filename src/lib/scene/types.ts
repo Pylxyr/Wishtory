@@ -9,8 +9,8 @@ export interface Look {
   bg: RGB;
   accent: RGB;
   hues: RGB[] | null;
-  /** The faintest text colour that sits straight on the scene. The brightness limit follows from it. */
-  ink: RGB;
+  /** The text colours that sit straight on the scene. The brightness limit follows from the faintest of them. */
+  ink: RGB[];
   heat: number;
   dim: number;
   motion: boolean;
@@ -19,9 +19,11 @@ export interface Look {
 /** What the page can ask of a running scene. The worker takes the same calls as messages. */
 export interface SceneCalls {
   look(look: Look): void;
-  /** Size of the canvas in real screen pixels, and how many of them make one CSS pixel. */
-  size(width: number, height: number, dpr: number): void;
+  /** Size of the canvas in real screen pixels, and how many of them make one unit: a sixteenth of the page's root font size. */
+  size(width: number, height: number, unit: number): void;
   shown(visible: boolean): void;
+  /** False while another window is in front: the scene then leaves more of the graphics card to it. */
+  focus(on: boolean): void;
   /** Pointer position from -1 to 1 on both axes, up being positive. */
   pointer(x: number, y: number): void;
   pulse(): void;
@@ -31,5 +33,12 @@ export interface SceneCalls {
 
 export type SceneCall = { [K in keyof SceneCalls]: [K, ...Parameters<SceneCalls[K]>] }[keyof SceneCalls];
 
-/** What a running scene reports back. */
-export type SceneNews = { kind: 'drawn' } | { kind: 'lost' } | { kind: 'failed' } | { kind: 'level'; level: number };
+/** What the governor found out about this computer, worth keeping for the next start. */
+export interface Memory {
+  level: number;
+  /** Milliseconds a calm scene waits before it tries a higher level. */
+  wait: number;
+}
+
+/** What a running scene reports back. `drawn` means the canvas really shows a picture. */
+export type SceneNews = { kind: 'drawn' } | { kind: 'lost' } | { kind: 'failed' } | ({ kind: 'level' } & Memory);

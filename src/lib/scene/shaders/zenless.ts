@@ -35,24 +35,32 @@ void main() {
   float slant = q.x + q.y * .42;
   // Two layers of ramps at their own speeds. The noise only opens and closes them.
   float a = fract(slant * .46 - t * .30), b = fract(-slant * .31 - q.y * .10 - t * .17 + .35);
-  float one = ramp(a, .74) * (.12 + .88 * smoothstep(.30, .66, w.x * .7 + v.x * .3));
-  float two = ramp(b, .62) * (.12 + .88 * smoothstep(.32, .68, w.y * .7 + v.y * .3));
-  // Sound rings from a speaker that wanders outside the picture.
-  vec2 speaker = vec2(uAspect * (1.02 + .06 * sin(t * .7)), -.10 + .08 * cos(t * .9));
-  float r = length(q - speaker);
-  float ring = pow(.5 + .5 * sin(r * 19. - uTime * .55), 2.5) * smoothstep(1.5, .15, r) * (.45 + .65 * w.z);
+  float one = ramp(a, .74) * (.04 + .96 * smoothstep(.30, .66, w.x * .7 + v.x * .3));
+  float two = ramp(b, .62) * (.04 + .96 * smoothstep(.32, .68, w.y * .7 + v.y * .3));
+  // Sound from a speaker that wanders outside the picture: bent ramps that widen as they run outwards, each with one hard edge like
+  // the straight ones, and cut off by them. Even rings would be a Wi-Fi sign.
+  vec2 speaker = vec2(uAspect * (1.02 + .06 * sin(t * .7)), -.16 + .08 * cos(t * .9));
+  float r = length(q - speaker), n = sqrt(r) * 3.9 - uTime * .05, wave = fract(n);
+  // Pity is the volume, and gold its colour: the loud rings are gold, from the speaker outwards. Each ring is one ink or the other.
+  float edge_ = pow((n - wave + uTime * .05) / 3.9, 2.), loud = smoothstep(.12, -.12, edge_ - uHeat * 1.55);
+  float far = mix(.95, 1.9, uHeat);
+  float ring = wave * wave * (1. - smoothstep(.985, 1., wave)) * smoothstep(far, .1, r) * abs(loud * 2. - 1.) * (.55 + .45 * w.z);
+  float gold = loud > .5 ? ring * 1.7 : 0.;
+  ring = loud > .5 ? 0. : ring;
   float edge = smoothstep(.25, 1., length((uv - vec2(.44, .52)) * vec2(1.55, 1.75)));     // quieter where the page has most to say
   one *= .30 + .70 * edge;
   two *= .30 + .70 * edge;
-  float gold = uHeat * smoothstep(.75, .0, uv.y + (w.w - .5) * .5) * (.25 + .35 * v.z);
-  float sum = one + two * .9 + ring * .55 + gold * .6;
+  float cut = 1. - smoothstep(.05, .30, one + two);
+  gold *= cut;
+  ring *= cut;
+  float sum = one + two * .9 + ring + gold;
   // Inks mix as light (squares, then the root). Mixed as screen colours, two pastels give a darker one than either of them.
   vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001)
-    + uInkC * uInkC * ring * .55 + uInkD * uInkD * gold * .6) / (sum + .002);
+    + uInkC * uInkC * ring + uInkD * uInkD * gold) / (sum + .002);
   float burst = burstLight(uv);
   ink = sqrt(mix(ink, uInkD * uInkD, clamp(burst * 1.4, 0., 1.)));
   // Dots touch at most; they never close into a flat area.
-  float much = min(${day ? 'max(0., sum - .07)' : 'sum'} * 1.15, 1.) * .56 + burst * .4;
+  float much = min(max(0., sum - ${day ? '.07' : '.045'}) * 1.2, 1.) * .56 + burst * .4;
   // Changing the channel: the ink breaks into wide cells for a moment. Each cell changes only once, at its own time, since cells
   // that flicker together would be a flash.
   if (uPulse > 0.) {

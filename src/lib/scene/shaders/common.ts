@@ -38,7 +38,7 @@ float vn(vec2 p) {
  * The field is drawn as a grid. Everything slow and wide (warps, veils, where a colour lives) is worked out at the grid's points
  * and only blended between them; a pixel then has to add nothing but detail. That is most of the scene's cost saved.
  */
-export const GRID = { x: 32, y: 20 };
+export const GRID_ROWS = 20;
 export const fieldVs = (day: boolean, body: string) => `#version 300 es
 #define DAY ${day ? 1 : 0}
 precision highp float;
@@ -47,9 +47,10 @@ out vec2 uv;
 out vec4 vA, vB, vC;
 uniform vec2 uPtr;
 uniform float uAspect, uTime;
+uniform int uColumns;
 ${NOISE}
 void main() {
-  uv = vec2(gl_VertexID % ${GRID.x + 1}, gl_VertexID / ${GRID.x + 1}) / vec2(${GRID.x}, ${GRID.y});
+  uv = vec2(gl_VertexID % (uColumns + 1), gl_VertexID / (uColumns + 1)) / vec2(uColumns, ${GRID_ROWS});
   gl_Position = vec4(uv * 2. - 1., 0., 1.);
   ${body}
 }`;
@@ -65,6 +66,7 @@ void main() {
 export const HEAD = (day: boolean, field = true) => `#version 300 es
 #define DAY ${day ? 1 : 0}
 #define SATURATION ${day ? '1.08' : '1.22'}
+#define BLOOM ${day ? '3.6' : '7.'}
 precision highp float;
 precision highp sampler2D;
 in vec2 uv;
@@ -72,7 +74,7 @@ ${field ? 'in vec4 vA, vB, vC;' : ''}
 out vec4 o;
 uniform vec2 uRes, uPtr;
 uniform float uAspect, uTime, uHeat, uDim, uPulse, uPulseAge, uLimit;
-uniform vec3 uBg, uAccent, uA, uB, uGold;               // base, accent, the art's two lights, five-star gold
+uniform vec3 uBg, uAccent, uA, uB, uGold, uRose;        // base, accent, the art's two lights, five-star gold, rose
 uniform vec4 uBurst;
 `;
 
@@ -107,13 +109,20 @@ export const DITHER = `
 float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))) - .5; }
 `;
 
-/** Gold light around a burst: a bloom that fades and a ring that runs outwards. */
+/**
+ * Gold light. Mixed straight into blue it goes through grey, and as faint gold over a dark ground it is brown. A sunset takes the way
+ * through rose, so that is what lies between: `s` from 0, the colour given, to 1, gold.
+ */
+export const WARM = `
+vec3 warmed(vec3 c, float s) { return s < .5 ? mix(c, uRose, s * 2.) : mix(uRose, uGold, s * 2. - 1.); }
+`;
+
+/** The light of a burst, small and brightest where it began: the sparks carry the moment, and a wide pool of dim gold is a stain. */
 export const BURST = `
 float burstLight(vec2 p) {
   if (uBurst.w <= 0.) return 0.;
-  float d = length((p - uBurst.xy) * vec2(uAspect, 1.)), a = uBurst.z, r = 1.15 * (1. - exp(-2.1 * a));
-  float ring = exp(-pow((d - r) * (21. - 9. * a), 2.)) * smoothstep(.0, .25, a);
-  return uBurst.w * (exp(-d * (3.6 + 4. * a)) * 1.25 + ring * .42);
+  float d = length((p - uBurst.xy) * vec2(uAspect, 1.));
+  return uBurst.w * exp(-d * (BLOOM + 4. * uBurst.z));
 }
 `;
 
@@ -127,8 +136,8 @@ ${DITHER}
 void main() { o = vec4(texture(uField, uv).rgb + grain(gl_FragCoord.xy) / 255., 1.); }`;
 
 /** Two triangles for every cell of the grid. */
-export function gridCells(): Uint16Array {
-  const { x: nx, y: ny } = GRID,
+export function gridCells(nx: number): Uint16Array {
+  const ny = GRID_ROWS,
     out = new Uint16Array(nx * ny * 6),
     row = nx + 1;
   for (let y = 0, i = 0; y < ny; y++)

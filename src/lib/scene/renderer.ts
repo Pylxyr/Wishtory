@@ -1,7 +1,8 @@
+import { NOISE_SIZE, RIDGE_SIZE, chance } from './chance';
 import type { Frame, Kind } from './director';
-import type { Quality } from './governor';
+import { LADDER, type Quality } from './governor';
 import type { RGB, SceneGame } from './types';
-import { FULL_VS, GRID, SOFT_FS, gridCells } from './shaders/common';
+import { FULL_VS, GRID_ROWS, SOFT_FS, gridCells } from './shaders/common';
 import { genshinComp, genshinField, genshinFieldVs } from './shaders/genshin';
 import { ORBITS, ORBIT_FS, ORBIT_STEPS, ORBIT_VS, PLANET_FS, PLANET_VS, starRailField, starRailFieldVs } from './shaders/star_rail';
 import { zenlessComp, zenlessField, zenlessFieldVs } from './shaders/zenless';
@@ -40,15 +41,36 @@ void main() {
   o = vec4(texture(uOld, uv).rgb * a, a);
 }`;
 
-const SPRITES = 520;
 const STARS = 0,
   MOTES = 1,
   STREAKS = 2;
-/** How many times smaller than the window the field is, per side. It only holds soft things; the galaxy's arms are the finest of them. */
+/** Units per pixel of the field, per side. It only holds soft things; the galaxy's arms are the finest of them. */
 const FIELD_SHARE = { genshin: 4.8, star_rail: 3.4, zenless: 4 };
-const FIELD_WIDTH = 480;
-/** More pixels than this add nothing to a picture this soft. */
+const FIELD_PIXELS = 180_000;
+/** More pixels than this add nothing to a picture this soft. The quality steps count from here on larger windows. */
 const MOST_PIXELS = 2560 * 1600;
+const STEPS = [...new Set(LADDER.map((q) => q.scale))].sort((a, b) => b - a);
+/** Half the diagonal of the halftone's lattice, in units. */
+const CELL = 6.2;
+
+/**
+ * The size of the canvas for a window at a quality step. A cell of the halftone is a whole number of real pixels. So that the dots
+ * keep their size on the screen when the quality changes, the steps are such that the cell loses whole pixels.
+ */
+export function canvasFor(w: number, h: number, unit: number, scale: number) {
+  const full = Math.max(2, Math.round(CELL * unit)),
+    most = Math.min(1, Math.sqrt(MOST_PIXELS / (w * h)));
+  let cell = full + 1;
+  for (const step of STEPS) {
+    cell = Math.max(2, Math.min(cell - 1, Math.round(full * step * most)));
+    if (step <= scale) break;
+  }
+  const k = cell / full;
+  return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)), k, cell };
+}
+
+/** How many stars a window gets, measured against 16 by 10. */
+export const starShare = (aspect: number) => Math.min(2, Math.max(0.5, aspect / 1.6));
 
 /** Draws frames. Knows nothing of time, of the page or of where it runs. */
 export class Renderer {
@@ -58,6 +80,8 @@ export class Renderer {
   private strokes!: WebGLVertexArrayObject;
   private empty!: WebGLVertexArrayObject;
   private grid!: WebGLVertexArrayObject;
+  private gridData!: WebGLBuffer;
+  private columns = 0;
   private strokeData!: WebGLBuffer;
   private noise!: WebGLTexture;
   private ridge!: WebGLTexture;
@@ -72,8 +96,9 @@ export class Renderer {
   private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
   private w = 1;
   private h = 1;
-  private dpr = 1;
+  private unit = 1;
   private scale = 1;
+  private cell = 2;
 
   constructor(private canvas: SceneCanvas) {
     const gl = canvas.getContext('webgl2', {
@@ -102,15 +127,15 @@ export class Renderer {
 
     this.grid = gl.createVertexArray()!;
     gl.bindVertexArray(this.grid);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, gridCells(), gl.STATIC_DRAW);
+    this.gridData = gl.createBuffer()!;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.gridData);
+    this.columns = 0;
 
-    let seed = 7;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const { sprites, noise, ridge } = chance();
     this.sprites = gl.createVertexArray()!;
     gl.bindVertexArray(this.sprites);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, Float32Array.from({ length: SPRITES * 4 }, rnd), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, sprites, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
     gl.vertexAttribDivisor(0, 1);
@@ -131,19 +156,9 @@ export class Renderer {
     gl.bindVertexArray(this.empty);
 
     this.noise = this.texture(gl.LINEAR, gl.REPEAT);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA8,
-      256,
-      256,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      Uint8Array.from({ length: 256 * 256 * 4 }, () => rnd() * 256)
-    );
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, NOISE_SIZE, NOISE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
     this.ridge = this.texture(gl.LINEAR, gl.REPEAT);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1024, 1, 0, gl.RGBA, gl.FLOAT, ridges(1024, rnd));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, RIDGE_SIZE, 1, 0, gl.RGBA, gl.FLOAT, ridge);
     this.field = this.texture(gl.LINEAR, gl.CLAMP_TO_EDGE);
     this.fieldAt = gl.createFramebuffer()!;
   }
@@ -238,31 +253,33 @@ export class Renderer {
     return ok;
   }
 
-  size(w: number, h: number, dpr: number) {
+  /** `unit` is the number of real pixels in one unit. Everything small, from a dot to a star, is measured in units. */
+  size(w: number, h: number, unit: number) {
     this.w = Math.max(1, Math.round(w));
     this.h = Math.max(1, Math.round(h));
-    this.dpr = dpr;
+    this.unit = unit;
   }
 
   get aspect() {
     return this.w / this.h;
   }
-  get heightCss() {
-    return this.h / this.dpr;
+  get heightUnits() {
+    return this.h / this.unit;
   }
 
   private fit(scale: number, game: SceneGame) {
     const gl = this.gl,
       zenless = game === 'zenless',
-      k = Math.min(scale, Math.sqrt(MOST_PIXELS / (this.w * this.h)));
-    const w = Math.max(1, Math.round(this.w * k)),
-      h = Math.max(1, Math.round(this.h * k));
+      { w, h, k, cell } = canvasFor(this.w, this.h, this.unit, scale);
     this.scale = k;
+    this.cell = cell;
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
-    const cssW = this.w / this.dpr,
-      fw = Math.max(16, Math.round(Math.min(FIELD_WIDTH, cssW / FIELD_SHARE[game]) * (scale < 0.6 ? 0.8 : 1))),
-      fh = Math.max(9, Math.round((fw * this.h) / this.w));
+    // Limited by area, not by width: a very wide window would otherwise get a field only some lines high.
+    const share = Math.max(FIELD_SHARE[game], Math.sqrt((this.w * this.h) / (this.unit * this.unit * FIELD_PIXELS))),
+      small = (scale < 0.6 ? 0.8 : 1) / (share * this.unit),
+      fw = Math.max(16, Math.round(this.w * small)),
+      fh = Math.max(9, Math.round(this.h * small));
     const key = `${fw} ${fh} ${zenless}`;
     if (key === this.fieldKey) return;
     this.fieldKey = key;
@@ -314,18 +331,19 @@ export class Renderer {
     one('uDay', f.kind.day ? 1 : 0);
     one('uPulse', f.pulse);
     one('uPulseAge', f.pulseAge);
-    one('uDpr', this.dpr * this.scale);
+    one('uUnit', this.unit * this.scale);
     rgb('uBg', f.bg);
     rgb('uAccent', f.accent);
     rgb('uA', f.a);
     rgb('uB', f.b);
     rgb('uGold', f.gold);
+    rgb('uRose', f.rose);
     rgb('uRim', f.rim);
     rgb('uShade', f.shade);
     const inks = f.kind.game === 'zenless' ? f.prints : f.inks;
-    ['uInkA', 'uInkB', 'uInkC', 'uInkD'].forEach((k, i) => {
-      if (inks[i]) rgb(k, inks[i]);
-    });
+    ['uInkA', 'uInkB', 'uInkC'].forEach((k, i) => rgb(k, inks[i]));
+    rgb('uInkD', f.prints[3]);
+    rgb('uInkE', f.prints[4]);
     if (u.uClear) gl.uniform3f(u.uClear, ...f.clear);
     if (u.uBurst) gl.uniform4f(u.uBurst, ...f.burst);
   }
@@ -342,8 +360,7 @@ export class Renderer {
     this.prepare(f.kind, true);
     this.fit(quality.scale, game);
     const W = this.canvas.width,
-      H = this.canvas.height,
-      dpr = this.dpr * this.scale;
+      H = this.canvas.height;
     [this.noise, this.field, this.ridge].forEach((t, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, i === 1 ? null : t);
@@ -358,7 +375,14 @@ export class Renderer {
       gl.useProgram(field.p);
       this.give(field.u, f, this.fw, this.fh);
       gl.bindVertexArray(this.grid);
-      gl.drawElements(gl.TRIANGLES, GRID.x * GRID.y * 6, gl.UNSIGNED_SHORT, 0);
+      // As many columns as keep the cells about square, so that a wide window is worked out as finely as any other.
+      const columns = Math.min(80, Math.max(12, Math.round(this.aspect * GRID_ROWS)));
+      if (columns !== this.columns) {
+        this.columns = columns;
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, gridCells(columns), gl.STATIC_DRAW);
+      }
+      gl.uniform1i(field.u.uColumns, columns);
+      gl.drawElements(gl.TRIANGLES, columns * GRID_ROWS * 6, gl.UNSIGNED_SHORT, 0);
     }
 
     gl.bindVertexArray(this.empty);
@@ -369,10 +393,10 @@ export class Renderer {
     gl.useProgram(comp.p);
     this.give(comp.u, f, W, H);
     if (game === 'zenless') {
-      gl.uniform1f(comp.u.uCell, Math.max(2, Math.round(6.2 * dpr)));
-      const line = Math.max(2, Math.round(3.2 * dpr));
-      gl.uniform2f(comp.u.uLine, 1 / line, day ? 0.022 : 0.1);
-      gl.uniform2f(comp.u.uBand, f.band[0], f.band[1] * dpr);
+      // Two scan lines to every row of dots, so the two patterns never drift against each other.
+      gl.uniform1f(comp.u.uCell, this.cell);
+      gl.uniform2f(comp.u.uLine, 2 / this.cell, day ? 0.022 : 0.1);
+      gl.uniform2f(comp.u.uBand, f.band[0], f.band[1] * this.unit * this.scale);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -404,10 +428,13 @@ export class Renderer {
         gl.uniform1f(sprite.u.uStrength, strength);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(count * quality.sprites));
       };
-      if (game === 'genshin') lay(day ? MOTES : STARS, day ? 90 : SPRITES, 1);
+      // As dense on a wide window as on any other.
+      const wide = starShare(this.aspect);
+      if (game === 'genshin') lay(day ? MOTES : STARS, (day ? 90 : 520) * wide, 1);
       else {
-        lay(STARS, 260, day ? 0.55 : 0.9);
-        lay(STREAKS, 200, day ? 0.7 : 1);
+        lay(STARS, 260 * wide, day ? 0.55 : 0.9);
+        // Entering the game is a jump: three times as many streaks as there are in quiet flight.
+        lay(STREAKS, (180 + 340 * f.pulse) * wide, day ? 0.7 : 1);
       }
     }
     if (f.strokeCount) {
@@ -434,29 +461,4 @@ export class Renderer {
   destroy() {
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
-}
-
-/** Three mountain lines that meet themselves at the ends: sharp far peaks, softer near hills. */
-export function ridges(n: number, rnd: () => number): Float32Array {
-  const out = new Float32Array(n * 4);
-  for (let layer = 0; layer < 3; layer++) {
-    const line = new Float32Array(n);
-    for (let octave = 0; octave < 6; octave++) {
-      const cells = (6 + layer * 2) * 2 ** octave,
-        knots = Array.from({ length: cells }, rnd),
-        amp = 0.55 ** octave * (octave > 3 ? 0.8 - layer * 0.2 : 1);
-      for (let i = 0; i < n; i++) {
-        const x = (i / n) * cells,
-          k = Math.floor(x),
-          f = x - k,
-          s = layer ? f * f * (3 - 2 * f) : f;
-        const v = knots[k] + (knots[(k + 1) % cells] - knots[k]) * s;
-        line[i] += amp * (layer === 2 ? v : 1 - Math.abs(v * 2 - 1));
-      }
-    }
-    const lo = Math.min(...line),
-      hi = Math.max(...line);
-    for (let i = 0; i < n; i++) out[i * 4 + layer] = (line[i] - lo) / (hi - lo);
-  }
-  return out;
 }

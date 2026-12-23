@@ -1,3 +1,5 @@
+import type { Memory } from './types';
+
 /**
  * Decides how much of the scene a computer can carry, from real frame times.
  *
@@ -6,7 +8,7 @@
  * scene. Only when they come clearly faster is the scene the cause.
  */
 export interface Quality {
-  /** Share of the full resolution, per side. */
+  /** Share of the full resolution, per side. On very large windows full is already less than one to one; see the renderer. */
   scale: number;
   /** Share of the stars, streaks and motes. */
   sprites: number;
@@ -21,7 +23,8 @@ export const LADDER: readonly Quality[] = [
   { scale: 0.5, sprites: 1, fps: 60 },
   { scale: 0.5, sprites: 0.5, fps: 60 },
   { scale: 0.5, sprites: 0.5, fps: 30 },
-  { scale: 0.5, sprites: 0.5, fps: 0 }
+  // One picture that stays may cost what it likes.
+  { scale: 1, sprites: 1, fps: 0 }
 ];
 export const STILL = LADDER.length - 1;
 
@@ -55,9 +58,22 @@ export class Governor {
   private calmFrom = -1;
   private wait = FIRST_WAIT;
   private climbed = -Infinity;
+  private eased = false;
 
-  constructor(level = 0) {
+  constructor({ level, wait }: Memory = { level: 0, wait: FIRST_WAIT }) {
     this.level = Math.min(Math.max(0, Math.trunc(level) || 0), STILL);
+    this.wait = Math.min(LONGEST_WAIT, Math.max(FIRST_WAIT, wait || 0));
+  }
+
+  get memory(): Memory {
+    return { level: this.level, wait: this.wait };
+  }
+
+  /** Half the pictures while something else is in front. Calm then proves nothing about full speed, so nothing climbs. */
+  ease(on: boolean) {
+    if (on === this.eased) return;
+    this.eased = on;
+    this.reset();
   }
 
   get quality(): Quality {
@@ -66,13 +82,8 @@ export class Governor {
 
   /** Time between two pictures at the present level: a whole number of display ticks, so motion stays even. */
   get gap(): number {
-    const floor = this.quality.fps === 30 ? 30 : SHORTEST_GAP;
+    const floor = this.eased || this.quality.fps === 30 ? 30 : SHORTEST_GAP;
     return this.pace * Math.max(1, Math.ceil((floor - 0.05) / this.pace));
-  }
-
-  /** Milliseconds until a still scene may try to move again. */
-  get rest(): number {
-    return this.wait;
   }
 
   /** Forget timings, not decisions: after the window was hidden, resized or moved to another display. */
@@ -169,7 +180,7 @@ export class Governor {
       this.climbed = -Infinity;
       this.wait = Math.max(FIRST_WAIT, this.wait / 2);
     }
-    if (this.level > 0 && now - this.calmFrom > this.wait) this.climb(now);
+    if (this.level > 0 && !this.eased && now - this.calmFrom > this.wait) this.climb(now);
   }
 
   private turn(now: number) {

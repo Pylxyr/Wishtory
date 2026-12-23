@@ -1,8 +1,8 @@
 import { Engine } from './engine';
-import type { SceneCall, SceneNews } from './types';
+import type { Memory, SceneCall, SceneNews } from './types';
 
 /** First the page asks whether WebGL2 works here; only then does it hand its canvas over, because it can never take it back. */
-export type SceneOrder = { canvas: OffscreenCanvas; level: number } | { calls: SceneCall[] } | { stop: true };
+export type SceneOrder = { canvas: OffscreenCanvas; memory: Memory | null } | { calls: SceneCall[] } | { stop: true };
 export type SceneAnswer = { able: boolean } | SceneNews;
 
 const post = (m: SceneAnswer) => (self as unknown as { postMessage(m: unknown): void }).postMessage(m);
@@ -22,7 +22,7 @@ function able(): boolean {
 self.onmessage = (e: MessageEvent<SceneOrder>) => {
   const order = e.data;
   try {
-    if ('canvas' in order) engine = new Engine(order.canvas, post, order.level);
+    if ('canvas' in order) engine = new Engine(order.canvas, post, order.memory);
     else if ('stop' in order) {
       engine?.destroy();
       engine = null;

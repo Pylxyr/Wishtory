@@ -3,7 +3,7 @@ export const SPRITE_VS = `#version 300 es
 precision highp float;
 layout(location = 0) in vec4 s;
 uniform vec2 uRes, uPtr;
-uniform float uAspect, uDpr, uPulse, uDim;
+uniform float uAspect, uUnit, uPulse, uDim;
 uniform int uKind;                                    // 0 stars, 1 motes, 2 streaks
 uniform vec3 uLoop;                                   // three slow clocks from 0 to 1
 uniform vec3 uInkA, uInkB, uInkC;
@@ -23,7 +23,7 @@ void main() {
     shape = big ? 1 : 0;
     a = mix(.28, 1., s.z) * (big ? .45 + .55 * beat : .42 + .58 * beat) * mix(1., smoothstep(.26, .50, s.y), uSky);
     vec2 at = s.xy * 2. - 1. - uPtr * .012 * (.4 + s.z * 1.6);
-    gl_Position = vec4(at + q * (r * uDpr + .5) * 2. / uRes, 0., 1.);
+    gl_Position = vec4(at + q * (r * uUnit + .5) * 2. / uRes, 0., 1.);
     ink.rgb = s.z > .8 ? uInkC : mix(uInkA, uInkB, step(.5, fract(s.w * 7.)));
   } else if (uKind == 1) {
     float deep = s.z, k = floor(1. + s.w * 3.);
@@ -35,18 +35,18 @@ void main() {
     at = at * 1.12 - .06;
     float r = mix(1.4, 5.2, deep * deep * deep);
     shape = 2;
-    gl_Position = vec4(at * 2. - 1. - uPtr * .03 * deep + q * (r * uDpr + .5) * 2. / uRes, 0., 1.);
+    gl_Position = vec4(at * 2. - 1. - uPtr * .03 * deep + q * (r * uUnit + .5) * 2. / uRes, 0., 1.);
     ink.rgb = s.w > .72 ? uInkB : uInkA;
   } else {
     float z = 1. - fract(s.z + uLoop.z * floor(2. + 3. * s.w)), turn = s.x * TAU;
     vec2 heart = vec2(.24, .10) + uPtr * -.02, dir = vec2(cos(turn) / uAspect, sin(turn)) * 1.6 * mix(.14, 1.25, s.y) * .35;
-    float len = .010 + .62 * uPulse;
+    float len = .010 + .95 * uPulse;
     vec2 p0 = heart + dir / z, p1 = heart + dir / (z + len * z + .004), along = (p0 - p1) * uRes * .5;
     float L = max(length(along), .001);
     vec2 u = along / L, n = vec2(-u.y, u.x);
-    float w = mix(.65, 1.5, s.w) * (1.25 - z) * uDpr + .5;
+    float w = mix(.65, 1.5, s.w) * (1.25 - z) * uUnit * (1. + 1.5 * uPulse) + .5;
     vec2 m = mix(p1, p0, q.x * .5 + .5);
-    a = smoothstep(1., .5, z) * mix(.3, 1., s.w);
+    a = smoothstep(1., .5, z) * mix(.3, 1., max(s.w, uPulse));
     shape = 3;
     gl_Position = vec4(m + (n * w * q.y + u * w * q.x) * 2. / uRes, 0., 1.);
     ink.rgb = s.w > .7 ? uInkC : mix(uInkA, uInkB, step(.5, fract(s.y * 9.)));
@@ -71,7 +71,7 @@ void main() {
 
 /**
  * Strokes the director places by hand for each picture: constellation lines, meteors, a passing train, burst sparks.
- * a: start and end in window shares. b: width in CSS pixels, strength at the start and at the end, shape (0 line, 1 star, 2 disc).
+ * a: start and end in window shares. b: width in units, strength at the start and at the end, shape (0 line, 1 star, 2 disc).
  */
 export const STROKE_FLOATS = 11;
 export const STROKE_VS = `#version 300 es
@@ -80,14 +80,14 @@ layout(location = 0) in vec4 a;
 layout(location = 1) in vec4 b;
 layout(location = 2) in vec3 c;
 uniform vec2 uRes;
-uniform float uDpr;
+uniform float uUnit;
 out vec2 v;
 out float along;
 flat out vec3 rgb;
 flat out vec4 k;                                      // strength at start and end, shape, half width in pixels
 void main() {
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1., p0 = a.xy * uRes, p1 = a.zw * uRes, d = p1 - p0;
-  float L = length(d), w = b.x * uDpr * .5 + 1.;
+  float L = length(d), w = b.x * uUnit * .5 + 1.;
   vec2 u = L > .01 ? d / L : vec2(1., 0.), n = vec2(-u.y, u.x);
   vec2 at = (p0 + p1) * .5 + u * q.x * (L * .5 + w) + n * q.y * w;
   v = vec2(q.x * (L * .5 + w), q.y * w);

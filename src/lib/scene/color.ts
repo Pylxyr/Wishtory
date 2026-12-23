@@ -82,24 +82,24 @@ export const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t
 const CONTRAST = 4.5 * 1.045;
 
 /**
- * How bright (dark mode) or how dark (light mode) the scene may get so that `ink` still reads at 4.5:1 on any pixel of it.
- * A base colour that is already past that limit moves the limit, since the scene cannot be blamed for the theme.
+ * How bright (dark mode) or how dark (light mode) the scene may get so that every one of the text colours still reads at 4.5:1 on
+ * any pixel of it: the faintest decides. A base colour that is already past that limit moves the limit, since the scene cannot be
+ * blamed for the theme.
  */
-export function brightnessLimit(ink: RGB, bg: RGB, day: boolean): number {
-  const y = luminance(ink),
+export function brightnessLimit(inks: readonly RGB[], bg: RGB, day: boolean): number {
+  const all = inks.map(luminance),
+    y = day ? Math.max(...all) : Math.min(...all),
     base = luminance(bg);
   return day ? Math.min(0.92, Math.max((y + 0.05) * CONTRAST - 0.05, 0.3), base) : Math.max((y + 0.05) / CONTRAST - 0.05, 0.012, base);
 }
 
-/** The faintest text colours of the approved design, used until the page says otherwise. */
-export const DEFAULT_INK = {
-  night: { genshin: '#AEB2C4', star_rail: '#A6AAC6', zenless: '#ADB0A2' },
-  day: { genshin: '#4D5162', star_rail: '#4D5162', zenless: '#4D5162' }
-} as const;
+/** What lies between any colour and gold, as in a sunset. Straight from blue to gold the way leads through grey. */
+export const ROSE: Record<'night' | 'day', RGB> = { night: [0.8, 0.2, 0.33], day: [1, 0.885, 0.86] };
 
 /** The gold of a five-star. As dark as the night has to be, true gold turns olive; amber still reads as gold there. */
-export const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.64, 0.2], day: [0.98, 0.83, 0.47] };
+export const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.58, 0.13], day: [1, 0.85, 0.5] };
 
+/** `#rgb` or `#rrggbb`; null for anything else. */
 export function hex(s: string): RGB | null {
   const m = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(s.trim());
   if (!m) return null;

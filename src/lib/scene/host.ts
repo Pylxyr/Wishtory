@@ -1,5 +1,5 @@
 import type { SceneAnswer, SceneOrder } from './scene.worker';
-import type { SceneCall, SceneNews } from './types';
+import type { Memory, SceneCall, SceneNews } from './types';
 
 export interface Host {
   call(...call: SceneCall): void;
@@ -43,7 +43,7 @@ function startWorker(): Promise<Worker | null> {
  */
 export async function openScene(
   canvas: HTMLCanvasElement,
-  level: number,
+  memory: Memory | null,
   tell: (news: SceneNews) => void,
   gone: () => boolean
 ): Promise<Host | null> {
@@ -59,7 +59,7 @@ export async function openScene(
     };
     worker.onerror = () => tell({ kind: 'failed' });
     const off = canvas.transferControlToOffscreen();
-    send({ canvas: off, level }, [off]);
+    send({ canvas: off, memory }, [off]);
     // Calls made in one go travel together, so the worker never draws half a change.
     let batch: SceneCall[] = [];
     return {
@@ -80,7 +80,7 @@ export async function openScene(
   try {
     const { Engine } = await import('./engine');
     if (gone()) return null;
-    const engine = new Engine(canvas, tell, level);
+    const engine = new Engine(canvas, tell, memory);
     return {
       call: (name, ...args) => {
         try {
