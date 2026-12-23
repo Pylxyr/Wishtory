@@ -17,20 +17,24 @@
 
 <div class={['notice', kind]} role={kind === 'error' ? 'alert' : 'status'}>
   <span class="mark"><Icon name={kind === 'ok' ? 'check' : kind === 'error' ? 'warning' : 'info'} /></span>
-  <div class="words">{#if title}<b>{title}</b>{/if}{#if children}<div>{@render children()}</div>{/if}</div>
-  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  <div class="content">
+    <div class="words">{#if title}<b>{title}</b>{/if}{#if children}<div>{@render children()}</div>{/if}</div>
+    {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  </div>
   {#if onclose}<IconButton icon="close" label="Close this message" onclick={onclose} />{/if}
 </div>
 
 <style>
   .notice {
-    display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    display: flex; align-items: center; gap: var(--space-3); min-height: 3.5rem; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-control);
   }
   .mark { display: inline-flex; color: var(--accent); }
   .ok .mark { color: var(--ok); }
   .error { border-color: var(--err); }
   .error .mark { color: var(--err); }
+  /* Without room for both, the buttons go below the words; the cross stays at the edge. */
+  .content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
   .words { flex: 1 1 16ch; min-width: 0; max-width: var(--measure); overflow-wrap: anywhere; }
   .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 </style>

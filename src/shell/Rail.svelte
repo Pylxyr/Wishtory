@@ -19,7 +19,7 @@
   <span class="space"></span>
   <button type="button" class={['tile', { on: !inGame }]} aria-label={settings} aria-current={inGame ? undefined : 'page'}
     {@attach tip(settings, { keys: 'Ctrl+,', side: 'right' })} onclick={() => session.openPage('settings')}>
-    <Icon name="settings" size={24} />{#if notes.length}<span class="dot"></span>{/if}
+    <Icon name="settings" size={1.5} />{#if notes.length}<span class="dot"></span>{/if}
   </button>
 </nav>
 
@@ -27,13 +27,13 @@
   .rail { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-3) 0 var(--space-4); overflow: auto; scrollbar-width: none; background: color-mix(in oklab, var(--bg) 55%, transparent); }
   .space { flex: 1; }
   .tile {
-    position: relative; display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--radius-control);
+    position: relative; display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: var(--radius-control);
     color: var(--muted); font-size: var(--size-small); font-weight: 600; transition: transform var(--quick) var(--ease-out);
   }
   .tile:hover { color: var(--text); background: var(--hover); }
   .tile:active { transform: scale(0.97); }
   .tile.on { background: var(--accent); color: var(--accent-ink); }
   .tile:focus-visible { outline-offset: 1px; }
-  .dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+  .dot { position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--gold); }
   .on .dot { background: var(--accent-ink); }
 </style>

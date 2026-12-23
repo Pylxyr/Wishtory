@@ -39,8 +39,7 @@
 </div>
 
 <style>
-  .tabs { display: flex; flex-wrap: wrap; column-gap: var(--space-5); }
-  @media (max-width: 1279.98px) { .tabs { column-gap: var(--space-4); } }
+  .tabs { display: flex; flex-wrap: wrap; column-gap: var(--tab-gap, var(--space-5)); }
   button { position: relative; min-height: var(--control-height); color: var(--muted); font-weight: 500; white-space: nowrap; }
   button:hover { color: var(--text); }
   button[aria-selected='true'] { color: var(--text); font-weight: 600; }
@@ -48,9 +47,9 @@
   .label { display: inline-grid; }
   .label::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
   button::after {
-    content: ''; position: absolute; inset: auto 0 4px; height: 2px; background: var(--accent); transform: scaleX(0);
+    content: ''; position: absolute; inset: auto 0 0.25rem; height: 0.125rem; background: var(--accent); transform: scaleX(0);
     transition: transform var(--calm) var(--ease-out);
   }
   button[aria-selected='true']::after { transform: none; }
-  .dot { position: absolute; top: 8px; right: -8px; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+  .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--gold); }
 </style>

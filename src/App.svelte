@@ -69,7 +69,7 @@
                 </EmptyState>
               {/snippet}
             </svelte:boundary>
-          {:else}<Skeleton height={320} />{/if}
+          {:else}<Skeleton height={20} />{/if}
         </div>
       {/key}
     </main>
@@ -80,11 +80,15 @@
 <Tooltip />
 
 <style>
-  .app { position: relative; display: grid; grid-template-columns: 80px minmax(0, 1fr); height: 100%; }
-  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .status { display: grid; gap: var(--space-3); padding: 0 var(--gutter); }
-  .page { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-6); }
+  .app { position: relative; display: grid; grid-template: minmax(0, 1fr) / 5rem minmax(0, 1fr); height: 100%; }
+  /* The page gets exactly what is left, so `height: 100%` fills it. Only in a window lower than any real one, one that was
+     zoomed in, does the page keep a height of its own and the bar scroll away. */
+  main { display: grid; grid-template: auto auto minmax(14rem, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden auto; }
+  .status { display: grid; gap: var(--space-3); width: 100%; max-width: calc(var(--wide) + 2 * var(--gutter)); margin-inline: auto; padding: 0 var(--gutter); }
+  /* `@container page (width < 50rem)`, and `cqw` and `cqh`, measure this box without its padding. */
+  .page { container: page / size; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-5); }
   .page:focus-visible { outline-offset: -2px; }
-  @media (max-width: 979.98px) { .app { grid-template-columns: 64px minmax(0, 1fr); } }
+  @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
+  @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
   main.failed { position: relative; display: grid; place-content: center; height: 100%; padding: var(--gutter); }
 </style>

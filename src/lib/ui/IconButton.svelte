@@ -13,7 +13,7 @@
   let { icon, label, keys, class: extra, ...rest }: Props = $props();
 </script>
 
-<button type="button" aria-label={label} {...rest} class={['icon-button', extra]} {@attach tip(label, { keys })}><Icon name={icon} size={20} /></button>
+<button type="button" aria-label={label} {...rest} class={['icon-button', extra]} {@attach tip(label, { keys })}><Icon name={icon} size={1.25} /></button>
 
 <style>
   .icon-button {

@@ -17,7 +17,7 @@
 
 <button type="button" {...rest} class={['button', kind, { small, busy, bare: !icon }, extra]} aria-busy={busy || undefined} aria-disabled={busy || undefined}
   onclick={busy ? undefined : onclick}>
-  {#if busy}<span class="turning"><Icon name="refresh" size={16} /></span>{:else if icon}<Icon name={icon} size={16} />{/if}
+  {#if busy}<span class="turning"><Icon name="refresh" size={1} /></span>{:else if icon}<Icon name={icon} size={1} />{/if}
   {@render children()}
 </button>
 
@@ -43,8 +43,8 @@
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
   .button:disabled { opacity: 0.5; }
   .busy { cursor: progress; }
-  /* The sign that it is working takes its room (16 wide and a gap of 8) from the sides, so the button keeps its width. */
-  .busy.bare { padding: 0 calc(var(--side) - 12px); }
+  /* The sign that it is working takes its room (1rem wide and a gap of 0.5) from the sides, so the button keeps its width. */
+  .busy.bare { padding: 0 calc(var(--side) - 0.75rem); }
 
   /* Shows after a moment, so what is done at once never flashes it. */
   .turning { display: inline-flex; animation: turn 900ms linear infinite, appear var(--instant) var(--instant) both; }

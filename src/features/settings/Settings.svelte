@@ -3,4 +3,4 @@
 </script>
 
 <!-- Task U6 fills this page in. -->
-<Look />
+<div class="column"><Look /></div>

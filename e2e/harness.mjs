@@ -30,18 +30,108 @@ export async function startApp() {
   throw new Error('Vite did not start in time');
 }
 
-export async function openBrowser({ width = 1360, height = 900, scheme = 'dark', init } = {}) {
+async function launch() {
   const sandbox = process.env.PW_NO_SANDBOX || (process.getuid && process.getuid() === 0);
-  const browser = await chromium.launch({
-    executablePath: process.env.PW_CHROMIUM || undefined,
-    args: sandbox ? ['--no-sandbox', '--disable-gpu'] : []
-  });
-  const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
+  return chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, args: sandbox ? ['--no-sandbox', '--disable-gpu'] : [] });
+}
+
+/**
+ * A window of its own, with nothing saved from another. `prefs` are saved choices (see `state/prefs`), `store` other
+ * entries of the storage such as `{ 'wishtory.page': 'history' }`, `init` a script that runs before the app, for example
+ * to set `__wishtoryMock`. `errors` fills with what the page reports.
+ */
+async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark', still = false, prefs, store = {}, init } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion: still ? 'reduce' : 'no-preference' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && !/enka|githubusercontent|ERR_|Failed to load resource/.test(m.text()) && errors.push(m.text()));
   await page.route(/enka\.network|githubusercontent/, (r) => r.abort()); // pictures fall back to initials
+  await page.addInitScript((entries) => {
+    if (sessionStorage.getItem('seeded')) return; // a reload keeps what the page saved
+    sessionStorage.setItem('seeded', '1');
+    for (const [key, value] of entries) localStorage.setItem(key, value);
+  }, Object.entries(prefs ? { 'wishtory.prefs.v1': JSON.stringify(prefs), ...store } : store));
   if (init) await page.addInitScript(init);
-  return { browser, context, page, errors };
+  return { context, page, errors };
+}
+
+export async function openBrowser(options) {
+  const browser = await launch();
+  return { browser, ...(await openWindow(browser, options)) };
+}
+
+/**
+ * The windows everything has to work in: the smallest one, halves and quarters of a screen, 720p and small laptops with a
+ * taskbar, up to 4K, ultrawide and upright screens.
+ */
+export const SIZES = [
+  [640, 480], [960, 504], [960, 1008], [1280, 640], [1280, 720], [1366, 768], [1536, 864], [1920, 1080], [2560, 1080], [2560, 1440],
+  [3440, 1440], [3840, 1600], [3840, 2160], [5120, 1440], [1080, 1920]
+];
+
+/**
+ * What does not fit on the screen as it is now, in words; nothing when all is well. It finds what reaches out of the window
+ * or needs scrolling sideways, text that is cut off, and text that lies over other text (a menu, a dialog or a message may
+ * lie over the page). `oneScreen` also reports a page that has to be scrolled.
+ */
+export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneScreen) => {
+  const found = [], area = document.querySelector('#page');
+  const say = (e) => `"${(e.ariaLabel || e.textContent || e.className || e.tagName).toString().trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
+  for (const box of [document.documentElement, area]) if (box.scrollWidth > box.clientWidth) found.push(`${box.id || 'the window'} scrolls sideways, ${box.scrollWidth} in ${box.clientWidth}`);
+  if (oneScreen && area.scrollHeight > area.clientHeight) found.push(`the page is ${area.scrollHeight} high and has ${area.clientHeight}`);
+  const texts = [];
+  for (const e of document.querySelectorAll('body *')) {
+    if (e.closest('.visually-hidden, [aria-hidden=true], dialog:not([open])') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    const text = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
+    if (!text.length && !e.matches('button, input, select, img')) continue;
+    const box = e.getBoundingClientRect();
+    if (box.left < -1 || box.right > innerWidth + 1) found.push(`${say(e)} reaches out of the window`);
+    let seen = true, reachX = false, reachY = false; // what a scrolling box hides can be scrolled to
+    for (let up = e; up && up !== document.body; up = up.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(up), edge = up.getBoundingClientRect();
+      if (overflowY !== 'visible' && (box.bottom <= edge.top || box.top >= edge.bottom)) seen = false;
+      const cutX = !reachX && /hidden|clip/.test(overflowX) && (up === e ? e.scrollWidth > e.clientWidth + 1 : box.right > edge.right + 1);
+      const cutY = !reachY && /hidden|clip/.test(overflowY) && (up === e ? e.scrollHeight > e.clientHeight + 4 : box.bottom > edge.bottom + 1);
+      if ((cutX || cutY) && !e.matches('input, select')) { found.push(`${say(e)} is cut off`); break; }
+      reachX ||= /auto|scroll/.test(overflowX); reachY ||= /auto|scroll/.test(overflowY);
+    }
+    if (seen) for (const node of text) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); // what lies under something else is not read
+        if (top && (top === e || e.contains(top) || top.contains(e))) texts.push({ e, r, layer: e.closest('dialog, [popover]') });
+      }
+    }
+  }
+  texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => {
+    const wide = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), high = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+    if (a.e !== b.e && a.layer === b.layer && wide > 2 && high > Math.min(a.r.height, b.r.height) * 0.4) found.push(`${say(a.e)} lies over ${say(b.e)}`);
+  }));
+  return [...new Set(found)];
+}, oneScreen);
+
+/**
+ * Opens the app at every one of `SIZES` at once and returns what does not fit, as lines like `640x480: "Refresh" is cut off`,
+ * together with every error a window reported. An empty list is what a test wants:
+ *
+ *     assert.deepEqual(await atEverySize(app.url, { store: { 'wishtory.page': 'history' }, shots: 'e2e/out/history' }), []);
+ *
+ * Takes the options of a window, and: `query` for the mock ("?pulls=0"), `oneScreen` for a page that must not need
+ * scrolling, `act(page, size)` to do something before looking, and `shots`, a path that gets "-640x480.png" added.
+ */
+export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, act, shots, ...options } = {}) {
+  const browser = await launch();
+  try {
+    return (await Promise.all(sizes.map(async ([width, height]) => {
+      const { page, errors } = await openWindow(browser, { still: true, ...options, width, height });
+      await page.goto(`${url}/${query}`, { timeout: 90_000 });
+      await page.locator('#page[aria-busy=false]').waitFor({ timeout: 90_000 });
+      await page.waitForTimeout(300); // until fonts and first answers are there
+      await act?.(page, [width, height]);
+      if (shots) await page.screenshot({ path: `${shots}-${width}x${height}.png` });
+      return [...(await misfits(page, { oneScreen })), ...errors].map((line) => `${width}x${height}: ${line}`);
+    }))).flat();
+  } finally { await browser.close(); }
 }

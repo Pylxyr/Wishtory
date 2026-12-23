@@ -16,6 +16,6 @@
 </div>
 
 <style>
-  .empty { display: grid; justify-items: start; gap: var(--space-3); max-width: 56ch; padding: var(--space-6) 0; }
-  .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }
+  .empty { display: grid; justify-items: center; gap: var(--space-3); max-width: 56ch; margin: auto; padding: var(--space-6) 0; text-align: center; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); margin-top: var(--space-2); }
 </style>

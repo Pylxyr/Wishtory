@@ -18,9 +18,10 @@
     confirm?: boolean;
     /** Turns off closing with Escape, the cross or a click outside while something is being done. */
     locked?: boolean;
+    /** In rem. It never gets wider than the window. */
     width?: number;
   }
-  let { open = $bindable(), title, children, actions, onclose, confirm = false, locked = false, width = 480 }: Props = $props();
+  let { open = $bindable(), title, children, actions, onclose, confirm = false, locked = false, width = 30 }: Props = $props();
   const id = $props.id();
 
   /** The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. */
@@ -53,7 +54,7 @@
 
 {#if open}
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
-  <dialog role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}px" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
+  <dialog role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
@@ -73,13 +74,13 @@
     background: var(--panel-2); color: var(--text); box-shadow: var(--float); animation: rise var(--calm) var(--ease-out);
   }
   dialog::backdrop { background: rgb(0 0 0 / 0.6); animation: dim var(--calm) var(--ease-out); }
-  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(0.5rem); } }
   @keyframes dim { from { opacity: 0; } }
   /* Title and buttons stay in view; a long text scrolls between them. */
   .content { --edge: var(--space-5); display: flex; flex-direction: column; max-height: calc(100vh - 2 * var(--space-4)); }
-  h2 { font-size: var(--size-h3); padding: var(--edge) calc(var(--edge) + 44px) var(--space-3) var(--edge); }
+  h2 { font-size: var(--size-h3); padding: var(--edge) calc(var(--edge) + var(--control-height)) var(--space-3) var(--edge); }
   .content > :global(.cross) { position: absolute; top: calc(var(--edge) - var(--space-2)); right: calc(var(--edge) - var(--space-2)); }
   .body { display: grid; gap: var(--space-4); overflow: auto; min-height: 0; padding: var(--space-1) var(--edge) var(--edge); }
   footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--edge); border-top: 1px solid var(--line); }
-  @media (max-width: 979.98px) { .content { --edge: var(--space-4); } }
+  @media (max-width: 639.98px), (max-height: 559.98px) { .content { --edge: var(--space-4); } }
 </style>

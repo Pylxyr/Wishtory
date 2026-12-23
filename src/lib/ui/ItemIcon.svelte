@@ -9,6 +9,7 @@
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string; rank: number;
+    /** Its width and height in rem. */
     size?: number;
     /** Set where no name stands next to it: the picture then says it to a screen reader and in a tooltip. Not enough for a
         name that is nowhere else on the screen: a tooltip is out of reach for the keyboard. */
@@ -16,7 +17,7 @@
     /** Only for an item of another game than the open one. */
     game?: GameId;
   }
-  let { id, name, rank, size = 36, alone = false, game }: Props = $props();
+  let { id, name, rank, size = 2.25, alone = false, game }: Props = $props();
 
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
@@ -25,11 +26,11 @@
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
 </script>
 
-<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}px" {@attach tip(alone ? name : null)}
+<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}rem" {@attach tip(alone ? name : null)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
-    <img src={artSrc(url)} alt="" width={size} height={size} loading="lazy" referrerpolicy="no-referrer" class={{ visible }}
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible }}
       onload={() => { pictures.loaded(url); arrived = url; }} onerror={() => pictures.failed(url)} />
   {/if}
 </span>

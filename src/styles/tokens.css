@@ -14,23 +14,26 @@
 
   /* Type. Three sizes for text: what a page says is 16 or 14, never 12, which is for times, notes and keys. Titles grow from
      16 in steps of 1.2. Three weights: 400 for text, 500 for what can be chosen, 600 for labels and what is chosen.
-     `games.css` gives each game its display face, for names and big numbers, never for running text. */
+     `games.css` gives each game its display face, for names and big numbers, never for running text.
+     The numbers here are pixels in a 1080p window: 16 is 1rem, and a rem grows with the window (see `base.css`). */
   --font-body: 'Onest Variable', 'Segoe UI', system-ui, sans-serif;
   --font-display: var(--font-body); --display-weight: 500;
-  --size-note: 12px; --size-small: 14px; --size-body: 16px;
-  --size-h3: 19px; --size-h2: 23px; --size-h1: 33px; --size-number: 118px;
+  --size-note: 0.75rem; --size-small: 0.875rem; --size-body: 1rem;
+  --size-h3: 1.1875rem; --size-h2: 1.4375rem; --size-h1: 2.0625rem; --size-number: 7.375rem;
 
   /* Space: 4 and 8 inside a part, from 16 up between parts. */
-  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+  --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem; --space-4: 1rem; --space-5: 1.5rem; --space-6: 2rem; --space-7: 3rem;
   /* Left and right edge of every page. */
-  --gutter: 40px;
+  --gutter: 2.5rem;
   /* Running text is never wider than this, however wide the window is. */
   --measure: 70ch;
+  /* The most a page of text or fields takes, and one of lists or panels: classes `column` and `wide`. */
+  --column: 64rem; --wide: 144rem;
 
   /* Shape: `--radius` is a panel's corner, `--radius-control` a button's or a field's. */
-  --radius: 18px; --radius-control: 12px;
-  /* The height of what a page is used with, and of what is only sometimes needed. Rows of a dense list may go down to 32. */
-  --control-height: 44px; --control-height-small: 36px;
+  --radius: 1.125rem; --radius-control: 0.75rem;
+  /* The height of what a page is used with, and of what is only sometimes needed. Rows of a dense list may go down to 2rem. */
+  --control-height: 2.75rem; --control-height-small: 2.25rem;
 
   /* Depth is a border and a lighter surface; only what floats over the page adds this. `[data-mode]` picks it. */
   --float: inset 0 1px 0 rgb(255 255 255 / 0.06);
@@ -40,9 +43,10 @@
   --instant: 100ms; --quick: 150ms; --calm: 200ms; --slow: 300ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
 }
-:root[data-mode='light'] { --float: 0 8px 24px rgb(0 0 0 / 0.07); }
+:root[data-mode='light'] { --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07); }
 
-/* Three widths to design for. Wide is 1280 and up. Medium goes down to 980, the smallest window. Narrow is below that and
-   only happens when the person zooms in: 490 is the smallest window at 200%. */
-@media (max-width: 1279.98px) { :root { --gutter: 24px; } }
-@media (max-width: 979.98px) { :root { --gutter: 16px; } }
+/* The frame has three widths: wide from 1280, medium, and narrow below 900. The smallest window is 640 by 480; below that it
+   is a window that was zoomed in. Pixels are right here: a rem in a media query is always 16 px, and so is a real one in
+   every window less than 1920 wide. A page asks its own room instead: `@container page (width < 50rem)`. */
+@media (max-width: 1279.98px) { :root { --gutter: 1.5rem; } }
+@media (max-width: 899.98px) { :root { --gutter: 1rem; } }

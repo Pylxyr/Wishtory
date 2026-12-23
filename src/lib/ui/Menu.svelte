@@ -104,7 +104,7 @@
       {#if item.separate}<hr />{/if}
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
         onclick={() => choose(item)} onpointermove={(e) => e.currentTarget.focus()}>
-        <span class="mark">{#if item.checked}<Icon name="check" size={16} />{:else if item.icon}<Icon name={item.icon} size={16} />{/if}</span>
+        <span class="mark">{#if item.checked}<Icon name="check" size={1} />{:else if item.icon}<Icon name={item.icon} size={1} />{/if}</span>
         <span class="words">{item.label}{#if item.detail}<span class="muted small">{item.detail}</span>{/if}</span>
       </button>
     {/each}
@@ -113,19 +113,19 @@
 
 <style>
   .menu {
-    position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 220px; max-width: min(340px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+    position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 13.75rem; max-width: min(21.25rem, calc(100vw - 1rem)); max-height: calc(100vh - 1rem);
     overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
     box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
-  @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+  @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
   button {
-    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 40px; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
-    border-radius: calc(var(--radius-control) - 5px); text-align: left;
+    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+    border-radius: calc(var(--radius-control) - var(--space-1)); text-align: left;
   }
   button:focus { outline: none; background: var(--accent); color: var(--accent-ink); }
   button:focus .muted { color: inherit; }
   button:disabled { cursor: default; color: var(--muted); }
-  .mark { width: 16px; flex: none; }
+  .mark { width: 1rem; flex: none; }
   .words { display: grid; overflow-wrap: anywhere; }
   hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-1) 0; }
 </style>

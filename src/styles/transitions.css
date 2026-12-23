@@ -10,8 +10,8 @@
 ::view-transition-old(page) { animation: leave var(--instant) var(--ease-in) both; }
 ::view-transition-new(page) { animation: enter var(--calm) var(--ease-out) both; }
 
-:root { --from: 8px; }
-:root[data-move='back'] { --from: -8px; }
+:root { --from: 0.5rem; }
+:root[data-move='back'] { --from: -0.5rem; }
 @keyframes leave { to { opacity: 0; } }
 @keyframes enter { from { opacity: 0; transform: translateX(var(--from)); } }
 
@@ -29,9 +29,9 @@
 :root[data-move='game'][data-game='zenless']::view-transition-old(page) { animation: leave var(--instant) steps(1) both; }
 :root[data-move='game'][data-game='zenless']::view-transition-new(page) { animation: channel var(--calm) steps(1) both; }
 @keyframes channel {
-  0% { clip-path: inset(49% 0 49% 0); transform: translateX(-14px); }
-  25% { clip-path: inset(34% 0 22% 0); transform: translateX(10px); }
-  50% { clip-path: inset(8% 0 40% 0); transform: translateX(-6px); }
-  75% { clip-path: inset(3% 0 0 0); transform: translateX(3px); }
+  0% { clip-path: inset(49% 0 49% 0); transform: translateX(-0.875rem); }
+  25% { clip-path: inset(34% 0 22% 0); transform: translateX(0.625rem); }
+  50% { clip-path: inset(8% 0 40% 0); transform: translateX(-0.375rem); }
+  75% { clip-path: inset(3% 0 0 0); transform: translateX(0.1875rem); }
   100% { clip-path: none; transform: none; }
 }

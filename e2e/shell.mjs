@@ -1,21 +1,14 @@
 // Checks what every page stands on, in a real browser on the mock: moving between games, accounts and pages, the
 // keyboard, and focus. Run `npm run e2e:shell`; E2E_URL uses a server that is already running.
 import assert from 'node:assert/strict';
-import { openBrowser, startApp } from './harness.mjs';
+import { atEverySize, misfits, openBrowser, startApp } from './harness.mjs';
 
 const app = await startApp();
 let failed = 0;
 
 /** Runs one check in a window of its own. */
-async function check(name, { query = '', prefs = {}, store = {}, mock, ...options }, run) {
-  const { browser, page, errors } = await openBrowser(options);
-  await page.addInitScript(([p, s]) => {
-    if (sessionStorage.getItem('seeded')) return;
-    sessionStorage.setItem('seeded', '1');
-    localStorage.setItem('wishtory.prefs.v1', JSON.stringify(p));
-    for (const [key, value] of Object.entries(s)) localStorage.setItem(key, value);
-  }, [prefs, store]);
-  if (mock) await page.addInitScript(mock);
+async function check(name, { query = '', mock, ...options }, run) {
+  const { browser, page, errors } = await openBrowser({ init: mock, ...options });
   try {
     await page.goto(`${app.url}/${query}`);
     await page.locator('#page h2').first().waitFor();
@@ -254,23 +247,123 @@ await check('every icon button says its name and shortcut in a tooltip', {}, asy
   assert.equal(await page.locator('[title]').count(), 0);
 });
 
-await check('the smallest window zoomed to 200% shows everything', { width: 490, height: 320 }, async (page) => {
-  await page.evaluate(async () => {
-    const { backend } = await import('/src/lib/backend/client.ts');
-    const { library, session } = await import('/src/lib/state/index.ts');
-    await backend.setAccountNickname('genshin', session.account.uid, 'Wise and Belle of the Random Play shop');
-    await library.reload();
+/** The longest name an account can have, on every account. */
+const LONG = 'Wise and Belle of the Random Play shop 40';
+const longNames = `window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: '${LONG}' })) };`;
+
+/** Runs something that goes through every size by itself, and reports what it returns: a list of what is wrong. */
+async function checkSizes(name, options) {
+  const wrong = await atEverySize(app.url, options).catch((e) => [String(e.message)]);
+  if (wrong.length) failed++;
+  console.log(wrong.length ? `FAIL ${name}\n     ${wrong.slice(0, 20).join('\n     ')}` : `ok   ${name}`);
+}
+/** Goes through what `steps` do and looks after each one. Whatever does not fit fails the window it happened in. */
+const looking = (steps) => async (page) => {
+  for (const [what, step] of Object.entries(steps)) {
+    await step(page);
+    await page.waitForTimeout(150);
+    assert.deepEqual(await misfits(page), [], `${what} at ${JSON.stringify(page.viewportSize())}`);
+  }
+};
+const press = (key) => (page) => page.keyboard.press(key);
+
+await checkSizes('every page, game and dialog fits every window, with the longest account name', {
+  init: longNames,
+  act: looking({
+    'Star Rail': press('Control+2'), Zenless: press('Control+3'), Settings: press('Control+,'), About: press('F1'),
+    Import: async (page) => { await tab(page, 'Import and export').click(); }, Genshin: press('Control+1'),
+    'the account menu': async (page) => { await page.getByRole('button', { name: /^Account:/ }).click(); await page.getByRole('menu').waitFor(); },
+    'the link dialog': async (page) => { await page.getByRole('menuitem', { name: 'Use a history link' }).click(); await page.getByRole('dialog').waitFor(); },
+    'a finished refresh': async (page) => { await page.keyboard.press('Escape'); await page.keyboard.press('Control+r'); await page.getByText('10 new pulls saved.').waitFor(); }
+  })
+});
+await checkSizes('every part of the kit fits every window, with dialogs and messages', {
+  query: '?gallery',
+  act: looking({
+    messages: async (page) => { for (const name of ['Show a success', 'Show a note', 'Show an error']) await page.getByRole('button', { name }).click(); },
+    'a long dialog': async (page) => { await page.getByRole('button', { name: 'Open a long dialog' }).click(); await page.getByRole('button', { name: 'Close it' }).hover(); }
+  })
+});
+
+// 640 by 480 is the smallest window; these are it, and a small laptop's, zoomed in as far as WCAG asks for.
+await checkSizes('a window that was zoomed in shows everything', {
+  sizes: [[490, 320], [320, 256]], init: longNames,
+  act: looking({
+    Zenless: press('Control+3'), Settings: press('Control+,'), Genshin: press('Control+1'),
+    'the end of the page': async (page) => { await page.locator('main').evaluate((e) => { e.scrollTop = e.scrollHeight; }); assert.ok((await page.locator('#page').boundingBox()).height >= 200); }
+  })
+});
+
+await check('a page has exactly the height that is left, whatever stands above it', { query: '?slow=1', width: 960, height: 504 }, async (page) => {
+  await page.locator('#page').evaluate((e) => { e.innerHTML = '<div id="full" style="height:100%"></div>'; });
+  const left = () => page.evaluate(() => {
+    const area = document.querySelector('#page'), full = document.querySelector('#full').getBoundingClientRect(), style = getComputedStyle(area);
+    return { scrolls: area.scrollHeight > area.clientHeight, gap: Math.round(innerHeight - full.bottom - parseFloat(style.paddingBottom)), height: Math.round(full.height) };
   });
-  await page.getByText('Wise and Belle of the Random Play shop').waitFor();
-  for (const key of ['Control+1', 'Control+2', 'Control+3', 'Control+,']) {
+  const before = await left();
+  assert.deepEqual([before.scrolls, before.gap], [false, 0]);
+  await page.keyboard.press('Control+r');
+  await page.getByText(/Reading/).waitFor();
+  const during = await left();
+  assert.deepEqual([during.scrolls, during.gap], [false, 0]);
+  assert.ok(during.height < before.height - 40, 'the strip takes its room from the page');
+});
+
+await check('everything grows with the window, and a list keeps its place while it does', { query: '?gallery', width: 1920, height: 1080 }, async (page) => {
+  const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const button = async () => (await page.getByRole('button', { name: 'Refresh', exact: true }).first().boundingBox()).height;
+  for (const [width, height, px] of [[640, 480, 16], [1080, 1920, 16], [2560, 1080, 16], [2560, 1440, 19.2], [5120, 1440, 19.2], [3840, 2160, 25.6], [7680, 4320, 25.6], [1920, 1080, 16]]) {
+    await page.setViewportSize({ width, height });
+    await becomes(async () => Math.round((await size()) * 10) / 10, px);
+    await becomes(async () => Math.abs((await button()) - 2.75 * px) < 0.6, true);
+  }
+  const list = page.getByRole('list', { name: 'Example rows' });
+  /** The row at the top edge, and how much of it is above the edge, as a share of its height. */
+  const place = () => list.evaluate(async (box) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); // what is there after the next frame
+    const edge = box.getBoundingClientRect().top;
+    for (const row of box.querySelectorAll('[role=listitem]')) {
+      const r = row.getBoundingClientRect();
+      if (r.bottom > edge + 0.5) return [row.textContent.trim(), (edge - r.top) / r.height];
+    }
+  });
+  await list.evaluate((box) => { box.scrollTop = 1_234_567; });
+  await page.waitForTimeout(100);
+  const [row, share] = await place();
+  for (let i = 0; i <= 40; i++) { // dragged to a 4K screen and back, in small steps
+    const k = 1 + (i <= 20 ? i : 40 - i) / 20;
+    await page.setViewportSize({ width: Math.round(1920 * k), height: Math.round(1080 * k) });
+    const now = await place();
+    assert.equal(now?.[0], row, `step ${i}`);
+    assert.ok(Math.abs(now[1] - share) < 0.06, `step ${i}: ${now[1]} instead of ${share}`);
+  }
+  await list.evaluate((box) => { box.scrollTop = box.scrollHeight; }); // from the end the browser would cut the place short
+  await page.waitForTimeout(100);
+  await page.setViewportSize({ width: 3840, height: 2160 });
+  await list.getByText('Row 49,999', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.waitForTimeout(100);
+  await list.getByText('Row 49,999', { exact: true }).waitFor();
+});
+
+await check('a page of a game shows the name of the account and never its UID', {
+  mock: () => { window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a, i) => ({ ...a, nickname: i ? null : a.nickname })) }; }
+}, async (page) => {
+  const uids = await page.evaluate(async () => (await import('/src/lib/state/index.ts')).library.accounts.map((a) => a.uid));
+  assert.ok(uids.length > 3);
+  const shown = async () => { const text = await page.locator('body').innerText(); return uids.filter((uid) => text.includes(uid)); };
+  for (const key of ['Control+1', 'Control+2', 'Control+3']) {
     await page.keyboard.press(key);
     await page.waitForTimeout(400);
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('nav button, header *, #page')].filter((e) => {
-      const box = e.getBoundingClientRect();
-      return !e.closest('.visually-hidden') && box.width && (box.right > innerWidth || box.bottom > innerHeight || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === 'hidden');
-    }).map((e) => e.outerHTML.slice(0, 80))), []);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 490);
+    assert.deepEqual(await shown(), []);
   }
+  await page.keyboard.press('Control+1');
+  const button = page.getByRole('button', { name: /^Account:/ });
+  await button.click();
+  await page.getByRole('menuitemradio', { name: /^Account 2/ }).click();
+  await becomes(async () => (await button.innerText()).replace(/\s+/g, ' ').trim(), 'Account: Account 2');
+  await button.click();
+  assert.equal((await shown()).length, 2);
 });
 
 await check('the shortcuts', {}, async (page) => {

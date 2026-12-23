@@ -22,12 +22,12 @@
   .disabled { opacity: 0.5; cursor: default; }
   .words { display: grid; flex: 1; max-width: var(--measure); }
   input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
-  .track { position: relative; flex: none; width: 44px; height: 24px; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--panel-2); }
+  .track { position: relative; flex: none; width: 2.75rem; height: 1.5rem; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--panel-2); }
   .track::after {
-    content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: calc(var(--radius-control) - 4px); background: var(--muted);
+    content: ''; position: absolute; top: calc(0.25rem - 1px); left: calc(0.25rem - 1px); width: 1rem; height: 1rem; border-radius: calc(var(--radius-control) - var(--space-1)); background: var(--muted);
     transition: transform var(--quick) var(--ease-out);
   }
   input:checked + .track { background: var(--accent); border-color: transparent; }
-  input:checked + .track::after { background: var(--accent-ink); transform: translateX(20px); }
+  input:checked + .track::after { background: var(--accent-ink); transform: translateX(1.25rem); }
   input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

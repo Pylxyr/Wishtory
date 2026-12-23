@@ -16,11 +16,11 @@
   let count = $state(61);
   let picked = $state('Furina');
   let list = $state<VirtualList>();
-  const rowHeight = (i: number) => (i % 25 === 0 ? 34 : 48);
+  const rowHeight = (i: number) => (i % 25 === 0 ? 2.125 : 3);
   const shown = $derived(catalog.items.filter((i) => i.game === session.info.key && i.rarity > 3).slice(0, 14));
 </script>
 
-<div class="gallery">
+<div class="wide panels">
   <Look />
 
   <Panel title="Buttons">
@@ -78,14 +78,14 @@
     <p data-account={session.account?.uid}>{session.info.name}, {session.account?.uid ?? 'no account'}</p>
     {#if library.pity}
       <ul data-pity>{#each library.pity as pool (pool.pool)}<li>{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
-    {:else if session.account}<Skeleton height={90} />{/if}
+    {:else if session.account}<Skeleton height={5.625} />{/if}
     {#each catalog.running as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
   </Panel>
 
   <Panel title="Items">
     <div class="row">
-      {#each shown as item (item.id)}<ItemIcon id={item.id} name={item.name} rank={item.rarity} size={48} alone />{/each}
-      <ItemIcon id="" name="Unknown item" rank={3} size={48} alone />
+      {#each shown as item (item.id)}<ItemIcon id={item.id} name={item.name} rank={item.rarity} size={3} alone />{/each}
+      <ItemIcon id="" name="Unknown item" rank={3} size={3} alone />
     </div>
   </Panel>
 
@@ -94,14 +94,14 @@
       <Notice>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}</Notice>
       <Notice kind="ok" onclose={() => {}}>10 new pulls saved.</Notice>
       <Notice kind="error" title="Genshin could not be refreshed" onclose={() => {}}>The sign-in in the history link has ended.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
-      <Skeleton height={48} />
+      <Skeleton height={3} />
       <EmptyState title="No pulls yet">Refresh to read them from the game.{#snippet actions()}<Button kind="primary">Refresh</Button>{/snippet}</EmptyState>
     </div>
   </Panel>
 
   <Panel title="50,000 rows" flush>
     {#snippet actions()}<Button small onclick={() => list?.scrollToRow(40_000)}>Go to row 40,000</Button>{/snippet}
-    <div style:height="280px">
+    <div style:height="17.5rem">
       <VirtualList label="Example rows" count={50_000} height={rowHeight} remember="gallery" bind:this={list}>
         {#snippet row(i)}<div class={['line', { day: i % 25 === 0 }]}>{i % 25 === 0 ? `Day ${i / 25 + 1}` : `Row ${groupDigits(i)}`}</div>{/snippet}
       </VirtualList>
@@ -123,7 +123,6 @@
 </Dialog>
 
 <style>
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: var(--space-4); align-items: start; }
   .row { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); margin-bottom: var(--space-4); }
   .stack { display: grid; gap: var(--space-3); }
   .number { max-width: none; font: var(--display-weight) var(--size-number) / 1 var(--font-display); }

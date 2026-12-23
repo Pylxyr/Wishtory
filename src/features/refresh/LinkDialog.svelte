@@ -23,7 +23,7 @@
   }
 </script>
 
-<Dialog bind:open={() => refresh.linkOpen, setOpen} title="Use a history link" width={520}>
+<Dialog bind:open={() => refresh.linkOpen, setOpen} title="Use a history link" width={32.5}>
   <p>
     Use this when Wishtory cannot find the {session.info.short} history page by itself. The link stays on this PC and goes only to the game’s own servers.
   </p>

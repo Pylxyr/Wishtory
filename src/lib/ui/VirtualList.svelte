@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { rem } from '../state/rem';
   import { rememberScroll } from '../state/scroll';
 
   interface Props {
     /** What is listed, for a screen reader. */
     label: string;
     count: number;
-    /** A row's height in pixels; a function of its index when rows differ, such as headings between days. */
+    /** A row's height in rem, so that it grows with its text; a function of its index when rows differ, such as headings between days. */
     height: number | ((index: number) => number);
     /** Draws row number `index`. Look its data up by the index. */
     row: Snippet<[index: number]>;
@@ -20,10 +21,13 @@
     spare?: number;
   }
   let { label, count, height, row, header, kind = 'list', remember, spare = 8 }: Props = $props();
+  const id = $props.id();
 
   let box: HTMLElement;
+  // Everything here is counted in rem. A window dragged to a larger screen then only moves the scroll position.
   let top = $state(0);
-  let viewport = $state(0);
+  let boxHeight = $state(0); // the one number the browser gives in pixels
+  const viewport = $derived(boxHeight / rem.px);
 
   /** Where every row begins, and where the last one ends; not needed when all are the same height. */
   const starts = $derived.by(() => {
@@ -48,24 +52,26 @@
   const last = $derived(Math.min(count, rowAt(top + viewport) + 1 + spare));
   const visible = $derived(Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i));
 
+  /** Without `remember` the place is still kept while the list is there, under a name nobody else has. */
+  const key = $derived(remember ?? id);
   function follow(node: HTMLElement) {
-    const forget = remember ? rememberScroll(remember)(node) : undefined;
-    top = node.scrollTop;
+    const forget = rememberScroll(key)(node);
+    top = node.scrollTop / rem.px;
     return forget;
   }
 
   /** Brings a row to the top of the list, for example the first one after a filter changed. */
-  export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))); }
+  export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))) * rem.px; }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
 <div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0"
-  bind:this={box} bind:clientHeight={viewport} {@attach follow} onscroll={() => { top = box.scrollTop; }}>
+  bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onscroll={() => { top = box.scrollTop / rem.px; }}>
   {#if header}<div class="header" role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
-  <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}px">
-    <div class="window" role="presentation" style:transform="translateY({startOf(first)}px)">
+  <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">
+    <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)">
       {#each visible as index (index)}
-        <div class="row" role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}px"
+        <div class="row" role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}rem"
           aria-rowindex={kind === 'table' ? index + 1 + (header ? 1 : 0) : undefined}
           aria-posinset={kind === 'list' ? index + 1 : undefined} aria-setsize={kind === 'list' ? count : undefined}>
           {@render row(index)}

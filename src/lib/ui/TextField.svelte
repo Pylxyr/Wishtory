@@ -26,7 +26,7 @@
 <div class={['field', extra]}>
   <label class={hideLabel ? 'visually-hidden' : 'name'} for={id}>{label}</label>
   <div class={['box', { search }]}>
-    {#if search}<Icon name="search" size={16} />{/if}
+    {#if search}<Icon name="search" size={1} />{/if}
     <!-- The web view would otherwise remember what is typed here, a history link with its login key included. -->
     <input class="control" autocomplete="off" spellcheck="false" {...rest} {id} bind:value bind:this={input} aria-invalid={error ? true : undefined}
       aria-describedby={error || hint ? `${id}-note` : undefined}
@@ -39,8 +39,8 @@
 
 <style>
   .box { position: relative; }
-  .search > :global(svg) { position: absolute; left: var(--space-3); top: calc(50% - 8px); color: var(--muted); pointer-events: none; }
-  .search > .control { padding: 0 40px 0 36px; }
+  .search > :global(svg) { position: absolute; left: var(--space-3); top: calc(50% - 0.5rem); color: var(--muted); pointer-events: none; }
+  .search > .control { padding: 0 2.5rem 0 2.25rem; }
   .search > .control::-webkit-search-cancel-button { appearance: none; }
-  .search > :global(button) { position: absolute; right: var(--space-1); top: calc(50% - 18px); }
+  .search > :global(button) { position: absolute; right: var(--space-1); top: calc(50% - var(--control-height-small) / 2); }
 </style>
