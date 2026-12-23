@@ -4,11 +4,10 @@
 //! SAFETY: the folders are only ever read (see wine.rs and discover.rs). Nothing secret is kept
 //! here: the Google sign-in and the backup passphrase live in the operating system's credential store.
 
-use crate::error::AppError;
+use crate::{error::AppError, fsutil};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::{Mutex, RwLock},
 };
@@ -33,18 +32,30 @@ fn publish(locations: &[PathBuf]) {
     }
 }
 
-/// The non-secret cloud backup state.
+/// The non-secret cloud backup state. Fields later than 0.8.1 have defaults that fit a file it wrote.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CloudSettings {
-    /// Back up by itself, at most once a day, while the app is open.
-    #[serde(default)]
+    /// Back up by itself, while the app is open.
     pub auto_backup: bool,
-    /// When the last backup finished, RFC 3339.
-    #[serde(default)]
+    /// When everything was last known to be backed up, RFC 3339.
     pub last_backup: Option<String>,
     /// The Google account that is connected, for display.
-    #[serde(default)]
     pub account: Option<String>,
+    /// A random id for this PC. It is on every backup made here, and it outlives a sign-out.
+    pub device: Option<String>,
+    /// The set of backups the saved passphrase belongs to. Starting over with a new passphrase begins the next one.
+    pub set: u32,
+    /// The newest backup the saved passphrase was seen to open.
+    pub opens: Option<String>,
+    /// The newest backup the saved passphrase did not open. Nothing is uploaded while this is set.
+    pub mismatch: Option<String>,
+    /// Google ended the sign-in.
+    pub expired: bool,
+    /// Pulls were saved since the last backup.
+    pub pending: bool,
+    /// Why the last automatic backup failed.
+    pub last_error: Option<String>,
 }
 
 /// How game data updates are applied.
@@ -180,7 +191,6 @@ impl SettingsStore {
         Ok(file.game_locations)
     }
 
-    /// Writes through a private temporary file and a rename, so a crash never leaves half a file.
     /// Keeps a file that exists but cannot be read as settings (hand-edited, cut short) next to the new
     /// one, so saving the defaults over it does not destroy the only copy of what the person had set.
     fn keep_damaged_copy(&self) {
@@ -196,25 +206,8 @@ impl SettingsStore {
 
     fn write(&self, file: &SettingsFile) -> Result<(), AppError> {
         self.keep_damaged_copy();
-        let bytes = serde_json::to_vec_pretty(file)?;
-        let tmp = self
-            .path
-            .with_extension(format!("json.tmp-{}", std::process::id()));
-        let _ = fs::remove_file(&tmp);
-        let result = (|| -> std::io::Result<()> {
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)?;
-            out.write_all(&bytes)?;
-            out.sync_all()?;
-            drop(out);
-            fs::rename(&tmp, &self.path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result.map_err(Into::into)
+        fsutil::write_atomic(&self.path, &serde_json::to_vec_pretty(file)?)?;
+        Ok(())
     }
 }
 

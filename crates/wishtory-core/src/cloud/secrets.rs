@@ -68,45 +68,53 @@ mod memory {
             Mutex,
             atomic::{AtomicBool, Ordering},
         },
+        time::Duration,
     };
 
     /// An in-memory stand-in for tests. `fail_reads` makes every read fail, like a locked or missing
-    /// system credential store.
+    /// system credential store; `answer_after` makes every call slow, like one that asks the person first.
     #[derive(Default)]
-    pub struct MemoryStore(Mutex<HashMap<String, String>>, AtomicBool);
+    pub struct MemoryStore {
+        values: Mutex<HashMap<String, String>>,
+        failing: AtomicBool,
+        delay: Mutex<Duration>,
+    }
+
+    impl MemoryStore {
+        fn values(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+            std::thread::sleep(*self.delay.lock().unwrap());
+            self.values.lock().unwrap()
+        }
+    }
 
     impl SecretStore for MemoryStore {
         fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>, AppError> {
-            if self.1.load(Ordering::SeqCst) {
+            if self.failing.load(Ordering::SeqCst) {
                 return Err(AppError::Message(
                     "the credential store is unavailable".into(),
                 ));
             }
-            Ok(self
-                .0
-                .lock()
-                .unwrap()
-                .get(name)
-                .cloned()
-                .map(Zeroizing::new))
+            Ok(self.values().get(name).cloned().map(Zeroizing::new))
         }
         fn set(&self, name: &str, value: &str) -> Result<(), AppError> {
-            self.0.lock().unwrap().insert(name.into(), value.into());
+            self.values().insert(name.into(), value.into());
             Ok(())
         }
         fn delete(&self, name: &str) -> Result<(), AppError> {
-            self.0.lock().unwrap().remove(name);
+            self.values().remove(name);
             Ok(())
         }
     }
 
     impl MemoryStore {
         pub fn fail_reads(&self, fail: bool) {
-            self.1.store(fail, Ordering::SeqCst);
+            self.failing.store(fail, Ordering::SeqCst);
         }
-
+        pub fn answer_after(&self, delay: Duration) {
+            *self.delay.lock().unwrap() = delay;
+        }
         pub fn is_empty(&self) -> bool {
-            self.0.lock().unwrap().is_empty()
+            self.values().is_empty()
         }
     }
 }

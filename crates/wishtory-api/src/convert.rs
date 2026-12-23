@@ -4,9 +4,9 @@ use crate::api::types::{
     AboutInfo, Account, AccountImpact, AffectedPull, AppUpdate, ApplyResult, BannerEntry,
     BannerFilter, BannerList, BannerPity, BannerStars, CatalogCheck, CatalogComponents,
     CatalogHistoryEntry, CatalogItem, CatalogReview, CatalogStatus, ChangeEntry, ChangeScope,
-    ChangeSeverity, CheckStatus, CloudBackup, CloudStatus, Credit, CreditGroup, DetectedPrefix,
-    FetchSummary, FiveStar, FourStar, GameCatalog, GameId, GameInstall, GameLocations, GameMeta,
-    HistoryPull, ImpactReason, ImportSummary, LogEntry, PullOutcome, ShownItem, WaitingRelease,
+    ChangeSeverity, CheckStatus, Credit, CreditGroup, DetectedPrefix, FetchSummary, FiveStar,
+    FourStar, GameCatalog, GameId, GameInstall, GameLocations, GameMeta, HistoryPull, ImpactReason,
+    ImportSummary, LogEntry, PullOutcome, ShownItem, WaitingRelease,
 };
 use wishtory_core::{
     about::{About as CoreAbout, Credit as CoreCredit, CreditGroup as CoreCreditGroup},
@@ -15,7 +15,6 @@ use wishtory_core::{
         ChangeScope as CoreScope, CheckStatus as CoreCheckStatus, HistoryEntry as CoreHistory,
         Severity as CoreSeverity,
     },
-    cloud::{BackupFile as CoreBackup, CloudStatus as CoreCloudStatus},
     impact::{
         AccountImpact as CoreAccountImpact, AffectedPull as CoreAffected, Shown as CoreShown,
     },
@@ -501,28 +500,6 @@ impl From<CoreLogEntry> for LogEntry {
             level: l.level.into(),
             source: l.source,
             message: l.message,
-        }
-    }
-}
-
-impl From<CoreCloudStatus> for CloudStatus {
-    fn from(s: CoreCloudStatus) -> Self {
-        Self {
-            available: s.available,
-            signed_in: s.signed_in,
-            account: s.account,
-            auto_backup: s.auto_backup,
-            last_backup: s.last_backup,
-        }
-    }
-}
-
-impl From<CoreBackup> for CloudBackup {
-    fn from(b: CoreBackup) -> Self {
-        Self {
-            id: b.id,
-            created: b.created,
-            size: i64::try_from(b.size).unwrap_or(i64::MAX),
         }
     }
 }

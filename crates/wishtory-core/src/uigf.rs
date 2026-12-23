@@ -73,8 +73,8 @@ fn normalize_time(t: &str) -> String {
     let cleaned: String = t.replace('T', " ");
     let cleaned = cleaned.trim_end_matches('Z');
     let cleaned = cleaned.split('.').next().unwrap_or(cleaned);
-    match chrono::NaiveDateTime::parse_from_str(cleaned, "%Y-%m-%d %H:%M:%S") {
-        Ok(dt) => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+    match jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", cleaned) {
+        Ok(dt) => dt.strftime("%Y-%m-%d %H:%M:%S").to_string(),
         Err(_) => t.to_string(),
     }
 }
@@ -82,7 +82,7 @@ fn normalize_time(t: &str) -> String {
 /// True for the `YYYY-MM-DD HH:MM:SS` form every stored pull must have: the rest of the app slices,
 /// sorts and compares times as text, so a pull with any other time is refused at the door.
 fn is_valid_time(t: &str) -> bool {
-    chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").is_ok()
+    jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", t).is_ok()
 }
 
 /// Server time zone guessed from the UID, used only when a file omits it.
@@ -577,7 +577,7 @@ pub fn export_with_catalog(
     if accounts.is_empty() {
         return Err(AppError::Format("there is nothing to export yet".into()));
     }
-    let ts = chrono::Utc::now().timestamp();
+    let ts = jiff::Timestamp::now().as_second();
 
     match format {
         ExportFormat::Paimon => {
@@ -625,7 +625,9 @@ pub fn export_with_catalog(
             let a = &accounts[0];
             let pulls = db.pulls_for(&a.game, &a.uid)?;
             let lang = lang_of(&pulls);
-            let now = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            let now = jiff::Timestamp::now()
+                .strftime("%Y-%m-%d %H:%M:%S")
+                .to_string();
             let (info, list): (Value, Vec<Value>) = if uigf3 {
                 (
                     json!({ "uid": a.uid, "lang": lang, "export_time": now, "export_timestamp": ts,

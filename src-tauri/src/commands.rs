@@ -212,6 +212,18 @@ pub async fn cloud_sign_in(
 }
 
 #[tauri::command]
+pub async fn cloud_set_passphrase(
+    shell: State<'_, Shell>,
+    passphrase: String,
+    start_over: bool,
+) -> Result<CloudStatus, ApiError> {
+    shell
+        .core()?
+        .cloud_set_passphrase(passphrase, start_over)
+        .await
+}
+
+#[tauri::command]
 pub async fn cloud_sign_out(
     shell: State<'_, Shell>,
     delete_backups: bool,

@@ -34,6 +34,7 @@ pub mod ops;
 pub mod paimon_items;
 pub mod pity;
 pub mod rules;
+pub mod schedule;
 pub mod settings;
 pub mod uigf;
 pub mod update;
@@ -145,7 +146,10 @@ impl Core {
         progress: Progress,
     ) -> Result<ops::FetchSummary, AppError> {
         let progress = move |m: String| progress(m);
-        ops::fetch_history(&progress, &self.db, &self.banners, game, url, Some(full)).await
+        let summary =
+            ops::fetch_history(&progress, &self.db, &self.banners, game, url, Some(full)).await?;
+        self.note_saved(summary.added);
+        Ok(summary)
     }
     pub async fn refresh_from_game(
         &self,
@@ -154,7 +158,16 @@ impl Core {
         progress: Progress,
     ) -> Result<ops::FetchSummary, AppError> {
         let progress = move |m: String| progress(m);
-        ops::refresh_from_game(&progress, &self.db, &self.banners, game, Some(full)).await
+        let summary =
+            ops::refresh_from_game(&progress, &self.db, &self.banners, game, Some(full)).await?;
+        self.note_saved(summary.added);
+        Ok(summary)
+    }
+    /// New pulls are worth a cloud backup before tomorrow.
+    fn note_saved(&self, added: usize) {
+        if added > 0 {
+            self.cloud.history_changed(&self.settings);
+        }
     }
     pub async fn list_accounts(&self) -> Result<Vec<Account>, AppError> {
         ops::list_accounts(&self.db).await
@@ -266,7 +279,9 @@ impl Core {
         .await
     }
     pub async fn import_file(&self, path: String) -> Result<uigf::ImportSummary, AppError> {
-        ops::import_file(&self.db, &self.catalog, &self.banners, path).await
+        let summary = ops::import_file(&self.db, &self.catalog, &self.banners, path).await?;
+        self.note_saved(summary.added);
+        Ok(summary)
     }
     pub async fn export_file(
         &self,
@@ -298,17 +313,27 @@ impl Core {
     pub fn cloud_set_auto_backup(&self, enabled: bool) -> Result<cloud::CloudStatus, AppError> {
         self.cloud.set_auto_backup(&self.settings, enabled)
     }
-    pub async fn cloud_backup_now(&self) -> Result<cloud::BackupFile, AppError> {
+    /// See [`cloud::Cloud::set_passphrase`].
+    pub async fn cloud_set_passphrase(
+        &self,
+        passphrase: String,
+        start_over: bool,
+    ) -> Result<cloud::CloudStatus, AppError> {
+        self.cloud
+            .set_passphrase(&self.settings, passphrase, start_over)
+            .await
+    }
+    pub async fn cloud_backup_now(&self) -> Result<cloud::CloudBackup, AppError> {
         self.cloud
             .backup_now(&self.db, &self.catalog, &self.settings)
             .await
     }
-    pub async fn cloud_backup_if_due(&self) -> Result<Option<cloud::BackupFile>, AppError> {
+    pub async fn cloud_backup_if_due(&self) -> Result<Option<cloud::CloudBackup>, AppError> {
         self.cloud
             .backup_if_due(&self.db, &self.catalog, &self.settings)
             .await
     }
-    pub async fn cloud_list_backups(&self) -> Result<Vec<cloud::BackupFile>, AppError> {
+    pub async fn cloud_list_backups(&self) -> Result<Vec<cloud::CloudBackup>, AppError> {
         self.cloud.list_backups(&self.settings).await
     }
     pub async fn cloud_restore(

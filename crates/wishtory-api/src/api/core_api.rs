@@ -274,12 +274,24 @@ impl WishtoryCore {
     // ---- Cloud backup: the person's own Google Drive, encrypted on this PC ----
 
     pub fn cloud_status(&self) -> CloudStatus {
-        self.inner.cloud_status().into()
+        self.inner.cloud_status()
     }
     /// Opens Google's sign-in page in the browser and waits (up to five minutes) for the person to
     /// finish. `passphrase` encrypts every backup and is kept in the system's credential store.
     pub async fn cloud_sign_in(&self, passphrase: String) -> Result<CloudStatus, ApiError> {
-        Ok(self.inner.cloud_sign_in(passphrase).await?.into())
+        Ok(self.inner.cloud_sign_in(passphrase).await?)
+    }
+    /// Changes the saved passphrase. It must open the newest backup, unless `start_over` begins a new set of
+    /// backups with it; the old backups stay either way.
+    pub async fn cloud_set_passphrase(
+        &self,
+        passphrase: String,
+        start_over: bool,
+    ) -> Result<CloudStatus, ApiError> {
+        Ok(self
+            .inner
+            .cloud_set_passphrase(passphrase, start_over)
+            .await?)
     }
     /// Gives up a sign-in that is waiting for the browser.
     pub fn cloud_cancel_sign_in(&self) {
@@ -287,27 +299,21 @@ impl WishtoryCore {
     }
     /// Disconnects from Google. `delete_backups` also deletes the backup files from Drive first.
     pub async fn cloud_sign_out(&self, delete_backups: bool) -> Result<CloudStatus, ApiError> {
-        Ok(self.inner.cloud_sign_out(delete_backups).await?.into())
+        Ok(self.inner.cloud_sign_out(delete_backups).await?)
     }
     pub fn cloud_set_auto_backup(&self, enabled: bool) -> Result<CloudStatus, ApiError> {
-        Ok(self.inner.cloud_set_auto_backup(enabled)?.into())
+        Ok(self.inner.cloud_set_auto_backup(enabled)?)
     }
     pub async fn cloud_backup_now(&self) -> Result<CloudBackup, ApiError> {
-        Ok(self.inner.cloud_backup_now().await?.into())
+        Ok(self.inner.cloud_backup_now().await?)
     }
-    /// The automatic backup: runs only if switched on and the last one is over a day old.
+    /// The automatic backup: runs only if switched on, and pulls were saved since the last one or it is over a day old.
     pub async fn cloud_backup_if_due(&self) -> Result<Option<CloudBackup>, ApiError> {
-        Ok(self.inner.cloud_backup_if_due().await?.map(Into::into))
+        Ok(self.inner.cloud_backup_if_due().await?)
     }
     /// Newest first.
     pub async fn cloud_list_backups(&self) -> Result<Vec<CloudBackup>, ApiError> {
-        Ok(self
-            .inner
-            .cloud_list_backups()
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect())
+        Ok(self.inner.cloud_list_backups().await?)
     }
     /// Merges a backup into the saved history. `passphrase` is only for a backup made under a
     /// different passphrase than the one saved on this PC.

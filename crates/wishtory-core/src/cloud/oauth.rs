@@ -6,7 +6,12 @@
 //! password. The redirect goes to a one-shot listener on `127.0.0.1` that checks the `Host` header
 //! and a random `state`, so another web page cannot feed it a code.
 
-use crate::error::AppError;
+use crate::{
+    error::AppError,
+    net::{
+        Backoff, CancellationToken, Cause, Failure, Http, Limits, NetError, Reply, exchange, retry,
+    },
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
     digest,
@@ -32,7 +37,11 @@ pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 
 /// How long the person has to finish signing in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-const MAX_REQUEST_BYTES: usize = 8 * 1024;
+/// A browser sends every cookie it holds for 127.0.0.1 along, and other programs on this PC set those too: the
+/// request can be far larger than what matters in it.
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+/// A token answer is a few hundred bytes.
+const ANSWER: Limits = Limits::new(64 * 1024, Duration::from_secs(60));
 /// A browser that connects but never sends a request is dropped after this long. It is served on its own
 /// task, so until then it holds a slot (see `MAX_CONNECTIONS`) but never holds up another connection.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -53,19 +62,20 @@ fn token_lifetime(expires_in: u64) -> Duration {
     Duration::from_secs(expires_in).min(MAX_TOKEN_LIFETIME)
 }
 
-#[derive(Clone)]
 pub struct Endpoints {
-    pub auth: &'static str,
-    pub token: &'static str,
-    pub revoke: &'static str,
+    pub auth: String,
+    pub token: String,
+    pub revoke: String,
 }
 
 impl Endpoints {
-    pub const GOOGLE: Endpoints = Endpoints {
-        auth: "https://accounts.google.com/o/oauth2/v2/auth",
-        token: "https://oauth2.googleapis.com/token",
-        revoke: "https://oauth2.googleapis.com/revoke",
-    };
+    pub fn google() -> Endpoints {
+        Endpoints {
+            auth: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+            token: "https://oauth2.googleapis.com/token".into(),
+            revoke: "https://oauth2.googleapis.com/revoke".into(),
+        }
+    }
 }
 
 /// The app's OAuth client. Google's own guidance is that a desktop client secret is not confidential
@@ -119,8 +129,8 @@ impl From<AppError> for TokenError {
         Self::Failed(e)
     }
 }
-impl From<reqwest::Error> for TokenError {
-    fn from(e: reqwest::Error) -> Self {
+impl From<NetError> for TokenError {
+    fn from(e: NetError) -> Self {
         Self::Failed(e.into())
     }
 }
@@ -165,18 +175,29 @@ pub fn new_pkce() -> Result<Pkce, AppError> {
 }
 
 pub struct OAuth {
-    http: reqwest::Client,
+    http: Http,
     endpoints: Endpoints,
     credentials: Credentials,
+    backoff: Backoff,
 }
 
 impl OAuth {
-    pub fn new(http: reqwest::Client, endpoints: Endpoints, credentials: Credentials) -> Self {
+    pub fn new(
+        http: Http,
+        endpoints: Endpoints,
+        credentials: Credentials,
+        backoff: Backoff,
+    ) -> Self {
         Self {
             http,
             endpoints,
             credentials,
+            backoff,
         }
+    }
+
+    async fn post(&self, url: &str, form: &[(&str, &str)]) -> Result<Reply, NetError> {
+        exchange(self.http.post(url)?.form(form), ANSWER).await
     }
 
     pub fn authorization_url(
@@ -186,7 +207,7 @@ impl OAuth {
         state: &str,
     ) -> Result<Url, AppError> {
         Url::parse_with_params(
-            self.endpoints.auth,
+            &self.endpoints.auth,
             [
                 ("client_id", self.credentials.client_id.as_str()),
                 ("redirect_uri", redirect_uri),
@@ -209,25 +230,35 @@ impl OAuth {
         verifier: &str,
         redirect_uri: &str,
     ) -> Result<SignedIn, AppError> {
-        let response = self
-            .http
-            .post(self.endpoints.token)
-            .form(&[
-                ("client_id", self.credentials.client_id.as_str()),
-                ("client_secret", self.credentials.client_secret.as_str()),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("redirect_uri", redirect_uri),
-                ("grant_type", "authorization_code"),
-            ])
-            .send()
-            .await?;
-        if !response.status().is_success() {
+        let form = [
+            ("client_id", self.credentials.client_id.as_str()),
+            ("client_secret", self.credentials.client_secret.as_str()),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect_uri),
+            ("grant_type", "authorization_code"),
+        ];
+        // A code works once. It is only sent again when it certainly never arrived.
+        let reply: Reply = retry(
+            self.backoff,
+            &CancellationToken::new(),
+            |_| {},
+            || async {
+                self.post(&self.endpoints.token, &form)
+                    .await
+                    .map_err(|e| match e.cause {
+                        Cause::NoSuchHost | Cause::Connect => Failure::Net(e),
+                        _ => Failure::Final(e),
+                    })
+            },
+        )
+        .await?;
+        if !reply.is_success() {
             return Err(AppError::Message(
-                "Google did not accept the sign-in. Please try again.".into(),
+                "Google did not accept the sign-in. Try again.".into(),
             ));
         }
-        let body: TokenResponse = response.json().await?;
+        let body: TokenResponse = reply.json()?;
         if !body
             .scope
             .as_deref()
@@ -255,31 +286,32 @@ impl OAuth {
     }
 
     pub async fn refresh(&self, refresh_token: &str) -> Result<Access, TokenError> {
-        let response = self
-            .http
-            .post(self.endpoints.token)
-            .form(&[
-                ("client_id", self.credentials.client_id.as_str()),
-                ("client_secret", self.credentials.client_secret.as_str()),
-                ("refresh_token", refresh_token),
-                ("grant_type", "refresh_token"),
-            ])
-            .send()
-            .await?;
-        let status = response.status();
-        if !status.is_success() {
-            let code = response
-                .json::<TokenErrorBody>()
-                .await
-                .ok()
-                .and_then(|b| b.error);
-            return Err(if code.as_deref() == Some("invalid_grant") {
-                TokenError::Revoked
-            } else {
-                TokenError::Failed(AppError::Api(format!("Google sign-in returned {status}")))
-            });
-        }
-        let body: TokenResponse = response.json().await?;
+        let form = [
+            ("client_id", self.credentials.client_id.as_str()),
+            ("client_secret", self.credentials.client_secret.as_str()),
+            ("refresh_token", refresh_token),
+            ("grant_type", "refresh_token"),
+        ];
+        let body: TokenResponse = retry(
+            self.backoff,
+            &CancellationToken::new(),
+            |_| {},
+            || async {
+                let reply = self.post(&self.endpoints.token, &form).await?;
+                if reply.is_success() {
+                    return Ok(reply.json()?);
+                }
+                let error = serde_json::from_slice::<TokenErrorBody>(&reply.body)
+                    .ok()
+                    .and_then(|body| body.error);
+                Err(if error.as_deref() == Some("invalid_grant") {
+                    Failure::Final(TokenError::Revoked)
+                } else {
+                    reply.refused().into()
+                })
+            },
+        )
+        .await?;
         Ok(Access {
             token: Zeroizing::new(body.access_token),
             expires_at: Instant::now() + token_lifetime(body.expires_in),
@@ -288,20 +320,10 @@ impl OAuth {
 
     /// Tells Google to stop honouring a token. Best effort: the caller forgets the token either way.
     pub async fn revoke(&self, token: &str) -> Result<(), AppError> {
-        let response = self
-            .http
-            .post(self.endpoints.revoke)
-            .form(&[("token", token)])
-            .send()
-            .await?;
-        if response.status().is_success() {
-            Ok(())
-        } else {
-            Err(AppError::Api(format!(
-                "Google returned {} while disconnecting",
-                response.status()
-            )))
-        }
+        self.post(&self.endpoints.revoke, &[("token", token)])
+            .await?
+            .success()?;
+        Ok(())
     }
 }
 
@@ -312,12 +334,28 @@ pub struct Loopback {
     port: u16,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Callback {
     /// Not ours (wrong path, host or state): answered with an error page and ignored.
     Ignore,
     Code(String),
     Declined,
 }
+
+/// The browser tab that brought Google's answer. It is told how the sign-in ended only once that is known.
+#[derive(Debug)]
+pub struct Tab(TcpStream);
+
+impl Tab {
+    /// Shows the last page.
+    pub async fn finish(mut self, connected: bool) {
+        let page = if connected { PAGE_OK } else { PAGE_FAILED };
+        let _ = respond(&mut self.0, "200 OK", page).await;
+    }
+}
+
+/// The authorization code and the tab that brought it.
+type Arrival = (String, Tab);
 
 impl Loopback {
     pub async fn bind() -> Result<Loopback, AppError> {
@@ -330,12 +368,12 @@ impl Loopback {
         format!("http://127.0.0.1:{}/callback", self.port)
     }
 
-    /// Waits for Google to send the browser back, and returns the authorization code.
-    pub async fn wait_for_code(self, state: &str) -> Result<String, AppError> {
+    /// Waits for Google to send the browser back with the authorization code.
+    pub async fn wait_for_code(self, state: &str) -> Result<Arrival, AppError> {
         self.wait_for_code_within(state, SIGN_IN_TIMEOUT).await
     }
 
-    async fn wait_for_code_within(self, state: &str, limit: Duration) -> Result<String, AppError> {
+    async fn wait_for_code_within(self, state: &str, limit: Duration) -> Result<Arrival, AppError> {
         tokio::time::timeout(limit, serve(&self.listener, self.port, state))
             .await
             .unwrap_or_else(|_| {
@@ -363,9 +401,9 @@ fn next_backoff(current: Duration) -> Duration {
 
 /// Serves connections side by side (at most `MAX_CONNECTIONS`) until one carries the answer. Dropping the
 /// returned future drops every connection still open.
-async fn serve(acceptor: &impl Accept, port: u16, state: &str) -> Result<String, AppError> {
+async fn serve(acceptor: &impl Accept, port: u16, state: &str) -> Result<Arrival, AppError> {
     let state: Arc<str> = state.into();
-    let mut open: JoinSet<Callback> = JoinSet::new();
+    let mut open: JoinSet<(Callback, TcpStream)> = JoinSet::new();
     let mut backoff = ACCEPT_BACKOFF_START;
     loop {
         tokio::select! {
@@ -381,41 +419,46 @@ async fn serve(acceptor: &impl Accept, port: u16, state: &str) -> Result<String,
                 backoff = next_backoff(backoff);
             },
             Some(done) = open.join_next(), if !open.is_empty() => match done {
-                Ok(Callback::Code(code)) => return Ok(code),
-                Ok(Callback::Declined) => {
+                Ok((Callback::Code(code), tab)) => return Ok((code, Tab(tab))),
+                Ok((Callback::Declined, _)) => {
                     return Err(AppError::Message("Sign-in was cancelled.".into()));
                 }
-                Ok(Callback::Ignore) | Err(_) => {}
+                Ok((Callback::Ignore, _)) | Err(_) => {}
             },
         }
     }
 }
 
-async fn handle(mut stream: TcpStream, port: u16, state: &str) -> Callback {
+/// Reads one request and answers it, except the one with the code: that tab waits for [`Tab::finish`].
+async fn handle(mut stream: TcpStream, port: u16, state: &str) -> (Callback, TcpStream) {
     let Some(request) = read_request(&mut stream).await else {
-        return Callback::Ignore;
+        return (Callback::Ignore, stream);
     };
     let outcome = parse_callback(&request, port, state);
-    let (status, page) = match outcome {
-        Callback::Code(_) => ("200 OK", PAGE_OK),
-        Callback::Declined => ("200 OK", PAGE_DECLINED),
-        Callback::Ignore => ("404 Not Found", PAGE_NOT_FOUND),
+    let page = match outcome {
+        Callback::Code(_) => None,
+        Callback::Declined => Some(("200 OK", PAGE_DECLINED)),
+        Callback::Ignore => Some(("404 Not Found", PAGE_NOT_FOUND)),
     };
-    let _ = respond(&mut stream, status, page).await;
-    outcome
+    if let Some((status, page)) = page {
+        let _ = respond(&mut stream, status, page).await;
+    }
+    (outcome, stream)
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<String> {
-    let mut buf = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 1024];
+    let mut buf = Vec::with_capacity(8 * 1024);
+    let mut chunk = vec![0u8; 16 * 1024];
     let read = async {
         loop {
             let n = stream.read(&mut chunk).await.ok()?;
             if n == 0 {
                 return None;
             }
+            // The end of the headers may be split over two reads.
+            let from = buf.len().saturating_sub(3);
             buf.extend_from_slice(&chunk[..n]);
-            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            if buf[from..].windows(4).any(|w| w == b"\r\n\r\n") {
                 return Some(());
             }
             if buf.len() > MAX_REQUEST_BYTES {
@@ -424,7 +467,8 @@ async fn read_request(stream: &mut TcpStream) -> Option<String> {
         }
     };
     tokio::time::timeout(READ_TIMEOUT, read).await.ok()??;
-    String::from_utf8(buf).ok()
+    // A cookie may hold any bytes. What is read here is plain text.
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 fn parse_callback(request: &str, port: u16, state: &str) -> Callback {
@@ -494,13 +538,23 @@ const PAGE_DECLINED: &str = concat!(
     "body{font:16px system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#1b1f27}",
     "</style><h1>Nothing was connected</h1><p>You can close this tab.</p>"
 );
+const PAGE_FAILED: &str = concat!(
+    "<!doctype html><meta charset=utf-8><title>Wishtory</title><style>",
+    "body{font:16px system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#1b1f27}",
+    "</style><h1>Wishtory is not connected</h1><p>Something went wrong after Google's page. ",
+    "Go back to the app: it says what happened. You can close this tab.</p>"
+);
 const PAGE_NOT_FOUND: &str =
     "<!doctype html><meta charset=utf-8><title>Not found</title><p>Not found.</p>";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::testutil::mock_once;
+    use crate::{
+        cloud::testutil::QUICK,
+        net::testserver::{Answer, TestServer},
+    };
+    use tokio::task::JoinHandle;
 
     fn request(path: &str, host: &str) -> String {
         format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: test\r\n\r\n")
@@ -521,12 +575,13 @@ mod tests {
     #[test]
     fn the_authorization_link_asks_for_one_scope_with_pkce_and_state() {
         let oauth = OAuth::new(
-            reqwest::Client::new(),
-            Endpoints::GOOGLE,
+            Http::for_tests(),
+            Endpoints::google(),
             Credentials {
                 client_id: "id".into(),
                 client_secret: "secret".into(),
             },
+            QUICK,
         );
         let url = oauth
             .authorization_url("http://127.0.0.1:5/callback", "CHAL", "STATE")
@@ -569,12 +624,35 @@ mod tests {
         }
     }
 
-    async fn browser(port: u16, path: &str, host: &str) -> String {
+    async fn send(port: u16, request: Vec<u8>) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        s.write_all(request(path, host).as_bytes()).await.unwrap();
+        s.write_all(&request).await.unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
         out
+    }
+
+    async fn browser(port: u16, path: &str, host: &str) -> String {
+        send(port, request(path, host).into_bytes()).await
+    }
+
+    type Waiting = JoinHandle<Result<Arrival, AppError>>;
+
+    /// Google's redirect from start to end: the code reaches the app within two seconds, the app is done with it,
+    /// and the tab gets its last page.
+    async fn redirected(waiting: Waiting, port: u16) -> (String, String) {
+        let host = format!("127.0.0.1:{port}");
+        let tab =
+            tokio::spawn(
+                async move { browser(port, "/callback?code=good&state=STATE", &host).await },
+            );
+        let (code, open_tab) = tokio::time::timeout(Duration::from_secs(2), waiting)
+            .await
+            .expect("the redirect was held up")
+            .unwrap()
+            .unwrap();
+        open_tab.finish(true).await;
+        (code, tab.await.unwrap())
     }
 
     #[tokio::test]
@@ -588,10 +666,55 @@ mod tests {
         assert!(stray.starts_with("HTTP/1.1 404"));
         let forged = browser(port, "/callback?code=evil&state=NOPE", &host).await;
         assert!(forged.starts_with("HTTP/1.1 404"));
-        let real = browser(port, "/callback?code=good&state=STATE", &host).await;
-        assert!(real.starts_with("HTTP/1.1 200"));
-        assert!(real.contains("Referrer-Policy: no-referrer"));
-        assert_eq!(waiting.await.unwrap().unwrap(), "good");
+        let (code, page) = redirected(waiting, port).await;
+        assert_eq!(code, "good");
+        assert!(page.starts_with("HTTP/1.1 200"));
+        assert!(page.contains("Referrer-Policy: no-referrer"));
+    }
+
+    #[tokio::test]
+    async fn the_browser_hears_that_it_worked_only_after_it_did() {
+        for connected in [true, false] {
+            let lb = Loopback::bind().await.unwrap();
+            let port = lb.port;
+            let waiting = tokio::spawn(lb.wait_for_code("STATE"));
+            let host = format!("127.0.0.1:{port}");
+            let tab = tokio::spawn(async move {
+                browser(port, "/callback?code=good&state=STATE", &host).await
+            });
+            let (_, open_tab) = waiting.await.unwrap().unwrap();
+            // The code is here, but it has not been exchanged yet: the tab must still be waiting.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(!tab.is_finished());
+            open_tab.finish(connected).await;
+            assert_eq!(
+                tab.await.unwrap().contains("Wishtory is connected"),
+                connected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_full_of_cookies_can_still_sign_in() {
+        let lb = Loopback::bind().await.unwrap();
+        let port = lb.port;
+        let waiting = tokio::spawn(lb.wait_for_code("STATE"));
+        // Cookies are shared by every port of 127.0.0.1, and their bytes are anything.
+        let mut request = format!(
+            "GET /callback?code=good&state=STATE HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nCookie: a="
+        )
+        .into_bytes();
+        request.extend(std::iter::repeat_n(b'x', 100_000));
+        request.extend_from_slice(b"\xff\xfe\r\n\r\n");
+        let tab = tokio::spawn(send(port, request));
+        let (code, open_tab) = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the request was refused")
+            .unwrap()
+            .unwrap();
+        assert_eq!(code, "good");
+        open_tab.finish(true).await;
+        assert!(tab.await.unwrap().starts_with("HTTP/1.1 200"));
     }
 
     #[tokio::test]
@@ -616,15 +739,7 @@ mod tests {
         let waiting = tokio::spawn(lb.wait_for_code("STATE"));
         // Served one at a time, this connection would block everything behind it for READ_TIMEOUT (5 s).
         let _idle = idle(port).await;
-        let host = format!("127.0.0.1:{port}");
-        let real = tokio::time::timeout(
-            Duration::from_secs(2),
-            browser(port, "/callback?code=good&state=STATE", &host),
-        )
-        .await
-        .expect("the redirect waited behind an idle connection");
-        assert!(real.starts_with("HTTP/1.1 200"));
-        assert_eq!(waiting.await.unwrap().unwrap(), "good");
+        assert_eq!(redirected(waiting, port).await.0, "good");
     }
 
     #[tokio::test]
@@ -646,15 +761,7 @@ mod tests {
         // Once the idle ones are gone, their slots are free again and the real redirect is served.
         drop(full);
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let host = format!("127.0.0.1:{port}");
-        let real = tokio::time::timeout(
-            Duration::from_secs(2),
-            browser(port, "/callback?code=good&state=STATE", &host),
-        )
-        .await
-        .expect("the listener did not recover");
-        assert!(real.starts_with("HTTP/1.1 200"));
-        assert_eq!(waiting.await.unwrap().unwrap(), "good");
+        assert_eq!(redirected(waiting, port).await.0, "good");
     }
 
     #[test]
@@ -731,100 +838,109 @@ mod tests {
             let flaky = Arc::clone(&flaky);
             tokio::spawn(async move { serve(&*flaky, port, "STATE").await })
         };
-        let host = format!("127.0.0.1:{port}");
-        let real = browser(port, "/callback?code=good&state=STATE", &host).await;
-        assert!(real.starts_with("HTTP/1.1 200"));
-        assert_eq!(served.await.unwrap().unwrap(), "good");
+        assert_eq!(redirected(served, port).await.0, "good");
     }
 
-    fn oauth_at(url: &str) -> OAuth {
-        crate::net::install_tls();
-        let leaked: &'static str = Box::leak(format!("{url}/token").into_boxed_str());
+    fn oauth_at(server: &TestServer) -> OAuth {
         OAuth::new(
-            reqwest::Client::new(),
+            Http::for_tests(),
             Endpoints {
-                auth: "https://accounts.google.com/o/oauth2/v2/auth",
-                token: leaked,
-                revoke: leaked,
+                token: format!("{}/token", server.url),
+                revoke: format!("{}/revoke", server.url),
+                ..Endpoints::google()
             },
             Credentials {
                 client_id: "the-id".into(),
                 client_secret: "the-secret".into(),
             },
+            QUICK,
         )
+    }
+
+    async fn answering(status: u16, body: &'static str) -> TestServer {
+        TestServer::start(move |_, _| Answer::new(status, body)).await
     }
 
     #[tokio::test]
     async fn exchanges_a_code_and_requires_the_scope_and_a_refresh_token() {
-        crate::net::install_tls();
-        let body: &'static [u8] = Box::leak(
-            format!(r#"{{"access_token":"AT","expires_in":3599,"refresh_token":"RT","scope":"{SCOPE}"}}"#)
-                .into_bytes()
-                .into_boxed_slice(),
-        );
-        let (url, seen) = mock_once(200, body).await;
-        let ok = oauth_at(&url)
+        let server = answering(
+            200,
+            r#"{"access_token":"AT","expires_in":3599,"refresh_token":"RT","scope":"openid https://www.googleapis.com/auth/drive.appdata"}"#,
+        )
+        .await;
+        let ok = oauth_at(&server)
             .exchange_code("CODE", "VERIFIER", "http://127.0.0.1:1/callback")
             .await
             .unwrap();
         assert_eq!(&**ok.refresh_token, "RT");
         assert!(ok.access.is_fresh());
-        let request = String::from_utf8(seen.await.unwrap()).unwrap();
-        assert!(
-            request.contains("code_verifier=VERIFIER")
-                && request.contains("grant_type=authorization_code")
-        );
+        let sent = &server.seen()[0];
+        assert_eq!(sent.form("code_verifier").unwrap(), "VERIFIER");
+        assert_eq!(sent.form("grant_type").unwrap(), "authorization_code");
 
-        let (url, _) = mock_once(
-            200,
-            r#"{"access_token":"AT","expires_in":3599,"refresh_token":"RT","scope":"email"}"#
-                .as_bytes(),
-        )
-        .await;
-        assert!(oauth_at(&url).exchange_code("c", "v", "r").await.is_err());
-        let (url, _) = mock_once(200, r#"{"access_token":"AT","expires_in":3599,"scope":"https://www.googleapis.com/auth/drive.appdata"}"#.as_bytes()).await;
-        assert!(oauth_at(&url).exchange_code("c", "v", "r").await.is_err());
+        for incomplete in [
+            r#"{"access_token":"AT","expires_in":3599,"refresh_token":"RT","scope":"email"}"#,
+            r#"{"access_token":"AT","expires_in":3599,"scope":"https://www.googleapis.com/auth/drive.appdata"}"#,
+        ] {
+            let server = answering(200, incomplete).await;
+            assert!(
+                oauth_at(&server)
+                    .exchange_code("c", "v", "r")
+                    .await
+                    .is_err()
+            );
+        }
+        // A code works once, so an exchange that may have arrived is not sent again.
+        let server = answering(503, "").await;
+        assert!(
+            oauth_at(&server)
+                .exchange_code("c", "v", "r")
+                .await
+                .is_err()
+        );
+        assert_eq!(server.count(), 1);
     }
 
     #[tokio::test]
     async fn an_absurd_token_lifetime_is_capped_instead_of_overflowing_the_clock() {
         // `Instant + Duration` panics past the clock's range, and the lifetime comes from the network.
-        let body = br#"{"access_token":"AT","expires_in":18446744073709551615,"refresh_token":"RT","scope":"https://www.googleapis.com/auth/drive.appdata"}"#;
-        let (url, _) = mock_once(200, body).await;
-        let signed_in = oauth_at(&url).exchange_code("c", "v", "r").await.unwrap();
-        assert!(signed_in.access.is_fresh());
-        let (url, _) = mock_once(
+        let server = answering(
             200,
-            br#"{"access_token":"NEW","expires_in":18446744073709551615}"#,
+            r#"{"access_token":"AT","expires_in":18446744073709551615,"refresh_token":"RT","scope":"https://www.googleapis.com/auth/drive.appdata"}"#,
         )
         .await;
-        assert!(oauth_at(&url).refresh("RT").await.unwrap().is_fresh());
+        let oauth = oauth_at(&server);
+        let signed_in = oauth.exchange_code("c", "v", "r").await.unwrap();
+        assert!(signed_in.access.is_fresh());
+        assert!(oauth.refresh("RT").await.unwrap().is_fresh());
         assert_eq!(token_lifetime(0), Duration::ZERO);
         assert_eq!(token_lifetime(3599), Duration::from_secs(3599));
         assert_eq!(token_lifetime(u64::MAX), MAX_TOKEN_LIFETIME);
     }
 
     #[tokio::test]
-    async fn a_revoked_refresh_token_is_reported_as_such() {
-        let (url, _) = mock_once(
+    async fn a_revoked_sign_in_and_a_server_in_trouble_are_told_apart() {
+        let revoked = answering(
             400,
-            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#
-                .as_bytes(),
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#,
         )
         .await;
         assert!(matches!(
-            oauth_at(&url).refresh("RT").await,
+            oauth_at(&revoked).refresh("RT").await,
             Err(TokenError::Revoked)
         ));
-        let (url, _) = mock_once(
-            200,
-            r#"{"access_token":"NEW","expires_in":3599}"#.as_bytes(),
-        )
+        assert_eq!(revoked.count(), 1);
+        // Trouble that passes is tried again.
+        let shaky = TestServer::start(|_, n| match n {
+            0 => Answer::new(500, "{}"),
+            _ => Answer::ok(r#"{"access_token":"NEW","expires_in":3599}"#),
+        })
         .await;
-        assert_eq!(&**oauth_at(&url).refresh("RT").await.unwrap().token, "NEW");
-        let (url, _) = mock_once(500, "{}".as_bytes()).await;
+        let access = oauth_at(&shaky).refresh("RT").await.unwrap();
+        assert_eq!(&**access.token, "NEW");
+        let down = answering(500, "{}").await;
         assert!(matches!(
-            oauth_at(&url).refresh("RT").await,
+            oauth_at(&down).refresh("RT").await,
             Err(TokenError::Failed(_))
         ));
     }
