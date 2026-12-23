@@ -34,7 +34,6 @@ pub struct Saved {
 struct Stored {
     id: String,
     time: String,
-    seq: i64,
     wish_type: String,
     gacha_id: String,
     official: bool,
@@ -42,7 +41,7 @@ struct Stored {
     item: Item,
 }
 
-const STORED: &str = "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.official, p.item,
+const STORED: &str = "SELECT p.id, p.time, p.wish_type, p.gacha_id, p.official, p.item,
         i.item_id, i.name, i.kind, i.rank, i.lang
      FROM pulls p JOIN items i ON i.id = p.item";
 
@@ -50,12 +49,11 @@ fn stored(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok(Stored {
         id: row.get(0)?,
         time: row.get(1)?,
-        seq: row.get(2)?,
-        wish_type: row.get(3)?,
-        gacha_id: row.get(4)?,
-        official: row.get(5)?,
-        item_row: row.get(6)?,
-        item: items::read(row, 7)?,
+        wish_type: row.get(2)?,
+        gacha_id: row.get(3)?,
+        official: row.get(4)?,
+        item_row: row.get(5)?,
+        item: items::read(row, 6)?,
     })
 }
 
@@ -154,6 +152,9 @@ pub fn save(
     Ok(saved)
 }
 
+// The statements below hold the number of the account as text and are never given it as a value. SQLite plans a
+// statement again on every run when a value in its condition is 0 or 1, and the first account is number 1: planning
+// took five times as long as looking the pull up.
 impl Merge<'_> {
     fn one(
         &mut self,
@@ -164,8 +165,11 @@ impl Merge<'_> {
     ) -> Result<(), AppError> {
         let by_id = if self.look_for_copies {
             self.tx
-                .prepare_cached(&format!("{STORED} WHERE p.account_id = ?1 AND p.id = ?2"))?
-                .query_row(params![self.account, pull.id], stored)
+                .prepare_cached(&format!(
+                    "{STORED} WHERE p.account_id = {} AND p.id = ?1",
+                    self.account
+                ))?
+                .query_row([&pull.id], stored)
                 .optional()?
         } else {
             None
@@ -208,9 +212,10 @@ impl Merge<'_> {
             let rows = self
                 .tx
                 .prepare_cached(&format!(
-                    "{STORED} WHERE p.account_id = ?1 AND p.time = ?2 ORDER BY p.seq, p.id"
+                    "{STORED} WHERE p.account_id = {} AND p.time = ?1 ORDER BY p.seq, p.id",
+                    self.account
                 ))?
-                .query_map(params![self.account, pull.time], stored)?
+                .query_map([&pull.time], stored)?
                 .collect::<Result<Vec<_>, _>>()?;
             let open = rows
                 .into_iter()
@@ -270,10 +275,11 @@ impl Merge<'_> {
             };
             if item != row.item_row || *gacha_id != row.gacha_id || *wish_type != row.wish_type {
                 self.tx
-                    .prepare_cached(
-                        "UPDATE pulls SET item = ?3, gacha_id = ?4, wish_type = ?5 WHERE account_id = ?1 AND id = ?2",
-                    )?
-                    .execute(params![self.account, row.id, item, gacha_id, wish_type])?;
+                    .prepare_cached(&format!(
+                        "UPDATE pulls SET item = ?2, gacha_id = ?3, wish_type = ?4 WHERE account_id = {} AND id = ?1",
+                        self.account
+                    ))?
+                    .execute(params![row.id, item, gacha_id, wish_type])?;
                 self.changed = true;
             }
             return Ok(());
@@ -303,10 +309,11 @@ impl Merge<'_> {
     fn delete(&mut self, row: &Stored) -> Result<(), AppError> {
         self.changed = true;
         self.tx
-            .prepare_cached(
-                "DELETE FROM pulls WHERE account_id = ?1 AND time = ?2 AND seq = ?3 AND id = ?4",
-            )?
-            .execute(params![self.account, row.time, row.seq, row.id])?;
+            .prepare_cached(&format!(
+                "DELETE FROM pulls WHERE account_id = {} AND id = ?1",
+                self.account
+            ))?
+            .execute([&row.id])?;
         Ok(())
     }
 
