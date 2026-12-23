@@ -83,7 +83,8 @@
         motion = p.motion ?? motion;
         shown = p.shown ?? shown;
       },
-      found: () => found
+      found: () => found,
+      measure: measureArt
     }
   });
 </script>
