@@ -122,7 +122,8 @@ export const BURST = `
 float burstLight(vec2 p) {
   if (uBurst.w <= 0.) return 0.;
   float d = length((p - uBurst.xy) * vec2(uAspect, 1.));
-  return uBurst.w * exp(-d * (BLOOM + 4. * uBurst.z));
+  // At night it goes out before the sparks have flown apart, or a dull red ball would stay behind.
+  return uBurst.w * (DAY == 1 ? 1. : smoothstep(.55, .12, uBurst.z)) * exp(-d * (BLOOM + 4. * uBurst.z));
 }
 `;
 

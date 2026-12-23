@@ -94,8 +94,8 @@ void main() {
     // The sea of cloud: three banks at their own speeds. Their tops catch the light, the depth between them is mist.
     for (int i = 0; i < 3; i++) {
       float f = float(i);
-      vec2 p = vec2(q.x * (1.7 - .3 * f) - t * (1.2 + 1.1 * f) + f * 13., y * (5.2 - 1.1 * f) + f * 5. + t * .3);
-      float detail = vn(vec2(p.x * 2. + p.y * 1.1, p.y * 2. - p.x * 1.1) + 17.),       // turned, or its cells show as upright edges
+      vec2 p = vec2(q.x * (1.7 - .3 * f) - t * (1.2 + 1.1 * f) + f * 17., y * (5.2 - 1.1 * f) + f * 5. + t * .3);
+      float detail = vn(vec2(p.x * 1.1 + p.y * .5, p.y * 2.3 - p.x * .8) + 17.),       // turned, or its cells show as upright edges
          m = vB[i] * .56 + detail * .29 + vn(p * 5.1 + 31.) * .15;
       float e = m * 2. - 1., puff = 1. - e * e / (abs(e) + .14) * 1.5;                 // round heads, narrow gaps
       float top = .30 - .115 * f + (puff - .5) * (.20 + .02 * f) + vC.w * (1. - f);

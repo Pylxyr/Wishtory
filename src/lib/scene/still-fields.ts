@@ -175,9 +175,9 @@ function genshin(f: Frame, aspect: number, height: number): Field {
     else toward(c, warmed(c, dawn), min(0.96, dawn * 2.1), 0.2 + 0.95 * dawn * dawn);
     if (y < 0.52)
       for (let i = 0; i < 3; i++) {
-        const px = qx * (1.7 - 0.3 * i) - t * (1.2 + 1.1 * i) + i * 13,
+        const px = qx * (1.7 - 0.3 * i) - t * (1.2 + 1.1 * i) + i * 17,
           py = y * (5.2 - 1.1 * i) + i * 5 + t * 0.3,
-          detail = vn(px * 2 + py * 1.1 + 17, py * 2 - px * 1.1 + 17);
+          detail = vn(px * 1.1 + py * 0.5 + 17, py * 2.3 - px * 0.8 + 17);
         n4(px, py, n);
         const e = (n[0] * 0.56 + detail * 0.29 + vn(px * 5.1 + 31, py * 5.1 + 31) * 0.15) * 2 - 1,
           puff = 1 - ((e * e) / (abs(e) + 0.14)) * 1.5,
@@ -305,9 +305,9 @@ function zenless(f: Frame, aspect: number): Field {
     n4(qx * 1.1 + t * 0.5, v * 1.1 - t * 0.35, w);
     n4(qx * 2.3 - t * 0.4 + 9, v * 2.3 + t * 0.6 + 9, v2);
     const edge = 0.3 + 0.7 * smooth(0.25, 1, hypot((u - 0.44) * 1.55, (v - 0.52) * 1.75)),
-      one = ramp(fract(slant * 0.46 - t * 0.3), 0.74) * (0.04 + 0.96 * smooth(0.3, 0.66, w[0] * 0.7 + v2[0] * 0.3)) * edge,
-      two =
-        ramp(fract(-slant * 0.31 - v * 0.1 - t * 0.17 + 0.35), 0.62) * (0.04 + 0.96 * smooth(0.32, 0.68, w[1] * 0.7 + v2[1] * 0.3)) * edge,
+      first = ramp(fract(slant * 0.46 - t * 0.3), 0.74) * (0.26 + 0.74 * smooth(0.3, 0.66, w[0] * 0.7 + v2[0] * 0.3)) * edge,
+      second =
+        ramp(fract(-slant * 0.31 - v * 0.1 - t * 0.17 + 0.35), 0.62) * (0.26 + 0.74 * smooth(0.32, 0.68, w[1] * 0.7 + v2[1] * 0.3)) * edge,
       r = hypot(qx - sx, v - sy),
       n = sqrt(r) * 3.9 - time * 0.05,
       wave = fract(n),
@@ -319,9 +319,12 @@ function zenless(f: Frame, aspect: number): Field {
         smooth(far, 0.1, r) *
         abs(loud * 2 - 1) *
         (0.55 + 0.45 * w[2]) *
-        (1 - smooth(0.05, 0.3, one + two)),
+        (1 - smooth(0.2, 0.46, first + second)),
       golden = loud > 0.5 ? sound * 1.7 : 0,
       ring = loud > 0.5 ? 0 : sound,
+      room = 1 - min(1, golden * 1.8),
+      one = first * room,
+      two = second * room,
       sum = one + two * 0.9 + ring + golden;
     for (let i = 0; i < 3; i++)
       out[i] = sqrt(

@@ -33,10 +33,10 @@ void main() {
   vec2 q = vec2(uv.x * uAspect, uv.y) + uPtr * .015;
   vec4 w = vA, v = vB;
   float slant = q.x + q.y * .42;
-  // Two layers of ramps at their own speeds. The noise only opens and closes them.
+  // Two layers of ramps at their own speeds. The noise opens and closes them, never quite, so that no moment is an empty page.
   float a = fract(slant * .46 - t * .30), b = fract(-slant * .31 - q.y * .10 - t * .17 + .35);
-  float one = ramp(a, .74) * (.04 + .96 * smoothstep(.30, .66, w.x * .7 + v.x * .3));
-  float two = ramp(b, .62) * (.04 + .96 * smoothstep(.32, .68, w.y * .7 + v.y * .3));
+  float one = ramp(a, .74) * (.26 + .74 * smoothstep(.30, .66, w.x * .7 + v.x * .3));
+  float two = ramp(b, .62) * (.26 + .74 * smoothstep(.32, .68, w.y * .7 + v.y * .3));
   // Sound from a speaker that wanders outside the picture: bent ramps that widen as they run outwards, each with one hard edge like
   // the straight ones, and cut off by them. Even rings would be a Wi-Fi sign.
   vec2 speaker = vec2(uAspect * (1.02 + .06 * sin(t * .7)), -.16 + .08 * cos(t * .9));
@@ -50,9 +50,13 @@ void main() {
   float edge = smoothstep(.25, 1., length((uv - vec2(.44, .52)) * vec2(1.55, 1.75)));     // quieter where the page has most to say
   one *= .30 + .70 * edge;
   two *= .30 + .70 * edge;
-  float cut = 1. - smoothstep(.05, .30, one + two);
+  float cut = 1. - smoothstep(.20, .46, one + two);
   gold *= cut;
   ring *= cut;
+  // Where gold is loud the quiet ink gives way. Printed over each other the two would be brown.
+  float room = 1. - min(1., gold * 1.8);
+  one *= room;
+  two *= room;
   float sum = one + two * .9 + ring + gold;
   // Inks mix as light (squares, then the root). Mixed as screen colours, two pastels give a darker one than either of them.
   vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001)
