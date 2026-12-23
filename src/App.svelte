@@ -19,6 +19,8 @@
   import PageBar from './shell/PageBar.svelte';
   import Rail from './shell/Rail.svelte';
   import { onShortcut } from './shell/shortcuts';
+  import { showWindow } from './shell/show-window';
+  import UpgradeNotice from './shell/UpgradeNotice.svelte';
 
   const PAGES: Record<PageId, Component> = {
     overview: Overview, history: History, insights: Insights, collection: Collection, transfer: Transfer, accounts: Accounts, settings: Settings, about: About
@@ -30,6 +32,12 @@
   $effect.pre(() => theme.paint());
   $effect(() => clock.run(catalog.edges));
   void startup.run();
+  // With its content, or with the outline of it when that takes longer.
+  $effect(() => {
+    if (startup.phase !== 'loading') return showWindow();
+    const late = setTimeout(showWindow, 400);
+    return () => clearTimeout(late);
+  });
 </script>
 
 <svelte:window onkeydown={onShortcut} />
@@ -53,7 +61,7 @@
     <main>
       <PageBar controls="page" />
       <!-- Always there, so that a screen reader hears what is added to it. -->
-      <div class="status" aria-live="polite"><RefreshStatus /><LoadError /></div>
+      <div class="status" aria-live="polite"><RefreshStatus /><LoadError /><UpgradeNotice /></div>
       {#key session.view}
         <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="tab-{session.page}" aria-busy={startup.phase === 'loading'} {@attach rememberScroll(session.view)}>
           {#if startup.phase === 'ready'}
@@ -83,7 +91,7 @@
   .app { position: relative; display: grid; grid-template: minmax(0, 1fr) / 5rem minmax(0, 1fr); height: 100%; }
   /* The page gets exactly what is left, so `height: 100%` fills it. Only in a window lower than any real one, one that was
      zoomed in, does the page keep a height of its own and the bar scroll away. */
-  main { display: grid; grid-template: auto auto minmax(14rem, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden auto; }
+  main { display: grid; grid-template: max-content max-content minmax(14rem, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden auto; }
   .status { display: grid; gap: var(--space-3); width: 100%; max-width: calc(var(--wide) + 2 * var(--gutter)); margin-inline: auto; padding: 0 var(--gutter); }
   /* `@container page (width < 50rem)`, and `cqw` and `cqh`, measure this box without its padding. */
   .page { container: page / size; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-5); }

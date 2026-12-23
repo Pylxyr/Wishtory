@@ -1,5 +1,5 @@
 import { asError, backend } from '../backend/client';
-import type { ApiError } from '../backend/types.gen';
+import type { ApiError, UpgradeNotice } from '../backend/types.gen';
 import { tidyNickname } from '../domain/nickname';
 import { accounts } from './accounts.svelte';
 import { catalog } from './catalog.svelte';
@@ -14,11 +14,16 @@ class Startup {
   /** Pages are shown once this is `ready`, so `session.account` being null there means there is no account. */
   phase = $state<'loading' | 'ready' | 'failed'>('loading');
   error = $state.raw<ApiError | null>(null);
+  /** What an upgrade of the saved history did, until the person has put it away. */
+  upgrade = $state.raw<UpgradeNotice | null>(null);
 
   async run(): Promise<void> {
     try {
       this.error = await backend.startupError();
-      if (!this.error) await Promise.all([accounts.load(), catalog.load()]);
+      if (!this.error) {
+        // The notice stays saved until it is put away, so one that cannot be read now is there at the next start.
+        [, , this.upgrade] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null)]);
+      }
     } catch (e) {
       this.error = asError(e);
     }
@@ -27,6 +32,12 @@ class Startup {
     // Before the daily backup, so that backup already carries the nicknames.
     await moveNicknames().catch(() => {});
     await Promise.allSettled([backend.cloudBackupIfDue(), checkCatalog(), checkApp()]);
+  }
+
+  /** Puts the notice about the upgrade away for good. */
+  async dismissUpgrade(): Promise<void> {
+    await backend.dismissUpgradeNotice();
+    this.upgrade = null;
   }
 }
 export const startup = new Startup();

@@ -25,6 +25,8 @@ async function check(name, { query = '', mock, ...options }, run) {
 const tab = (page, name) => page.getByRole('tablist').first().getByRole('tab', { name });
 const heading = (page) => page.locator('main h1').first();
 const focused = (page) => page.evaluate(() => { const e = document.activeElement; return e.id || e.getAttribute('aria-label') || e.textContent.trim(); });
+/** How often the page has called a command. */
+const calls = (page, cmd) => page.evaluate((cmd) => window.__wishtoryCalls.filter((c) => c.cmd === cmd).length, cmd);
 /** Waits for what `read` gives to become `value`. */
 async function becomes(read, value) {
   let last;
@@ -267,8 +269,8 @@ const looking = (steps) => async (page) => {
 };
 const press = (key) => (page) => page.keyboard.press(key);
 
-await checkSizes('every page, game and dialog fits every window, with the longest account name', {
-  init: longNames,
+await checkSizes('every page, game and dialog fits every window, with the longest account name and a notice', {
+  init: longNames, query: '?upgraded=1234',
   act: looking({
     'Star Rail': press('Control+2'), Zenless: press('Control+3'), Settings: press('Control+,'), About: press('F1'),
     Import: async (page) => { await tab(page, 'Import and export').click(); }, Genshin: press('Control+1'),
@@ -287,7 +289,7 @@ await checkSizes('every part of the kit fits every window, with dialogs and mess
 
 // 640 by 480 is the smallest window; these are it, and a small laptop's, zoomed in as far as WCAG asks for.
 await checkSizes('a window that was zoomed in shows everything', {
-  sizes: [[490, 320], [320, 256]], init: longNames,
+  sizes: [[490, 320], [320, 256]], init: longNames, query: '?upgraded=1234',
   act: looking({
     Zenless: press('Control+3'), Settings: press('Control+,'), Genshin: press('Control+1'),
     'the end of the page': async (page) => { await page.locator('main').evaluate((e) => { e.scrollTop = e.scrollHeight; }); assert.ok((await page.locator('#page').boundingBox()).height >= 200); }
@@ -465,6 +467,37 @@ await check('the first start and a start that fails', { query: '?accounts=0' }, 
   await page.reload();
   await page.getByRole('heading', { name: 'Wishtory could not start' }).waitFor();
   await page.getByText('The data folder cannot be opened.').waitFor();
+  await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
+});
+
+await check('the hidden window is shown once, with the page in it or its outline', {}, async (page) => {
+  await becomes(() => calls(page, 'window_ready'), 1);
+  const order = await page.evaluate(() => window.__wishtoryCalls.map((c) => c.cmd));
+  assert.ok(order.indexOf('window_ready') > order.indexOf('list_accounts'));
+  await page.goto(`${app.url}/?slow=1`); // the answers take longer than anyone should look at nothing
+  await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
+  assert.equal(await page.locator('#page').getAttribute('aria-busy'), 'true');
+  await page.locator('#page[aria-busy=false]').waitFor();
+  await page.waitForTimeout(150);
+  assert.equal(await calls(page, 'window_ready'), 1);
+});
+
+await check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
+  const notice = page.getByRole('status').filter({ hasText: '120 pulls had been saved twice' });
+  await notice.waitFor();
+  assert.match(await notice.innerText(), /Every pull is now kept once.*untouched original is kept as a file/s);
+  assert.deepEqual(await notice.getByRole('button').evaluateAll((all) => all.map((b) => b.ariaLabel ?? b.textContent.trim())), ['Show the file', 'Close this message']);
+  await page.keyboard.press('Control+,'); // it stands above every page
+  await notice.getByRole('button', { name: 'Show the file' }).click();
+  await becomes(() => calls(page, 'open_safety_folder'), 1);
+  await page.evaluate(() => { window.__wishtoryMock = { dismiss_upgrade_notice: () => { throw { code: 'database', message: 'The history could not be written.' }; } }; });
+  await notice.getByRole('button', { name: 'Close this message' }).click();
+  await page.getByText('The history could not be written.').waitFor();
+  assert.equal(await notice.count(), 1, 'it stays until that is saved');
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await notice.getByRole('button', { name: 'Close this message' }).click();
+  await becomes(() => notice.count(), 0);
+  assert.equal(await calls(page, 'dismiss_upgrade_notice'), 2);
 });
 
 await check('a history that cannot be read says so, and can be tried again', {

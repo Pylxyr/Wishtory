@@ -81,6 +81,15 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
   for (const box of [document.documentElement, area]) if (box.scrollWidth > box.clientWidth) found.push(`${box.id || 'the window'} scrolls sideways, ${box.scrollWidth} in ${box.clientWidth}`);
   if (oneScreen && area.scrollHeight > area.clientHeight) found.push(`the page is ${area.scrollHeight} high and has ${area.clientHeight}`);
   const texts = [];
+  const layer = (e) => e.closest('dialog, [popover]');
+  /** Whether something that is not see-through lies over `e` here: the head of a list over its rows, a menu over the page. */
+  const covered = (e, x, y) => {
+    const top = document.elementFromPoint(x, y);
+    if (!top || top.contains(e)) return !top;
+    if (layer(top) !== layer(e)) return true;
+    for (let up = top; up && !up.contains(e); up = up.parentElement) if (!/^rgba\(.*, 0(\.[0-4]\d*)?\)$/.test(getComputedStyle(up).backgroundColor)) return true;
+    return false;
+  };
   for (const e of document.querySelectorAll('body *')) {
     if (e.closest('.visually-hidden, [aria-hidden=true], dialog:not([open])') || !e.checkVisibility({ visibilityProperty: true })) continue;
     const text = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
@@ -99,10 +108,7 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
     if (seen) for (const node of text) {
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const r of range.getClientRects()) {
-        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); // what lies under something else is not read
-        if (top && (top === e || e.contains(top) || top.contains(e))) texts.push({ e, r, layer: e.closest('dialog, [popover]') });
-      }
+      for (const r of range.getClientRects()) if (!covered(e, r.x + r.width / 2, r.y + r.height / 2)) texts.push({ e, r, layer: layer(e) });
     }
   }
   texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => {
