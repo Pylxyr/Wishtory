@@ -145,7 +145,7 @@ export class Governor {
     this.gaps.push(gap);
     if (gap > this.gap + this.pace * 0.6) this.late++;
     const n = this.gaps.length, time = now - this.since;
-    const swamped = n >= 20 && time > 600 && this.late > n * 0.6;
+    const swamped = n >= 12 && time > 600 && this.late > n * 0.6;
     const uneven = time > 3_000 && n >= 20 && this.late > n * 0.12;
     if (swamped || uneven) {
       this.calmFrom = now;
