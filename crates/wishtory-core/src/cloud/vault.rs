@@ -74,7 +74,9 @@ impl Cost {
 pub enum OpenError {
     /// Wrong passphrase or a changed file: the cipher cannot tell the two apart, and that is on purpose.
     Refused,
-    /// Not something this Wishtory can open with any passphrase.
+    /// Made by a later Wishtory, in a way this one does not know.
+    Newer,
+    /// Damaged, or not a backup at all.
     Unreadable(AppError),
 }
 
@@ -90,6 +92,9 @@ impl From<OpenError> for AppError {
                 "This backup did not open. The passphrase is wrong, or the file was changed. Check the \
                  passphrase and try again."
                     .into(),
+            ),
+            OpenError::Newer => Self::Message(
+                "This backup was made by a newer Wishtory. Update Wishtory, then try again.".into(),
             ),
             OpenError::Unreadable(e) => e,
         }
@@ -229,10 +234,7 @@ fn open_exactly(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, Ope
         return Err(not_a_backup().into());
     }
     if version > FORMAT_DEFLATE || blob[5] != KDF_ARGON2ID {
-        return Err(AppError::Message(
-            "This backup was made by a newer Wishtory. Update Wishtory, then try again.".into(),
-        )
-        .into());
+        return Err(OpenError::Newer);
     }
     let word = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().expect("4 bytes"));
     let cost = Cost {
@@ -385,8 +387,8 @@ mod tests {
         let mut newer = blob.clone();
         newer[4] = FORMAT_DEFLATE + 1;
         match open(PASS, &newer) {
-            Err(OpenError::Unreadable(AppError::Message(m))) => {
-                assert!(m.contains("newer Wishtory"), "{m}");
+            Err(e @ OpenError::Newer) => {
+                assert!(AppError::from(e).to_string().contains("newer Wishtory"));
             }
             other => panic!("{other:?}"),
         }

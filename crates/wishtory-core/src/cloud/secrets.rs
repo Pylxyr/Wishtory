@@ -62,6 +62,7 @@ pub use memory::MemoryStore;
 #[cfg(test)]
 mod memory {
     use super::*;
+    use crate::fsutil::testkit::Power;
     use std::{
         collections::HashMap,
         sync::{
@@ -79,6 +80,7 @@ mod memory {
         failing: AtomicBool,
         others: Mutex<Option<Arc<AtomicUsize>>>,
         held_up: AtomicBool,
+        pub power: Power,
     }
 
     impl MemoryStore {
@@ -108,10 +110,12 @@ mod memory {
             Ok(self.values().get(name).cloned().map(Zeroizing::new))
         }
         fn set(&self, name: &str, value: &str) -> Result<(), AppError> {
+            self.power.save()?;
             self.values().insert(name.into(), value.into());
             Ok(())
         }
         fn delete(&self, name: &str) -> Result<(), AppError> {
+            self.power.save()?;
             self.values().remove(name);
             Ok(())
         }

@@ -2,7 +2,7 @@
 
 use super::{
     secrets::MemoryStore,
-    testutil::{FakeGoogle, QUICK},
+    testutil::{FakeGoogle, QUICK, Trouble},
     *,
 };
 use crate::{fsutil::testkit::Scratch, models::Pull, net::Http};
@@ -11,6 +11,8 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
+
+mod safety;
 
 const PASS: &str = "correct horse battery";
 const OTHER_PASS: &str = "another passphrase";
@@ -40,7 +42,7 @@ struct Pc {
     catalog: CatalogStore,
     banners: BannerStore,
     settings: SettingsStore,
-    _dir: Scratch,
+    dir: Scratch,
 }
 
 /// What the person does in the browser. `None` closes the window without answering.
@@ -87,6 +89,8 @@ impl Pc {
         };
         let secrets = Arc::new(MemoryStore::default());
         let dir = Scratch::new("cloud");
+        let mut settings = SettingsStore::open(&dir);
+        settings.power = secrets.power.clone();
         Pc {
             cloud: Cloud::with(
                 Some(Parts {
@@ -95,13 +99,14 @@ impl Pc {
                     open_browser: Box::new(open_browser),
                 }),
                 secrets.clone(),
+                dir.to_string_lossy().into_owned(),
             ),
             secrets,
             db: Db::open(&dir.join("wishtory.db")).unwrap(),
             catalog: CatalogStore::open(&dir),
             banners: BannerStore::open(&dir),
-            settings: SettingsStore::open(&dir),
-            _dir: dir,
+            settings,
+            dir,
         }
     }
 
@@ -342,13 +347,13 @@ async fn a_failed_automatic_backup_says_why_until_one_works() {
     let pc = Pc::signed_in(&google);
     pc.save_pulls(1..3);
     pc.cloud.set_auto_backup(&pc.settings, true).unwrap();
-    google.state.lock().unwrap().uploads_fail_with = Some(503);
+    google.state.lock().unwrap().trouble = Trouble::UploadsFail(503);
     assert!(pc.back_up_if_due().await.is_err());
     let status = pc.cloud.status(&pc.settings);
     assert!(status.last_error.unwrap().contains("503"));
     assert_eq!(status.last_backup, None);
     // The next attempt does not wait a day, and a success clears the message.
-    google.state.lock().unwrap().uploads_fail_with = None;
+    google.state.lock().unwrap().trouble = Trouble::None;
     assert!(pc.back_up_if_due().await.unwrap().is_some());
     assert_eq!(pc.cloud.status(&pc.settings).last_error, None);
 }
@@ -603,7 +608,7 @@ async fn cancel_counts_even_while_the_browser_is_only_being_opened() {
         let pc = pc.clone();
         move || {
             opening.wait();
-            pc.cloud.cancel_sign_in();
+            pc.cloud.cancel();
             opening.wait();
         }
     });
@@ -617,8 +622,8 @@ async fn cancel_counts_even_while_the_browser_is_only_being_opened() {
     assert!(error.to_string().contains("cancelled"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(5));
     // Pressing it again later does not stop the next sign-in.
-    pc.cloud.cancel_sign_in();
-    assert!(pc.cloud.sign_in.lock().unwrap().is_none());
+    pc.cloud.cancel();
+    assert!(pc.cloud.running.lock().unwrap().is_none());
 }
 
 #[tokio::test]

@@ -227,7 +227,7 @@ async fn a_refresh_ends_with_one_final_event() {
 }
 
 #[tokio::test]
-async fn an_import_with_new_pulls_makes_a_cloud_backup_due() {
+async fn pulls_that_were_not_there_before_make_a_cloud_backup_due() {
     let folder = Folder::new("backup-due");
     let app = App::open(&folder.0).unwrap();
     app.settings
@@ -252,6 +252,11 @@ async fn an_import_with_new_pulls_makes_a_cloud_backup_due() {
     app.settings.update_cloud(|c| c.pending = false).unwrap();
     assert_eq!(app.import_file(path.into()).await.unwrap().added, 0);
     assert!(!due());
+    // A safety copy that is brought back.
+    app.clear_all_history().await.unwrap();
+    let copies = app.list_safety_copies().await.unwrap();
+    app.restore_safety_copy(copies[0].id.clone()).await.unwrap();
+    assert!(due());
 }
 
 #[test]

@@ -13,8 +13,7 @@ pub struct Content {
 /// Measures the UIGF text of a backup. The `info` section holds the time of the export and the app's version, which
 /// change every time, so it is left out of the hash.
 ///
-/// The hash is stored next to the encrypted file. It says nothing about the contents: they hold many 19-digit pull
-/// ids, so nobody can try them all.
+/// The hash stays on this PC. In Drive it would let anyone with a copy of the same history prove that it is in there.
 pub fn measure(text: &str) -> Result<Content, AppError> {
     let mut root: Value = serde_json::from_str(text)?;
     if let Some(root) = root.as_object_mut() {

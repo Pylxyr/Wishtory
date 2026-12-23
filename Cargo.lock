@@ -5173,6 +5173,7 @@ dependencies = [
  "tokio-util",
  "ts-rs",
  "url",
+ "windows-registry",
  "zeroize",
 ]
 

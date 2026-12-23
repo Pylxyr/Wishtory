@@ -459,8 +459,8 @@ export type ImportSummary = {
   warnings: Array<string>,
 };
 
-/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. */
-export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch";
+/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. `passphrase_undecided`: at sign-in another passphrase was typed than the one saved on this PC, and no backup could tell which is right; nothing is uploaded until the person chooses. `cloud_set_passphrase` with an empty passphrase keeps the saved one, with `start_over` it takes the new one. */
+export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch" | "passphrase_undecided";
 
 /** `account` is the address of the Google account, or null when signed out. */
 export type CloudStatus = {

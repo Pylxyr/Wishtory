@@ -15,29 +15,16 @@ const MONTHS: usize = 6;
 ///   that did not say who made them are never touched.
 /// * Of those, the newest 5, the newest of each of the last 4 weeks and of each of the last 6 months stay. Weeks and
 ///   months without a backup do not count, so a PC that was away for half a year does not lose its older ones.
-/// * The backup with the most pulls stays, over all PCs and also within the set: a PC with a fresh, nearly empty
-///   history must never push out a full one.
+/// * Every backup with more pulls than each newer one stays, however old it is. Fewer
+///   pulls than before mean that some were lost on this PC (or taken out), and the older backup may be the only place
+///   that still has them. How many pulls the backups of other PCs hold does not matter: they may be of another account.
 pub fn removable<'a>(files: &'a [BackupFile], device: &str, set: u32) -> Vec<&'a str> {
-    let in_set = |f: &BackupFile| f.origin.as_ref().is_some_and(|o| o.set == set);
-    let largest = |files: &mut dyn Iterator<Item = &'a BackupFile>| {
-        files
-            .filter_map(|f| Some((f.origin.as_ref()?.pulls?, f.created.as_str(), f)))
-            .max_by_key(|(pulls, created, _)| (*pulls, *created))
-            .map(|(_, _, f)| f.id.as_str())
-    };
-    let mut keep: HashSet<&str> = [
-        largest(&mut files.iter()),
-        largest(&mut files.iter().filter(|f| in_set(f))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-
     let mut own: Vec<(jiff::ZonedDateTime, &BackupFile)> = Vec::new();
-    for file in files
-        .iter()
-        .filter(|f| in_set(f) && f.origin.as_ref().is_some_and(|o| o.device == device))
-    {
+    for file in files.iter().filter(|f| {
+        f.origin
+            .as_ref()
+            .is_some_and(|o| o.device == device && o.set == set)
+    }) {
         // Drive's own clock wrote the time. A file without a readable one is kept.
         if let Ok(at) = file.created.parse::<jiff::Timestamp>() {
             own.push((at.to_zoned_datetime(jiff::tz::TimeZone::UTC), file));
@@ -45,7 +32,20 @@ pub fn removable<'a>(files: &'a [BackupFile], device: &str, set: u32) -> Vec<&'a
     }
     own.sort_by_key(|(at, _)| Reverse(at.timestamp()));
 
-    keep.extend(own.iter().take(NEWEST).map(|(_, f)| f.id.as_str()));
+    let mut keep: HashSet<&str> = own
+        .iter()
+        .take(NEWEST)
+        .map(|(_, f)| f.id.as_str())
+        .collect();
+    let mut most = None;
+    for (_, file) in &own {
+        let pulls = file.origin.as_ref().and_then(|o| o.pulls);
+        // One that does not say how many it holds may hold more.
+        if pulls.is_none() || pulls > most {
+            keep.insert(&file.id);
+        }
+        most = most.max(pulls);
+    }
     let week = |at: &jiff::ZonedDateTime| {
         let week = at.iso_week_date();
         (week.year(), week.week())
@@ -94,7 +94,6 @@ mod tests {
                 device_name: String::new(),
                 set,
                 pulls: Some(pulls),
-                hash: String::new(),
             }),
         }
     }
@@ -188,14 +187,31 @@ mod tests {
     }
 
     #[test]
-    fn the_backup_with_the_most_pulls_always_stays() {
+    fn a_backup_with_more_pulls_than_every_newer_one_stays() {
         let mut files = daily(300);
-        files.push(file("full", "2024-01-01T00:00:00Z", Some(("a", 0, 5000))));
-        assert!(!removable(&files, "a", 0).contains(&"full"));
-        // Once a larger one exists elsewhere, this one may go, but the set keeps its own largest.
-        files.push(file("larger", "2024-01-01T00:00:00Z", Some(("b", 0, 9000))));
-        assert!(removable(&files, "a", 0).contains(&"full"));
-        files.last_mut().unwrap().origin.as_mut().unwrap().set = 3;
-        assert!(!removable(&files, "a", 0).contains(&"full"));
+        let mut add = |id: &str, at: &str, origin| files.push(file(id, at, Some(origin)));
+        // Oldest first: 5000 pulls, all lost, up to 3000 again, lost again, and since then daily ones up to 1000.
+        add("full", "2024-01-01T00:00:00Z", ("a", 0, 5000));
+        add("growing", "2024-02-01T00:00:00Z", ("a", 0, 2000));
+        add("full-again", "2024-03-01T00:00:00Z", ("a", 0, 3000));
+        // However many another PC has: they may be of another account.
+        add("other-pc", "2024-01-01T00:00:00Z", ("b", 0, 9000));
+        let gone = removable(&files, "a", 0);
+        assert!(!gone.contains(&"full") && !gone.contains(&"full-again"));
+        assert!(gone.contains(&"growing"));
+
+        // Once the newest one holds them all, the older ones have done their work.
+        files.insert(
+            0,
+            file("restored", "2026-12-22T12:00:00Z", Some(("a", 0, 5000))),
+        );
+        let gone = removable(&files, "a", 0);
+        assert!(gone.contains(&"full") && gone.contains(&"full-again"));
+
+        // One that does not say how many it holds is not judged by it.
+        files.push(file("silent", "2024-01-02T00:00:00Z", Some(("a", 0, 0))));
+        assert!(removable(&files, "a", 0).contains(&"silent"));
+        files.last_mut().unwrap().origin.as_mut().unwrap().pulls = None;
+        assert!(!removable(&files, "a", 0).contains(&"silent"));
     }
 }

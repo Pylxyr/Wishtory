@@ -2,9 +2,10 @@
 //!
 //! What this is built around, in order of importance:
 //!
-//! 1. **A backup is never lost quietly.** Every PC only ever tidies the backups it made itself, the backup with the
-//!    most pulls always stays ([`retention`]), and nothing is uploaded with a passphrase that does not open the
-//!    newest backup. An expired sign-in keeps the passphrase: it may be the only copy.
+//! 1. **A backup is never lost quietly.** Every PC only ever tidies the backups it made itself, and never one that
+//!    holds more pulls than all newer ones ([`retention`]). Nothing is uploaded under a passphrase that was not seen
+//!    to open the newest backup. The passphrase saved on this PC may be the only copy, so it is only replaced by one
+//!    that opened a backup, or when the person says so.
 //! 2. **Privacy.** A backup is encrypted on this PC with a passphrase only the person knows
 //!    ([`vault`]) before it is uploaded. Google, and anyone who gets into the Drive account, sees an
 //!    opaque file and what [`drive::Origin`] says about it.
@@ -20,6 +21,10 @@
 //! **Sets.** Backups that share a passphrase form a set, numbered from 0. Starting over with a new passphrase begins
 //! the next number and leaves the older sets alone. The set with the highest number is the one in use, so every PC
 //! notices the change by itself: the newest backup of that set no longer opens with the passphrase it has saved.
+//!
+//! **Stopping half-way.** The settings and the credential store are two places, and the app can be closed between two
+//! saves. So whatever is about to change is first marked as unknown in the settings; then the next backup finds out by
+//! itself what is true.
 
 mod content;
 mod device;
@@ -42,15 +47,18 @@ use crate::{
     logging::Level,
     net::{self, Backoff, CancellationToken},
     ops, schedule,
-    settings::{CloudSettings, SettingsStore},
+    settings::{CloudSettings, Doubt, SettingsStore, Uploaded},
     uigf::{self, ImportSummary},
 };
 use drive::{BackupFile, Drive, DriveError, Origin};
 use oauth::{Access, Credentials, Endpoints, Loopback, OAuth, SignedIn, Tab, TokenError};
 use secrets::{OsKeyring, PASSPHRASE, REFRESH_TOKEN, SecretStore};
 use serde::Serialize;
-use std::sync::{Arc, PoisonError};
-use tokio::sync::Mutex;
+use std::sync::{
+    Arc, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
+use tokio::sync::{Mutex, MutexGuard};
 use vault::OpenError;
 use zeroize::Zeroizing;
 
@@ -61,10 +69,14 @@ const AUTO_INTERVAL: i64 = 24 * 60 * 60;
 /// A newest backup that cannot be read at all (made by a newer Wishtory, or damaged) says nothing about the
 /// passphrase. Then the one before it is asked, up to this many.
 const MAX_CHECKED: usize = 3;
+/// Shown for an account that does not tell its address.
+const UNNAMED_ACCOUNT: &str = "Google account";
 
 /// `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again.
 /// `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is
-/// settled.
+/// settled. `passphrase_undecided`: at sign-in another passphrase was typed than the one saved on this PC, and no
+/// backup could tell which is right; nothing is uploaded until the person chooses. `cloud_set_passphrase` with an empty
+/// passphrase keeps the saved one, with `start_over` it takes the new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -73,6 +85,7 @@ pub enum CloudState {
     Ready,
     Expired,
     PassphraseMismatch,
+    PassphraseUndecided,
 }
 
 /// `account` is the address of the Google account, or null when signed out.
@@ -142,7 +155,11 @@ enum Verdict {
     Opens(String),
     Refused(String),
     /// There is no backup to try it on.
-    Untested,
+    NoBackup,
+    /// There are backups, but none of the newest can be read at all. `newer`: because a later Wishtory made them.
+    Unreadable {
+        newer: bool,
+    },
 }
 
 pub struct Cloud {
@@ -152,9 +169,30 @@ pub struct Cloud {
     access: Mutex<Option<Access>>,
     /// One backup, restore or sign-in at a time.
     busy: Mutex<()>,
-    /// Stops the sign-in that is running. It stays set once used, so a Cancel that comes while nothing is listening
-    /// (the browser is just being opened) still counts.
-    sign_in: std::sync::Mutex<Option<CancellationToken>>,
+    /// Stops what is running. It stays set once used, so a Cancel that comes while nothing is listening (the browser
+    /// is just being opened) still counts.
+    running: std::sync::Mutex<Option<CancellationToken>>,
+    /// Counts how often pulls were saved, to notice when that happens during a backup.
+    changes: AtomicU64,
+    /// What this machine is recognized by.
+    machine: String,
+}
+
+/// Held while something runs, so nothing else starts and Cancel knows what it means.
+struct Running<'a> {
+    cloud: &'a Cloud,
+    stop: CancellationToken,
+    _busy: MutexGuard<'a, ()>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        *self
+            .cloud
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
 }
 
 impl Cloud {
@@ -170,16 +208,42 @@ impl Cloud {
             drive: Drive::new(net::http().clone()),
             open_browser: Box::new(about::open_in_browser),
         });
-        Self::with(parts, Arc::new(OsKeyring))
+        Self::with(parts, Arc::new(OsKeyring), device::machine())
     }
 
-    fn with(parts: Option<Parts>, secrets: Arc<dyn SecretStore>) -> Self {
+    fn with(parts: Option<Parts>, secrets: Arc<dyn SecretStore>, machine: String) -> Self {
         Self {
             parts,
             secrets,
             access: Mutex::new(None),
             busy: Mutex::new(()),
-            sign_in: std::sync::Mutex::new(None),
+            running: std::sync::Mutex::new(None),
+            changes: AtomicU64::new(0),
+            machine,
+        }
+    }
+
+    fn begin(&self) -> Result<Running<'_>, AppError> {
+        let busy = self.busy.try_lock().map_err(|_| {
+            AppError::Message(
+                "Another cloud backup operation is already running. Wait for it to finish.".into(),
+            )
+        })?;
+        let stop = CancellationToken::new();
+        *self.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(stop.clone());
+        Ok(Running {
+            cloud: self,
+            stop,
+            _busy: busy,
+        })
+    }
+
+    /// Stops what is running: a sign-in that waits for the browser, a backup, a restore. What was saved or uploaded
+    /// before stays.
+    pub fn cancel(&self) {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(stop) = running.as_ref() {
+            stop.cancel();
         }
     }
 
@@ -199,10 +263,12 @@ impl Cloud {
             CloudState::SignedOut
         } else if saved.expired {
             CloudState::Expired
-        } else if saved.mismatch.is_some() {
-            CloudState::PassphraseMismatch
         } else {
-            CloudState::Ready
+            match saved.doubt {
+                Some(Doubt::Undecided) => CloudState::PassphraseUndecided,
+                Some(Doubt::Refused(_)) => CloudState::PassphraseMismatch,
+                None => CloudState::Ready,
+            }
         };
         CloudStatus {
             available: self.parts.is_some(),
@@ -243,27 +309,46 @@ impl Cloud {
         })
     }
 
+    /// Saves a passphrase as the one of the backups in `set`; `opens` is the backup it was seen to open.
+    ///
+    /// The settings must never vouch for a passphrase that is not (or no longer) there. So they first forget what they
+    /// know: if the app stops before the end, the next backup tries whichever passphrase is saved then.
+    async fn adopt(
+        &self,
+        settings: &SettingsStore,
+        passphrase: Zeroizing<String>,
+        opens: Option<String>,
+        set: u32,
+    ) -> Result<(), AppError> {
+        settings.update_cloud(|c| {
+            c.opens = None;
+            c.doubt = None;
+            // A set that has no backup yet would not be checked.
+            c.set = c.set.min(set);
+        })?;
+        self.save_secret(PASSPHRASE, passphrase).await?;
+        settings.update_cloud(|c| accept(c, opens, set))?;
+        Ok(())
+    }
+
     // ---- Signing in and out ----
 
     /// Opens Google's sign-in page in the browser, waits for the person to finish, and tries the passphrase on the
     /// newest backup. One that does not open it leaves the person signed in, in the state that asks for the right one.
     ///
-    /// When signing in again, an empty `passphrase` means: the one still saved on this PC. A different one only
-    /// replaces it if it opens the newest backup, because the saved one may be the only copy.
+    /// An empty `passphrase` means: the one saved on this PC. A different one only replaces it if it opens the newest
+    /// backup, because the saved one may be the only copy. When no backup can tell, the person is asked
+    /// ([`CloudState::PassphraseUndecided`]).
     pub async fn sign_in(
         &self,
         settings: &SettingsStore,
         passphrase: String,
     ) -> Result<CloudStatus, AppError> {
-        let parts = self.parts()?;
-        let _busy = self.busy.try_lock().map_err(|_| already_running())?;
-        let before = settings.cloud();
-        let saved = if before.account.is_some() {
-            self.secret(|s| s.get(PASSPHRASE)).await?
-        } else {
-            None
-        };
         let given = Zeroizing::new(passphrase);
+        let parts = self.parts()?;
+        let running = self.begin()?;
+        // Also when the settings name no account: they may have been lost.
+        let saved = self.secret(|s| s.get(PASSPHRASE)).await?;
         let given = match &saved {
             Some(saved) if given.is_empty() => saved.clone(),
             _ => given,
@@ -271,24 +356,28 @@ impl Cloud {
         // A weak one is refused before anything is opened.
         vault::validate_passphrase(&given)?;
 
-        let stop = CancellationToken::new();
-        let set_stop = |token| {
-            *self.sign_in.lock().unwrap_or_else(PoisonError::into_inner) = token;
-        };
-        set_stop(Some(stop.clone()));
-        let arrived = google_sign_in(parts, &stop).await;
-        set_stop(None);
-        let (signed, email, tab) = arrived?;
-        let connected = self.save_secret(REFRESH_TOKEN, signed.refresh_token).await;
+        let (signed, email, tab) = google_sign_in(parts, &running.stop).await?;
+        // From here to the end the new sign-in is there but the settings still speak of the old one. Should the app
+        // stop in between, it asks to sign in again instead of backing up to one account under the name of the other.
+        let connected = async {
+            settings.update_cloud(|c| c.expired = c.account.is_some())?;
+            self.save_secret(REFRESH_TOKEN, signed.refresh_token).await
+        }
+        .await;
         tab.finish(connected.is_ok()).await;
         connected?;
         *self.access.lock().await = Some(signed.access);
 
         // A check that fails does not undo the sign-in: it is repeated before every upload.
         let checked = self.check(settings, &given).await;
-        let fits = matches!(checked, Ok((Verdict::Opens(_) | Verdict::Untested, _)));
-        let kept = saved.as_ref().is_some_and(|saved| *saved != given) && !fits;
-        if !kept && let Err(e) = self.save_secret(PASSPHRASE, given).await {
+        let differs = saved.as_ref().is_some_and(|saved| *saved != given);
+        let kept = differs && matches!(checked, Ok((Verdict::Refused(_), _)));
+        let undecided = differs && !kept && !matches!(checked, Ok((Verdict::Opens(_), _)));
+        if (saved.is_none() || differs)
+            && !kept
+            && !undecided
+            && let Err(e) = self.adopt(settings, given, None, 0).await
+        {
             if saved.is_none() {
                 // Both secrets or neither: a half-saved sign-in would fail later in confusing ways.
                 *self.access.lock().await = None;
@@ -297,23 +386,30 @@ impl Cloud {
             return Err(e);
         }
         let account = if email.is_empty() {
-            "Google account".to_string()
+            UNNAMED_ACCOUNT.to_string()
         } else {
             email
         };
         settings.update_cloud(|c| {
             if c.account.as_ref() != Some(&account) {
                 // Another account has other backups; nothing known about the last one holds.
+                let unnamed =
+                    [c.account.as_deref(), Some(&account)].contains(&Some(UNNAMED_ACCOUNT));
+                let auto_backup = c.auto_backup && unnamed;
                 *c = signed_out(c);
+                // One that does not say its name is most likely the same one.
+                c.auto_backup = auto_backup;
             }
             c.account = Some(account);
             c.expired = false;
             c.last_error = None;
+            c.doubt.take_if(|doubt| *doubt == Doubt::Undecided);
             match &checked {
                 _ if kept => {}
-                Ok((Verdict::Refused(id), _)) => c.mismatch = Some(id.clone()),
+                _ if undecided => c.doubt = Some(Doubt::Undecided),
+                Ok((Verdict::Refused(id), _)) => c.doubt = Some(Doubt::Refused(id.clone())),
                 Ok((Verdict::Opens(id), set)) => accept(c, Some(id.clone()), *set),
-                Ok((Verdict::Untested, set)) => accept(c, None, *set),
+                Ok((_, set)) => accept(c, None, *set),
                 Err(_) => {}
             }
         })?;
@@ -326,7 +422,7 @@ impl Cloud {
         }
         if kept {
             return Err(AppError::Message(
-                "You are signed in again, but the passphrase you typed was not accepted, because it did not open your \
+                "You are signed in, but the passphrase you typed was not accepted, because it does not open your \
                  newest backup. Wishtory kept the passphrase that was saved on this PC."
                     .into(),
             ));
@@ -334,49 +430,55 @@ impl Cloud {
         Ok(self.status(settings))
     }
 
-    /// Gives up a sign-in that is waiting for the browser.
-    pub fn cancel_sign_in(&self) {
-        let running = self.sign_in.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(stop) = running.as_ref() {
-            stop.cancel();
-        }
-    }
-
     /// Changes the passphrase saved on this PC.
     ///
-    /// Without `start_over` it must open the newest backup. With it, the backups there are stay as they are (the old
-    /// passphrase still opens them) and the next backup begins a new set under this one.
+    /// Without `start_over` it must open the newest backup; an empty one means the one that is saved. With it, the
+    /// backups there are stay as they are (the old passphrase still opens them) and the next backup begins a new set
+    /// under this one. `start_over` is also the person's yes to give up the saved passphrase when no backup can tell
+    /// which one is right.
     pub async fn set_passphrase(
         &self,
         settings: &SettingsStore,
         passphrase: String,
         start_over: bool,
     ) -> Result<CloudStatus, AppError> {
+        let given = Zeroizing::new(passphrase);
         let parts = self.parts()?;
         require_ready(settings)?;
-        let passphrase = Zeroizing::new(passphrase);
-        vault::validate_passphrase(&passphrase)?;
-        let _busy = self.busy.try_lock().map_err(|_| already_running())?;
+        let _running = self.begin()?;
+        let saved = self.secret(|s| s.get(PASSPHRASE)).await?;
+        let given = match &saved {
+            Some(saved) if given.is_empty() && !start_over => saved.clone(),
+            _ => given,
+        };
+        vault::validate_passphrase(&given)?;
         if start_over {
             let files = self.list(parts, settings).await?;
             let next = files.iter().map(BackupFile::set).max().map_or(0, |n| n + 1);
-            self.save_secret(PASSPHRASE, passphrase).await?;
-            settings.update_cloud(|c| {
-                accept(c, None, next);
-                c.pending = true;
-            })?;
+            settings.update_cloud(|c| c.pending = true)?;
+            self.adopt(settings, given, None, next).await?;
             wlog!(Level::Info, "cloud: a new set of backups begins ({next})");
-        } else {
-            let (verdict, set) = self.check(settings, &passphrase).await?;
-            if let Verdict::Refused(_) = verdict {
+            return Ok(self.status(settings));
+        }
+        let (verdict, set) = self.check(settings, &given).await?;
+        let differs = saved.is_some_and(|saved| saved != given);
+        match verdict {
+            Verdict::Refused(_) => {
                 return Err(AppError::Message(
                     "That passphrase does not open your newest backup. Check it and try again, or start over with \
                      a new passphrase: your old backups stay, and the old passphrase still opens them."
                         .into(),
                 ));
             }
-            self.save_secret(PASSPHRASE, passphrase).await?;
-            settings.update_cloud(|c| accept(c, opened(verdict), set))?;
+            Verdict::Unreadable { newer } if differs => return Err(unreadable(newer)),
+            Verdict::NoBackup if differs => {
+                return Err(AppError::Message(
+                    "Another passphrase is saved on this PC, and there is no backup in your Drive to try this one \
+                     on, so nothing was changed. Keep the saved one, or start over with the new one."
+                        .into(),
+                ));
+            }
+            _ => self.adopt(settings, given, opened(verdict), set).await?,
         }
         Ok(self.status(settings))
     }
@@ -389,7 +491,7 @@ impl Cloud {
         settings: &SettingsStore,
         delete_backups: bool,
     ) -> Result<CloudStatus, AppError> {
-        let _busy = self.busy.try_lock().map_err(|_| already_running())?;
+        let _running = self.begin()?;
         if let Some(parts) = &self.parts {
             if delete_backups {
                 for file in self.list(parts, settings).await? {
@@ -446,10 +548,10 @@ impl Cloud {
         catalog: &CatalogStore,
         settings: &SettingsStore,
     ) -> Result<CloudBackup, AppError> {
-        let _busy = self.busy.try_lock().map_err(|_| already_running())?;
+        let _running = self.begin()?;
         match self.back_up(db, catalog, settings).await? {
             Outcome::Uploaded(file) | Outcome::Unchanged(file) => {
-                Ok(shown(file, settings.cloud().device.as_deref()))
+                Ok(shown(file, self.own_id(settings).as_deref()))
             }
             Outcome::NoHistory => Err(AppError::Message(
                 "There is no wish history to back up yet. Refresh from the game or import a file first."
@@ -460,11 +562,8 @@ impl Cloud {
 
     /// Remembers that pulls were saved, so the next automatic backup does not wait for tomorrow.
     pub fn history_changed(&self, settings: &SettingsStore) {
-        let saved = settings.cloud();
-        if saved.account.is_some()
-            && !saved.pending
-            && let Err(e) = settings.update_cloud(|c| c.pending = true)
-        {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        if let Err(e) = settings.update_cloud(|c| c.pending = c.account.is_some()) {
             wlog!(Level::Warn, "cloud: settings could not be saved: {e}");
         }
     }
@@ -490,13 +589,11 @@ impl Cloud {
         if !saved.pending && !schedule::due(last, now, AUTO_INTERVAL) {
             return Ok(None);
         }
-        let Ok(_busy) = self.busy.try_lock() else {
+        let Ok(_running) = self.begin() else {
             return Ok(None);
         };
         match self.back_up(db, catalog, settings).await {
-            Ok(Outcome::Uploaded(file)) => {
-                Ok(Some(shown(file, settings.cloud().device.as_deref())))
-            }
+            Ok(Outcome::Uploaded(file)) => Ok(Some(shown(file, self.own_id(settings).as_deref()))),
             Ok(Outcome::Unchanged(_) | Outcome::NoHistory) => Ok(None),
             Err(e) => {
                 wlog!(Level::Warn, "cloud: the automatic backup failed: {e}");
@@ -514,16 +611,23 @@ impl Cloud {
         settings: &SettingsStore,
     ) -> Result<Outcome, AppError> {
         require_ready(settings)?;
-        // Cleared before the history is read, so pulls saved while this runs are noticed.
-        let pending = settings.cloud().pending;
-        if pending {
-            settings.update_cloud(|c| c.pending = false)?;
+        if settings.cloud().doubt == Some(Doubt::Undecided) {
+            return Err(AppError::Message(
+                "Nothing was uploaded, because the passphrase you typed at sign-in is not the one saved on this PC. \
+                 Choose which one to use in Settings, then back up again."
+                    .into(),
+            ));
         }
-        let outcome = self.back_up_history(db, catalog, settings).await;
-        if pending && outcome.is_err() {
-            settings.update_cloud(|c| c.pending = true)?;
-        }
-        outcome
+        let changes = self.changes.load(Ordering::SeqCst);
+        let outcome = self.back_up_history(db, catalog, settings).await?;
+        // Only now that everything is in Drive, and not when more pulls were saved meanwhile. Asked under the lock of
+        // the settings, so a save that comes right now is not overlooked.
+        settings.update_cloud(|c| {
+            if self.changes.load(Ordering::SeqCst) == changes {
+                c.pending = false;
+            }
+        })?;
+        Ok(outcome)
     }
 
     async fn back_up_history(
@@ -534,7 +638,7 @@ impl Cloud {
     ) -> Result<Outcome, AppError> {
         let parts = self.parts()?;
         let passphrase = self.passphrase().await?;
-        let device = device_id(settings)?;
+        let device = self.make_id(settings)?;
         let catalog = catalog.current();
         let history = db
             .run(move |db| {
@@ -552,15 +656,16 @@ impl Cloud {
 
         let mut files = self.list(parts, settings).await?;
         let set = self.settle(parts, settings, &files, &passphrase).await?;
-        let newest_here = files
-            .iter()
-            .find(|f| {
-                f.origin
-                    .as_ref()
-                    .is_some_and(|o| o.device == device && o.set == set)
-            })
-            .filter(|f| f.origin.as_ref().is_some_and(|o| o.hash == content.hash));
-        if let Some(same) = newest_here {
+        let newest_here = files.iter().find(|f| {
+            f.origin
+                .as_ref()
+                .is_some_and(|o| o.device == device && o.set == set)
+        });
+        let last = settings.cloud().uploaded;
+        if let (Some(same), Some(last)) = (newest_here, last)
+            && last.id == same.id
+            && last.hash == content.hash
+        {
             wlog!(
                 Level::Info,
                 "cloud: nothing changed since the newest backup"
@@ -577,7 +682,6 @@ impl Cloud {
             device_name: device::name(),
             set,
             pulls: Some(content.pulls),
-            hash: content.hash,
         };
         let file = self
             .call(settings, |token| {
@@ -590,7 +694,11 @@ impl Cloud {
             "cloud: backup uploaded ({} bytes)",
             sealed.len()
         );
-        backed_up(settings, Some(file.id.clone()))?;
+        let uploaded = Uploaded {
+            id: file.id.clone(),
+            hash: content.hash,
+        };
+        backed_up(settings, Some(uploaded))?;
 
         // Tidying must not fail a backup that already succeeded.
         files.insert(0, file.clone());
@@ -620,24 +728,34 @@ impl Cloud {
             .iter()
             .find(|f| f.set() == in_use)
             .map(|f| f.id.as_str());
-        if newest.is_some() && saved.set == in_use && saved.mismatch.is_none() {
-            // Seen before, usually because this PC made it.
-            if saved.opens.as_deref() == newest {
-                return Ok(in_use);
-            }
-        }
-        let verdict = if newest.is_some() && saved.mismatch.as_deref() == newest {
-            Verdict::Refused(newest.unwrap_or_default().to_string())
-        } else {
-            self.judge(parts, settings, files, passphrase).await?
+        let refused = match saved.doubt {
+            Some(Doubt::Refused(id)) => Some(id),
+            _ => None,
         };
-        if let Verdict::Refused(id) = verdict {
-            settings.update_cloud(|c| c.mismatch = Some(id))?;
-            return Err(AppError::Message(
-                "Your newest backup does not open with the passphrase saved on this PC, so nothing was uploaded. \
-                 Enter the right passphrase in Settings, or start over with a new one."
-                    .into(),
-            ));
+        // Seen before, usually because this PC made it.
+        if newest.is_some()
+            && refused.is_none()
+            && saved.set == in_use
+            && saved.opens.as_deref() == newest
+        {
+            return Ok(in_use);
+        }
+        let verdict = match refused {
+            Some(id) if newest == Some(id.as_str()) => Verdict::Refused(id),
+            _ => self.judge(parts, settings, files, passphrase).await?,
+        };
+        match &verdict {
+            Verdict::Refused(id) => {
+                settings.update_cloud(|c| c.doubt = Some(Doubt::Refused(id.clone())))?;
+                return Err(AppError::Message(
+                    "Your newest backup does not open with the passphrase saved on this PC, so nothing was uploaded. \
+                     Enter the right passphrase in Settings, or start over with a new one."
+                        .into(),
+                ));
+            }
+            // Uploading anyway could put a second passphrase among them, and nobody would notice.
+            Verdict::Unreadable { newer } => return Err(unreadable(*newer)),
+            Verdict::Opens(_) | Verdict::NoBackup => {}
         }
         settings.update_cloud(|c| accept(c, opened(verdict), in_use))?;
         Ok(in_use)
@@ -664,6 +782,7 @@ impl Cloud {
         passphrase: &Zeroizing<String>,
     ) -> Result<Verdict, AppError> {
         let in_use = files.iter().map(BackupFile::set).max().unwrap_or(0);
+        let mut verdict = Verdict::NoBackup;
         for file in files.iter().filter(|f| f.set() == in_use).take(MAX_CHECKED) {
             let sealed = self
                 .call(settings, |token| async move {
@@ -676,12 +795,16 @@ impl Cloud {
             match open_sealed(passphrase.clone(), sealed).await? {
                 Ok(_) => return Ok(Verdict::Opens(file.id.clone())),
                 Err(OpenError::Refused) => return Ok(Verdict::Refused(file.id.clone())),
-                Err(OpenError::Unreadable(e)) => {
+                Err(e) => {
+                    let newer = matches!(e, OpenError::Newer)
+                        || matches!(verdict, Verdict::Unreadable { newer: true });
+                    verdict = Verdict::Unreadable { newer };
+                    let e = AppError::from(e);
                     wlog!(Level::Warn, "cloud: a backup could not be read: {e}");
                 }
             }
         }
-        Ok(Verdict::Untested)
+        Ok(verdict)
     }
 
     /// The backups in Drive, newest first.
@@ -692,7 +815,7 @@ impl Cloud {
         let parts = self.parts()?;
         require_ready(settings)?;
         let files = self.list(parts, settings).await?;
-        let device = settings.cloud().device;
+        let device = self.own_id(settings);
         Ok(files
             .into_iter()
             .map(|f| shown(f, device.as_deref()))
@@ -710,11 +833,12 @@ impl Cloud {
         id: String,
         passphrase: Option<String>,
     ) -> Result<ImportSummary, AppError> {
+        let given = passphrase.map(Zeroizing::new);
         let parts = self.parts()?;
         require_ready(settings)?;
-        let _busy = self.busy.try_lock().map_err(|_| already_running())?;
-        let passphrase = match passphrase {
-            Some(p) => Zeroizing::new(p),
+        let _running = self.begin()?;
+        let passphrase = match given {
+            Some(given) => given,
             None => self.passphrase().await?,
         };
         let sealed = self
@@ -723,8 +847,8 @@ impl Cloud {
                 async move { parts.drive.download(&token, id, MAX_BACKUP_BYTES).await }
             })
             .await?;
-        let plain = open_sealed(passphrase, sealed).await??;
-        let text = String::from_utf8(plain.to_vec())
+        let mut plain = open_sealed(passphrase, sealed).await??;
+        let text = String::from_utf8(std::mem::take(&mut *plain))
             .map_err(|_| AppError::Format("the backup does not contain wish history".into()))?;
         let summary = ops::import_text(db, catalog, banners, text).await?;
         if summary.added > 0 {
@@ -795,15 +919,56 @@ impl Cloud {
         }
     }
 
-    /// Runs one Drive call with a fresh token, retrying once if Drive says the token is stale.
+    /// The id of this PC, if it already made a backup.
+    fn own_id(&self, settings: &SettingsStore) -> Option<String> {
+        let saved = settings.cloud();
+        saved
+            .device
+            .filter(|id| saved.machine.as_deref() == Some(&device::sign(id, &self.machine)))
+    }
+
+    /// The id of this PC, made when it is needed for the first time, or when the settings came here from another
+    /// machine. It is saved before anything carries it.
+    fn make_id(&self, settings: &SettingsStore) -> Result<String, AppError> {
+        if let Some(id) = self.own_id(settings) {
+            return Ok(id);
+        }
+        let id = oauth::random_token(12)?;
+        let machine = device::sign(&id, &self.machine);
+        settings.update_cloud(|c| {
+            c.device = Some(id.clone());
+            c.machine = Some(machine);
+        })?;
+        Ok(id)
+    }
+
+    /// Runs one Drive call with a fresh token, retrying once if Drive says the token is stale. Cancel stops it.
     async fn call<T, Fut: Future<Output = Result<T, DriveError>>>(
         &self,
         settings: &SettingsStore,
         op: impl Fn(Zeroizing<String>) -> Fut,
     ) -> Result<T, AppError> {
+        let stop = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default();
         for _ in 0..2 {
-            let token = self.access_token(settings).await?;
-            match op(token).await {
+            let attempt = async {
+                let token = self.access_token(settings).await?;
+                Ok::<_, AppError>(op(token).await)
+            };
+            let done = tokio::select! {
+                biased;
+                () = stop.cancelled() => {
+                    return Err(AppError::Message(
+                        "This was stopped before it was done. You can start it again at any time.".into(),
+                    ));
+                }
+                done = attempt => done?,
+            };
+            match done {
                 Ok(value) => return Ok(value),
                 Err(DriveError::Unauthorized) => *self.access.lock().await = None,
                 Err(DriveError::Failed(e)) => return Err(e),
@@ -889,20 +1054,11 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AppError::Io(format!("A background task failed: {e}")))?
 }
 
-/// This PC's id, made the first time it is needed.
-fn device_id(settings: &SettingsStore) -> Result<String, AppError> {
-    if let Some(id) = settings.cloud().device {
-        return Ok(id);
-    }
-    let id = oauth::random_token(12)?;
-    settings.update_cloud(|c| c.device = Some(id.clone()))?;
-    Ok(id)
-}
-
 /// The state without a Google account. The id of this PC stays, so its earlier backups are still its own.
 fn signed_out(before: &mut CloudSettings) -> CloudSettings {
     CloudSettings {
         device: before.device.take(),
+        machine: before.machine.take(),
         ..CloudSettings::default()
     }
 }
@@ -911,22 +1067,23 @@ fn signed_out(before: &mut CloudSettings) -> CloudSettings {
 fn accept(c: &mut CloudSettings, opens: Option<String>, set: u32) {
     c.set = set;
     c.opens = opens;
-    c.mismatch = None;
+    c.doubt = None;
     c.last_error = None;
 }
 
 fn opened(verdict: Verdict) -> Option<String> {
     match verdict {
         Verdict::Opens(id) => Some(id),
-        Verdict::Refused(_) | Verdict::Untested => None,
+        Verdict::Refused(_) | Verdict::NoBackup | Verdict::Unreadable { .. } => None,
     }
 }
 
 /// Everything is in Drive. `uploaded` is the new backup, if there is one.
-fn backed_up(settings: &SettingsStore, uploaded: Option<String>) -> Result<(), AppError> {
+fn backed_up(settings: &SettingsStore, uploaded: Option<Uploaded>) -> Result<(), AppError> {
     settings.update_cloud(|c| {
-        if uploaded.is_some() {
-            c.opens = uploaded;
+        if let Some(uploaded) = uploaded {
+            c.opens = Some(uploaded.id.clone());
+            c.uploaded = Some(uploaded);
         }
         c.last_backup = Some(jiff::Timestamp::now().to_string());
         c.last_error = None;
@@ -934,9 +1091,17 @@ fn backed_up(settings: &SettingsStore, uploaded: Option<String>) -> Result<(), A
     Ok(())
 }
 
-fn already_running() -> AppError {
+/// There are backups, but none that could tell whether a passphrase is right.
+fn unreadable(newer: bool) -> AppError {
     AppError::Message(
-        "Another cloud backup operation is already running. Wait for it to finish.".into(),
+        if newer {
+            "Your newest backups were made by a newer Wishtory than this one, so it cannot check the passphrase, and \
+             nothing was uploaded. Update Wishtory on this PC, then try again."
+        } else {
+            "Your newest backups are damaged and cannot be read, so Wishtory cannot check the passphrase, and nothing \
+             was uploaded. To go on, start over with a new passphrase in Settings. The old backups stay."
+        }
+        .into(),
     )
 }
 

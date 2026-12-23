@@ -331,7 +331,9 @@ impl App {
                     .inspect(|()| wlog!(Level::Info, "brought back the safety copy {id}"))
                     .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
             })
-            .await
+            .await?;
+        self.cloud.history_changed(&self.settings);
+        Ok(())
     }
 
     /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
@@ -522,9 +524,9 @@ impl App {
         self.cloud.sign_in(&self.settings, passphrase).await
     }
 
-    /// Gives up a sign-in that is waiting for the browser.
-    pub fn cloud_cancel_sign_in(&self) {
-        self.cloud.cancel_sign_in();
+    /// See [`Cloud::cancel`].
+    pub fn cloud_cancel(&self) {
+        self.cloud.cancel();
     }
 
     /// See [`Cloud::set_passphrase`].

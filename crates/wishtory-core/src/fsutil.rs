@@ -96,8 +96,38 @@ pub(crate) mod testkit {
     use std::{
         ops::Deref,
         path::{Path, PathBuf},
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
     };
+
+    /// The power of a test's PC. Everything the PC saves asks it first, so a test can let the app stop between any
+    /// two saves: nothing after that one reaches the disk or the credential store.
+    #[derive(Clone, Default)]
+    pub struct Power(Arc<Mutex<Option<usize>>>);
+
+    impl Power {
+        /// It goes out after this many more saves; `None` means it stays on.
+        pub fn lasts(&self, saves: Option<usize>) {
+            *self.0.lock().unwrap() = saves;
+        }
+        /// Whether one more save gets through.
+        pub fn save(&self) -> std::io::Result<()> {
+            match &mut *self.0.lock().unwrap() {
+                None => Ok(()),
+                Some(0) => Err(std::io::Error::other("the power is out")),
+                Some(left) => {
+                    *left -= 1;
+                    Ok(())
+                }
+            }
+        }
+        /// Whether a save was lost.
+        pub fn is_out(&self) -> bool {
+            *self.0.lock().unwrap() == Some(0)
+        }
+    }
 
     /// An empty folder of one test, deleted with the value.
     pub struct Scratch(PathBuf);

@@ -107,8 +107,14 @@ pub async fn list_safety_copies(shell: State<'_, Shell>) -> Reply<Vec<SafetyCopy
 }
 
 #[tauri::command]
-pub async fn restore_safety_copy(shell: State<'_, Shell>, id: String) -> Reply<()> {
-    Ok(shell.app().await?.restore_safety_copy(id).await?)
+pub async fn restore_safety_copy(
+    shell: State<'_, Shell>,
+    changed: State<'_, Changed>,
+    id: String,
+) -> Reply<()> {
+    shell.app().await?.restore_safety_copy(id).await?;
+    changed.tell();
+    Ok(())
 }
 
 /// Shows the folder of the safety copies in the file manager.
@@ -365,14 +371,27 @@ pub async fn cloud_status(shell: State<'_, Shell>) -> Reply<CloudStatus> {
 }
 
 #[tauri::command]
-pub async fn cloud_sign_in(shell: State<'_, Shell>, passphrase: String) -> Reply<CloudStatus> {
-    Ok(shell.app().await?.cloud_sign_in(passphrase).await?)
+pub async fn cloud_sign_in(
+    shell: State<'_, Shell>,
+    changed: State<'_, Changed>,
+    passphrase: String,
+) -> Reply<CloudStatus> {
+    let status = shell.app().await?.cloud_sign_in(passphrase).await?;
+    changed.tell(); // whatever waited for the sign-in
+    Ok(status)
 }
 
+/// Stops what the cloud backup is doing: a sign-in that waits for the browser, a backup, a restore.
+#[tauri::command]
+pub async fn cloud_cancel(shell: State<'_, Shell>) -> Reply<()> {
+    shell.app().await?.cloud_cancel();
+    Ok(())
+}
+
+/// The same, under the name it had when only a sign-in could be stopped.
 #[tauri::command]
 pub async fn cloud_cancel_sign_in(shell: State<'_, Shell>) -> Reply<()> {
-    shell.app().await?.cloud_cancel_sign_in();
-    Ok(())
+    cloud_cancel(shell).await
 }
 
 /// Checks the passphrase against the newest backup and saves it. With `start_over` it begins a new set of backups
@@ -424,10 +443,13 @@ pub async fn cloud_list_backups(shell: State<'_, Shell>) -> Reply<Vec<CloudBacku
 #[tauri::command]
 pub async fn cloud_restore(
     shell: State<'_, Shell>,
+    changed: State<'_, Changed>,
     id: String,
     passphrase: Option<String>,
 ) -> Reply<ImportSummary> {
-    Ok(shell.app().await?.cloud_restore(id, passphrase).await?)
+    let summary = shell.app().await?.cloud_restore(id, passphrase).await?;
+    changed.tell();
+    Ok(summary)
 }
 
 // ---- Calls that need no open database ----

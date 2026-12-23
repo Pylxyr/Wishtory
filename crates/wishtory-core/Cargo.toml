@@ -37,6 +37,10 @@ icu_normalizer.workspace = true
 keyring.workspace = true
 zeroize.workspace = true
 
+# Reads the one value that names this Windows installation (cloud/device.rs). reqwest already brings it along.
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+
 [dev-dependencies]
 # `test-util` lets a test skip the pauses between two attempts.
 tokio = { workspace = true, features = ["test-util"] }

@@ -16,7 +16,11 @@ use std::{collections::BTreeMap, time::Duration};
 
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
-const NAME_PREFIX: &str = "wishtory-backup-";
+/// The name of a new backup. It must not begin like an [`OLD_PREFIX`] one: releases up to 0.8.1 delete everything with
+/// that name except the newest five, whoever made it, and one PC may still run such a release.
+const NAME_PREFIX: &str = "wishtory-history-";
+/// The backups of those releases. They are listed and restored like the others.
+const OLD_PREFIX: &str = "wishtory-backup-";
 const NAME_SUFFIX: &str = ".wshb";
 /// Pages of 1,000 files.
 const MAX_LIST_PAGES: usize = 5;
@@ -33,7 +37,6 @@ mod property {
     pub const DEVICE_NAME: &str = "device_name";
     pub const SET: &str = "set";
     pub const PULLS: &str = "pulls";
-    pub const HASH: &str = "hash";
 }
 
 /// What a backup file says about itself. Drive keeps it next to the encrypted file.
@@ -45,8 +48,6 @@ pub struct Origin {
     /// Counts up each time the person starts over with a new passphrase.
     pub set: u32,
     pub pulls: Option<u64>,
-    /// Of the contents before encryption, to notice that nothing changed.
-    pub hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,13 +107,15 @@ struct RawFile {
 
 impl RawFile {
     fn into_backup(self) -> Option<BackupFile> {
-        (self.name.starts_with(NAME_PREFIX) && self.name.ends_with(NAME_SUFFIX)).then(|| {
-            BackupFile {
-                origin: read_origin(&self.properties),
-                id: self.id,
-                created: self.created_time.unwrap_or_default(),
-                size: self.size.and_then(|s| s.parse().ok()).unwrap_or(0),
-            }
+        let ours = [NAME_PREFIX, OLD_PREFIX]
+            .iter()
+            .any(|prefix| self.name.starts_with(prefix))
+            && self.name.ends_with(NAME_SUFFIX);
+        ours.then(|| BackupFile {
+            origin: read_origin(&self.properties),
+            id: self.id,
+            created: self.created_time.unwrap_or_default(),
+            size: self.size.and_then(|s| s.parse().ok()).unwrap_or(0),
         })
     }
 }
@@ -125,7 +128,6 @@ fn read_origin(properties: &BTreeMap<String, String>) -> Option<Origin> {
         device_name: device::clean_name(get(property::DEVICE_NAME).unwrap_or_default()),
         set: get(property::SET)?.parse().ok()?,
         pulls: get(property::PULLS).and_then(|p| p.parse().ok()),
-        hash: get(property::HASH).unwrap_or_default().to_string(),
     })
 }
 
@@ -138,7 +140,7 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// `wishtory-backup-20261109T041500Z.wshb`
+/// `wishtory-history-20261109T041500Z.wshb`
 pub fn backup_name(now: jiff::Timestamp) -> String {
     format!(
         "{NAME_PREFIX}{}{NAME_SUFFIX}",
@@ -221,10 +223,8 @@ impl Drive {
         for _ in 0..MAX_LIST_PAGES {
             let mut query = vec![
                 ("spaces", "appDataFolder".to_string()),
-                (
-                    "q",
-                    format!("name contains '{NAME_PREFIX}' and trashed = false"),
-                ),
+                // The folder holds nothing but Wishtory's own files; their names are looked at here.
+                ("q", "trashed = false".into()),
                 ("orderBy", "createdTime desc".into()),
                 ("pageSize", "1000".into()),
                 ("fields", format!("nextPageToken,files({FILE_FIELDS})")),
@@ -261,7 +261,6 @@ impl Drive {
             (property::DEVICE, origin.device.clone()),
             (property::DEVICE_NAME, origin.device_name.clone()),
             (property::SET, origin.set.to_string()),
-            (property::HASH, origin.hash.clone()),
         ]);
         if let Some(pulls) = origin.pulls {
             properties.insert(property::PULLS, pulls.to_string());
@@ -398,7 +397,6 @@ mod tests {
             device_name: "furina-pc".into(),
             set: 2,
             pulls: Some(1234),
-            hash: "abc".into(),
         }
     }
 
@@ -421,7 +419,7 @@ mod tests {
     #[test]
     fn names_are_stable_and_sortable() {
         let t = "2026-11-09T04:15:00Z".parse().unwrap();
-        assert_eq!(backup_name(t), "wishtory-backup-20261109T041500Z.wshb");
+        assert_eq!(backup_name(t), "wishtory-history-20261109T041500Z.wshb");
     }
 
     #[tokio::test]
@@ -429,8 +427,8 @@ mod tests {
         let server = TestServer::start(|_, _| {
             Answer::ok(
                 r#"{"files":[
-                {"id":"AAAAAAAAAA","name":"wishtory-backup-20261109T041500Z.wshb","size":"1234","createdTime":"2026-11-09T04:15:01.000Z",
-                 "appProperties":{"device":"PC-ONE","device_name":"furina-pc\n","set":"2","pulls":"1234","hash":"abc","later":"x"}},
+                {"id":"AAAAAAAAAA","name":"wishtory-history-20261109T041500Z.wshb","size":"1234","createdTime":"2026-11-09T04:15:01.000Z",
+                 "appProperties":{"device":"PC-ONE","device_name":"furina-pc\n","set":"2","pulls":"1234","later":"x"}},
                 {"id":"CCCCCCCCCC","name":"wishtory-backup-20261108T041500Z.wshb","size":"99","createdTime":"2026-11-08T04:15:01.000Z"},
                 {"id":"DDDDDDDDDD","name":"wishtory-backup-20261107T041500Z.wshb","appProperties":{"device":"PC-ONE","set":"many"}},
                 {"id":"BBBBBBBBBB","name":"something-else.txt","size":"5","createdTime":"2026-11-09T04:15:01.000Z"}]}"#,
@@ -455,7 +453,7 @@ mod tests {
             0 => Answer::ok("{}").cut_after(1),
             _ => Answer::ok(
                 r#"{"id":"CCCCCCCCCC","name":"wishtory-backup-20261109T041500Z.wshb","size":"3","createdTime":"2026-11-09T04:15:01.000Z",
-                    "appProperties":{"device":"PC-ONE","device_name":"furina-pc","set":"2","pulls":"1234","hash":"abc"}}"#,
+                    "appProperties":{"device":"PC-ONE","device_name":"furina-pc","set":"2","pulls":"1234"}}"#,
             ),
         })
         .await;

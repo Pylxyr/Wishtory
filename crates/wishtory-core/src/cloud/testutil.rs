@@ -38,7 +38,18 @@ impl FakeFile {
     }
 }
 
-#[derive(Default)]
+/// What does not work today.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    None,
+    /// Asking for the files is refused.
+    NoLists,
+    /// Every upload is answered with this status.
+    UploadsFail(u16),
+    /// Uploads are stored and never answered.
+    UploadsHang,
+}
+
 pub struct FakeState {
     pub files: Vec<FakeFile>,
     next: u32,
@@ -49,24 +60,42 @@ pub struct FakeState {
     pub refresh_invalid: bool,
     /// Answer the next Drive call with 401.
     pub reject_next_drive_call: bool,
-    /// Answer every upload with this status.
-    pub uploads_fail_with: Option<u16>,
+    pub trouble: Trouble,
     /// The code the sign-in page handed out; exchanging any other one fails.
     pub code: Option<String>,
+    /// Drive's clock. Every file is stored a second later than the one before.
+    pub now: jiff::Timestamp,
+    /// Whose account it is. `None`: the answer does not say.
+    pub email: Option<String>,
+}
+
+impl Default for FakeState {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            next: 0,
+            token_calls: 0,
+            uploads: 0,
+            revoked: Vec::new(),
+            refresh_invalid: false,
+            reject_next_drive_call: false,
+            trouble: Trouble::None,
+            code: None,
+            now: "2026-11-09T04:00:00Z".parse().unwrap(),
+            email: Some("me@example.com".into()),
+        }
+    }
 }
 
 impl FakeState {
     /// Puts a file there as if somebody had uploaded it.
     pub fn store(&mut self, name: &str, data: Vec<u8>, properties: Value) -> FakeFile {
         self.next += 1;
+        self.now += jiff::SignedDuration::from_secs(1);
         let file = FakeFile {
             id: format!("FILE{:06}ABCD", self.next),
             name: name.into(),
-            created: format!(
-                "2026-11-09T04:{:02}:{:02}.000Z",
-                self.next / 60,
-                self.next % 60
-            ),
+            created: self.now.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string(),
             data,
             properties,
         };
@@ -136,8 +165,12 @@ fn answer(request: &Seen, state: &mut FakeState) -> Answer {
             state.revoked.push(request.form("token").unwrap());
             Answer::ok("{}")
         }
-        ("GET", "/drive/v3/about", _) => {
-            ok(&json!({ "user": { "emailAddress": "me@example.com" } }))
+        ("GET", "/drive/v3/about", _) => ok(&state.email.as_ref().map_or_else(
+            || json!({ "user": {} }),
+            |email| json!({ "user": { "emailAddress": email } }),
+        )),
+        ("GET", "/drive/v3/files", _) if state.trouble == Trouble::NoLists => {
+            Answer::new(404, "{}")
         }
         ("GET", "/drive/v3/files", _) => {
             let mut files = state.files.clone();
@@ -154,7 +187,7 @@ fn answer(request: &Seen, state: &mut FakeState) -> Answer {
             Answer::new(204, "")
         }
         ("POST", "/upload/drive/v3/files", _) => {
-            if let Some(status) = state.uploads_fail_with {
+            if let Trouble::UploadsFail(status) = state.trouble {
                 return Answer::new(status, "{}");
             }
             let body = &request.body;
@@ -179,6 +212,9 @@ fn answer(request: &Seen, state: &mut FakeState) -> Answer {
                 body[data_at..data_end].to_vec(),
                 meta["appProperties"].clone(),
             );
+            if state.trouble == Trouble::UploadsHang {
+                return ok(&file.json()).after(Duration::from_secs(600));
+            }
             ok(&file.json())
         }
         _ => Answer::new(404, "{}"),

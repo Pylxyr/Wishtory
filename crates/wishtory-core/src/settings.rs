@@ -43,18 +43,38 @@ pub struct CloudSettings {
     pub account: Option<String>,
     /// A random id for this PC. It is on every backup made here, and it outlives a sign-out.
     pub device: Option<String>,
+    /// Which machine the id was made on (see `cloud/device.rs`). On another one it does not count.
+    pub machine: Option<String>,
     /// The set of backups the saved passphrase belongs to. Starting over with a new passphrase begins the next one.
     pub set: u32,
     /// The newest backup the saved passphrase was seen to open.
     pub opens: Option<String>,
-    /// The newest backup the saved passphrase did not open. Nothing is uploaded while this is set.
-    pub mismatch: Option<String>,
+    /// Why the saved passphrase may be the wrong one. Nothing is uploaded while this is set.
+    pub doubt: Option<Doubt>,
+    /// The last backup made here.
+    pub uploaded: Option<Uploaded>,
     /// Google ended the sign-in.
     pub expired: bool,
     /// Pulls were saved since the last backup.
     pub pending: bool,
     /// Why the last automatic backup failed.
     pub last_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Doubt {
+    /// The newest backup, which has this id, does not open with it.
+    Refused(String),
+    /// Another one was typed at sign-in, and no backup could tell which is right.
+    Undecided,
+}
+
+/// A backup of this PC and a checksum of what is in it, to notice that nothing changed since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uploaded {
+    pub id: String,
+    pub hash: String,
 }
 
 /// How game data updates are applied.
@@ -90,6 +110,8 @@ pub struct SettingsStore {
     path: PathBuf,
     /// Saving is rare, but two saves must not interleave their temporary files.
     saving: Mutex<()>,
+    #[cfg(test)]
+    pub(crate) power: fsutil::testkit::Power,
 }
 
 impl SettingsStore {
@@ -98,6 +120,8 @@ impl SettingsStore {
         let store = Self {
             path: dir.join("settings.json"),
             saving: Mutex::new(()),
+            #[cfg(test)]
+            power: fsutil::testkit::Power::default(),
         };
         publish(&store.load_locations());
         store
@@ -124,7 +148,7 @@ impl SettingsStore {
         self.load_file().cloud
     }
 
-    /// Changes the cloud backup state and saves it; returns the new state.
+    /// Changes the cloud backup state and saves it, if it did change; returns the new state.
     pub fn update_cloud(
         &self,
         change: impl FnOnce(&mut CloudSettings),
@@ -134,8 +158,11 @@ impl SettingsStore {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut file = self.load_file();
+        let before = file.cloud.clone();
         change(&mut file.cloud);
-        self.write(&file)?;
+        if file.cloud != before {
+            self.write(&file)?;
+        }
         Ok(file.cloud)
     }
 
@@ -205,6 +232,8 @@ impl SettingsStore {
 
     fn write(&self, file: &SettingsFile) -> Result<(), AppError> {
         self.keep_damaged_copy();
+        #[cfg(test)]
+        self.power.save()?;
         fsutil::write_atomic(&self.path, &serde_json::to_vec_pretty(file)?)?;
         Ok(())
     }
