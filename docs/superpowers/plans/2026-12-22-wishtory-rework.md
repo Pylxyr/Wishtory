@@ -49,6 +49,14 @@ Every task that builds or changes something a person sees uses the UI skills, an
 
 A task is not done while an anti-slop finding is open, unless `.ux-profile.md` allows it.
 
+## Before anything is pushed
+
+- The owner reviews the whole interface and all changes first. Until they say so, nothing is pushed, to any branch. Commits stay local.
+- Documents and plans never reach `main`. They live here or on the development branch: `docs/review/`, `docs/superpowers/`, `.ux-profile.md` and every other
+  document this work adds or changes. `main` gets the code in a change prepared without them, history included, and that is checked with
+  `git log --name-only` before it is offered.
+- Code and comments do not point at these papers, because on `main` they are not there.
+
 ## Closing the review
 
 Every finding, low ones included, ends in one of three states, written in the Status column of the review: fixed, with the test or check that proves it;
