@@ -18,6 +18,7 @@
 #[macro_use]
 pub mod logging;
 pub mod about;
+pub mod art;
 pub mod authkey;
 pub mod catalog;
 pub mod cloud;
@@ -62,6 +63,15 @@ pub fn default_data_dir() -> Result<PathBuf, AppError> {
     dirs::data_dir()
         .map(|d| d.join(APP_ID))
         .ok_or_else(|| AppError::Io("Could not find a place to keep Wishtory's data.".into()))
+}
+
+/// `%LOCALAPPDATA%\app.wishtory.desktop\pictures` on Windows, `~/.cache/app.wishtory.desktop/pictures` on Linux.
+/// Everything in it can be downloaded again.
+pub fn default_art_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(APP_ID)
+        .join("pictures")
 }
 
 /// Everything the app needs, opened once at start-up.

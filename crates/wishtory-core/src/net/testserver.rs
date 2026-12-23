@@ -57,6 +57,8 @@ pub struct Answer {
     body: Vec<u8>,
     /// Wait this long before answering.
     delay: Duration,
+    /// Wait until this many requests have arrived, or for ten seconds.
+    together: usize,
     /// Announce the whole body, send this much of it and hang up.
     cut_after: Option<usize>,
 }
@@ -68,6 +70,7 @@ impl Answer {
             headers: Vec::new(),
             body: body.into(),
             delay: Duration::ZERO,
+            together: 0,
             cut_after: None,
         }
     }
@@ -80,6 +83,11 @@ impl Answer {
     }
     pub fn after(mut self, delay: Duration) -> Self {
         self.delay = delay;
+        self
+    }
+    /// Answers only once `requests` have arrived. Whoever sends them one by one waits ten seconds for each.
+    pub fn together(mut self, requests: usize) -> Self {
+        self.together = requests;
         self
     }
     pub fn cut_after(mut self, bytes: usize) -> Self {
@@ -197,6 +205,12 @@ async fn serve(
             reply
         };
         tokio::time::sleep(reply.delay).await;
+        for _ in 0..1000 {
+            if seen.lock().unwrap().len() >= reply.together {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let mut out = format!(
             "HTTP/1.1 {} X\r\nContent-Length: {}\r\n",
             reply.status,

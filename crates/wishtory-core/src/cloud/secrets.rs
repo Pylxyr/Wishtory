@@ -65,24 +65,35 @@ mod memory {
     use std::{
         collections::HashMap,
         sync::{
-            Mutex,
-            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
 
     /// An in-memory stand-in for tests. `fail_reads` makes every read fail, like a locked or missing
-    /// system credential store; `answer_after` makes every call slow, like one that asks the person first.
+    /// system credential store. `answer_while` makes every call wait like one that asks the person first.
     #[derive(Default)]
     pub struct MemoryStore {
         values: Mutex<HashMap<String, String>>,
         failing: AtomicBool,
-        delay: Mutex<Duration>,
+        others: Mutex<Option<Arc<AtomicUsize>>>,
+        held_up: AtomicBool,
     }
 
     impl MemoryStore {
         fn values(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-            std::thread::sleep(*self.delay.lock().unwrap());
+            let others = self.others.lock().unwrap().clone();
+            if let Some(others) = others {
+                let before = others.load(Ordering::SeqCst);
+                let moved_on = (0..1000).any(|_| {
+                    std::thread::sleep(Duration::from_millis(5));
+                    others.load(Ordering::SeqCst) > before + 1
+                });
+                if !moved_on {
+                    self.held_up.store(true, Ordering::SeqCst);
+                }
+            }
             self.values.lock().unwrap()
         }
     }
@@ -110,8 +121,13 @@ mod memory {
         pub fn fail_reads(&self, fail: bool) {
             self.failing.store(fail, Ordering::SeqCst);
         }
-        pub fn answer_after(&self, delay: Duration) {
-            *self.delay.lock().unwrap() = delay;
+        /// Every call answers once `others` has counted on, or gives up after five seconds.
+        pub fn answer_while(&self, others: Arc<AtomicUsize>) {
+            *self.others.lock().unwrap() = Some(others);
+        }
+        /// Whether a call had to give up.
+        pub fn held_up_others(&self) -> bool {
+            self.held_up.load(Ordering::SeqCst)
         }
         pub fn is_empty(&self) -> bool {
             self.values().is_empty()

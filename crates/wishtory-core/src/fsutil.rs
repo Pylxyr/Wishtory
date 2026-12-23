@@ -38,6 +38,16 @@ pub fn read_shared_head(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
 /// Replaces one of Wishtory's own files in one step: a private temporary file next to it, flushed to the disk, then
 /// a rename. Whatever interrupts it (a crash, a power cut, a full disk), the file is either the old or the new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, true)
+}
+
+/// The same for a file that can be made again: it is not waited for until it is on the disk, so a power cut may leave
+/// an empty one. Whoever reads it has to check it.
+pub fn write_replaceable(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, false)
+}
+
+fn replace(path: &Path, bytes: &[u8], flush: bool) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let mut name = path
         .file_name()
@@ -58,7 +68,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .create_new(true)
             .open(&tmp)?;
         out.write_all(bytes)?;
-        out.sync_all()?;
+        if flush {
+            out.sync_all()?;
+        }
         drop(out);
         fs::rename(&tmp, path)
     })();
@@ -68,7 +80,8 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // The rename itself is only safe from a power cut once the folder is on the disk too. Windows has no such call
     // and does not need it.
     #[cfg(unix)]
-    if written.is_ok()
+    if flush
+        && written.is_ok()
         && let Some(folder) = path.parent()
         && let Ok(folder) = fs::File::open(folder)
     {

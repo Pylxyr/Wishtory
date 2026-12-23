@@ -23,6 +23,7 @@ const REMEMBERED: Duration = Duration::from_mins(1);
 /// A game that was not found is looked for again after this: the person may just have started it for the first time.
 const NOT_FOUND_REMEMBERED: Duration = Duration::from_secs(3);
 /// More prefixes than this are not listed in Settings.
+#[cfg(unix)]
 const MAX_PREFIXES_LISTED: usize = 50;
 
 /// Where a game writes its logs (`…/AppData/LocalLow`), and how to turn the Windows paths written

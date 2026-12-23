@@ -7,7 +7,10 @@ use super::{
 };
 use crate::{fsutil::testkit::Scratch, models::Pull, net::Http};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
 
 const PASS: &str = "correct horse battery";
 const OTHER_PASS: &str = "another passphrase";
@@ -673,21 +676,19 @@ async fn a_slow_credential_store_does_not_hold_up_anything_else() {
     let google = google().await;
     let pc = Pc::signed_in(&google);
     pc.save_pulls(1..3);
-    pc.secrets.answer_after(Duration::from_millis(300));
-    let mut longest = Duration::ZERO;
+    let others = Arc::new(AtomicUsize::new(0));
+    pc.secrets.answer_while(others.clone());
     let backup = pc.back_up();
     tokio::pin!(backup);
-    let mut last = Instant::now();
     loop {
         tokio::select! {
             done = &mut backup => { done.unwrap(); break; }
             () = tokio::time::sleep(Duration::from_millis(5)) => {
-                longest = longest.max(last.elapsed());
-                last = Instant::now();
+                others.fetch_add(1, Ordering::SeqCst);
             }
         }
     }
-    assert!(longest < Duration::from_millis(250), "{longest:?}");
+    assert!(!pc.secrets.held_up_others());
 }
 
 #[tokio::test]

@@ -116,7 +116,7 @@ mod tests {
                 "rules.envelope.json" => &release.rules,
                 other => panic!("{other}"),
             };
-            Answer::ok(body.clone()).after(Duration::from_millis(300))
+            Answer::ok(body.clone()).together(4)
         })
         .await;
         let dir = Scratch::new("parallel");
@@ -128,8 +128,8 @@ mod tests {
             .unwrap();
         assert_eq!(outcome.status(), CheckStatus::Staged);
         assert_eq!(server.count(), 4);
-        // One after the other would take at least 1200 ms.
-        assert!(started.elapsed() < Duration::from_millis(900));
+        // The server holds back every answer until all four have been asked for, or for ten seconds.
+        assert!(started.elapsed() < Duration::from_secs(9));
     }
 
     #[tokio::test]
