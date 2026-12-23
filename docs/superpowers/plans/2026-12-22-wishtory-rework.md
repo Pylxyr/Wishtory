@@ -22,6 +22,8 @@ at the contract `src/lib/backend/types.gen.ts`.
   arrows on buttons. A button says what it does. An error says what happened and what to do next.
 - Only `transform`, `opacity` and `clip-path` animate in the page. No `backdrop-filter`. No animated `filter`.
 - Works without `object-view-box`, worker WebGL2, scoped view transitions, `closedby` and `interpolate-size` (WebKitGTK 2.52).
+- Every page works at every size in the spec's section Sizes, 640x480 to 5120x1440 and 3840x2160, and while the window is being dragged. Sizes are in `rem` or container units.
+- The page answers the player's question first (spec, "What a player wants to see"). The Overview does not scroll.
 - Contrast at least 4.5:1 for text. Focus always visible. Targets at least 32 px. `prefers-reduced-motion` and
   `data-motion="off"` give instant changes and a still backdrop.
 - Content policy: no new remote hosts, no inline scripts. Pictures only from `enka.network` and `raw.githubusercontent.com`.
@@ -207,19 +209,24 @@ returning `{ hues, box, kind } | null`, off the main thread and cached.
 **Produces:** `Dial` `{ rates, pity, fours, label }`, `MiniDial` `{ pity, hard }`, `Art` `{ item, size }`, used again by U4, U5 and U7.
 
 **Decisions**
-- Order of stages: pools with a running banner, in the game's own pool order; then a row of always-open pools; then "Up next" with banners
-  that start within 21 days. Every running banner of a pool shows all its featured 5★. Never a selector, never "+2 more".
+- One screen, no scrolling, from 960x504 up. A strip of tabs with every pool in the game's own order, the chosen pool's stage under it. Working model: `proto/one2.html` and `proto/sizes.png`.
+- A tab shows the small dial with the pity, the pool's name, "Guaranteed" or the odds ("50/50", "75/25"), faces of what is running, and the time left; without a banner it says so.
+  The chosen pool is remembered per game. Arrow keys move along the strip.
+- The stage shows all featured 5★ of all running banners of the pool, 1 to 5 of them, never a selector, never "+2 more".
+- Extra width takes the next pools' stages (pure function in `stage.ts`: how many fit, from the room and each stage's proportions). Never empty sides on 32:9.
+- Beside the dial, in this order: "Next 5★ is guaranteed" or "Next 5★ is a 50/50"; soft pity; "With [62] pulls saved, 91% chance" (a number field, kept per account in `prefs`, answered by
+  `library.plan(pool, 1)` for one named 5★, and empty until filled in: "How many pulls have you saved?"); the last five 5★ with pity, gold when won, and the word for screen readers.
+- "Next" is one quiet line: who comes and when, if known.
 - The figure is centred in its column and its name, banner name and time left are centred under it. Names wrap; they are never cut.
 - Painting (Genshin, Star Rail): position 50% 50%, radial mask. Cut-out (Zenless): placed by the opaque box, no mask. Weapons: contained, no mask.
-- The dial stands beside the art, never behind it, and no text lies on art. Below 1100 px of content width, and in portrait, the dial goes under the art.
-- A stage says in words what the dial shows: pity, "Guaranteed featured" or the featured chance, pulls to soft pity or "In soft pity",
-  4★ counter, 4★ rate-ups as faces, the last five 5★ with pity and result. The same number appears once per stage.
+- The dial stands beside the art, never behind it, and no text lies on art. Only in tall windows does it go under the art, and the art stays the larger part.
+- A stage says in words what the dial shows. The 4★ counter and the 4★ rate-ups as faces are there when the window has room. The same number appears once per stage.
 - `incomplete` shows one plain sentence with what to do. An account without pulls, and no account at all, get a designed first page with both ways to begin.
 - Pictures: the previous one stays until the next has decoded; a failed picture leaves the name and a drawn emblem, and is tried again when
   the window comes back online, not in a loop.
 - Art leans at most 6 px toward the pointer; the dial fills over 700 ms on a change of account or pity.
 
-**Tests:** ordering and grouping of banners with 0, 1, 2 and 4 featured items; two banners of one pool; a banner that ends while the page is open;
+**Tests:** ordering and grouping of banners with 0, 1, 2 and 4 featured items; how many stages fit at each size; two banners of one pool; a banner that ends while the page is open;
 tick lengths and lit ticks for pity 0, soft pity and hard pity.
 
 ### Task U4: History and Collection
@@ -227,6 +234,7 @@ tick lengths and lit ticks for pity 0, soft pity and hard pity.
 **Files:** `src/features/{history,collection}/*`, `src/lib/domain/{filter,group,csv}.ts` with tests; `src/lib/ui/VirtualList.svelte` if it needs more than U1 gave it.
 
 **Decisions**
+- History opens with 5★ and 4★ (kept in `prefs` once changed); a day heading always says how many pulls that day had, so 3★ are counted and not listed.
 - History is one virtual list over the columns of `HistoryTable`; no array of row objects. Filters: rank, pool, text (accents and case ignored,
   several words all match), only 50/50 results. Sticky day headings with the day's count. 5★ rows are taller, with face, pity and result.
 - Filtering 50,000 pulls takes under 16 ms per key; scrolling keeps the display rate; no task over 50 ms.
@@ -240,7 +248,7 @@ tick lengths and lit ticks for pity 0, soft pity and hard pity.
 **Files:** `src/features/insights/*`, `src/lib/ui/charts/*`, `src/lib/domain/plan.ts` with tests. **Consumes:** `library.insights`, `backend.planPulls`.
 
 **Decisions**
-- Order: the planner first ("I have N pulls, I want K copies"), then luck, then where 5★ landed against the expected curve, the 50/50 record, months.
+- First screen: luck in words and the planner ("I have N pulls, I want K copies") side by side; the saved pulls are the same number as on the Overview. Then where 5★ landed against the expected curve, the 50/50 record, months.
 - Planner: pool, copies 1 to 7, pulls by slider and number field, or by primogems, jades or polychromes (160 each). It says the chance in one large
   number and draws the curve with marks for 50%, 90% and certain. `cdf` is asked once per pool and copies; moving the slider asks nothing.
 - Luck is said in words: "Luckier than 72 of 100 players with as many pulls". Missing (`luck: null`) says why: under 50 pulls, or gaps in the history.
@@ -280,7 +288,7 @@ tick lengths and lit ticks for pity 0, soft pity and hard pity.
 **Decisions**
 - Every check of today's 62 that still has meaning is carried over; the report lists each dropped one with its reason.
 - New: axe on every page in both modes, contrast over the live backdrop, keyboard paths, the review focus items 3, 4 and 5, art after a catalog update (F1),
-  a banner that ends while the page is open (F2), layouts from 1024x700 to 3440x1440 and portrait with no overflow and no cut names.
+  a banner that ends while the page is open (F2), every size in the spec's section Sizes with no overflow, no cut names and, on the Overview from 960x504 up, no scrolling.
 - A frame check on 50,000 pulls: no task over 50 ms while scrolling History, typing in search and switching pages.
 - `e2e/real.mjs` starts the built app on Linux under xvfb and on Windows, against a temporary data folder.
 

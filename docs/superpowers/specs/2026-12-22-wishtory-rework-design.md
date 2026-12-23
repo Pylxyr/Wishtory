@@ -65,31 +65,70 @@ published consolidated rate. Luck is the exact distribution of the number of 5�
 an exact calculation, not a simulation. The interface calls these "by the published rates", and says the soft-pity ramp is
 measured by players.
 
+## What a player wants to see
+
+The owner asked for this (2026-12-23), and it goes before looks. Checked against what the best known trackers show and what people write about them.
+Reddit could not be read, and few reviews say anything useful, so points 4 and 5 are partly judgement.
+
+| What they ask when they open it | Evidence | Where it is answered |
+| :--- | :--- | :--- |
+| 1. How far am I, in every pool? | paimon.moe and StarDB both open with every pool at once, each as pity of 90 or 80 | The pool strip, always in view |
+| 2. Is my next 5★ guaranteed? | The most missed thing in app reviews: "they need to add a 50/50 counter so we can remember if we're guaranteed or not" | In the strip for every pool, and in the largest text beside the dial |
+| 3. What is on now, and for how long? | Trackers place pity and banners side by side; the games' own pull screens do the same | The stage and the strip |
+| 4. Can I get this one with what I saved? | There are many separate wish calculators and spreadsheets for just this | "With [62] pulls saved, 91% chance", on the stage; the number is remembered per account |
+| 5. What did my last ones cost me, and did I win? | "Average pity, 50/50 luck, for the weapon banner separate"; reviewers ask when the last 50/50 was won or lost | The last five 5★ on the stage, with pity, gold when won |
+| 6. Am I lucky? | paimon.moe ranks people by luck; StarDB shows the average | Insights, first screen |
+
+**So: the Overview does not scroll.** A visit takes a minute, and comparing pools is the point, so nothing about the present may be below the edge of the
+window. It works like the games' own pull screens, which players know: the banners along the edge, the chosen one filling the rest. Nothing is hidden by
+choosing, because the strip shows every pool's pity, guarantee and what is running. Detail is one step away, never in the way.
+
+**Where scrolling is right:** lists that are long by nature. History opens with 5★ and 4★ only, because 3★ are noise to nearly everyone; the day heading says how many
+pulls there were, and one switch shows them all. Collection scrolls as a wall of faces. Insights answers luck and planning on its first screen, and the rest is
+below for those who want it. What was spent is counted in pulls and currency, never in money, and never on the Overview.
+
+**Their words:** pity, 50/50, guaranteed, soft pity, and each game's own names (Wish, Warp, Signal Search; Constellation, Eidolon, Mindscape).
+**Screenshots:** people share this page. The UID is not on it; the account's nickname is.
+
+## Sizes
+
+From 720p to 4K, fullscreen, windowed, snapped to a half or a quarter, any size by dragging, 21:9, 32:9 and portrait. In CSS pixels, so a 4K screen at 150% is 2560x1440.
+
+- **Smallest window 640x480**, so that it can be snapped to half of a 1080p or a 720p screen. (It was 980x640, which made that impossible.)
+- **Everything grows with the window.** The root size is `clamp(16px, 6.4px + min(0.5vw, 0.8889vh), 25.6px)`: 16 px up to 1080p, 19.2 at 1440p, 25.6 at 4K, and on ultrawide
+  it follows the height. All sizes are in `rem`; art, dial and big numbers take their size from the space of the stage (container units).
+- Layout asks the container how much room there is, in both directions, not the screen.
+- **The Overview fits without scrolling from 960x504 up.** Low windows get a lower bar and strip and lose captions first. Below that the page scrolls.
+- **Extra width is used, not left empty.** On 32:9, and for pools with one character on 21:9, the next pools' stages stand beside the chosen one. Lists keep a readable
+  width and put their summary beside them.
+- Checked at 640x480, 960x504, 960x1008, 1280x640, 1280x720, 1366x768, 1536x864, 1920x1080, 2560x1080, 2560x1440, 3440x1440, 3840x1600, 3840x2160, 5120x1440 and 1080x1920.
+
 ## Look
 
-**One bold thing: the stage.** Each running pool is a stage. The featured characters stand on it unboxed, large and
+**One bold thing: the stage.** The chosen pool fills it. Its featured characters stand on it unboxed, large and
 centred on their own figure, melting into a live backdrop lit in *their* colours. Beside them is the dial. Everything else is quiet.
 
 **The dial.** One tick per pull of the pool. A tick's length is the real chance of a 5★ on that pull, so soft pity is not a
 label but something you can see growing. Lit ticks are pulls spent; purple ticks are the 4★ you got on the way; the number
 sits in the middle. It encodes only true data and it is the app's signature.
 
-**Every running banner is shown**, stacked as stages, never hidden behind a selector. A strip of small dials on top gives every
-pool's count at a glance, permanent pools included, and jumps to its stage.
+**The pool strip** stands above the stage and never leaves: a small dial with the pity, the pool's name, "Guaranteed" in gold or "50/50", small faces of what is
+running, and the time left. It is a row of tabs with a fixed order, permanent pools included. The app opens on the pool looked at last, at first on the characters.
 
 ```
 ┌────┬──────────────────────────────────────────────────────────────┐
 │ GI │ Genshin Impact  Overview History Insights Collection   Lumine ▾  Refresh │
-│ SR │ (61) Character  (33) Weapon  (12) Chronicled  (45) Standard     │
-│ ZZ │                                                                │
+│ SR │ (61) Character   (33) Weapon   (12) Chronicled   (45) Standard  │
+│ ZZ │      Guaranteed       75/25         No banner now     Always open  │
+│    │ ━━━━━━━━━━━━━━───────────────────────────────────────── │
 │    │   [ art 1 ]      [ art 2 ]                    ' | | | '        │
 │    │                                              -    61   -       │
 │    │                                              -  of 90  -       │
 │    │                                                ' | | '         │
-│    │   Anastasya       Danica                 Guaranteed featured   │
-│    │   Darkest Night…  Epitome of…            Soft pity in 13       │
-│ ⚙  │   13 d 11 h left  13 d 11 h left         4★ faces              │
-│    │   your last five-stars here: face 74, face 12, …               │
+│    │                                        Next 5★ is guaranteed   │
+│    │                                            Soft pity in 13       │
+│    │  Anastasya      Danica              With [62] saved, 91% chance  │
+│ ⚙  │  13 d 11 h left  13 d 11 h left      last five: face 74, face 81 … │
 └────┴──────────────────────────────────────────────────────────────┘
 ```
 
@@ -125,8 +164,8 @@ The ten colour themes stay: a theme changes base and accent; "Follow the game" i
 
 ## Pages
 
-- **Overview**: pool strip, stages, always-open pools, up next.
-- **History**: one virtual list. Filter by rank, pool and text (accents and case ignored), group by day, copy as CSV. Filters and
+- **Overview**: pool strip, one stage, what comes next in one line. No scrolling.
+- **History**: one virtual list, opening with 5★ and 4★. Filter by rank, pool and text (accents and case ignored), group by day, copy as CSV. Filters and
   scroll position survive leaving the page.
 - **Insights**: luck per pool, where your 5★ landed against the expected curve, the 50/50 record, pulls and currency by month,
   and the planner: "I want 1 copy, I have N pulls: 64%", with the count for 50%, 90% and certain.
@@ -145,7 +184,7 @@ equivalents. Targets are 44 px for main controls, 36 px for secondary ones and a
 
 - Windows (WebView2, evergreen) and Linux (WebKitGTK 2.52 or newer). On WebKitGTK 2.52 there is no `object-view-box`,
   no WebGL2 in workers, no scoped view transitions, no `closedby`, no `interpolate-size`.
-- Window 980×640 at the smallest; layouts are checked from 1024×700 to 3440×1440 and portrait.
+- Window 640×480 at the smallest; the sizes in the section Sizes are all checked.
 - The game is never written to. The history link never reaches a log, an error or the interface.
 - The catalog feed format and the signing key stay compatible with released apps.
 - The art hosts stay the two in use today.
