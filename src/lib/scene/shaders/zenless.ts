@@ -33,13 +33,14 @@ void main() {
   one *= .30 + .70 * edge;
   two *= .30 + .70 * edge;
   float gold = uHeat * smoothstep(.75, .0, uv.y + (w.w - .5) * .5) * (.25 + .35 * v.z);
-  float sum = one + two * .9 + ring * .55 + gold * .6 + 1e-4;
-  vec3 ink = (uInkA * one + uInkB * two * .9 + uInkC * ring * .55 + uInkD * gold * .6) / sum;
+  float sum = one + two * .9 + ring * .55 + gold * .6;
+  // Inks mix as light (squares, then the root). Mixed as screen colours, two pastels give a darker one than either of them.
+  vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001) + uInkC * uInkC * ring * .55 + uInkD * uInkD * gold * .6) / (sum + .002);
   float burst = burstLight(uv);
-  ink = mix(ink, uInkD, clamp(burst * 1.4, 0., 1.));
+  ink = sqrt(mix(ink, uInkD * uInkD, clamp(burst * 1.4, 0., 1.)));
   float much = min(sum * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
   // Changing the channel: the ink breaks into wide cells for a moment.
-  if (uPulse > 0.) much = mix(much, .10 + .42 * vn(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 9.)), uPulse * .75);
+  if (uPulse > 0.) much = mix(much, .10 + .42 * vn(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 7.)), uPulse * .75);
   much *= 1. - uDim * .62;
   o = vec4(ink, sqrt(clamp(much, 0., .56)));               // as the dots' radius, so that no pixel needs a root
 }`;

@@ -61,8 +61,8 @@ ${DISC}
   c += mix(tint, uBg * 3., .16) * arm * mix(.26, .56, smoothstep(.08, .66, uv.x));
   c += (uA * halo * (.10 + .34 * wave * a.y) + mix(uA, uAccent, .45) * core * .62) * (1. + 1.3 * uPulse);
   // Pity turns the heart to gold and lets the gold run out along the inner arms.
-  float warm = uHeat * uHeat, reach = exp(-r * mix(8., 3., uHeat));
-  c = mix(c, uGold * (.30 + .45 * wave * a.y + .3 * core), clamp(warm * (reach * (.35 + 1.1 * wave * a.y) + core), 0., .95));
+  float warm = max(0., uHeat - .25) * 1.33, reach = exp(-r * mix(8., 3., uHeat));
+  c = mix(c, uGold * (.30 + .45 * wave * a.y + .3 * core), clamp(warm * warm * (reach * (.35 + 1.1 * wave * a.y) + core), 0., .95));
   c += uGold * burstLight(uv) * .55;
 #endif
   o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);

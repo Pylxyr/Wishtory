@@ -33,7 +33,8 @@ function open(s: Shot, time = 40, seed = 1) {
   level = s.level ?? 0;
 }
 const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null, soft);
-const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds; t += dt) director.step(dt); };
+/** Lets time pass; rare events are decided while pictures are made, so it makes them too. */
+const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds - 1e-6; t += dt) { director.step(dt); director.frame(renderer.aspect, renderer.heightCss); } };
 
 /** Reads the whole picture. `per` true gives every pixel's luminance histogram extremes and the mean. */
 function read() {
@@ -46,14 +47,15 @@ const LIN = Float64Array.from({ length: 256 }, (_, i) => luminance([i / 255, i /
 /** The lowest contrast of the text colours against any pixel, and the mean luminance. */
 function measure(s: Shot) {
   const { px } = read(), muted = luminance(hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!);
-  let worst = Infinity, at = 0, sum = 0;
+  let worst = Infinity, at = 0, sum = 0, under = 0;
   for (let i = 0; i < px.length; i += 4) {
     const y = 0.2126 * LIN[px[i]] + 0.7152 * LIN[px[i + 1]] + 0.0722 * LIN[px[i + 2]];
     const c = (Math.max(y, muted) + 0.05) / (Math.min(y, muted) + 0.05);
     if (c < worst) { worst = c; at = i; }
+    if (c < 4.5) under++;
     sum += y;
   }
-  return { worst, rgb: [px[at], px[at + 1], px[at + 2]], mean: sum / (px.length / 4) };
+  return { worst, rgb: [px[at], px[at + 1], px[at + 2]], mean: sum / (px.length / 4), under: under / (px.length / 4) };
 }
 
 /** Milliseconds per picture, with the queue emptied after each one: as in quiet moments, and when everything is redrawn. */

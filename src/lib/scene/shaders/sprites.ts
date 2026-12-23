@@ -37,7 +37,7 @@ void main() {
   } else {
     float z = 1. - fract(s.z + uLoop.z * floor(2. + 3. * s.w)), turn = s.x * TAU;
     vec2 heart = vec2(.24, .10) + uPtr * -.02, dir = vec2(cos(turn) / uAspect, sin(turn)) * 1.6 * mix(.14, 1.25, s.y) * .35;
-    float len = .010 + .42 * uPulse;
+    float len = .010 + .62 * uPulse;
     vec2 p0 = heart + dir / z, p1 = heart + dir / (z + len * z + .004), along = (p0 - p1) * uRes * .5;
     float L = max(length(along), .001);
     vec2 u = along / L, n = vec2(-u.y, u.x);

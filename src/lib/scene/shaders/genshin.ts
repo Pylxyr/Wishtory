@@ -25,6 +25,7 @@ export const genshinFieldVs = (day: boolean) => fieldVs(day, `
 export const genshinField = (day: boolean) => HEAD(day) + VALUE + CAP + BURST + `
 uniform sampler2D uRidge;
 uniform vec3 uShade;
+uniform vec3 uClear;                                 // where the sky clears for a star picture, and how much
 void main() {
   float t = uTime * .016, y = uv.y;
   vec2 q = vec2(uv.x * uAspect, y) + uPtr * .015;
@@ -56,10 +57,19 @@ void main() {
       float body = smoothstep(-.05, .035, up) * exp(-max(up, 0.) * mix(8.5, 2.6, rays));
       float reach = i == 0 ? vB.w : w.z;
       vec3 hue = mix(uA, uB, clamp(up * 2.6 + f * .5 + (side - .5) * .6, 0., 1.));
-      c += hue * body * (.22 + 1.05 * rays * rays) * reach * (.72 - f * .16);
+      c += hue * body * (.22 + 1.05 * rays * rays) * reach * (.72 - f * .16) * (1. + .9 * uPulse);
     }
   }
 #endif
+  if (uClear.z > 0.) {
+    vec2 k = (uv - uClear.xy) * vec2(uAspect, 1.);
+    float open = uClear.z * exp(-dot(k, k) * 11.);
+#if DAY
+    c = mix(c, mix(uBg, uA, .95) * .97, open * .52);
+#else
+    c *= 1. - .66 * open;
+#endif
+  }
   if (y < .52) {
     // The sea of cloud: three banks at their own speeds. Their tops catch the light, the depth between them is mist.
     for (int i = 0; i < 3; i++) {
@@ -82,13 +92,14 @@ void main() {
   }
   // Pity warms the horizon: gold comes up from below, through the cloud.
   float dawn = uHeat * uHeat * smoothstep(.42, -.08, y + (w.y - .5) * .34);
-  float rise = uPulse > 0. ? uPulse * exp(-pow(length((uv - vec2(.55, -.05)) * vec2(uAspect * .50, 1.)) * 1.35, 2.)) : 0.;
+  // Entering the game: light blooms along the horizon and runs up into the sky in the art's colours.
+  float rise = uPulse > 0. ? uPulse * exp(-pow((uv.x - .55) * uAspect * .62, 2.)) * exp(-abs(y - .36) * (y > .36 ? 5.5 : 9.)) : 0.;
   float b = burstLight(uv);
 #if DAY
-  c = mix(c, mix(vec3(1., .955, .85), uGold, .40), clamp(dawn * .80 + rise * .55, 0., .9));
+  c = mix(c, mix(vec3(1., .955, .85), uGold, .40), clamp(dawn * .80 + rise * .95, 0., .95));
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(b, 0., .9));
 #else
-  c = mix(c, uGold * (.22 + .42 * w.x), dawn * .85) + mix(uGold, uB, .35) * rise * .50 + uGold * b * .55;
+  c = mix(c, uGold * (.22 + .42 * w.x), dawn * .85) + mix(uGold * .8, mix(uA, uB, side), smoothstep(.34, .60, y)) * rise * .95 + uGold * b * .55;
 #endif
   c = cap(mix(c, uBg, uDim * .62));
   // Far peaks above the cloud. The first line stands in the haze and is drawn here; the second only leaves its distance, which

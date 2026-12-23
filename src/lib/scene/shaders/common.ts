@@ -112,8 +112,8 @@ export const BURST = `
 float burstLight(vec2 p) {
   if (uBurst.w <= 0.) return 0.;
   float d = length((p - uBurst.xy) * vec2(uAspect, 1.)), a = uBurst.z, r = 1.15 * (1. - exp(-2.1 * a));
-  float ring = exp(-pow((d - r) * (13. - 6. * a), 2.));
-  return uBurst.w * (exp(-d * (3. + 4. * a)) * 1.1 + ring * .55);
+  float ring = exp(-pow((d - r) * (21. - 9. * a), 2.)) * smoothstep(.0, .25, a);
+  return uBurst.w * (exp(-d * (3.6 + 4. * a)) * 1.25 + ring * .42);
 }
 `;
 

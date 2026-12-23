@@ -24,6 +24,8 @@ export interface Frame {
   pulse: number; pulseAge: number;
   burst: [number, number, number, number];
   band: [number, number];
+  /** Where the sky clears for a star picture, and how much. */
+  clear: [number, number, number];
   /** Orbit light angles. */
   orbits: number[];
   strokes: Float32Array; strokeCount: number;
@@ -34,7 +36,7 @@ const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.64, 0.2], day: [0.98, 
 const SPARK: Record<'night' | 'day', RGB> = { night: [1, 0.84, 0.46], day: [0.86, 0.58, 0.06] };
 export const PULSE_TIME = 0.9;
 export const BURST_TIME = 1.6;
-const SPARKS = 130;
+const SPARKS = 170;
 const MAX_STROKES = 200;
 const TAU = Math.PI * 2;
 
@@ -71,6 +73,8 @@ export class Director {
   private meteor: Meteor | null = null; private nextMeteor = 0;
   private trainAt = -99; private nextTrain = 0; private trainOrbit = 2;
   private bandAt = -99; private nextBand = 0;
+  private clear: [number, number, number] = [0, 0, 0];
+  private travel = 0;
   private settled = 0;
   private strokes = new Float32Array(MAX_STROKES * STROKE_FLOATS); private count = 0;
 
@@ -107,7 +111,7 @@ export class Director {
     this.burstPos = [x, 1 - y];
     this.sparks = Array.from({ length: SPARKS }, (_, i) => {
       const r = this.random, fast = r();
-      return { angle: r() * TAU, speed: 0.16 + 0.85 * fast * fast, life: 0.75 + 0.85 * r(), width: 1 + 2.2 * r() * r(), delay: 0.12 * r(), star: i % 7 === 0 };
+      return { angle: r() * TAU, speed: 0.16 + 0.85 * fast * fast, life: 0.75 + 0.85 * r(), width: 1.1 + 2.6 * r() * r(), delay: 0.12 * r(), star: i % 7 === 0 };
     });
   }
 
@@ -121,8 +125,15 @@ export class Director {
     return this.settled < 1.6 || this.time - this.pulseAt < PULSE_TIME + 0.1 || this.time - this.burstAt < BURST_TIME + 0.1;
   }
 
+  /** The pulse as it stands now: up within a third of its time, then gently down. */
+  private get swell() {
+    const p = (this.time - this.pulseAt) / PULSE_TIME;
+    return p >= 0 && p < 1 ? smooth(0, 0.3, p) * smooth(1, 0.35, p) : 0;
+  }
+
   step(dt: number) {
     this.time += dt;
+    this.travel = wrap(this.travel + (dt / 95) * (1 + 11 * this.swell), 1);
     this.settled += dt;
     const k = 1 - Math.exp(-dt / 0.33), slow = 1 - Math.exp(-dt / 0.6);
     for (const c of ['bg', 'accent', 'a', 'b'] as const) for (let i = 0; i < 3; i++) this.now[c][i] += (this.aim[c][i] - this.now[c][i]) * k;
@@ -144,11 +155,11 @@ export class Director {
     else if (kind.game === 'star_rail') inks = [ink(a), ink(b), ink(accent)];
     else inks = [white, mix(white, a, 0.35), ink(a)];
 
-    const age = time - this.pulseAt, p = age / PULSE_TIME;
-    const pulse = p >= 0 && p < 1 ? smooth(0, 0.3, p) * smooth(1, 0.35, p) : 0;
+    const pulse = this.swell, age = time - this.pulseAt;
     const boom = time - this.burstAt, blast = boom >= 0 && boom < BURST_TIME ? smooth(0, 0.1, boom) * smooth(BURST_TIME, 0.25, boom) : 0;
 
     this.count = 0;
+    this.clear = [0, 0, 0];
     if (this.dim < 0.7) {
       if (kind.game === 'genshin') { this.constellation(aspect, inks, day); this.meteors(aspect, inks, day); }
       if (kind.game === 'star_rail') this.train(aspect, inks);
@@ -157,7 +168,7 @@ export class Director {
 
     return {
       kind, time, bg, accent, a, b, gold, inks, limit,
-      loops: [wrap(time / 64, 1), wrap(time / 240, 1), wrap(time / 95, 1)],
+      loops: [wrap(time / 64, 1), wrap(time / 240, 1), this.travel],
       prints: [ink(accent), ink(a), ink(b), ink(gold)],
       rim: ink(mix(accent, a, 0.5)),
       shade: kind.game === 'genshin' ? (day ? ink(mix(a, b, 0.4), 0.72) : mix(bg, [0, 0, 0], 0.3)) : day ? ink(mix(a, b, 0.5), 0.6) : bg,
@@ -166,6 +177,7 @@ export class Director {
       pulse, pulseAge: Math.max(0, Math.min(PULSE_TIME, age)),
       burst: [this.burstPos[0], this.burstPos[1], Math.max(0, boom), blast],
       band: this.band(pulse),
+      clear: this.clear,
       orbits: ORBITS.map((o) => wrap(o.from + (time / 480) * o.turns * TAU, TAU)),
       strokes: this.strokes, strokeCount: this.count
     };
@@ -176,11 +188,11 @@ export class Director {
     this.strokes.set([x0, y0, x1, y1, width, from, to, shape, c[0], c[1], c[2]], this.count++ * STROKE_FLOATS);
   }
 
-  /** Lines grow from star to star, stay a while and fade. */
+  /** The sky clears a little, lines grow from star to star, stay a while and fade. Mostly on the right, beside the art. */
   private constellation(aspect: number, inks: [RGB, RGB, RGB], day: boolean) {
     const r = this.random;
     if (!this.drawing && this.time > this.nextDrawing) {
-      this.drawing = { picture: Math.floor(r() * PICTURES.length), x: 0.10 + 0.62 * r(), y: 0.56 + 0.12 * r(), size: 0.24 + 0.08 * r(), turn: (r() - 0.5) * 0.9, flip: r() < 0.5 ? -1 : 1, born: this.time };
+      this.drawing = { picture: Math.floor(r() * PICTURES.length), x: 0.56 + 0.32 * r(), y: 0.7 + 0.1 * r(), size: 0.26 + 0.08 * r(), turn: (r() - 0.5) * 0.9, flip: r() < 0.5 ? -1 : 1, born: this.time };
     }
     const d = this.drawing;
     if (!d) return;
@@ -190,19 +202,20 @@ export class Director {
     const co = Math.cos(d.turn), si = Math.sin(d.turn);
     const pts = at.map(([x, y]) => {
       const u = (x - 0.5) * d.size * d.flip, v = (0.5 - y) * d.size;
-      return [d.x + 0.12 + (co * u - si * v) / aspect + this.lean[0] * -0.008, d.y + 0.1 + si * u + co * v + this.lean[1] * -0.008];
+      return [d.x + (co * u - si * v) / aspect - this.lean[0] * 0.008, d.y + si * u + co * v - this.lean[1] * 0.008];
     });
-    const line = day ? inks[0] : inks[0], each = 0.75;
+    this.clear = [d.x, d.y, fade * smooth(0, 3, age)];
+    const line = inks[0], each = 0.75;
     lines.forEach(([i, j], n) => {
       const g = smooth(0, 1, (age - 0.5 - n * each) / 1.1);
       if (g <= 0) return;
       const [x0, y0] = pts[i], [x1, y1] = pts[j];
-      this.stroke(x0, y0, x0 + (x1 - x0) * g, y0 + (y1 - y0) * g, 1.1, 0.62 * fade, 0.62 * fade, 0, line);
+      this.stroke(x0, y0, x0 + (x1 - x0) * g, y0 + (y1 - y0) * g, 1.2, 0.8 * fade, 0.8 * fade, 0, line);
     });
     pts.forEach(([x, y], n) => {
       const first = lines.findIndex((l) => l[0] === n || l[1] === n), on = smooth(0, 0.8, age - (n === lines[first][0] ? 0 : 0.5 + first * each + 0.7));
       const beat = 0.8 + 0.2 * Math.sin(this.time * 1.7 + n * 2);
-      this.stroke(x, y, x, y, (n % 3 === 0 ? 17 : 12) * (0.6 + 0.4 * on), 0, on * fade * beat, 1, day ? inks[0] : inks[2]);
+      this.stroke(x, y, x, y, (n % 3 === 0 ? 22 : 15) * (0.6 + 0.4 * on), 0, on * fade * beat, 1, day ? inks[0] : inks[2]);
     });
   }
 
@@ -237,7 +250,7 @@ export class Director {
     const lead = Math.PI * 0.75 + t * TAU * 0.92, car = 0.026 / R, room = 0.009 / R;
     for (let i = 0; i < 9; i++) {
       const a = lead - i * (car + room);
-      this.stroke(...place(a - car), ...place(a), i ? 2.6 : 3.2, glow * (i ? 0.75 : 1), glow * (i ? 0.75 : 1), 0, i ? inks[0] : inks[2]);
+      this.stroke(...place(a - car), ...place(a), i ? 3 : 3.6, glow * (i ? 0.75 : 1), glow * (i ? 0.75 : 1), 0, i ? inks[0] : inks[2]);
     }
     this.stroke(...place(lead), ...place(lead), 20, 0, glow, 1, inks[2]);
   }

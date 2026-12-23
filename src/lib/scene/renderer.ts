@@ -227,6 +227,7 @@ export class Renderer {
     rgb('uBg', f.bg); rgb('uAccent', f.accent); rgb('uA', f.a); rgb('uB', f.b); rgb('uGold', f.gold); rgb('uRim', f.rim); rgb('uShade', f.shade);
     const inks = f.kind.game === 'zenless' ? f.prints : f.inks;
     ['uInkA', 'uInkB', 'uInkC', 'uInkD'].forEach((k, i) => { if (inks[i]) rgb(k, inks[i]); });
+    if (u.uClear) gl.uniform3f(u.uClear, ...f.clear);
     if (u.uBurst) gl.uniform4f(u.uBurst, ...f.burst);
   }
 
