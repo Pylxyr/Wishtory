@@ -1,6 +1,6 @@
 //! History download. The pasted or extracted link is only used to read parameters; requests always go to the official
-//! API base chosen below (never to a host from the input), so the authkey cannot be redirected elsewhere (redirects
-//! are disabled as well).
+//! API base chosen below (never to a host from the input), so the authkey cannot be redirected elsewhere (the client
+//! follows no redirect of these hosts either).
 
 use crate::{
     clock,
@@ -8,6 +8,7 @@ use crate::{
     error::AppError,
     logging::Level,
     models::{Game, Pull, shared_wish_type},
+    net::{Backoff, Cause, Failure, Http, Limits, NetError, Pause, exchange, http, retry},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +20,8 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 const PAGE_SIZE: usize = 20;
+/// A page is about 8 KB.
+const PAGE_LIMITS: Limits = Limits::new(1024 * 1024, Duration::from_secs(20));
 /// Hard stop per banner (100 000 pulls). Protects against a server that never ends the list.
 const MAX_PAGES: u32 = 5_000;
 /// Names are asked for in English whatever language the game runs in, so that every record says the same about an
@@ -273,22 +276,22 @@ impl Link {
 
 /// Where the history is asked for.
 struct Server {
-    client: reqwest::Client,
+    /// It never follows a redirect of these hosts: the authkey must not go anywhere else.
+    http: Http,
     base: String,
     /// Between two requests, to be polite to the API.
     pause: Duration,
+    backoff: Backoff,
 }
 
 impl Server {
-    fn official(game: Game, cn: bool) -> Result<Self, AppError> {
-        Ok(Self {
-            client: crate::net::client_builder()
-                .timeout(Duration::from_secs(20))
-                .redirect(reqwest::redirect::Policy::none()) // the authkey must never follow a redirect
-                .build()?,
+    fn official(game: Game, cn: bool) -> Self {
+        Self {
+            http: http().clone(),
             base: api_base(game, cn).into(),
             pause: Duration::from_millis(400),
-        })
+            backoff: Backoff::HISTORY,
+        }
     }
 }
 
@@ -312,7 +315,7 @@ pub async fn fetch_all(
         return Err(AppError::Cancelled); // before any request
     }
     let link = Link::parse(game, history_url)?;
-    let server = Server::official(game, link.cn)?;
+    let server = Server::official(game, link.cn);
     cancel
         .run_until_cancelled(read_all(&server, game, &link, report, known))
         .await
@@ -637,6 +640,7 @@ fn drop_unseparable_rerun_channels(
     dropped
 }
 
+/// One page. A connection that broke off or a busy server is asked again: giving up loses what was read of this wish.
 async fn request_page(
     source: &Source<'_>,
     channel: &str,
@@ -644,85 +648,67 @@ async fn request_page(
     say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<(Vec<Item>, Option<i32>), AppError> {
     let (page, end_id) = cursor;
-    let mut net_attempts = 0u32;
-    let mut rate_attempts = 0u32;
-    loop {
-        let mut q = source.link.common.clone();
-        q.extend(gacha_params(
-            source.game,
-            channel,
-            source.link.base_type.as_deref(),
-        ));
-        q.push(("page", page.to_string()));
-        q.push(("size", PAGE_SIZE.to_string()));
-        q.push(("end_id", end_id.to_string()));
+    let mut query = source.link.common.clone();
+    query.extend(gacha_params(
+        source.game,
+        channel,
+        source.link.base_type.as_deref(),
+    ));
+    query.push(("page", page.to_string()));
+    query.push(("size", PAGE_SIZE.to_string()));
+    query.push(("end_id", end_id.to_string()));
 
-        let server = source.server;
-        let resp = match server.client.get(&server.base).query(&q).send().await {
-            Ok(r) if r.status().is_server_error() && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "the server had a problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Ok(r) if r.status().is_server_error() => {
-                return Err(AppError::Api(format!(
-                    "the history server answered with HTTP {}",
-                    r.status().as_u16()
-                )));
-            }
-            Ok(r) if r.status().as_u16() == 429 && rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-                continue;
-            }
-            Ok(r) if r.status().as_u16() == 429 => return Err(AppError::RateLimited),
-            Ok(r) => r,
-            Err(e) if (e.is_timeout() || e.is_connect()) && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "connection problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Err(e) => return Err(e.into()),
+    let server = source.server;
+    let waiting = |pause: &Pause| {
+        let because = match pause.because.cause {
+            Cause::Status(429) => "the server asked Wishtory to slow down",
+            Cause::Status(_) => "the server had a problem",
+            _ => "connection problem",
         };
-        let body: Resp = resp.json().await.map_err(|_| {
-            AppError::Network("the server sent a response Wishtory could not read".into())
-        })?;
-        match body.retcode {
-            0 => {
-                let d = body
-                    .data
-                    .ok_or_else(|| AppError::Api("empty response".into()))?;
-                return Ok((d.list, d.region_time_zone));
+        say(&format!(
+            "{because}, trying again in {} s ({} of {})…",
+            pause.wait.as_secs().max(1),
+            pause.next_try,
+            pause.tries
+        ));
+    };
+    // Stopped from outside: the whole download is dropped.
+    retry(
+        server.backoff,
+        &CancellationToken::new(),
+        waiting,
+        || async {
+            let request = server.http.get(&server.base)?.query(&query);
+            let reply = exchange(request, PAGE_LIMITS).await?;
+            if !reply.is_success() {
+                return Err(reply.refused().into());
             }
-            c if looks_like_auth_error(c, &body.message) => return Err(AppError::AuthExpired),
-            -110 if rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-            }
-            -110 => return Err(AppError::RateLimited),
-            c => {
-                // The key of the link must not come back out through the server's own words.
-                let detail = if body.message.is_empty() || source.link.is_quoted_in(&body.message) {
-                    "no details given"
-                } else {
-                    body.message.as_str()
-                };
-                return Err(AppError::Api(format!(
-                    "{detail} (code {c}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
-                )));
-            }
+            read_page(reply.json()?, source.link)
+        },
+    )
+    .await
+}
+
+fn read_page(body: Resp, link: &Link) -> Result<(Vec<Item>, Option<i32>), Failure<AppError>> {
+    match body.retcode {
+        0 => match body.data {
+            Some(data) => Ok((data.list, data.region_time_zone)),
+            None => Err(Failure::Final(AppError::Api("empty response".into()))),
+        },
+        code if looks_like_auth_error(code, &body.message) => {
+            Err(Failure::Final(AppError::AuthExpired))
+        }
+        -110 => Err(NetError::slow_down(None).into()),
+        code => {
+            // The key of the link must not come back out through the server's own words.
+            let detail = if body.message.is_empty() || link.is_quoted_in(&body.message) {
+                "no details given"
+            } else {
+                body.message.as_str()
+            };
+            Err(Failure::Final(AppError::Api(format!(
+                "{detail} (code {code}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
+            ))))
         }
     }
 }

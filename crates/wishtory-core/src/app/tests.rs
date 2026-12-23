@@ -225,3 +225,31 @@ async fn a_refresh_ends_with_one_final_event() {
     assert!(!format!("{events:?}").contains("secretkey123"));
     assert!(app.list_accounts().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_import_with_new_pulls_makes_a_cloud_backup_due() {
+    let folder = Folder::new("backup-due");
+    let app = App::open(&folder.0).unwrap();
+    app.settings
+        .update_cloud(|c| c.account = Some("me@example.com".into()))
+        .unwrap();
+    let file = folder.0.join("history.json");
+    let uigf = serde_json::json!({
+        "info": {"export_timestamp": 0, "export_app": "x", "export_app_version": "1", "version": "v4.0"},
+        "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": [{
+            "uigf_gacha_type": "301", "gacha_type": "301", "item_id": "10000016", "count": "1",
+            "time": "2026-11-10 12:00:00", "name": "Diluc", "item_type": "Character", "rank_type": "5",
+            "id": "1700000000000000001"
+        }]}]
+    });
+    std::fs::write(&file, uigf.to_string()).unwrap();
+    let path = file.to_str().unwrap();
+    let due = || app.settings.cloud().pending;
+    assert!(!due());
+    assert_eq!(app.import_file(path.into()).await.unwrap().added, 1);
+    assert!(due());
+    // The same file again adds nothing.
+    app.settings.update_cloud(|c| c.pending = false).unwrap();
+    assert_eq!(app.import_file(path.into()).await.unwrap().added, 0);
+    assert!(!due());
+}

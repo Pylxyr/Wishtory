@@ -64,19 +64,19 @@ const GROUPS: &[CreditGroup] = &[
         credits: &[
             credit(
                 "EnkaNetwork API documentation and game stores",
-                "Item IDs, names, rarities and character traits behind the updateable game catalog. Item icons and the artwork behind live banners load from enka.network.",
+                "Item IDs, names, rarities and character traits behind the game catalog, and most pictures. Pictures load from enka.network once and are then kept on your PC.",
                 "https://github.com/EnkaNetwork/API-docs/tree/master/store",
                 "",
             ),
             credit(
                 "Paimon.moe",
-                "Open-source item data and the Genshin farming schedule. Its exact item keys match backup records, its Genshin backup format is supported, and its documented read-only cache lookup informed history-link discovery.",
+                "Its Genshin backup format and item keys are supported, and its documented read-only cache lookup showed how to find the history link.",
                 "https://paimon.moe/",
                 "",
             ),
             credit(
                 "Paimon.moe open-source repository",
-                "Wish art, weapon pictures and farming-material pictures, shown for items Enka has no picture for yet and in the farming panel. Each is downloaded once and kept on your PC.",
+                "Pictures of Genshin characters and weapons that Enka has none of yet. They load from GitHub once and are then kept on your PC.",
                 "https://github.com/MadeBaruna/paimon-moe",
                 "MIT",
             ),
@@ -159,15 +159,27 @@ const GROUPS: &[CreditGroup] = &[
                 "Public domain",
             ),
             credit(
-                "Google Sans (Fontsource)",
-                "Interface font.",
-                "https://fontsource.org/fonts/google-sans",
+                "Onest (Fontsource)",
+                "Text font.",
+                "https://fontsource.org/fonts/onest",
                 "OFL-1.1",
             ),
             credit(
-                "JetBrains Mono (Fontsource)",
-                "Monospace font.",
-                "https://www.jetbrains.com/lp/mono/",
+                "Philosopher (Fontsource)",
+                "Headings of Genshin Impact.",
+                "https://fontsource.org/fonts/philosopher",
+                "OFL-1.1",
+            ),
+            credit(
+                "Josefin Sans (Fontsource)",
+                "Headings of Honkai: Star Rail.",
+                "https://fontsource.org/fonts/josefin-sans",
+                "OFL-1.1",
+            ),
+            credit(
+                "Dela Gothic One (Fontsource)",
+                "Headings of Zenless Zone Zero.",
+                "https://fontsource.org/fonts/dela-gothic-one",
                 "OFL-1.1",
             ),
         ],
@@ -178,7 +190,7 @@ pub fn get_about() -> About {
     About {
         name: "Wishtory",
         version: env!("CARGO_PKG_VERSION"),
-        description: env!("CARGO_PKG_DESCRIPTION"),
+        description: "Track your wish history, pity and 50/50 results for Genshin Impact, Honkai: Star Rail and Zenless Zone Zero.",
         copyright: "© 2026 Wishtory contributors",
         license: "MIT License",
         disclaimers: &[
@@ -281,6 +293,15 @@ pub(crate) fn open_in_browser(_url: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_description_is_written_for_players() {
+        let about = get_about();
+        assert_ne!(about.description, env!("CARGO_PKG_DESCRIPTION"));
+        for game in ["Genshin Impact", "Honkai: Star Rail", "Zenless Zone Zero"] {
+            assert!(about.description.contains(game));
+        }
+    }
 
     #[test]
     fn opens_only_listed_links_and_release_pages_of_this_project() {

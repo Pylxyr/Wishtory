@@ -35,7 +35,7 @@ const MAX_ERROR_BODY: usize = 64 * 1024;
 static TLS: Once = Once::new();
 
 /// Installs the `ring` provider for rustls. Safe to call from anywhere, any number of times.
-pub fn install_tls() {
+fn install_tls() {
     TLS.call_once(|| {
         // An error only means another provider was installed first, which is fine.
         // rustls 0.23.48 deprecated this constructor because `ring` has no post-quantum key exchange. The app uses
@@ -45,9 +45,8 @@ pub fn install_tls() {
     });
 }
 
-/// A client builder with Wishtory's user agent, HTTPS only. Only `fetch.rs` still builds its own client with it;
-/// everything else uses [`http`].
-pub fn client_builder() -> reqwest::ClientBuilder {
+/// Wishtory's user agent, HTTPS only.
+fn client_builder() -> reqwest::ClientBuilder {
     install_tls();
     reqwest::Client::builder()
         .user_agent(concat!("Wishtory/", env!("CARGO_PKG_VERSION")))
