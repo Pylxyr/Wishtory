@@ -71,6 +71,8 @@ struct Merge<'a> {
     seconds: HashMap<String, Vec<Stored>>,
     /// False for a new account, which has nothing to compare with.
     look_for_copies: bool,
+    /// Where this download was read without a gap, see [`Merge::is_complete`].
+    marks: &'a SyncMarks,
     changed: bool,
 }
 
@@ -118,6 +120,7 @@ pub fn save(
         items: ItemTable::load(tx)?,
         seconds: HashMap::new(),
         look_for_copies: known.is_some(),
+        marks,
         changed: false,
     };
     let mut saved = Saved::default();
@@ -168,8 +171,9 @@ impl Merge<'_> {
             None
         };
         if let Some(row) = by_id {
-            // The game's list of this second is complete, so a file row that says the same is this same pull again.
+            // Where the game's list of this second is complete, a file row that says the same is this same pull again.
             if self.official
+                && self.is_complete(&pull.gacha_type)
                 && let Some(repeat) = self.take_copy(pull, item)?
             {
                 self.delete(&repeat)?;
@@ -186,6 +190,16 @@ impl Merge<'_> {
         self.insert(pull, &pull.gacha_type, &pull.gacha_id, item, position)?;
         saved.added.push(pull.id.clone());
         Ok(())
+    }
+
+    /// Whether the download holds everything the server has of this wish. A record it could not read may be the very
+    /// pull a file row stands for, so without this nothing is taken for a repeat.
+    fn is_complete(&self, wish_type: &str) -> bool {
+        self.game
+            .pools()
+            .iter()
+            .find(|pool| pool.wish_types.contains(&wish_type))
+            .is_some_and(|pool| self.marks.contains_key(pool.wish_types[0]))
     }
 
     /// Takes the first saved row of the same second that is the same pull under another id.

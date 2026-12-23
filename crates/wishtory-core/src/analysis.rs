@@ -3,8 +3,9 @@
 //! What a history can and cannot tell:
 //!
 //! * The first run of a pool may have begun before the first saved pull (the games only keep a year), so its length is
-//!   "at least this many". It is shown, but it does not count in averages, unless the history is known to reach back
-//!   to the account's first days: the Beginners' Wish and the Departure Warp exist only then.
+//!   "at least this many". It is shown, but it does not count in averages, unless the history reaches back to the
+//!   account's first days. The Beginners' Wish and the Departure Warp say so: they are cheaper than any other and gone
+//!   after a few ten-pulls, so they are made first.
 //! * A run longer than the guarantee allows has pulls missing in it. It does not count in averages either, the pool is
 //!   marked incomplete, and whether the next 5★ is guaranteed is unknown again.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is.

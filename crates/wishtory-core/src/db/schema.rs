@@ -277,6 +277,6 @@ fn is_paimon_row(pull: &Pull) -> bool {
     };
     pull.id.starts_with("pmoe-") || {
         let first = paimon_stable_id(&pull.uid, banner, &pull.time, 0);
-        pull.id.len() == first.len() && pull.id[..first.len() - 3] == first[..first.len() - 3]
+        pull.id.len() == first.len() && pull.id.starts_with(&first[..first.len() - 3])
     }
 }

@@ -719,6 +719,42 @@ fn an_upgrade_reads_tables_with_columns_missing_and_pulls_without_an_account() {
 }
 
 #[test]
+fn an_upgrade_takes_ids_of_any_letters() {
+    let folder = Folder::new("upgrade-id");
+    // As long as an id Wishtory gave a Paimon row, with a letter of two bytes where the counter would begin.
+    let id = format!("{}é00", "1".repeat(15));
+    let made =
+        crate::uigf::paimon_stable_id("600000001", "character-event", "2024-01-05 03:04:05", 0);
+    assert_eq!(id.len(), made.len());
+    let time = "2024-01-05 03:04:05";
+    old_file(
+        &folder,
+        5,
+        &[old_pull("hk4e", "600000001", "301", &id, 5, "Jean", time)],
+    );
+    assert_eq!(ids(&folder.open(), "hk4e", "600000001"), [id]);
+}
+
+#[test]
+fn a_download_with_a_gap_never_takes_a_file_row_for_a_repeat() {
+    let folder = Folder::new("gap");
+    let db = folder.open();
+    // Two of one sword in one second. The file has both; the server's record of the second could not be read.
+    let t = "2024-03-01 10:00:00";
+    let first = stamped("1700000000000000001", "Slingshot", t);
+    let second = stamped("pmoe-2", "Slingshot", t);
+    db.merge_many(&file("1", 8, vec![first.clone(), second]))
+        .unwrap();
+    let [block] = file("1", 8, vec![first]);
+    let saved = db.save_download(&block, &SyncMarks::new()).unwrap();
+    assert_eq!((saved.added.len(), saved.repeats_removed), (0, 0));
+    assert_eq!(ids(&db, "hk4e", "1").len(), 2);
+    // Read without a gap, the second row is known to be a repeat.
+    let marks = SyncMarks::from([("301".into(), "1700000000000000001".into())]);
+    assert_eq!(db.save_download(&block, &marks).unwrap().repeats_removed, 1);
+}
+
+#[test]
 fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
     let folder = Folder::new("upgrade-refresh");
     old_file(&folder, 5, &old_rows());
