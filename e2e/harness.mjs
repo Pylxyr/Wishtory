@@ -17,6 +17,7 @@ export async function startApp() {
   const vite = spawn(process.execPath, [`${root}node_modules/vite/bin/vite.js`, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
     cwd: root, env: { ...process.env, VITE_MOCK: '1' }, stdio: 'ignore'
   });
+  process.on('exit', () => vite.kill()); // also when a check throws or the browser is missing
   let exited = false;
   vite.on('exit', () => { exited = true; });
   const url = `http://127.0.0.1:${PORT}`;
