@@ -18,7 +18,7 @@
 </div>
 
 <style>
-  select {
+  select.control {
     appearance: none; padding-right: 34px; background-repeat: no-repeat;
     background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
     background-size: 5px 5px; background-position: right 17px center, right 12px center; text-overflow: ellipsis;

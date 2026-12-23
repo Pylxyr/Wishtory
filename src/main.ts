@@ -7,4 +7,6 @@ import './styles/transitions.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 
-export default mount(App, { target: document.getElementById('app')! });
+const showGallery = import.meta.env.VITE_MOCK === '1' && new URLSearchParams(location.search).has('gallery');
+const gallery = showGallery ? (await import('./dev/Gallery.svelte')).default : undefined;
+mount(App, { target: document.getElementById('app')!, props: { gallery } });

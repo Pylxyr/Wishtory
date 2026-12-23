@@ -76,7 +76,7 @@
 </div>
 
 <style>
-  .box { height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; }
+  .box { height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; font-variant-numeric: tabular-nums; }
   .box:focus-visible { outline-offset: -2px; }
   .header { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
   .all { position: relative; contain: strict; }

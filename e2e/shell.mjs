@@ -1,0 +1,296 @@
+// Checks what every page stands on, in a real browser on the mock: moving between games, accounts and pages, the
+// keyboard, and focus. Run `npm run e2e:shell`; E2E_URL uses a server that is already running.
+import assert from 'node:assert/strict';
+import { openBrowser, startApp } from './harness.mjs';
+
+const app = await startApp();
+let failed = 0;
+
+/** Runs one check in a window of its own. */
+async function check(name, { query = '', prefs = {}, store = {}, mock, ...options }, run) {
+  const { browser, page, errors } = await openBrowser(options);
+  await page.addInitScript(([p, s]) => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem('wishtory.prefs.v1', JSON.stringify(p));
+    for (const [key, value] of Object.entries(s)) localStorage.setItem(key, value);
+  }, [prefs, store]);
+  if (mock) await page.addInitScript(mock);
+  try {
+    await page.goto(`${app.url}/${query}`);
+    await page.locator('#page h2').first().waitFor();
+    await run(page);
+    assert.deepEqual(errors, []);
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 12).join('\n     ')}`);
+    await page.screenshot({ path: `e2e/out/failed-${failed}.png` }).catch(() => {});
+  } finally { await browser.close(); }
+}
+
+const tab = (page, name) => page.getByRole('tablist').first().getByRole('tab', { name });
+const heading = (page) => page.locator('main h1').first();
+const focused = (page) => page.evaluate(() => { const e = document.activeElement; return e.id || e.getAttribute('aria-label') || e.textContent.trim(); });
+/** Waits for what `read` gives to become `value`. */
+async function becomes(read, value) {
+  let last;
+  for (let i = 0; i < 80; i++) {
+    last = await read();
+    if (JSON.stringify(last) === JSON.stringify(value)) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.deepEqual(last, value);
+}
+
+await check('every page can be reached and shows itself', {}, async (page) => {
+  for (const name of ['History', 'Insights', 'Collection', 'Overview']) {
+    await tab(page, name).click();
+    await becomes(() => page.locator('#page h2').first().textContent(), name);
+  }
+  await page.getByRole('button', { name: /^Wishtory/ }).click();
+  await becomes(() => heading(page).textContent(), 'Wishtory');
+  for (const name of ['Import and export', 'Accounts', 'Settings', 'About']) {
+    await tab(page, name).click();
+    await becomes(() => page.locator('#page h2').first().textContent(), name);
+  }
+  await page.getByRole('button', { name: 'Zenless Zone Zero' }).click();
+  await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
+  await becomes(() => tab(page, 'Overview').getAttribute('aria-selected'), 'true');
+});
+
+// Every answer is stamped with the account it was asked for, and the page is read on every frame.
+const stamped = () => {
+  window.__wishtoryMock = { get_pity: async (args, real) => (await real()).map((p) => ({ ...p, label: args.uid })) };
+  window.__frames = [];
+  const look = () => {
+    const account = document.querySelector('[data-account]')?.dataset.account;
+    const label = document.querySelector('[data-pity]')?.textContent.split(':')[0];
+    if (account) window.__frames.push([account, label ?? null]);
+    requestAnimationFrame(look);
+  };
+  look();
+};
+for (const [name, options] of [['with view transitions', {}], ['with animations off', { prefs: { motion: false } }]]) {
+  await check(`ten quick switches never show another account, ${name}`, { query: '?gallery&slow=1', mock: stamped, ...options }, async (page) => {
+    await page.locator('[data-account]').waitFor();
+    for (const n of [2, 3, 1, 2, 1, 3, 2, 1, 3, 2]) {
+      await page.keyboard.press(`Control+${n}`);
+      await page.waitForTimeout(60 + n * 45);
+    }
+    await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
+    await page.locator('[data-pity]').waitFor();
+    await page.waitForTimeout(1200); // until the slowest answer has arrived as well
+    const frames = await page.evaluate(() => window.__frames);
+    const wrong = frames.filter(([account, label]) => label !== null && label !== account);
+    assert.deepEqual(wrong, []);
+    const seen = new Set(frames.map(([account]) => account));
+    assert.equal(seen.size, 3);
+    assert.ok(frames.some(([, label]) => label === null), 'a loading state was seen');
+    assert.deepEqual(frames.at(-1), ['702468135', '702468135']);
+  });
+}
+
+await check('two clicks in one moment end where the last one pointed', {}, async (page) => {
+  await page.evaluate(() => {
+    const click = (name) => document.querySelector(`button[aria-label="${name}"]`).click();
+    click('Honkai: Star Rail'); click('Zenless Zone Zero'); click('Genshin Impact'); click('Zenless Zone Zero');
+  });
+  await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
+  await page.waitForTimeout(500);
+  assert.equal(await heading(page).textContent(), 'Zenless Zone Zero');
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.move), undefined);
+});
+
+await check('tabs work with the keyboard', {}, async (page) => {
+  await tab(page, 'Overview').focus();
+  await page.keyboard.press('ArrowRight');
+  await becomes(() => tab(page, 'History').getAttribute('aria-selected'), 'true');
+  assert.equal(await focused(page), 'tab-history');
+  await page.keyboard.press('End');
+  await becomes(() => focused(page), 'tab-collection');
+  await page.keyboard.press('ArrowRight');
+  await becomes(() => focused(page), 'tab-overview');
+  await becomes(() => tab(page, 'Overview').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.getByRole('tab', { selected: true }).count(), 1);
+  assert.equal(await page.locator('[role=tab][tabindex="0"]').count(), 1);
+  assert.equal(await page.locator('#page').getAttribute('aria-labelledby'), 'tab-overview');
+});
+
+await check('the account menu works with the keyboard and gives focus back', {}, async (page) => {
+  const button = page.getByRole('button', { name: /^Account:/ });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menu').waitFor();
+  await becomes(() => page.evaluate(() => document.activeElement.ariaChecked), 'true');
+  await page.keyboard.press('ArrowDown');
+  assert.match(await focused(page), /^Aether/);
+  await page.keyboard.press('End');
+  assert.match(await focused(page), /^Manage accounts/);
+  await page.keyboard.press('ArrowDown');
+  assert.match(await focused(page), /^Lumine/);
+  await page.keyboard.press('i');
+  assert.match(await focused(page), /^Import and export/);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('menu').count(), 0);
+  assert.match(await focused(page), /^Account:/);
+
+  await page.keyboard.press('ArrowDown');
+  await page.getByRole('menu').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await becomes(async () => /Aether/.test(await button.textContent()), true);
+  assert.match(await focused(page), /^Account:/);
+
+  await button.click();
+  await page.getByRole('menu').waitFor();
+  await page.mouse.click(700, 500);
+  assert.equal(await page.getByRole('menu').count(), 0);
+  await button.click();
+  await button.click();
+  assert.equal(await page.getByRole('menu').count(), 0);
+
+  await button.click();
+  await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.match(await focused(page), /^Account:/);
+});
+
+await check('a dialog keeps focus inside, closes in every way, and gives focus back', { query: '?gallery' }, async (page) => {
+  const button = page.locator('#dialog-button'), dialog = page.getByRole('dialog');
+  const open = async () => { await button.focus(); await page.keyboard.press('Enter'); await dialog.waitFor(); };
+  const closed = async () => { await becomes(() => dialog.count(), 0); assert.equal(await focused(page), 'dialog-button'); };
+  await open();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('Tab');
+    assert.ok(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('dialog')), 'focus stays inside');
+  }
+  await page.keyboard.press('Escape');
+  await closed();
+  await open();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await closed();
+  await open();
+  await page.mouse.click(20, 400);
+  await closed();
+  await open();
+  await dialog.getByRole('button', { name: 'Delete 1,200 pulls' }).click();
+  await closed();
+
+  await open(); // a press that starts inside and ends outside is a selection, not a click outside
+  const box = await dialog.boundingBox();
+  await page.mouse.move(box.x + 60, box.y + 90);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 60, box.y + 90);
+  await page.mouse.up();
+  assert.equal(await dialog.count(), 1);
+
+  await page.keyboard.press('Control+2'); // the page under a dialog stays as it is
+  assert.equal(await heading(page).textContent(), 'Genshin Impact');
+  await page.keyboard.press('Escape');
+  await closed();
+});
+
+await check('the shortcuts', {}, async (page) => {
+  await page.keyboard.press('Control+3');
+  await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
+  await page.keyboard.press('Alt+1');
+  await becomes(() => heading(page).textContent(), 'Genshin Impact');
+  await page.keyboard.press('Control+f');
+  await becomes(() => tab(page, 'History').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Control+,');
+  await becomes(() => tab(page, 'Settings').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('F1');
+  await becomes(() => tab(page, 'About').getAttribute('aria-selected'), 'true');
+  await page.keyboard.press('Control+1');
+  await page.keyboard.press('Control+r');
+  await page.getByText('10 new pulls saved.').waitFor();
+  assert.equal(await page.evaluate(() => window.__wishtoryCalls.filter((c) => c.cmd === 'refresh_from_game').length), 1);
+});
+
+await check('a refresh can be stopped, and names its own game', { query: '?slow=1' }, async (page) => {
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.keyboard.press('Control+2');
+  await page.getByText(/^Genshin: Reading/).waitFor();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByText(/^Genshin: Refresh stopped/).waitFor({ timeout: 5000 });
+  assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 1);
+});
+
+await check('a failed refresh says what to do next', {
+  mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The history link has expired.' } }) }; }
+}, async (page) => {
+  await page.keyboard.press('Control+r');
+  await page.getByRole('alert').getByText('In Genshin, open Wish, then History, let the list load, then refresh again.').waitFor();
+});
+
+await check('the link a person pastes does not stay in the window', { query: '?slow=1' }, async (page) => {
+  const open = async () => {
+    await page.getByRole('button', { name: /^Account:/ }).click();
+    await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+  };
+  await open();
+  await page.getByRole('textbox', { name: 'History link' }).fill('https://example.com/log?authkey=SECRET');
+  await page.getByRole('button', { name: 'Read pulls from link' }).click();
+  await page.getByText(/Reading/).waitFor();
+  assert.ok(!(await page.content()).includes('SECRET'));
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('SECRET'));
+  await page.getByText('10 new pulls saved.').waitFor({ timeout: 8000 });
+  await open();
+  assert.equal(await page.getByRole('textbox', { name: 'History link' }).inputValue(), '');
+});
+
+await check('scroll comes back where it was left', { query: '?gallery', height: 700 }, async (page) => {
+  await page.locator('#page').evaluate((e) => { e.scrollTop = 400; });
+  await page.waitForTimeout(50);
+  await page.keyboard.press('Control+2');
+  await becomes(() => page.locator('#page').evaluate((e) => e.scrollTop), 0);
+  await page.keyboard.press('Control+1');
+  await becomes(() => page.locator('#page').evaluate((e) => e.scrollTop), 400);
+});
+
+await check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, async (page) => {
+  const list = page.getByRole('list', { name: 'Example rows' });
+  assert.ok((await list.getByRole('listitem').count()) < 40);
+  await page.getByRole('button', { name: 'Go to row 40,000' }).click();
+  await list.getByText('Row 40,001', { exact: true }).waitFor();
+  await list.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  await list.getByText('Row 49,999', { exact: true }).waitFor();
+  assert.ok((await list.getByRole('listitem').count()) < 40);
+});
+
+await check('pictures stay after the catalog is loaded again', { query: '?gallery', mock: () => { window.__keep = true; } }, async (page) => {
+  // The harness blocks the picture servers, so this one answers itself.
+  await page.unroute(/enka\.network|githubusercontent/);
+  await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
+  await page.reload();
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('[title="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
+  await becomes(async () => (await shown()) > 10, true);
+  await page.keyboard.press('Control+r');
+  await page.getByText('10 new pulls saved.').waitFor();
+  await page.waitForTimeout(300);
+  assert.ok((await shown()) > 10);
+});
+
+await check('the first start and a start that fails', { query: '?accounts=0' }, async (page) => {
+  await page.getByText('No account yet').waitFor();
+  await page.addInitScript(() => { window.__wishtoryMock = { startup_error: () => ({ code: 'database', message: 'The data folder cannot be opened.' }) }; });
+  await page.reload();
+  await page.getByRole('heading', { name: 'Wishtory could not start' }).waitFor();
+  await page.getByText('The data folder cannot be opened.').waitFor();
+});
+
+await check('the look follows the choice and the system', { scheme: 'light' }, async (page) => {
+  const look = () => page.evaluate(() => ({ ...document.documentElement.dataset }));
+  await becomes(look, { game: 'genshin', mode: 'light', motion: 'on' });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await becomes(look, { game: 'genshin', mode: 'dark', motion: 'off' });
+  await page.keyboard.press('Control+2');
+  await becomes(look, { game: 'star_rail', mode: 'dark', motion: 'off' });
+});
+
+app.stop();
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exit(failed ? 1 : 0);

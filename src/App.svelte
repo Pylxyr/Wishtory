@@ -22,7 +22,9 @@
   const PAGES: Record<PageId, Component> = {
     overview: Overview, history: History, insights: Insights, collection: Collection, transfer: Transfer, accounts: Accounts, settings: Settings, about: About
   };
-  const Page = $derived(PAGES[session.page]);
+  /** `gallery` stands in for the pages on the mock, to look at the primitives by themselves; see `src/dev`. */
+  let { gallery }: { gallery?: Component } = $props();
+  const Page = $derived(gallery ?? PAGES[session.page]);
 
   $effect.pre(() => theme.paint());
   $effect(() => clock.run(catalog.edges));

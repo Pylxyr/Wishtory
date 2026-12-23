@@ -15,7 +15,8 @@
   // Arrow keys move and select at once, as in every tab strip whose panels are there immediately.
   function onkeydown(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    const at = tabs.findIndex((t) => t.id === selected);
+    // Counted from the tab that has focus: `selected` may only follow after a view transition has begun.
+    const at = tabs.findIndex((t) => `tab-${t.id}` === (e.target as HTMLElement).id);
     const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();

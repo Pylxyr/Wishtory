@@ -30,8 +30,8 @@
   /* The fade keeps the bar readable over the brightest part of the backdrop without drawing a box. */
   header { position: relative; display: flex; align-items: center; gap: 26px; height: 72px; padding: 0 var(--gutter); }
   header::before {
-    content: ''; position: absolute; inset: 0 0 -28px; z-index: -1; pointer-events: none;
-    background: linear-gradient(color-mix(in srgb, var(--bg) 82%, transparent) 55%, transparent);
+    content: ''; position: absolute; inset: 0 0 -56px; z-index: -1; pointer-events: none;
+    background: linear-gradient(color-mix(in srgb, var(--bg) 80%, transparent) 30%, color-mix(in srgb, var(--bg) 45%, transparent) 65%, transparent);
   }
   h1 { white-space: nowrap; }
   .space { flex: 1; }

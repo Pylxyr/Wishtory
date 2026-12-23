@@ -22,7 +22,7 @@
 </script>
 
 <div class="backdrop" aria-hidden="true" style:background-color={bg}>
-  <div style:opacity={(1 - dim) * (0.35 + heat * 0.25)} style:--one={css(hues?.[0])} style:--two={css(hues?.[1])}></div>
+  <div style:opacity={(1 - dim) * (0.22 + heat * 0.2)} style:--one={css(hues?.[0])} style:--two={css(hues?.[1])}></div>
 </div>
 
 <style>

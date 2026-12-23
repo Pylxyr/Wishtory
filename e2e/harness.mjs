@@ -12,6 +12,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Starts Vite with VITE_MOCK=1 and waits until it answers. `stop()` ends it for good. */
 export async function startApp() {
+  if (process.env.E2E_URL) return { url: process.env.E2E_URL, stop() {} }; // one that is already running
   // `node vite.js` rather than `npx vite`: killing npx would leave the real server running on the port.
   const vite = spawn(process.execPath, [`${root}node_modules/vite/bin/vite.js`, '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
     cwd: root, env: { ...process.env, VITE_MOCK: '1' }, stdio: 'ignore'
