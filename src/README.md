@@ -87,10 +87,12 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 
 ```svelte
 <Button kind="primary" onclick={save}>Save nickname</Button>       <!-- also plain, quiet, danger; small, icon, busy -->
-<IconButton icon="copy" label="Copy the link" onclick={copy} />
-<TextField label="Nickname" hint="Shown in place of the UID." error={problem} bind:value={name} />
+<IconButton icon="copy" label="Copy the link" keys="Ctrl+C" onclick={copy} />   <!-- the label is also its tooltip -->
+<button {@attach tip('Honkai: Star Rail', { keys: 'Ctrl+2' })}>SR</button>      <!-- a tooltip for anything else; never `title` -->
+<TextField label="Nickname" hint="Shown in place of the UID." check={wrong} bind:error bind:value={name} />
+<TextField label="Search pulls" type="search" bind:value={query} />             <!-- brings its magnifier and clear button -->
 <SelectField label="Theme" options={[{ value: 'ocean', label: 'Ocean' }]} bind:value={prefs.themeId} />
-<Switch label="Animations" bind:checked={prefs.motion} />
+<Switch label="Show animations" bind:checked={prefs.motion} />
 <Choice label="Brightness" options={[{ id: 'dark', label: 'Dark' }]} bind:value={prefs.mode} />   <!-- one of a few, all in view -->
 <Tabs label="Pools" tabs={[{ id: 'character', label: 'Character' }]} selected={pool} onselect={(id) => { pool = id; }} controls="pool" />
 <ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
@@ -103,9 +105,9 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
   {#snippet trigger(props)}<Button {...props} icon="down">Export</Button>{/snippet}
 </Menu>
 
-<Dialog bind:open title="Delete this account?">
+<Dialog bind:open confirm title="Delete Lumine’s 1,200 pulls?">
   <p>A safety copy is kept.</p>
-  {#snippet actions()}<Button onclick={() => { open = false; }}>Keep it</Button><Button kind="danger" onclick={remove}>Delete account</Button>{/snippet}
+  {#snippet actions()}<Button onclick={() => { open = false; }}>Keep them</Button><Button kind="danger" onclick={remove}>Delete account</Button>{/snippet}
 </Dialog>
 
 <VirtualList label="Pulls" count={rows.length} height={44} remember="history|{session.view}">
@@ -113,7 +115,12 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 </VirtualList>
 ```
 
-Menu, tabs and dialog bring their keyboard handling and give focus back. `Toasts` is already on the page: use the store.
+Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
+
+- **Fields.** `check` is asked when the person leaves the field and answers what is wrong and how to put it right, or `null`. The message goes away as soon as they type. Keep the send button enabled: when it is pressed, set `error` and call `field.focus()` (`bind:this={field}`) on the first field that is wrong. `hideLabel` is only for a field that takes the place of the text it changes, as when renaming in a list.
+- **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done.
+- **Errors.** `toasts.error(e)` stays until it is closed, and offers "Copy error details" when the cause is not one the person can put right. For a button of your own there is `copyErrorDetails(problem)` in `lib/state`; it leaves out links and account numbers. Other toasts go after ten seconds, so nothing that must be read belongs in one.
+- **Waiting.** `Skeleton` and the `busy` button show themselves only after 100 ms. Use a `Skeleton` as large as what will stand there, never a spinner for a page.
 
 ## How a page is laid out
 
@@ -124,4 +131,28 @@ The shell gives a page the space under the bar, with the gutter around it, and s
 - `session.account` is `null` when a game has no account yet: say so with an `EmptyState` and offer the first refresh.
 - History's search is a `TextField` with `type="search"`; Ctrl+F finds it by that.
 
-Use the tokens in `styles/tokens.css`, never a colour or a font by name. Text that stands on the backdrop without a panel uses `--text` or `--muted`, whose contrast the scene keeps. `--font-display` is for names and big numbers. Numbers that line up in a column get the class `digits`. Animate only `transform`, `opacity` and `clip-path`; with animations off every CSS animation ends at once by itself, and code asks `motionOn()`.
+Each page has one shape, and keeps it while it is empty, loading or broken:
+
+| Page | Shape |
+| :--- | :--- |
+| Overview | Dashboard, with stages in place of number cards |
+| History | List |
+| Collection | List, shown as a wall of faces; an item opens a side panel |
+| Insights | Charts and what they mean |
+| Import and export | Form |
+| Accounts | List, renamed in place |
+| Settings | Settings |
+| About | Detail |
+
+## How it looks and reads
+
+The stage on the Overview is the one bold thing, and the backdrop the one thing that keeps moving. Everything else is quiet.
+
+- **Colour and font.** Use the tokens in `styles/tokens.css`, never a colour or a font by name. The accent is for what can be pressed or is chosen. Text that stands on the backdrop without a panel uses `--text` or `--muted`, whose contrast the scene keeps.
+- **Type.** What a page says is 16 (the default) or 14 (class `small`). 12 (class `note`) is only for times, notes and keys. Weights are 400, 500 and 600. `--font-display` is for names and big numbers, always with `--display-weight`. Numbers that line up in a column get the class `digits`. Paragraphs end at `--measure`.
+- **Space and depth.** Gaps come from `--space-*`. A panel is a surface with a line around it. Only what floats above the page has `--float`. No blur, no glow, no gradient on a button or a border, no pill around a fact.
+- **Movement.** `--instant`, `--quick`, `--calm` and `--slow` are 100, 150, 200 and 300 ms; in with `--ease-out`, out with `--ease-in`. Animate only `transform` and `opacity`. With animations off every CSS animation ends at once by itself, and code asks `motionOn()`.
+- **Widths.** Wide is 1280 and up, medium goes down to 980, the smallest window. Narrow, down to 490, is that window at 200% zoom: everything must still be reachable and nothing may scroll sideways. A page that is mostly text or fields should not grow past about 1280.
+- **Pressing.** What can be pressed is 44 high, 36 when it is secondary, 32 only inside dense rows. Nothing may depend on hovering.
+- **Names** of items, accounts and banners wrap; they are never cut off.
+- **Words.** Sentence case and plain words. Buttons start with a verb and say what happens: "Export history", not "OK". An error says what happened and what to do next. A question names the account and what is lost. No dots or dashes as decoration between facts, no arrows on buttons.
