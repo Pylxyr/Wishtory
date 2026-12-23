@@ -36,13 +36,16 @@ export interface Palette {
   /** Hairlines, and the outlines of things that can be clicked or typed in. */
   line: string; control: string;
   text: string; muted: string; accent: string; accentInk: string;
-  /** Meaning, not decoration: gold is 5★ and purple 4★ in every game and theme. */
+  /**
+   * Meaning, not decoration: gold is 5★ and purple 4★ in every game and theme. Gold is at least as strong as `muted` on
+   * `bg`, so it can stand on the bare backdrop; `accent` and `purple` cannot in every theme.
+   */
   gold: string; purple: string; ok: string; err: string;
 }
 
 const MEANING = {
   dark: { gold: '#f2bd4b', purple: '#b48cf2', ok: '#55d39b', err: '#ff8585' },
-  light: { gold: '#8a5a00', purple: '#6a3fc4', ok: '#0f6644', err: '#ab2222' }
+  light: { gold: '#6f4900', purple: '#6a3fc4', ok: '#0f6644', err: '#ab2222' }
 };
 /** How opaque a panel is, as the two hexadecimal digits CSS wants after a colour. */
 const PANEL_ALPHA = 'eb';

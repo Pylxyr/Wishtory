@@ -16,8 +16,8 @@
     dim: number;
     /** false holds a still picture. */
     motion: boolean;
-    /** The faintest text colour that stands straight on the scene, which decides how bright it may get. */
-    ink?: string;
+    /** Every text colour besides the main one that stands straight on the scene, "#rrggbb"; they decide how bright it may get. */
+    ink: readonly string[];
   }
   let { bg, accent, hues, heat, dim }: Props = $props();
   const css = (hue: readonly number[] | undefined) => (hue ? `rgb(${hue.map((v) => Math.round(v * 255)).join(' ')})` : accent);

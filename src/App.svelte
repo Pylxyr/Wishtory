@@ -35,7 +35,7 @@
 <svelte:window onkeydown={onShortcut} />
 
 <Backdrop game={session.game} bg={theme.colours.bg} accent={theme.colours.accent} day={!theme.dark} hues={scenery.hues} heat={scenery.heat}
-  dim={session.page === 'overview' ? 0 : 0.6} motion={motionOn()} ink={theme.colours.muted} />
+  dim={session.page === 'overview' ? 0 : 0.6} motion={motionOn()} ink={[theme.colours.muted, theme.colours.gold]} />
 
 {#if startup.phase === 'failed'}
   <main class="failed">

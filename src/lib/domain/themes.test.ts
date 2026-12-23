@@ -15,6 +15,8 @@ describe('every theme is readable', () => {
       const surfaces = { bg: c.bg, panel: over(c.panel, c.bg), 'panel over a bright patch': over(c.panel, dark ? '#8fa0d0' : '#707a88'), 'panel-2': c.panel2 };
       for (const [name, surface] of Object.entries(surfaces)) for (const ink of ['text', 'muted', 'accent', 'gold', 'purple', 'ok', 'err'] as const)
         expect(contrast(c[ink], surface), `${ink} on ${name}`).toBeGreaterThanOrEqual(4.5);
+      // The live backdrop leaves room for the faintest text that stands straight on it, which is muted.
+      expect(contrast(c.gold, c.bg), 'gold on the bare backdrop, beside muted').toBeGreaterThanOrEqual(contrast(c.muted, c.bg));
       expect(contrast(c.accentInk, c.accent), 'the label of a filled button').toBeGreaterThanOrEqual(4.5);
       expect(contrast(c.control, over(c.panel, c.bg)), 'the outline of a field').toBeGreaterThanOrEqual(3);
     });
