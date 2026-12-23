@@ -51,7 +51,7 @@ pub struct PoolPity {
     pub pity: u32,
     pub hard_pity: u32,
     pub soft_pity: Option<u32>,
-    /// Pulls since the last 4★. A 5★ does not start this count again.
+    /// Pulls since the last 4★. A 5★ does not reset it.
     pub four_pity: u32,
     /// Positions (1-based) in the current run of `pity` pulls that gave a 4★.
     pub current_fours: Vec<u32>,
@@ -268,9 +268,9 @@ impl Analysis {
         }
     }
 
-    /// The counters of every pool.
-    pub fn pity(&self) -> Vec<PoolPity> {
-        self.counters()
+    /// The counters of the pools at `now` (UTC); see [`Analysis::counters`].
+    pub fn pity(&self, now: i64) -> Vec<PoolPity> {
+        self.counters(now)
             .map(|(run, odds)| PoolPity {
                 pool: run.pool,
                 label: run.label.clone(),
@@ -368,13 +368,14 @@ impl Analysis {
         table
     }
 
-    pub fn insights(&self) -> Insights {
+    /// `now` (UTC) decides which pools are listed; see [`Analysis::counters`].
+    pub fn insights(&self, now: i64) -> Insights {
         let mut insights = Insights {
             total: small(self.pulls.len()),
             first: self.pulls.first().map(|p| p.time.clone()),
             last: self.pulls.last().map(|p| p.time.clone()),
             pools: self
-                .counters()
+                .counters(now)
                 .map(|(run, odds)| self.pool_insight(run, odds))
                 .collect(),
             ..Insights::default()

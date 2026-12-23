@@ -289,8 +289,10 @@ impl Pool {
         .find(|p| p.as_str() == key)
     }
 
-    /// Pools that exist only for part of a game's life stay out of sight until something was pulled there.
-    pub fn hidden_when_empty(self) -> bool {
+    /// Pools that are not open to everyone all the time. An empty one is shown only while the banner list says that it
+    /// runs. The beginners' pools are never in that list: they are open to new players only, and nothing here can tell
+    /// who is one.
+    pub fn comes_and_goes(self) -> bool {
         matches!(
             self,
             Pool::Beginner

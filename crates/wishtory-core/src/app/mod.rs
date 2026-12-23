@@ -9,6 +9,7 @@ use crate::{
     about,
     analysis::GameData,
     catalog::{BannerStore, CatalogStore, ReleaseStore},
+    clock,
     cloud::Cloud,
     contract::{BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog},
     db::{Db, SafetyCopy, UpgradeNotice},
@@ -374,7 +375,8 @@ impl App {
     }
 
     pub async fn pity(&self, game: Game, uid: String) -> Result<Vec<PoolPity>, AppError> {
-        self.analysed(game, uid, |a| Ok(a.pity())).await
+        self.analysed(game, uid, |a| Ok(a.pity(clock::utc_now())))
+            .await
     }
 
     /// Every 5★ (`rank` 5) or 4★ (`rank` 4) of one pool, oldest first. [`App::pity`] only carries the newest ones.
@@ -393,7 +395,8 @@ impl App {
     }
 
     pub async fn insights(&self, game: Game, uid: String) -> Result<Insights, AppError> {
-        self.analysed(game, uid, |a| Ok(a.insights())).await
+        self.analysed(game, uid, |a| Ok(a.insights(clock::utc_now())))
+            .await
     }
 
     pub async fn plan_pulls(

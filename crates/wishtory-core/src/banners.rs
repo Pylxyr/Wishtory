@@ -18,13 +18,13 @@ const HOUR: i64 = 3_600;
 
 /// A stretch of time on an account's server clock, both ends included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Window {
+pub struct Window {
     start: i64,
     end: i64,
 }
 
 impl Window {
-    fn holds(self, at: i64) -> bool {
+    pub fn holds(self, at: i64) -> bool {
         self.start <= at && at <= self.end
     }
 }
@@ -137,6 +137,19 @@ impl<'a> BannerIndex<'a> {
                 .collect();
         }
         Self { pools }
+    }
+
+    /// When a pool that comes and goes is open. The two collaboration warps open together, and the list may name only
+    /// the one with the characters.
+    pub fn seasons(&self, pool: Pool) -> Vec<Window> {
+        let listed = |pool| {
+            let rows = self.pools.get(&pool);
+            rows.into_iter().flat_map(|p| &p.rows).map(|(w, _)| *w)
+        };
+        let partner = (pool == Pool::CollabWeapon).then_some(Pool::Collab);
+        listed(pool)
+            .chain(partner.into_iter().flat_map(listed))
+            .collect()
     }
 
     /// The banners of a pool that run at a moment, by start.

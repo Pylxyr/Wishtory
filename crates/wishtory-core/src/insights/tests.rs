@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    analysis::tests::{pull, read},
+    analysis::tests::{pull, quiet_day, read},
     models::{Game, Pull},
 };
 
@@ -49,7 +49,7 @@ fn the_newest_stars_come_first_and_the_rest_on_request() {
         (1..=5000).map(|i| if i % 3 == 0 { 5 } else { 4 }),
     );
     let a = read(Game::Hk4e, &pulls);
-    let pools = a.pity();
+    let pools = a.pity(quiet_day());
     let c = of_pool(&pools, Pool::Character);
     assert_eq!((c.recent_fives.len(), c.recent_fours.len()), (50, 20));
     assert_eq!((c.five_stars, c.four_stars, c.total), (1666, 3334, 5000));
@@ -74,7 +74,7 @@ fn a_counter_says_what_the_interface_needs_to_draw_it() {
     let mut weapon = pull(Game::Hk4e, "302", 9, 4, "11401");
     weapon.item_type = "Weapon".into();
     pulls.push(weapon);
-    let pools = read(Game::Hk4e, &pulls).pity();
+    let pools = read(Game::Hk4e, &pulls).pity(quiet_day());
     let c = of_pool(&pools, Pool::Character);
     assert_eq!(
         (c.pity, c.four_pity, &c.current_fours[..]),
@@ -145,7 +145,7 @@ fn insights_add_up() {
         p.time.replace_range(..10, "2024-01-02");
     }
     pulls[6].time = "2024-03-05 12:00:00".into();
-    let i = read(Game::Hk4e, &pulls).insights();
+    let i = read(Game::Hk4e, &pulls).insights(quiet_day());
     assert_eq!((i.total, i.five_stars, i.four_stars), (7, 3, 2));
     assert_eq!(
         (i.first.as_deref(), i.last.as_deref()),
@@ -210,7 +210,7 @@ fn a_record_is_measured_against_the_odds_of_its_own_time() {
         p.time.replace_range(..10, "2025-06-01");
     }
     let record = |pulls: &[Pull]| {
-        let i = read(Game::Hk4e, pulls).insights();
+        let i = read(Game::Hk4e, pulls).insights(quiet_day());
         let c = i
             .pools
             .into_iter()
@@ -226,7 +226,7 @@ fn a_record_is_measured_against_the_odds_of_its_own_time() {
 #[test]
 fn luck_is_left_out_where_it_cannot_be_told() {
     let luck = |ranks: Vec<u8>| {
-        let i = read(Game::Hk4e, &history(Game::Hk4e, "301", ranks)).insights();
+        let i = read(Game::Hk4e, &history(Game::Hk4e, "301", ranks)).insights(quiet_day());
         let c = i
             .pools
             .into_iter()
@@ -274,8 +274,8 @@ fn accounts_with_next_to_nothing_get_true_numbers_and_no_nan() {
     ];
     for pulls in cases {
         let a = read(Game::Hk4e, &pulls);
-        let (pity, insights, table) = (a.pity(), a.insights(), a.history());
-        assert_eq!(pity.len(), 4, "the pools that always run are shown");
+        let (pity, insights, table) = (a.pity(quiet_day()), a.insights(quiet_day()), a.history());
+        assert_eq!(pity.len(), 4, "the pools that are always open are shown");
         assert_eq!(insights.total as usize, pulls.len());
         assert_eq!(table.id.len(), pulls.len());
         assert_eq!(insights.first.is_some(), !pulls.is_empty());

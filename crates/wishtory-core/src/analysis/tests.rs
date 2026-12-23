@@ -47,6 +47,15 @@ fn of_rows(game: Game, rows: &[Row<'_>]) -> Analysis {
     read(game, &pulls)
 }
 
+/// A moment of the bundled banner list in which no collaboration and no rerun channel is open.
+pub fn quiet_day() -> i64 {
+    clock::parse("2026-10-10 00:00:00").unwrap()
+}
+
+fn shown_at(a: &Analysis, now: i64) -> Vec<Pool> {
+    a.counters(now).map(|(run, _)| run.pool).collect()
+}
+
 fn outcomes(analysis: &Analysis, pool: Pool) -> Vec<Option<Outcome>> {
     let run = analysis.run(pool).unwrap();
     run.fives
@@ -238,7 +247,7 @@ fn every_kind_of_warp_and_channel_has_its_own_counter() {
 
 #[test]
 fn pools_out_of_season_are_hidden_until_used() {
-    let shown = |a: &Analysis| a.counters().map(|(run, _)| run.pool).collect::<Vec<_>>();
+    let shown = |a: &Analysis| shown_at(a, quiet_day());
     let always = [Pool::Character, Pool::Weapon, Pool::Standard];
     assert_eq!(shown(&of_rows(Game::Hkrpg, &[])), always);
     assert_eq!(
@@ -256,13 +265,75 @@ fn pools_out_of_season_are_hidden_until_used() {
 }
 
 #[test]
+fn every_pool_open_now_has_a_counter_before_the_first_pull() {
+    let at = |text| clock::parse(text).unwrap();
+    // Star Rail's collaboration ran from 2026-07-24 12:00 to 2026-09-04 11:59 on every server's own clock.
+    let warps = of_rows(Game::Hkrpg, &[]);
+    let always = [Pool::Character, Pool::Weapon, Pool::Standard];
+    let with_collab = [&always[..], &[Pool::Collab, Pool::CollabWeapon]].concat();
+    let zone = 8 * 3_600;
+    for (local, expected) in [
+        ("2026-07-24 11:59:59", &always[..]),
+        ("2026-07-24 12:00:00", &with_collab[..]),
+        ("2026-09-04 11:59:59", &with_collab[..]),
+        ("2026-09-04 12:00:00", &always[..]),
+    ] {
+        assert_eq!(shown_at(&warps, at(local) - zone), expected, "{local}");
+    }
+    // Zenless in a rerun period: the order is the one of the game's own pools.
+    let searches = of_rows(Game::Nap, &[]);
+    let pools: Vec<Pool> = Game::Nap.pools().iter().map(|spec| spec.pool).collect();
+    assert_eq!(shown_at(&searches, at("2026-09-01 00:00:00")), pools);
+
+    // Nobody pulled here: all zeros, nothing owed, and the whole curve of chances.
+    let wishes = of_rows(Game::Hk4e, &[]);
+    for (a, now) in [
+        (&warps, at("2026-08-01 00:00:00")),
+        (&searches, at("2026-09-01 00:00:00")),
+        (&wishes, quiet_day()),
+    ] {
+        for pool in a.pity(now) {
+            let name = &pool.label;
+            assert_eq!((pool.pity, pool.four_pity, pool.total), (0, 0, 0), "{name}");
+            assert_eq!((pool.five_stars, pool.four_stars), (0, 0), "{name}");
+            assert!(pool.recent_fives.is_empty() && pool.recent_fours.is_empty());
+            assert_eq!((pool.avg_five_pity, pool.incomplete), (None, false));
+            assert_eq!(
+                pool.guaranteed,
+                pool.featured_odds.map(|_| false),
+                "{name}: false where there is a guarantee, null where there is none"
+            );
+            assert_eq!(pool.rates.len(), pool.hard_pity as usize, "{name}");
+            assert!((pool.rates[pool.rates.len() - 1] - 1.0).abs() < 1e-12);
+        }
+    }
+    let collab = warps
+        .pity(at("2026-08-01 00:00:00"))
+        .into_iter()
+        .find(|p| p.pool == Pool::Collab)
+        .unwrap();
+    assert_eq!(
+        (collab.guaranteed, collab.featured_odds, collab.hard_pity),
+        (Some(false), Some(50.0), 90)
+    );
+
+    // A pool nobody pulled on is open even when the rest of the history began in the middle.
+    let other = of_rows(Game::Hk4e, &[("301", 3, "a")]);
+    let run = |pool| other.run(pool).unwrap().guaranteed;
+    assert_eq!(
+        (run(Pool::Character), run(Pool::Weapon)),
+        (None, Some(false))
+    );
+}
+
+#[test]
 fn the_beginners_wish_of_genshin_has_no_counter_to_ninety() {
     // It ends after 20 pulls, so "of 90" would be wrong.
     let a = of_rows(
         Game::Hk4e,
         &[("100", 3, "a"), ("100", 4, "b"), ("100", 5, JEAN)],
     );
-    assert!(a.counters().all(|(run, _)| run.pool != Pool::Beginner));
+    assert!(!shown_at(&a, quiet_day()).contains(&Pool::Beginner));
     let run = a.run(Pool::Beginner).unwrap();
     assert_eq!(
         (run.total, run.fives.len()),
@@ -273,7 +344,7 @@ fn the_beginners_wish_of_genshin_has_no_counter_to_ninety() {
     // Star Rail's Departure Warp does guarantee a 5★, at 50.
     let a = of_rows(Game::Hkrpg, &[("2", 3, "a")]);
     let (_, odds) = a
-        .counters()
+        .counters(quiet_day())
         .find(|(run, _)| run.pool == Pool::Beginner)
         .unwrap();
     assert_eq!(odds.hard, 50);

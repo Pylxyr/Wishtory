@@ -11,7 +11,7 @@
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is.
 
 use crate::{
-    banners::{BannerIndex, Judge, Moment},
+    banners::{BannerIndex, Judge, Moment, Window},
     catalog::{BannerEntry, BannerSet},
     clock,
     db::{SavedAccount, Stamp},
@@ -106,6 +106,8 @@ pub struct PoolRun {
     pub guaranteed: Option<bool>,
     /// Pulls are missing between saved ones.
     pub incomplete: bool,
+    /// When the pool is open, on the account's server clock; `None` for one that always is.
+    seasons: Option<Vec<Window>>,
 }
 
 /// Everything worked out about one account.
@@ -123,7 +125,13 @@ pub struct Analysis {
 }
 
 impl PoolRun {
-    fn new(spec: &PoolSpec, game: Game, rules: &RuleSet, from_start: bool) -> Self {
+    fn new(
+        spec: &PoolSpec,
+        game: Game,
+        rules: &RuleSet,
+        index: &BannerIndex<'_>,
+        from_start: bool,
+    ) -> Self {
         let rules = rules.game(game);
         let odds = PoolOdds::of(game, spec.pool, rules);
         Self {
@@ -145,6 +153,7 @@ impl PoolRun {
             four_pity: 0,
             current_fours: Vec::new(),
             incomplete: false,
+            seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
         }
     }
 
@@ -238,7 +247,7 @@ impl Analysis {
         let mut runs: Vec<PoolRun> = game
             .pools()
             .iter()
-            .map(|spec| PoolRun::new(spec, game, data.rules, from_start))
+            .map(|spec| PoolRun::new(spec, game, data.rules, &index, from_start))
             .collect();
         let mut results = Vec::with_capacity(saved.len());
         for (at, pull) in saved.iter().enumerate() {
@@ -260,6 +269,12 @@ impl Analysis {
                 4 => (Some(run.four(at, from_start)), None),
                 _ => (None, None),
             });
+        }
+
+        // Nobody is owed anything in a pool that was never pulled on.
+        for run in runs.iter_mut().filter(|run| run.total == 0) {
+            let has_featured = run.odds.as_ref().is_some_and(|o| o.featured.is_some());
+            run.guaranteed = has_featured.then_some(false);
         }
 
         let mut banners = Vec::new();
@@ -309,11 +324,18 @@ impl Analysis {
         self.pools.iter().find(|run| run.pool == pool)
     }
 
-    /// The pools with a counter worth showing: those that always run, and the others once something was pulled there.
-    pub fn counters(&self) -> impl Iterator<Item = (&PoolRun, &PoolOdds)> {
+    /// The counters of every pool the game has at `now` (UTC), pulled on or not, and of those that are over and hold
+    /// pulls. In the order of the game's pools.
+    pub fn counters(&self, now: i64) -> impl Iterator<Item = (&PoolRun, &PoolOdds)> {
+        let here = now + i64::from(self.timezone) * 3_600;
+        let open = move |run: &PoolRun| {
+            run.seasons
+                .as_ref()
+                .is_none_or(|seasons| seasons.iter().any(|window| window.holds(here)))
+        };
         self.pools
             .iter()
-            .filter(|run| run.total > 0 || !run.pool.hidden_when_empty())
+            .filter(move |run| run.total > 0 || open(run))
             .filter_map(|run| Some((run, run.odds.as_ref()?)))
     }
 }

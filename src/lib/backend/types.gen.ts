@@ -63,7 +63,7 @@ export type PoolPity = {
   pity: number,
   hard_pity: number,
   soft_pity: number | null,
-  /** Pulls since the last 4★. A 5★ does not start this count again. */
+  /** Pulls since the last 4★. A 5★ does not reset it. */
   four_pity: number,
   /** Positions (1-based) in the current run of `pity` pulls that gave a 4★. */
   current_fours: Array<number>,
