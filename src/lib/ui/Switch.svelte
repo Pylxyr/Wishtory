@@ -1,0 +1,34 @@
+<script lang="ts">
+  interface Props {
+    label: string;
+    /** One sentence on what it changes. */
+    hint?: string;
+    checked: boolean;
+    disabled?: boolean;
+    onchange?: (checked: boolean) => void;
+  }
+  let { label, hint, checked = $bindable(), disabled = false, onchange }: Props = $props();
+  const id = $props.id();
+</script>
+
+<label class={['switch', { disabled }]}>
+  <span class="words"><b>{label}</b>{#if hint}<span class="muted" id="{id}-hint">{hint}</span>{/if}</span>
+  <input type="checkbox" role="switch" bind:checked {disabled} aria-describedby={hint ? `${id}-hint` : undefined} onchange={() => onchange?.(checked)} />
+  <span class="track" aria-hidden="true"></span>
+</label>
+
+<style>
+  .switch { position: relative; display: flex; align-items: center; gap: var(--space-5); min-height: 44px; cursor: pointer; }
+  .disabled { opacity: 0.5; cursor: default; }
+  .words { display: grid; flex: 1; }
+  b { font-weight: 600; }
+  input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
+  .track { position: relative; flex: none; width: 42px; height: 24px; border: 1px solid var(--control); border-radius: calc(var(--radius) * 0.7); background: var(--panel-2); }
+  .track::after {
+    content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: calc(var(--radius) * 0.5); background: var(--muted);
+    transition: transform var(--quick) var(--ease-out);
+  }
+  input:checked + .track { background: var(--accent); border-color: transparent; }
+  input:checked + .track::after { background: var(--accent-ink); transform: translateX(18px); }
+  input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>

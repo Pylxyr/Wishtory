@@ -1,0 +1,85 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { rememberScroll } from '../state/scroll';
+
+  interface Props {
+    /** What is listed, for a screen reader. */
+    label: string;
+    count: number;
+    /** A row's height in pixels; a function of its index when rows differ, such as headings between days. */
+    height: number | ((index: number) => number);
+    /** Draws row number `index`. Look its data up by the index. */
+    row: Snippet<[index: number]>;
+    /** Stays at the top while the rows scroll. */
+    header?: Snippet;
+    /** A `table` needs `role="cell"` in its rows and a header of `role="columnheader"`s. */
+    kind?: 'list' | 'table';
+    /** Comes back to the same place after leaving the page, under this name. */
+    remember?: string;
+    /** Rows drawn beyond each edge, so fast scrolling does not outrun them. */
+    spare?: number;
+  }
+  let { label, count, height, row, header, kind = 'list', remember, spare = 8 }: Props = $props();
+
+  let box: HTMLElement;
+  let top = $state(0);
+  let viewport = $state(0);
+
+  /** Where every row begins, and where the last one ends; not needed when all are the same height. */
+  const starts = $derived.by(() => {
+    if (typeof height === 'number') return null;
+    const list = new Float64Array(count + 1);
+    for (let i = 0; i < count; i++) list[i + 1] = list[i] + height(i);
+    return list;
+  });
+  const startOf = (index: number) => (starts ? starts[index] : index * (height as number));
+  /** The row at a distance from the top. */
+  function rowAt(y: number): number {
+    if (!starts) return Math.floor(y / (height as number));
+    let low = 0, high = count;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (starts[mid + 1] <= y) low = mid + 1; else high = mid;
+    }
+    return low;
+  }
+
+  const first = $derived(Math.max(0, Math.min(rowAt(top), count) - spare));
+  const last = $derived(Math.min(count, rowAt(top + viewport) + 1 + spare));
+  const visible = $derived(Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i));
+
+  function follow(node: HTMLElement) {
+    const forget = remember ? rememberScroll(remember)(node) : undefined;
+    top = node.scrollTop;
+    return forget;
+  }
+
+  /** Brings a row to the top of the list, for example the first one after a filter changed. */
+  export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))); }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
+<div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0"
+  bind:this={box} bind:clientHeight={viewport} {@attach follow} onscroll={() => { top = box.scrollTop; }}>
+  {#if header}<div class="header" role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
+  <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}px">
+    <div class="window" role="presentation" style:transform="translateY({startOf(first)}px)">
+      {#each visible as index (index)}
+        <div class="row" role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}px"
+          aria-rowindex={kind === 'table' ? index + 1 + (header ? 1 : 0) : undefined}
+          aria-posinset={kind === 'list' ? index + 1 : undefined} aria-setsize={kind === 'list' ? count : undefined}>
+          {@render row(index)}
+        </div>
+      {/each}
+    </div>
+  </div>
+</div>
+
+<style>
+  .box { height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; }
+  .box:focus-visible { outline-offset: -2px; }
+  .header { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
+  .all { position: relative; contain: strict; }
+  .window { will-change: transform; }
+  .row { overflow: hidden; }
+</style>

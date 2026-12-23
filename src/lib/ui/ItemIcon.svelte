@@ -1,0 +1,45 @@
+<script lang="ts">
+  import { artSrc } from '../backend/client';
+  import type { GameId } from '../backend/types.gen';
+  import { iconUrls } from '../domain/art';
+  import { catalog } from '../state/catalog.svelte';
+  import { pictures } from '../state/pictures.svelte';
+
+  interface Props {
+    /** The item's catalog id; "" when it is not known, then the name is looked up. */
+    id: string; name: string; rank: number;
+    size?: number;
+    /** Set where no name stands next to it: the picture then says it, as a tooltip and to a screen reader. */
+    alone?: boolean;
+    /** Only for an item of another game than the open one. */
+    game?: GameId;
+  }
+  let { id, name, rank, size = 36, alone = false, game }: Props = $props();
+
+  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
+  // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
+  const url = $derived(pictures.best(iconUrls(item)));
+  let arrived = $state('');
+  const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
+</script>
+
+<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}px" title={alone ? name : undefined}
+  role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
+  {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
+  {#if url}
+    <img src={artSrc(url)} alt="" width={size} height={size} loading="lazy" referrerpolicy="no-referrer" class={{ visible }}
+      onload={() => { pictures.loaded(url); arrived = url; }} onerror={() => pictures.failed(url)} />
+  {/if}
+</span>
+
+<style>
+  .icon {
+    position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
+    border-radius: min(var(--radius), calc(var(--size) * 0.28)); background: var(--track); border: 1px solid transparent;
+  }
+  .five { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 22%, transparent); }
+  .four { border-color: var(--purple); background: color-mix(in srgb, var(--purple) 22%, transparent); }
+  .initial { font-weight: 600; font-size: calc(var(--size) * 0.42); line-height: 1; }
+  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
+  img.visible { opacity: 1; }
+</style>

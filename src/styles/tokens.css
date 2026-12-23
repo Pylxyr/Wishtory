@@ -1,0 +1,39 @@
+/* What every page is made of. The colours here are Genshin's dark ones and only bridge the moment before the first
+   paint: `state/theme.svelte.ts` sets them from `domain/themes.ts`, where every pair of them is tested for contrast. */
+:root {
+  /* Colour */
+  --bg: #0c1020;
+  --panel: #171b2aeb; --panel-2: #23263a;
+  --line: #2e3140; --control: #7f7f83;
+  --text: #f1eee6; --muted: #aeb2c4;
+  --accent: #e3cf9c; --accent-ink: #0c1020;
+  --gold: #f2bd4b; --purple: #b48cf2; --ok: #55d39b; --err: #ff8585;
+  /* Faint layers of the text colour: under the pointer, and the unlit part of a dial or a bar. */
+  --hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --track: color-mix(in srgb, var(--text) 18%, transparent);
+
+  /* Type. `games.css` gives each game its display face; it is for names and big numbers, never for running text. */
+  --font-body: 'Onest Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: var(--font-body);
+  --display-weight: 700; --number-weight: 400;
+  --size-small: 13px; --size-body: 15px; --size-lead: 17px;
+  --size-h3: 20px; --size-h2: 25px; --size-h1: 34px; --size-number: 118px;
+
+  /* Space, in steps of four */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+  /* Left and right edge of every page. */
+  --gutter: 40px;
+
+  /* Shape: `--radius` is a panel's corner, `--radius-control` a button's or a field's. */
+  --radius: 18px;
+  --radius-control: calc(var(--radius) * 0.7);
+  --control-height: 44px; --control-height-small: 34px;
+
+  /* Motion: only `transform`, `opacity` and `clip-path` move. */
+  --quick: 140ms; --calm: 260ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (max-width: 1100px) {
+  :root { --gutter: 24px; }
+}

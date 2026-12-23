@@ -1,0 +1,12 @@
+/* The shared look of a labelled field: TextField and SelectField are both one of these. */
+.field { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.field > .name { font-weight: 600; }
+.field > .hint { color: var(--muted); font-size: var(--size-small); }
+.field > .error { color: var(--err); font-size: var(--size-small); }
+.field .control {
+  width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
+}
+.field .control:hover:not(:disabled) { border-color: var(--muted); }
+.field .control:focus-visible { outline-offset: 0; border-color: transparent; }
+.field .control[aria-invalid='true'] { border-color: var(--err); }
+.field .control:disabled { opacity: 0.5; }

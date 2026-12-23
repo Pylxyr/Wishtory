@@ -1,0 +1,78 @@
+import { asError, backend } from '../backend/client';
+import type { ApiError } from '../backend/types.gen';
+import { tidyNickname } from '../domain/nickname';
+import { accounts } from './accounts.svelte';
+import { catalog } from './catalog.svelte';
+import { library } from './library.svelte';
+import { accountKey, prefs } from './prefs.svelte';
+import { toasts } from './toasts.svelte';
+
+const DAY = 86_400_000;
+
+/** Opening the app: what must be there before a page is shown, then the quiet checks nobody waits for. */
+class Startup {
+  /** Pages are shown once this is `ready`, so `session.account` being null there means there is no account. */
+  phase = $state<'loading' | 'ready' | 'failed'>('loading');
+  error = $state.raw<ApiError | null>(null);
+
+  async run(): Promise<void> {
+    try {
+      this.error = await backend.startupError();
+      if (!this.error) await Promise.all([accounts.load(), catalog.load()]);
+    } catch (e) {
+      this.error = asError(e);
+    }
+    this.phase = this.error ? 'failed' : 'ready';
+    if (this.error) return;
+    // Before the daily backup, so that backup already carries the nicknames.
+    await moveNicknames().catch(() => {});
+    await Promise.allSettled([backend.cloudBackupIfDue(), checkCatalog(), checkApp()]);
+  }
+}
+export const startup = new Startup();
+
+/**
+ * Nicknames used to live in this window's storage. Moves them into the database, once. An entry is only removed when it
+ * is safely stored, or when the database already has a nickname for that account (which wins). One for an account that
+ * is not saved right now stays, and moves when the account appears.
+ */
+async function moveNicknames(): Promise<void> {
+  let moved = false;
+  for (const [key, old] of Object.entries(prefs.aliases)) {
+    const account = accounts.list.find((a) => accountKey(a) === key);
+    if (!account) continue;
+    const name = tidyNickname(String(old));
+    if (name && !account.nickname) {
+      try {
+        await backend.setAccountNickname(account.game, account.uid, name);
+        moved = true;
+      } catch (e) {
+        toasts.error({ code: 'other', message: `A saved nickname could not be moved into the database: ${asError(e).message}` });
+        continue;
+      }
+    }
+    delete prefs.aliases[key];
+  }
+  if (moved) await accounts.load();
+}
+
+/** The core asks the network at most once a day, so this is cheap. Nothing here may fail loudly: the person did not ask. */
+async function checkCatalog(): Promise<void> {
+  const { status } = await backend.checkCatalog(false);
+  if (status === 'applied') await catalog.reload();
+  if (status !== 'needs_review') return;
+  await catalog.reloadStatus();
+  const waiting = catalog.status?.waiting;
+  if (!waiting || waiting.dismissed || prefs.reviewNoticeFor === waiting.version) return;
+  prefs.reviewNoticeFor = waiting.version;
+  toasts.info('A game catalog update is waiting for your review in Settings.');
+}
+
+/** Once a day, and at once after Wishtory itself was updated, so a notice about that version does not linger. */
+async function checkApp(): Promise<void> {
+  const known = prefs.appUpdate;
+  const updated = known?.available && (await backend.getAbout()).version !== known.current;
+  if (!updated && Date.now() - prefs.appUpdateCheckedAt < DAY) return;
+  prefs.appUpdate = await backend.checkAppUpdate();
+  prefs.appUpdateCheckedAt = Date.now();
+}

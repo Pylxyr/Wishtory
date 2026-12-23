@@ -1,0 +1,34 @@
+<script lang="ts" generics="Id extends string">
+  // One of a few short options, all in view. For more than four, or long names, use a SelectField.
+  interface Props {
+    label: string; hideLabel?: boolean;
+    options: readonly { id: Id; label: string }[];
+    value: Id;
+    onchange?: (id: Id) => void;
+  }
+  let { label, hideLabel = false, options, value = $bindable(), onchange }: Props = $props();
+  const name = $props.id();
+</script>
+
+<fieldset>
+  <legend class={{ 'visually-hidden': hideLabel }}>{label}</legend>
+  <div class="options">
+    {#each options as option (option.id)}
+      <label class={{ on: option.id === value }}>
+        <input class="visually-hidden" type="radio" {name} value={option.id} bind:group={value} onchange={() => onchange?.(option.id)} />{option.label}
+      </label>
+    {/each}
+  </div>
+</fieldset>
+
+<style>
+  legend { margin-bottom: 6px; font-weight: 600; }
+  .options { display: inline-flex; border: 1px solid var(--control); border-radius: var(--radius-control); padding: 2px; }
+  label {
+    position: relative; display: grid; place-items: center; min-height: 32px; padding: 0 14px; border-radius: calc(var(--radius-control) - 3px);
+    color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; user-select: none;
+  }
+  label:hover { color: var(--text); }
+  label.on { background: var(--accent); color: var(--accent-ink); }
+  label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>

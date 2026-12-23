@@ -1,0 +1,75 @@
+import { asError, backend } from '../backend/client';
+import type { ApiError, FetchSummary, GameId, Highlight, RefreshEvent, RefreshProgress } from '../backend/types.gen';
+import { library } from './library.svelte';
+import { accountKey, prefs } from './prefs.svelte';
+import { session } from './session.svelte';
+import { toasts } from './toasts.svelte';
+
+/** `game` is the one being refreshed, which need not be the one on screen. */
+export type RefreshState =
+  | { phase: 'idle' }
+  | { phase: 'running'; game: GameId; message: string; progress: RefreshProgress | null; cancelling: boolean }
+  | { phase: 'done'; game: GameId; summary: FetchSummary }
+  | { phase: 'failed'; game: GameId; error: ApiError }
+  | { phase: 'cancelled'; game: GameId };
+
+/** Reading new pulls from the game. One refresh runs at a time. */
+class Refresh {
+  state = $state.raw<RefreshState>({ phase: 'idle' });
+  /** The 5★ the last refresh added, oldest first, until `clearHighlights()`. The new history is loaded before they appear. */
+  highlights = $state.raw<readonly Highlight[]>([]);
+  running = $derived(this.state.phase === 'running');
+  /** Whether the box for pasting a history link is open. */
+  linkOpen = $state(false);
+
+  /**
+   * Refreshes the open game. `full` downloads the whole history again; `link` is a history link the person pasted. It
+   * carries a login key, so it is passed on and never kept.
+   */
+  async start({ full = false, link }: { full?: boolean; link?: string } = {}): Promise<void> {
+    if (this.running) return;
+    const game = session.game;
+    this.highlights = [];
+    this.state = { phase: 'running', game, message: 'Looking for the history page you opened in the game…', progress: null, cancelling: false };
+    const onEvent = (event: RefreshEvent) => this.#take(game, event);
+    try {
+      if (link) await backend.fetchHistory(game, link, full, onEvent);
+      else await backend.refreshFromGame(game, full, onEvent);
+    } catch (e) {
+      this.state = { phase: 'failed', game, error: asError(e) };
+    }
+  }
+
+  /** Asks the running refresh to stop. It ends as `cancelled` once the page it is reading has arrived. */
+  async cancel(): Promise<void> {
+    if (this.state.phase !== 'running' || this.state.cancelling) return;
+    this.state = { ...this.state, cancelling: true };
+    try { await backend.cancelRefresh(); } catch (e) {
+      if (this.state.phase === 'running') this.state = { ...this.state, cancelling: false };
+      toasts.error(e);
+    }
+  }
+
+  /** Puts the result away. */
+  dismiss(): void { if (!this.running) this.state = { phase: 'idle' }; }
+  clearHighlights(): void { this.highlights = []; }
+
+  #take(game: GameId, event: RefreshEvent) {
+    if (this.state.phase !== 'running') return;
+    switch (event.kind) {
+      case 'progress': this.state = { ...this.state, message: event.message, progress: event.progress }; break;
+      case 'finished': void this.#finish(game, event.summary); break;
+      case 'failed': this.state = { phase: 'failed', game, error: event.error }; break;
+      case 'cancelled': this.state = { phase: 'cancelled', game }; break;
+    }
+  }
+
+  async #finish(game: GameId, summary: FetchSummary) {
+    prefs.lastRefresh[accountKey(summary)] = Date.now();
+    prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
+    try { await library.reload(); } catch (e) { toasts.error(e); }
+    this.state = { phase: 'done', game, summary };
+    this.highlights = summary.highlights;
+  }
+}
+export const refresh = new Refresh();

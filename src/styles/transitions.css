@@ -1,0 +1,37 @@
+/* Changing page or game: `navigate` puts the kind of move in `data-move`, and only the page area moves. The backdrop
+   behind it is live and goes its own way, so the root is never cross-faded. Nothing takes longer than 350 ms. */
+.page { view-transition-name: page; }
+
+::view-transition { pointer-events: none; } /* a click during the move reaches the button below it */
+::view-transition-old(root) { display: none; }
+::view-transition-new(root) { animation: none; }
+::view-transition-group(page) { animation: none; }
+::view-transition-old(page), ::view-transition-new(page) { mix-blend-mode: normal; height: 100%; width: 100%; object-fit: none; object-position: top left; }
+::view-transition-old(page) { animation: leave 110ms ease-out both; }
+::view-transition-new(page) { animation: enter 260ms 40ms var(--ease-out) both; }
+
+:root { --from: 18px; }
+:root[data-move='back'] { --from: -18px; }
+@keyframes leave { to { opacity: 0; } }
+@keyframes enter { from { opacity: 0; transform: translateX(var(--from)); } }
+
+/* Genshin: light opens upward from the horizon. */
+:root[data-move='game'][data-game='genshin']::view-transition-new(page) { animation: bloom 350ms var(--ease-out) both; }
+@keyframes bloom { from { opacity: 0; clip-path: circle(12% at 50% 100%); } to { clip-path: circle(142% at 50% 100%); } }
+
+/* Star Rail: a short warp jump. */
+:root[data-move='game'][data-game='star_rail']::view-transition-old(page) { animation: jump-out 160ms ease-in both; }
+:root[data-move='game'][data-game='star_rail']::view-transition-new(page) { animation: jump-in 300ms 50ms var(--ease-out) both; }
+@keyframes jump-out { to { opacity: 0; transform: scale(1.08); } }
+@keyframes jump-in { from { opacity: 0; transform: scale(0.92); } }
+
+/* Zenless: a channel switch, in hard steps. */
+:root[data-move='game'][data-game='zenless']::view-transition-old(page) { animation: leave 40ms steps(1) both; }
+:root[data-move='game'][data-game='zenless']::view-transition-new(page) { animation: channel 240ms steps(1) both; }
+@keyframes channel {
+  0% { clip-path: inset(49% 0 49% 0); transform: translateX(-14px); }
+  25% { clip-path: inset(34% 0 22% 0); transform: translateX(10px); }
+  50% { clip-path: inset(8% 0 40% 0); transform: translateX(-6px); }
+  75% { clip-path: inset(3% 0 0 0); transform: translateX(3px); }
+  100% { clip-path: none; transform: none; }
+}
