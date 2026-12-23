@@ -114,10 +114,9 @@ jobs:
             || hold "The pull request changes more than the item catalog and the picture names (banner list drafts are checked by hand): $(echo "$files" | paste -sd' ' -)"
           # The picture names may only gain entries: every value that was there is still there, unchanged.
           if [ "$files" != "$items" ]; then
-            old="$(git show origin/main:src/data/icons.json)"
-            new="$(git show origin/catalog-refresh:src/data/icons.json)"
-            jq -en --argjson old "$old" --argjson new "$new" \
-              '$old | [paths(type != "object")] | all(. as $p | ($new | getpath($p)) == ($old | getpath($p)))' >/dev/null \
+            # Read as files: the table can outgrow what fits in a command line argument.
+            jq -en --slurpfile old <(git show origin/main:src/data/icons.json) --slurpfile new <(git show origin/catalog-refresh:src/data/icons.json) \
+              '$old[0] as $o | $new[0] as $n | [$o | paths(type != "object")] | all(. as $p | ($n | getpath($p)) == ($o | getpath($p)))' >/dev/null \
               || hold "A picture name was changed or removed (only new ones are merged by themselves), so a person reviews it."
           fi
           # END ALLOWED-FILES

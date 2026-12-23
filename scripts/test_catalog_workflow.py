@@ -515,6 +515,10 @@ class AllowedFiles(unittest.TestCase):
         after = {"genshin_icons": {"1": "a", "2": "b"}, "zenless_icons": {"3": "c"}}
         self.assertEqual(self.icons_verdict(before, after), "accepted")
 
+    def test_a_large_picture_table_is_still_compared(self):
+        before = {"genshin_icons": {str(n): "x" * 40 for n in range(4000)}}
+        self.assertEqual(self.icons_verdict(before, {"genshin_icons": {**before["genshin_icons"], "new": "y"}}), "accepted")
+
     def test_a_changed_or_removed_picture_name_is_held(self):
         before = {"genshin_icons": {"1": "a", "2": "b"}, "element_by_name": {"X": "Pyro"}}
         for after in [
