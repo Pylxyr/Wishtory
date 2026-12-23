@@ -73,9 +73,9 @@
   h1 { font-size: 24px; }
   h2 { font-size: 32px; }
   p { margin: 4px 0; color: var(--muted); }
-  section { display: grid; grid-template-columns: 1fr 320px; height: 690px; }
-  .arts { display: grid; grid-template-columns: 1fr 1fr; }
-  .unit { display: flex; flex-direction: column; justify-content: end; min-width: 0; }
+  section { display: grid; grid-template: minmax(0, 1fr) / 1fr 320px; height: 690px; }
+  .arts { display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; min-height: 0; }
+  .unit { display: flex; flex-direction: column; justify-content: end; min-width: 0; min-height: 0; }
   .unit b { color: var(--text); }
   img { flex: 1; min-height: 0; width: 116%; margin: 0 -8%; object-fit: contain; }
   img.painting { object-fit: cover; -webkit-mask-image: radial-gradient(ellipse 50% 52% at 50% 48%, #000 58%, transparent 100%); mask-image: radial-gradient(ellipse 50% 52% at 50% 48%, #000 58%, transparent 100%); }

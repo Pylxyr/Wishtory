@@ -1,4 +1,4 @@
-import { atLuminance, brightnessLimit, fromLab, inkOf, lights, mix, toLab } from './color';
+import { atLuminance, brightnessLimit, fromLab, GOLD, inkOf, lights, mix, toLab } from './color';
 import { HEART, ORBITS } from './shaders/star_rail';
 import { STROKE_FLOATS } from './shaders/sprites';
 import type { Look, RGB, SceneGame } from './types';
@@ -31,8 +31,6 @@ export interface Frame {
   strokes: Float32Array; strokeCount: number;
 }
 
-/** As dark as the night has to be, true gold turns olive. Amber still reads as gold there. */
-const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.64, 0.2], day: [0.98, 0.83, 0.47] };
 const SPARK: Record<'night' | 'day', RGB> = { night: [1, 0.84, 0.46], day: [0.86, 0.58, 0.06] };
 export const PULSE_TIME = 0.9;
 export const BURST_TIME = 1.6;

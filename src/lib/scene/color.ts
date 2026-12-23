@@ -78,6 +78,9 @@ export const DEFAULT_INK = {
   day: { genshin: '#4D5162', star_rail: '#4D5162', zenless: '#4D5162' }
 } as const;
 
+/** The gold of a five-star. As dark as the night has to be, true gold turns olive; amber still reads as gold there. */
+export const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.64, 0.2], day: [0.98, 0.83, 0.47] };
+
 export function hex(s: string): RGB | null {
   const m = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(s.trim());
   if (!m) return null;
