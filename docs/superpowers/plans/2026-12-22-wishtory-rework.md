@@ -195,6 +195,10 @@ into a folder), `src-tauri/**` except the command bodies R1 changes; create `src
 **Decisions:** game rail 76 px; page bar with the game's name, page tabs, account menu and refresh; page scroll and History filters live in state.
 Preferences keep their storage key and are migrated. Ctrl+1/2/3 opens a game, Ctrl+F searches History, Ctrl+R refreshes.
 
+**Shared parts, built here so that no two pages invent them:** `PullsSaved` (number field for the pulls a person has saved, one value per account), the words and colours for won, lost,
+guaranteed and not known (`domain/outcome.ts`), a face with its pity, the sentence about the guarantee, a password field, a side panel, a list of names and values, tabs that can hold more than a word.
+`Dial`, `MiniDial` and `Art` come from U3's first step, before U4 to U7 begin.
+
 ### Task U2: Live backdrop
 
 **Files:** create `src/lib/scene/*`. **Consumes:** nothing from the app.
@@ -206,6 +210,7 @@ returning `{ hues, box, kind } | null`, off the main thread and cached.
 
 **Files:** `src/features/overview/*`, `src/lib/ui/{Dial,MiniDial,Art}.svelte`, `src/lib/domain/stage.ts` with tests.
 **Consumes:** `library.pity`, `catalog.banners`, `clock.now`, `Backdrop` and `measureArt` (U1, U2). **Reference:** `proto/index.html`, `proto/dial.js`.
+**First step, before the other pages start:** `Dial`, `MiniDial`, `Art` and `stage.ts`.
 **Produces:** `Dial` `{ rates, pity, fours, label }`, `MiniDial` `{ pity, hard }`, `Art` `{ item, size }`, used again by U4, U5 and U7.
 
 **Decisions**
