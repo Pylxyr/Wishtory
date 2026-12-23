@@ -289,7 +289,7 @@ await checkSizes('every part of the kit fits every window, with dialogs and mess
 
 // 640 by 480 is the smallest window; these are it, and a small laptop's, zoomed in as far as WCAG asks for.
 await checkSizes('a window that was zoomed in shows everything', {
-  sizes: [[490, 320], [320, 256]], init: longNames, query: '?upgraded=1234',
+  sizes: [[490, 320], [320, 240]], init: longNames, query: '?upgraded=1234',
   act: looking({
     Zenless: press('Control+3'), Settings: press('Control+,'), Genshin: press('Control+1'),
     'the end of the page': async (page) => { await page.locator('main').evaluate((e) => { e.scrollTop = e.scrollHeight; }); assert.ok((await page.locator('#page').boundingBox()).height >= 200); }
