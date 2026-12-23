@@ -4,6 +4,9 @@ import { motionOn } from './preference';
 /** What kind of move it is; `styles/transitions.css` animates each its own way, and each game in its own style. */
 export type Move = 'game' | 'forward' | 'back';
 
+/** The browser first takes a picture of the old page. Where that takes longer than this, the change is made without it. */
+const PATIENCE_MS = 250;
+
 let newest: ViewTransition | null = null;
 
 /**
@@ -17,12 +20,14 @@ export async function navigate(move: Move, change: () => void): Promise<void> {
     return tick();
   }
   document.documentElement.dataset.move = move;
+  const late = setTimeout(() => transition.skipTransition(), PATIENCE_MS);
   const transition = document.startViewTransition(async () => {
+    clearTimeout(late);
     change();
     await tick();
   });
   newest = transition;
-  transition.ready.catch(() => {}); // rejects when a later move cuts it short, which is fine
+  transition.ready.catch(() => {}); // rejects when it is skipped or a later move cuts it short, which is fine
   void transition.finished.finally(() => {
     if (newest === transition) delete document.documentElement.dataset.move;
   });

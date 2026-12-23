@@ -1,12 +1,12 @@
 <script lang="ts">
   // Every primitive in every state, in the look of the open game: start the mock and add ?gallery to the address.
+  import Look from '../features/settings/Look.svelte';
   import { groupDigits } from '../lib/domain/format';
   import { duration } from '../lib/domain/time';
-  import { THEMES } from '../lib/domain/themes';
   import { countUp } from '../lib/motion';
-  import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
+  import { catalog, clock, library, session, toasts } from '../lib/state';
   import {
-    Button, Choice, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, SelectField, Skeleton, Switch, Tabs, TextField, VirtualList
+    Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), long = $state(false), locked = $state(false);
@@ -20,14 +20,7 @@
 </script>
 
 <div class="gallery">
-  <Panel title="Look">
-    <div class="row">
-      <Choice label="Brightness" options={[{ id: 'system', label: 'System' }, { id: 'dark', label: 'Dark' }, { id: 'light', label: 'Light' }]} bind:value={prefs.mode} />
-      <SelectField label="Theme" options={[{ value: 'game', label: 'Follow the game' }, ...THEMES.map((t) => ({ value: t.id, label: t.name }))]} bind:value={prefs.themeId} />
-    </div>
-    <Switch label="Animations" hint="Off makes every change happen at once and holds the backdrop still." bind:checked={prefs.motion} />
-    <Switch label="Not available" checked={false} disabled />
-  </Panel>
+  <Look />
 
   <Panel title="Buttons">
     {#snippet actions()}<Button small icon="copy">Copy</Button>{/snippet}
@@ -63,6 +56,7 @@
       <TextField label="History link" error="Paste the whole address, starting with https://." bind:value={wrong} />
       <TextField label="Search items" hideLabel type="search" placeholder="Search items" value="" />
     </div>
+    <Switch label="Not available" checked={false} disabled />
     <Tabs label="Example tabs" controls="gallery-tab" selected={tab} onselect={(id) => { tab = id; }}
       tabs={[{ id: 'one', label: 'Character' }, { id: 'two', label: 'Weapon', note: 'Something waits here' }, { id: 'three', label: 'Standard' }]} />
     <div id="gallery-tab" role="tabpanel" aria-labelledby="tab-{tab}">Tab {tab} is open.</div>

@@ -5,10 +5,17 @@
 
   const calm = $derived(toasts.list.filter((t) => t.kind !== 'error'));
   const errors = $derived(toasts.list.filter((t) => t.kind === 'error'));
+
+  /** Shown in the top layer, and raised again with every message, so that an open dialog does not cover it. */
+  function onTop(node: HTMLElement) {
+    if (toasts.list.length === 0 && node.matches(':popover-open')) return;
+    if (node.matches(':popover-open')) node.hidePopover();
+    node.showPopover();
+  }
 </script>
 
 <!-- Both boxes are always there: a screen reader only announces what is added to a live region it already knows. -->
-<div class="toasts" role="region" aria-label="Messages" onpointerenter={() => toasts.hold()} onpointerleave={() => toasts.release()}
+<div class="toasts" popover="manual" role="region" {@attach onTop} aria-label="Messages" onpointerenter={() => toasts.hold()} onpointerleave={() => toasts.release()}
   onfocusin={() => toasts.hold()} onfocusout={() => toasts.release()}>
   {#each [{ list: calm, live: 'polite' }, { list: errors, live: 'assertive' }] as const as box (box.live)}
     <div class="box" aria-live={box.live}>
@@ -24,7 +31,10 @@
 </div>
 
 <style>
-  .toasts { position: fixed; right: var(--space-5); bottom: var(--space-5); z-index: 50; width: min(420px, calc(100vw - 124px)); pointer-events: none; }
+  .toasts {
+    position: fixed; inset: auto var(--space-5) var(--space-5) auto; margin: 0; padding: 0; border: 0; width: min(420px, calc(100vw - 124px));
+    overflow: visible; background: none; color: inherit; pointer-events: none;
+  }
   .box { display: grid; gap: var(--space-2); }
   .box:last-child:not(:empty) { margin-top: var(--space-2); }
   .toast {

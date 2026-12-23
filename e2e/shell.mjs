@@ -50,9 +50,9 @@ await check('every page can be reached and shows itself', {}, async (page) => {
   }
   await page.getByRole('button', { name: /^Wishtory/ }).click();
   await becomes(() => heading(page).textContent(), 'Wishtory');
-  for (const name of ['Import and export', 'Accounts', 'Settings', 'About']) {
+  for (const [name, title = name] of [['Import and export'], ['Accounts'], ['Settings', 'Look'], ['About']]) {
     await tab(page, name).click();
-    await becomes(() => page.locator('#page h2').first().textContent(), name);
+    await becomes(() => page.locator('#page h2').first().textContent(), title);
   }
   await page.getByRole('button', { name: 'Zenless Zone Zero' }).click();
   await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
@@ -289,6 +289,30 @@ await check('the look follows the choice and the system', { scheme: 'light' }, a
   await becomes(look, { game: 'genshin', mode: 'dark', motion: 'off' });
   await page.keyboard.press('Control+2');
   await becomes(look, { game: 'star_rail', mode: 'dark', motion: 'off' });
+});
+
+await check('theme, brightness and animations change at once and are kept', { store: { 'wishtory.page': 'settings' } }, async (page) => {
+  const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const dark = await background();
+  await page.getByText('Light', { exact: true }).click();
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.mode), 'light');
+  assert.notEqual(await background(), dark);
+  const light = await background();
+  await page.getByLabel('Theme').selectOption('ocean');
+  assert.notEqual(await background(), light);
+  await page.getByRole('switch', { name: 'Animations' }).press('Space');
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.motion), 'off');
+  const chosen = await background();
+  await page.reload();
+  await becomes(background, chosen);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.motion), 'off');
+});
+
+await check('numbers count to the right end', { query: '?gallery' }, async (page) => {
+  const number = page.locator('.number');
+  await becomes(() => number.textContent(), '61');
+  await page.getByRole('button', { name: 'Count to another number' }).click();
+  await becomes(() => number.textContent(), '1,234');
 });
 
 app.stop();

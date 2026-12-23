@@ -50,7 +50,7 @@
       <PageBar controls="page" />
       <div class="status"><RefreshStatus /></div>
       {#key session.view}
-        <div class="page" id="page" role="tabpanel" aria-labelledby="tab-{session.page}" {@attach rememberScroll(session.view)}>
+        <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="tab-{session.page}" {@attach rememberScroll(session.view)}>
           {#if startup.phase === 'ready'}
             <svelte:boundary onerror={(e) => console.error(e)}>
               <Page />
@@ -76,5 +76,6 @@
   .status { padding: 0 var(--gutter); }
   .status:not(:empty) { padding-bottom: var(--space-3); }
   .page { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-6); }
+  .page:focus-visible { outline-offset: -2px; }
   main.failed { position: relative; display: grid; place-content: center; height: 100%; padding: var(--gutter); }
 </style>

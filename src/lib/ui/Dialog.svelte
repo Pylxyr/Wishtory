@@ -44,24 +44,27 @@
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
     <div class="content">
-      <header><h2 {id}>{title}</h2><IconButton icon="close" label="Close" disabled={locked} onclick={close} /></header>
+      <h2 {id}>{title}</h2>
       <div class="body">{@render children()}</div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
+      <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
+      <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />
     </div>
   </dialog>
 {/if}
 
 <style>
   dialog {
-    max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: var(--radius);
+    max-width: calc(100vw - 48px); max-height: none; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius);
     background: var(--panel-2); color: var(--text); box-shadow: 0 24px 80px #0008; animation: rise var(--calm) var(--ease-out);
   }
   dialog::backdrop { background: #0009; animation: dim var(--calm); }
   @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(0.98); } }
   @keyframes dim { from { opacity: 0; } }
-  .content { padding: var(--space-5); display: grid; gap: var(--space-4); }
-  header { display: flex; align-items: start; gap: var(--space-4); }
-  h2 { flex: 1; font-size: var(--size-h3); line-height: 1.25; padding-top: 5px; }
-  .body { display: grid; gap: var(--space-4); }
-  footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); margin-top: var(--space-2); }
+  /* Title and buttons stay in view; a long text scrolls between them. */
+  .content { display: flex; flex-direction: column; max-height: calc(100vh - 50px); }
+  h2 { font-size: var(--size-h3); line-height: 1.25; padding: calc(var(--space-5) + 3px) calc(var(--space-5) + 44px) var(--space-3) var(--space-5); }
+  .content > :global(.cross) { position: absolute; top: calc(var(--space-5) - 3px); right: var(--space-4); }
+  .body { display: grid; gap: var(--space-4); overflow: auto; min-height: 0; padding: var(--space-1) var(--space-5) var(--space-5); }
+  footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--space-5) var(--space-5); border-top: 1px solid var(--line); }
 </style>
