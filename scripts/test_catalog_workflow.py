@@ -14,6 +14,7 @@ git repositories, with `gh` replaced by a stub that answers from environment var
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -24,6 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "catalog-proposal.yml"
 AUTOMERGE = ROOT / ".github" / "workflows" / "catalog-automerge.yml"
 ICONS = "src/data/icons.json"
+BOT_ISSUE = ROOT / "scripts" / "bot-issue.sh"
+BOT = "github-actions[bot]"
 FILES = ["catalog/catalog.json", "catalog/banners.json", "catalog/manifest.json", ICONS]
 # What scripts/candidate-fingerprint.mjs reads, as the repository starts.
 BASE = {
@@ -58,6 +61,59 @@ def write(root, name, text):
     path.write_text(text, newline="\n")  # LF on every system: bash, git and the workflow compare bytes
 
 
+# Answers like the GitHub CLI: from the environment, through the --jq filter. `gh issue list` ignores who wrote
+# an issue, as the real search does unless told otherwise; `gh api .../issues` returns every author, so that
+# the workflow's own check of the author is what gets tested. Anything that writes is logged.
+GH_STUB = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+
+args = sys.argv[1:]
+option = lambda name, default="": args[args.index(name) + 1] if name in args else default
+if args[:2] == ["pr", "list"]:
+    data = json.loads(os.environ.get("FAKE_PRS", "[]"))
+    state = option("--state", "open")
+    if state == "closed":
+        data = json.loads(os.environ.get("FAKE_CLOSED_PRS", "[]"))
+    elif state != "all":
+        data = [p for p in data if p.get("state", "OPEN") == state.upper()]
+    data = data[: int(option("--limit", "30"))]
+elif args[:2] == ["pr", "view"]:
+    # By branch name, gh only finds a pull request from this repository.
+    own = [p for p in json.loads(os.environ.get("FAKE_PRS", "[]")) if not p.get("isCrossRepository")]
+    if not own:
+        sys.exit(1)
+    data = own[0]
+elif args[:1] == ["api"]:
+    path = next(a for a in args[1:] if a.startswith("repos/"))
+    state = "closed" if "state=closed" in path else "open"
+    data = [i for i in json.loads(os.environ.get("FAKE_ISSUES", "[]")) if i.get("state", "open") == state]
+elif args[:2] == ["issue", "list"]:
+    data = json.loads(os.environ.get("FAKE_ISSUES", "[]"))
+    data = [i for i in data if i.get("state", "open") == option("--state", "open")]
+else:
+    with open(os.environ["GH_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\\n")
+    sys.exit(0)
+if "--jq" not in args:
+    print(json.dumps(data))
+    sys.exit(0)
+run = subprocess.run(["jq", "-r", option("--jq")], input=json.dumps(data), capture_output=True, text=True)
+sys.stdout.write(run.stdout)
+sys.stderr.write(run.stderr)
+sys.exit(run.returncode)
+"""
+
+
+def fake_gh(folder):
+    folder.mkdir(exist_ok=True)
+    (folder / "gh").write_text(GH_STUB, newline="\n")
+    (folder / "gh").chmod(0o755)
+
+
+def issue(title="t", body="", state="closed", author=BOT):
+    return {"number": 7, "title": title, "body": body, "state": state, "user": {"login": author}}
+
+
 def catalog(*ids, version=2, at="b"):
     return json.dumps({"catalog_version": version, "generated_at": at, "items": [{"game": "nap", "id": i} for i in ids]}) + "\n"
 
@@ -88,15 +144,9 @@ class SkipIfUnchanged(unittest.TestCase):
         git(self.work, "checkout", "main")
         git(self.work, "fetch", "origin")
         write(self.work, FILES[0], catalog("new", at="today"))
-        # `gh pr list` and `gh issue list`: answer from the environment through the --jq filter, as gh would.
-        stub = root / "bin" / "gh"
-        stub.write_text(
-            '#!/bin/bash\nfilter="${@: -1}"\ncase "$1 $2" in\n'
-            '"pr list") case "$*" in *"--state closed"*) jq -r "$filter" <<<"$FAKE_CLOSED_PRS";; *) jq -r "$filter" <<<"$FAKE_PRS";; esac;;\n'
-            '"issue list") jq -r "$filter" <<<"$FAKE_ISSUES";;\n*) exit 9;;\nesac\n',
-            newline="\n",
-        )
-        stub.chmod(0o755)
+        fake_gh(root / "bin")
+        write(self.work, "scripts/bot-issue.sh", BOT_ISSUE.read_text() if BOT_ISSUE.exists() else "")
+        shutil.copy(self.work / "scripts" / "bot-issue.sh", self.runner / "bot-issue.sh")
         self.path = f"{root / 'bin'}:{os.environ['PATH']}"
 
     def tearDown(self):
@@ -109,13 +159,15 @@ class SkipIfUnchanged(unittest.TestCase):
     def body(self, fingerprint=None) -> str:
         return f"{BODY}\n<!-- proposal:{fingerprint or self.fingerprint()} -->"
 
-    def skipped(self, state="OPEN", body=None, keep="false", closed=(), issues=()) -> bool:
+    def skipped(self, state="OPEN", body=None, keep="false", closed=(), issues=(), prs=None) -> bool:
         write(self.runner, "pr-body.md", self.body() + "\n")
         fingerprint = self.fingerprint()
-        prs = [{"state": state, "body": self.body() if body is None else body}] if state else []
+        if prs is None:
+            prs = [{"state": state, "body": self.body() if body is None else body, "isCrossRepository": False}] if state else []
         script = f'set -eo pipefail\nKEEP_BRANCH={keep}\nfingerprint={fingerprint}\nready_title=t\nmkdir -p "$RUNNER_TEMP/branch"\n{block()}\necho CONTINUED\n'
         env = {
             **os.environ, "PATH": self.path, "RUNNER_TEMP": str(self.runner), "GITHUB_STEP_SUMMARY": str(self.runner / "summary"),
+            "GITHUB_REPOSITORY": "o/r", "GH_LOG": str(self.runner / "gh.log"),
             "FAKE_PRS": json.dumps(prs), "FAKE_CLOSED_PRS": json.dumps(list(closed)), "FAKE_ISSUES": json.dumps(list(issues)),
         }
         out = subprocess.run(["bash", "-c", script], cwd=self.work, env=env, capture_output=True, text=True)
@@ -130,7 +182,7 @@ class SkipIfUnchanged(unittest.TestCase):
         self.assertFalse(self.skipped(body="an older description"))
 
     def test_a_closed_proposal_stays_closed_even_after_main_moved(self):
-        closed = [{"state": "CLOSED", "body": self.body()}]
+        closed = [{"state": "CLOSED", "body": self.body(), "isCrossRepository": False}]
         self.assertTrue(self.skipped(state="CLOSED", closed=closed))
         git(self.work, "commit", "--allow-empty", "-m", "unrelated change on main")
         git(self.work, "push", "origin", "HEAD:main")
@@ -138,15 +190,27 @@ class SkipIfUnchanged(unittest.TestCase):
         self.assertTrue(self.skipped(state="", closed=closed))
 
     def test_a_closed_ready_for_review_issue_counts_too(self):
-        self.assertTrue(self.skipped(state="", issues=[{"body": self.body()}]))
+        self.assertTrue(self.skipped(state="", issues=[issue(body=self.body())]))
 
     def test_a_closed_proposal_comes_back_when_its_content_changes(self):
-        closed = [{"state": "CLOSED", "body": self.body()}]
+        closed = [{"state": "CLOSED", "body": self.body(), "isCrossRepository": False}]
         write(self.work, FILES[0], catalog("new", "another"))
         self.assertFalse(self.skipped(state="CLOSED", closed=closed))
 
+    def test_a_stranger_cannot_answer_for_a_person(self):
+        fork = {"state": "CLOSED", "body": self.body(), "isCrossRepository": True}
+        self.assertFalse(self.skipped(state="", closed=[fork]), "a closed pull request from a fork")
+        self.assertFalse(self.skipped(state="", issues=[issue(body=self.body(), author="stranger")]), "an issue by someone else")
+        self.assertFalse(self.skipped(state="", issues=[issue(title="t and more", body=self.body())]), "another title")
+
+    def test_a_fork_does_not_stand_in_for_the_review_pull_request(self):
+        fork = {"state": "OPEN", "body": "from a fork", "isCrossRepository": True}
+        write(self.runner, "pr-body.md", self.body() + "\n")
+        env_prs = [fork, {"state": "OPEN", "body": self.body(), "isCrossRepository": False}]
+        self.assertTrue(self.skipped(prs=env_prs))
+
     def test_a_merged_pull_request_is_not_an_answer(self):
-        self.assertFalse(self.skipped(state="MERGED", closed=[{"state": "MERGED", "body": self.body()}]))
+        self.assertFalse(self.skipped(state="MERGED", closed=[{"state": "MERGED", "body": self.body(), "isCrossRepository": False}]))
 
     def test_no_pull_request_yet_is_not_skipped(self):
         self.assertFalse(self.skipped(state=""))
@@ -181,16 +245,18 @@ class SkipIfUnchanged(unittest.TestCase):
 class OpenPr(unittest.TestCase):
     """Only an OPEN pull request is edited; after a merge or close a new one must be opened."""
 
-    def is_open(self, state: str) -> bool:
+    def is_open(self, state: str, fork=False) -> bool:
         with tempfile.TemporaryDirectory() as tmp:
-            stub = Path(tmp, "gh")
-            stub.write_text('#!/bin/bash\ncase "$*" in "pr view catalog-refresh --json state --jq .state") printf "%s" "$FAKE_PR_STATE";; *) exit 9;; esac\n', newline="\n")
-            stub.chmod(0o755)
+            fake_gh(Path(tmp))
             script = f'set -eo pipefail\n{cut(WORKFLOW, "OPEN-PR")}\nif open_pr; then echo EDIT; else echo CREATE; fi\n'
-            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PR_STATE": state}
+            prs = [{"state": state, "isCrossRepository": fork}] if state else []
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PRS": json.dumps(prs)}
             out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
             self.assertEqual(out.returncode, 0, out.stderr)
             return out.stdout.strip() == "EDIT"
+
+    def test_a_pull_request_from_a_fork_is_not_ours(self):
+        self.assertFalse(self.is_open("OPEN", fork=True))
 
     def test_an_open_pull_request_is_edited(self):
         self.assertTrue(self.is_open("OPEN"))
@@ -208,6 +274,79 @@ class OpenPr(unittest.TestCase):
         proposal = WORKFLOW.read_text()
         self.assertRegex(proposal, r"if open_pr; then\s+gh pr edit catalog-refresh")
         self.assertNotIn("gh pr view catalog-refresh --json number", proposal)
+
+
+class AutomergePr(unittest.TestCase):
+    """The automerge takes the review pull request of this repository, never one a fork offers."""
+
+    def found(self, prs) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh(Path(tmp))
+            script = f'set -euo pipefail\n{cut(AUTOMERGE, "FIND-PR")}\necho "$pr"\n'
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PRS": json.dumps(prs)}
+            out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout.strip()
+
+    def test_a_fork_is_passed_over(self):
+        fork = {"number": 9, "headRefOid": "bad", "isCrossRepository": True}
+        own = {"number": 4, "headRefOid": "abc", "isCrossRepository": False}
+        self.assertEqual(self.found([fork, own]), "4 abc")
+        self.assertEqual(self.found([fork]), "")
+        self.assertEqual(self.found([]), "")
+
+
+class BotIssue(unittest.TestCase):
+    """scripts/bot-issue.sh only ever touches an issue the workflows opened themselves."""
+
+    def run_script(self, *args, issues=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh(Path(tmp))
+            log = Path(tmp, "log")
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GH_LOG": str(log), "FAKE_ISSUES": json.dumps(list(issues))}
+            out = subprocess.run(["bash", str(BOT_ISSUE), *args], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            return out.stdout.strip(), calls
+
+    def test_only_the_bots_issue_with_exactly_this_title_is_found(self):
+        others = [issue("Title", state="open", author="stranger"), issue("Title!", state="open"), issue("Title", state="closed")]
+        self.assertEqual(self.run_script("number", "Title", issues=others)[0], "")
+        self.assertEqual(self.run_script("number", "Title", issues=[*others, issue("Title", state="open")])[0], "7")
+
+    def test_a_report_updates_the_open_issue_or_opens_one(self):
+        self.assertEqual(self.run_script("report", "Title", "body.md", issues=[issue("Title", state="open")])[1],
+                         [["issue", "edit", "7", "--body-file", "body.md"]])
+        self.assertEqual(self.run_script("report", "Title", "body.md", issues=[issue("Title", state="open", author="stranger")])[1],
+                         [["issue", "create", "--title", "Title", "--body-file", "body.md"]])
+
+    def test_resolving_closes_only_the_bots_issue(self):
+        self.assertEqual(self.run_script("resolve", "Title", "done", issues=[issue("Title", state="open", author="stranger")])[1], [])
+        self.assertEqual(self.run_script("resolve", "Title", "done", issues=[issue("Title", state="open")])[1],
+                         [["issue", "close", "7", "--comment", "done"]])
+
+    def test_the_workflows_look_issues_up_no_other_way(self):
+        for path in (ROOT / ".github" / "workflows").glob("*.yml"):
+            text = path.read_text()
+            self.assertNotIn("gh issue list", text, path.name)
+            for call in re.findall(r"gh pr (?:list|view catalog-refresh)[^\n]*(?:\\\n[^\n]*)?", text):
+                self.assertIn("isCrossRepository", call, f"{path.name}: {call}")
+
+
+class ConflictReport(unittest.TestCase):
+    """A conflict asks for the branch to be deleted, which closes the pull request: that close is not an answer."""
+
+    def test_the_proposal_line_leaves_the_pull_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh(Path(tmp))
+            log = Path(tmp, "log")
+            script = f'set -eo pipefail\ngit() {{ [ "$1 $2" != "merge --no-edit" ]; }}\n{cut(WORKFLOW, "CONFLICT-REPORT")}\n'
+            prs = [{"state": "OPEN", "body": "text\n<!-- proposal:abc -->", "isCrossRepository": False}]
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RUNNER_TEMP": tmp, "GH_LOG": str(log), "FAKE_PRS": json.dumps(prs)}
+            out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 1, out.stderr)
+            self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [["pr", "edit", "catalog-refresh", "--body", "text"]])
+            self.assertIn("delete the branch", Path(tmp, "failure.md").read_text())
 
 
 class AllowedFiles(unittest.TestCase):
@@ -229,11 +368,33 @@ class AllowedFiles(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def verdict(self, *changed: str) -> str:
+    def icons_verdict(self, before, after) -> str:
+        write(self.work, ICONS, json.dumps(before) + "\n")
+        git(self.work, "commit", "-am", "picture names", "--allow-empty")
+        git(self.work, "push", "origin", "main")
+        return self.verdict("catalog/catalog.json", "catalog/manifest.json", ICONS, contents={ICONS: json.dumps(after) + "\n"})
+
+    def test_new_picture_names_are_accepted(self):
+        before = {"genshin_icons": {"1": "a"}}
+        after = {"genshin_icons": {"1": "a", "2": "b"}, "zenless_icons": {"3": "c"}}
+        self.assertEqual(self.icons_verdict(before, after), "accepted")
+
+    def test_a_changed_or_removed_picture_name_is_held(self):
+        before = {"genshin_icons": {"1": "a", "2": "b"}, "element_by_name": {"X": "Pyro"}}
+        for after in [
+            {"genshin_icons": {"1": "a", "2": "other"}, "element_by_name": {"X": "Pyro"}},
+            {"genshin_icons": {"1": "a"}, "element_by_name": {"X": "Pyro"}},
+            {"genshin_icons": {"1": "a", "2": "b"}},
+            {"genshin_icons": [], "element_by_name": {"X": "Pyro"}},
+        ]:
+            with self.subTest(after=after):
+                self.assertTrue(self.icons_verdict(before, after).startswith("HELD:"))
+
+    def verdict(self, *changed: str, contents=None) -> str:
         """Runs the workflow's check on a review branch that changes `changed`; returns 'accepted' or the hold message."""
         git(self.work, "checkout", "-B", "catalog-refresh", "main")
         for name in changed:
-            write(self.work, name, f'{{"changed": "{name}"}}\n')
+            write(self.work, name, (contents or {}).get(name, f'{{"changed": "{name}"}}\n'))
         git(self.work, "add", "-A")
         git(self.work, "commit", "-m", "candidate")
         git(self.work, "push", "--force", "origin", "catalog-refresh")

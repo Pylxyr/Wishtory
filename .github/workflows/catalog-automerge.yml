@@ -7,6 +7,7 @@ name: Merge safe game catalog updates
 #   - the only files changed are catalog/catalog.json and catalog/manifest.json, which names its
 #     version, plus src/data/icons.json (picture names, bundled with the app and only reaching
 #     people with the next app release; it never decides how a saved pull is read).
+#     Picture names may only be added: a changed or removed one waits for a person.
 #     A change to the picture names alone waits for a person, and so does a banner list change:
 #     Paimon.moe drafts can be wrong, and banners decide how saved pulls are read;
 #   - the change log this release would publish has entries and every one is "info" (new items).
@@ -75,8 +76,11 @@ jobs:
             exit 0
           }
 
-          pr="$(gh pr list --head catalog-refresh --state open --json number,headRefOid \
-            --jq '.[0] | select(.) | "\(.number) \(.headRefOid)"')"
+          # FIND-PR (tested by scripts/test_catalog_workflow.py)
+          # A fork can name its branch the same: only this repository's pull request counts.
+          pr="$(gh pr list --head catalog-refresh --state open --limit 100 --json number,headRefOid,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false)) | .[0] | select(.) | "\(.number) \(.headRefOid)"')"
+          # END FIND-PR
           if [ -z "$pr" ]; then
             echo "No open pull request for catalog-refresh."
             echo "merge=false" >> "$GITHUB_OUTPUT"
@@ -108,6 +112,14 @@ jobs:
           items="$(printf 'catalog/catalog.json\ncatalog/manifest.json')"
           [ "$files" = "$items" ] || [ "$files" = "$(printf '%s\nsrc/data/icons.json' "$items")" ] \
             || hold "The pull request changes more than the item catalog and the picture names (banner list drafts are checked by hand): $(echo "$files" | paste -sd' ' -)"
+          # The picture names may only gain entries: every value that was there is still there, unchanged.
+          if [ "$files" != "$items" ]; then
+            old="$(git show origin/main:src/data/icons.json)"
+            new="$(git show origin/catalog-refresh:src/data/icons.json)"
+            jq -en --argjson old "$old" --argjson new "$new" \
+              '$old | [paths(type != "object")] | all(. as $p | ($new | getpath($p)) == ($old | getpath($p)))' >/dev/null \
+              || hold "A picture name was changed or removed (only new ones are merged by themselves), so a person reviews it."
+          fi
           # END ALLOWED-FILES
 
           # The change log this candidate would publish, the same way catalog-proposal.yml builds it.
@@ -168,8 +180,7 @@ jobs:
             echo
             echo "$section"
           } > "$RUNNER_TEMP/reminder.md"
-          issue="$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
+          issue="$(bash scripts/bot-issue.sh number "$title")"
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --body-file "$RUNNER_TEMP/reminder.md"
           else
