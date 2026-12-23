@@ -212,5 +212,6 @@ export const invoke: Invoke = async <C extends Command>(command: C, args: Args<C
   await wait(delay(args));
   const real = async () => (handlers[command] as (a: Args<C>) => Result<C> | Promise<Result<C>>)(args);
   const replaced = hooks.__wishtoryMock?.[command] as ((a: Args<C>, real: () => Promise<Result<C>>) => Result<C> | Promise<Result<C>>) | undefined;
-  return replaced ? replaced(args, real) : real();
+  // A copy, as it is after crossing from Rust, so a page that counts on getting the same object again is caught.
+  return structuredClone(await (replaced ? replaced(args, real) : real()));
 };

@@ -187,6 +187,21 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   await page.mouse.up();
   assert.equal(await dialog.count(), 1);
 
+  await page.evaluate(async () => { // closed and opened again in one moment: the first one's late event must not close the second
+    document.querySelector('dialog button[aria-label="Close"]').click();
+    await Promise.resolve();
+    document.querySelector('#dialog-button').click();
+  });
+  await page.waitForTimeout(200);
+  assert.equal(await dialog.count(), 1);
+
+  await dialog.getByRole('switch', { name: 'Cannot be closed right now' }).press('Space');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  assert.equal(await dialog.count(), 1);
+  assert.ok(await dialog.evaluate((e) => e.matches(':modal')));
+  await dialog.getByRole('switch', { name: 'Cannot be closed right now' }).press('Space');
+
   await page.keyboard.press('Control+2'); // the page under a dialog stays as it is
   assert.equal(await heading(page).textContent(), 'Genshin Impact');
   await page.keyboard.press('Escape');
@@ -261,15 +276,19 @@ await check('a list of 50,000 rows draws only what is seen', { query: '?gallery'
   assert.ok((await list.getByRole('listitem').count()) < 40);
 });
 
-await check('pictures stay after the catalog is loaded again', { query: '?gallery', mock: () => { window.__keep = true; } }, async (page) => {
+await check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
   // The harness blocks the picture servers, so this one answers itself.
   await page.unroute(/enka\.network|githubusercontent/);
   await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
   await page.reload();
   const shown = () => page.evaluate(() => [...document.querySelectorAll('[title="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
   await becomes(async () => (await shown()) > 10, true);
-  await page.keyboard.press('Control+r');
-  await page.getByText('10 new pulls saved.').waitFor();
+  await page.evaluate(async () => {
+    const { catalog } = await import('/src/lib/state/index.ts');
+    const before = catalog.items;
+    await catalog.reload(); // what happens after a catalog update was applied
+    if (catalog.items === before) throw new Error('the catalog was not loaded again');
+  });
   await page.waitForTimeout(300);
   assert.ok((await shown()) > 10);
 });

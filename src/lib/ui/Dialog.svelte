@@ -32,14 +32,21 @@
     open = false;
     onclose?.();
   }
+  /**
+   * The browser closed it by itself, as it does on a second Escape even when the first was refused. This arrives late:
+   * one from a dialog that is already gone must not close the one opened since.
+   */
+  function closedByBrowser(node: HTMLDialogElement) {
+    if (!node.isConnected) return;
+    if (locked) node.showModal(); else close();
+  }
   /** A press that began inside, such as selecting text and letting go outside, does not close. */
   let pressedOutside = false;
 </script>
 
 {#if open}
-  <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`).
-       `onclose` is there because browsers let a second Escape through even when the first was refused. -->
-  <dialog aria-labelledby={id} style:width="{width}px" {@attach modal} onclose={close}
+  <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
+  <dialog aria-labelledby={id} style:width="{width}px" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>

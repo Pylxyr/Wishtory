@@ -106,7 +106,7 @@
   </Panel>
 </div>
 
-<Dialog bind:open={dialog} title="Delete Lumine’s 1,200 pulls?">
+<Dialog bind:open={dialog} {locked} title="Delete Lumine’s 1,200 pulls?">
   <p>A safety copy is kept on this PC, so you can bring them back from Accounts.</p>
   <Switch label="Cannot be closed right now" bind:checked={locked} />
   {#snippet actions()}
