@@ -82,14 +82,20 @@
 
   function measure(box: HTMLElement, exact?: ResizeObserverSize) {
     const dpr = devicePixelRatio || 1;
-    host?.call('size', exact?.inlineSize ?? Math.round(box.clientWidth * dpr), exact?.blockSize ?? Math.round(box.clientHeight * dpr), dpr);
+    // The exact size saves the browser from scaling the canvas by a pixel. Some views report it in CSS pixels; then it is no use.
+    const pick = (css: number, device?: number) => (device && Math.abs(device - css * dpr) < 2 ? device : Math.round(css * dpr));
+    host?.call('size', pick(box.clientWidth, exact?.inlineSize), pick(box.clientHeight, exact?.blockSize), dpr);
+  }
+
+  function remembered() {
+    try { return Number(localStorage.getItem(LEVEL)) || 0; } catch { return 0; }
   }
 
   $effect(() => {
     const at = canvas;
     if (!at) return;
     let gone = false, sizes: ResizeObserver | undefined;
-    void openScene(at, untrack(() => Number(localStorage.getItem(LEVEL))) || 0, hear, () => gone).then((h) => {
+    void openScene(at, untrack(remembered), hear, () => gone).then((h) => {
       if (gone) return h?.destroy();
       if (!h) return;
       host = h;
