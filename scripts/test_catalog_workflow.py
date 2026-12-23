@@ -86,7 +86,13 @@ elif args[:2] == ["pr", "view"]:
         sys.exit(1)
     data = own[0]
 elif args[:1] == ["api"]:
+    if os.environ.get("FAKE_API_ERROR"):
+        print('{"message":"Server Error"}')
+        sys.exit(int(os.environ["FAKE_API_ERROR"]))
     path = next(a for a in args[1:] if a.startswith("repos/"))
+    if "/contents/" in path:
+        print(open(os.environ["FAKE_CONTENTS"]).read(), end="")
+        sys.exit(0)
     state = "closed" if "state=closed" in path else "open"
     data = [i for i in json.loads(os.environ.get("FAKE_ISSUES", "[]")) if i.get("state", "open") == state]
 elif args[:2] == ["issue", "list"]:
@@ -327,6 +333,26 @@ class BotIssue(unittest.TestCase):
         self.assertEqual(self.run_script("resolve", "Title", "done", issues=[issue("Title", state="open")])[1],
                          [["issue", "close", "7", "--comment", "done"]])
 
+    def test_a_failed_lookup_stops_instead_of_opening_a_second_issue(self):
+        # An error exit, and an error body handed over as if it were the answer.
+        for status in ["1", "0"]:
+            for args in [("number", "Title"), ("report", "Title", "body.md"), ("resolve", "Title", "done")]:
+                with self.subTest(status=status, args=args), tempfile.TemporaryDirectory() as tmp:
+                    fake_gh(Path(tmp))
+                    log = Path(tmp, "log")
+                    env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GH_LOG": str(log), "FAKE_API_ERROR": status}
+                    out = subprocess.run(["bash", str(BOT_ISSUE), *args], env=env, capture_output=True, text=True)
+                    self.assertNotEqual(out.returncode, 0, out.stdout)
+                    self.assertFalse(log.exists(), "nothing is written")
+
+    def test_a_failed_checkout_still_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh(Path(tmp))
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "RUNNER_TEMP": tmp, "FAKE_CONTENTS": str(BOT_ISSUE)}
+            out = subprocess.run(["bash", "-c", f"set -eo pipefail\n{cut(WORKFLOW, 'FETCH-HELPER')}"], env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(Path(tmp, "bot-issue.sh").read_text(), BOT_ISSUE.read_text())
+
     def test_the_workflows_look_issues_up_no_other_way(self):
         for path in (ROOT / ".github" / "workflows").glob("*.yml"):
             text = path.read_text()
@@ -410,6 +436,11 @@ class SignStep(unittest.TestCase):
     def test_a_first_publish_needs_nothing(self):
         run = self.sign()
         self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class PublishTrigger(unittest.TestCase):
+    def test_every_change_the_main_check_compares_starts_a_run(self):
+        self.assertIn('paths: ["catalog/**"]', RELEASE.read_text())
 
 
 class OnlyCurrentMain(unittest.TestCase):

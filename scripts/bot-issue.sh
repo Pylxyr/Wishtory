@@ -8,6 +8,8 @@
 #   bot-issue.sh report <title> <body.md>   update the open one, or open one
 #   bot-issue.sh resolve <title> <comment>  close the open one, if there is one
 set -euo pipefail
+# Without this a failed lookup inside $(...) goes unnoticed: a second issue would be opened, or nothing done.
+shopt -s inherit_errexit
 
 # query <open|closed> <jq expression over each match>
 query() {
@@ -22,7 +24,12 @@ title="${2:?the title is missing}"
 number() {
   local found
   found="$(query open .number)"
-  printf '%s' "${found%%$'\n'*}"
+  found="${found%%$'\n'*}"
+  if [ -n "$found" ] && ! [[ "$found" =~ ^[0-9]+$ ]]; then
+    echo "The issue lookup did not answer with a number: $found" >&2
+    return 1
+  fi
+  printf '%s' "$found"
 }
 case "$command" in
   number) number ;;

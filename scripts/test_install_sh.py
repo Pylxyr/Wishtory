@@ -1,5 +1,6 @@
 """Runs packaging/linux/install.sh on a throw-away copy of the source tree, with every build tool stubbed."""
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -55,6 +56,9 @@ class Install(unittest.TestCase):
         path = self.bin / name
         path.write_text(f"#!/bin/bash\n{body}\n")
         path.chmod(0o755)
+
+    def originals(self):
+        return [p.read_text() for p in self.src.glob(".wishtory-catalog-before*/before/catalog.json")]
 
     def catalog(self):
         return (self.src / "catalog" / "catalog.json").read_text()
@@ -113,11 +117,55 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(self.catalog(), "updated since\n")
         self.assertIn("catalog.json", run.stderr)
+        self.assertEqual(self.originals(), ["original\n"], "the originals are kept")
+        # The kept originals do not stop later runs from stamping.
+        self.install()
+        self.assertEqual((self.tmp / "seen.json").read_text(), "stamped\n")
+        self.assertEqual(self.originals(), ["original\n"])
+
+    def half_written(self, occurrence):
+        """`cp` that writes half a file and fails, the given time it is asked to write into the checkout."""
+        count = self.tmp / "writes"
+        self.stub("cp", f'target="${{@: -1}}"; case "$target" in {self.src}/catalog/*catalog.json*) echo x >> "{count}"; '
+                        f'if [ "$(wc -l < "{count}")" -eq {occurrence} ]; then printf half > "$target"; exit 1; fi;; esac; exec /bin/cp "$@"')
+
+    def test_a_half_written_stamped_file_never_costs_the_original(self):
+        self.half_written(1)
+        self.install()
+        self.assertEqual(self.catalog(), "original\n")
+        self.assertEqual(sorted(p.name for p in (self.src / "catalog").iterdir()), ["catalog-public-key.txt", "catalog.json"])
+
+    def test_a_half_written_restore_keeps_the_original(self):
+        self.half_written(2)
+        run = self.install()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.catalog(), "stamped\n", "the whole stamped file, not half of the original")
+        self.assertEqual(self.originals(), ["original\n"])
+        (self.tmp / "writes").write_text("")
+        self.install("--uninstall")
+        self.assertEqual(self.catalog(), "original\n")
+
+    def test_it_does_not_need_cmp(self):
+        self.stub("cmp", "exit 127")
+        run = self.install()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.catalog(), "original\n")
+
+    @unittest.skipUnless(shutil.which("flock"), "flock is not installed")
+    def test_a_second_run_in_the_same_checkout_is_refused(self):
+        self.install("--keep-build", KILL="1")
+        held = os.open(self.src, os.O_RDONLY)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        run = self.install()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("Another run", run.stderr)
+        self.assertEqual(self.catalog(), "stamped\n", "the other run's files are left alone")
 
     def test_a_failed_restore_is_reported_and_the_clean_up_goes_on(self):
         # The second time a file is copied into the checkout is the restore.
         copies = self.tmp / "copies"
-        self.stub("cp", f'if [ "${{@: -1}}" = "{self.src}/catalog/catalog.json" ]; then echo x >> "{copies}"; [ "$(wc -l < "{copies}")" -lt 2 ] || exit 1; fi; exec /bin/cp "$@"')
+        self.stub("cp", f'case "${{@: -1}}" in {self.src}/catalog/*catalog.json*) echo x >> "{copies}"; [ "$(wc -l < "{copies}")" -lt 2 ] || exit 1;; esac; exec /bin/cp "$@"')
         run = self.install()
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("could not be put back", run.stderr)

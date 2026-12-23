@@ -18,7 +18,7 @@ export function plain(text) {
     .replace(/@(?=[A-Za-z0-9])/g, '@\u200b')
     // "Fixes #12" or "owner/repo#1" in a pull request would close an issue.
     .replace(/#(?=\d)/g, '#\u200b')
-    .replace(/\b(GH-)(?=\d)/gi, '$1\u200b')
+    .replace(/(?<![A-Za-z0-9])(GH-)(?=\d)/gi, '$1\u200b') // "_GH-7_" counts too
     .split(/\s+/)
     .filter(Boolean)
     .join(' ');

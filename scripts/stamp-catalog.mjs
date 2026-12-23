@@ -10,7 +10,8 @@
 //
 // A feed that matches what is published takes the published version. One that differs and is newer gets one
 // version more, as publishing does. One that differs and is older (an old tag, commit or checkout) is numbered
-// below the published one, so that the app replaces it. Only signed envelopes are believed.
+// below the published one, so that the app replaces it; where there is no number below (the published one is
+// 1), the published document is bundled instead. Only signed envelopes are believed.
 import { createPublicKey, verify } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,7 +37,8 @@ export function openEnvelope(text, pinned) {
   return JSON.parse(payload);
 }
 
-// Versions start at 1; an equal number still lets the download win.
+// Versions start at 1, so there is nothing below 1. An equal number would not do: the app takes an equal
+// manifest as current and downloads nothing.
 const below = (own, live) => Math.min(own, Math.max(1, live - 1));
 
 /** The bundled documents to write. `local` has the four; `published` any of them. */
@@ -55,6 +57,8 @@ export function stamp(local, published) {
     else if (Date.parse(local[name].generated_at) > Date.parse(live.generated_at)) {
       // Keeps the file's own date: it was not published now.
       feeds[name] = { ...result.doc, generated_at: local[name].generated_at };
+    } else if (live[versionKey(live)] === 1) {
+      feeds[name] = live;
     } else {
       // Older content: whatever its own number says, it must not pass for the published one.
       const key = versionKey(live);
@@ -64,6 +68,10 @@ export function stamp(local, published) {
   }
   const live = published.manifest;
   // A manifest may only take the published number when no feed it names is older than the published one.
+  // The same for the manifest: at number 1 the published release is bundled whole.
+  if (live?.manifest_version === 1 && !allCurrent && FEEDS.every((name) => published[name])) {
+    return { ...Object.fromEntries(FEEDS.map((name) => [name, published[name]])), manifest: { ...live, changes: [] } };
+  }
   if (!live || !allCurrent) {
     const manifest = syncComponents(local.manifest, feeds);
     if (live) manifest.manifest_version = below(manifest.manifest_version, live.manifest_version);

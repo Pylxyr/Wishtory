@@ -29,7 +29,7 @@ test('a character reference cannot spell a mention', () => {
 });
 
 test('an issue reference cannot link or close an issue', () => {
-  for (const text of ['Fixes #12', 'closes owner/repo#1', 'resolves GH-7']) assert.doesNotMatch(plain(text), /#\d|GH-\d/i, plain(text));
+  for (const text of ['Fixes #12', 'closes owner/repo#1', 'resolves GH-7', '_GH-7_']) assert.doesNotMatch(plain(text), /#\d|GH-\d/i, plain(text));
 });
 
 test('very long text is cut', () => {

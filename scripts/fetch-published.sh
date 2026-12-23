@@ -7,8 +7,8 @@
 # failure (network, auth, rate limit) stops the caller, and so does a release without one of the
 # four files (an upload that failed half-way leaves that): reading either as "first publish" would
 # make the workflow publish a version number that may be lower than the live one, which every app
-# ignores. ALLOW_MISSING=true goes on without the missing files, once the versions have been checked
-# by hand (docs/game-catalog-updates.md, "When an upload failed").
+# ignores. ALLOW_MISSING=true goes on without the missing files; the publishing workflow then works out the
+# versions they need (docs/game-catalog-updates.md, "When an upload failed").
 set -euo pipefail
 dir="${1:?usage: fetch-published.sh <dir>}"
 mkdir -p "$dir"
@@ -68,10 +68,8 @@ fi
 if [ "${#missing[@]}" -gt 0 ] && [ "${ALLOW_MISSING:-}" != true ]; then
   {
     echo "::error::The catalog release exists but lacks: ${missing[*]}. Nothing is published from here."
-    echo "An upload most likely failed half-way. Apps ignore a version lower than one they have, so first check that"
-    echo "the version in the matching catalog/<name>.json is higher than the last one published (the published"
-    echo "manifest names it under \"components\"), then run 'Publish signed game catalog' with 'allow_missing' ticked."
-    echo "If the manifest is what is missing, give 'manifest_min' too."
+    echo "An upload most likely failed half-way. docs/game-catalog-updates.md, \"When an upload failed\", says how to"
+    echo "run 'Publish signed game catalog' for it ('allow_missing', and 'manifest_min' or 'feed_min' where needed)."
   } >&2
   exit 1
 fi

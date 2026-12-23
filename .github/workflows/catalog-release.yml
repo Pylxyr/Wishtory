@@ -3,7 +3,7 @@ name: Publish signed game catalog
 on:
   push:
     branches: [main]
-    paths: [catalog/catalog.json, catalog/banners.json, catalog/rules.json]
+    paths: ["catalog/**"]
   workflow_dispatch:
     inputs:
       force:

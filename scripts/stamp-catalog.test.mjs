@@ -50,7 +50,16 @@ test('older data never keeps a number that belongs to other published content', 
     assert.equal(out.manifest.components.catalog, 8);
     assert.equal(out.manifest.manifest_version, 8);
   }
-  assert.equal(stamp(feeds(1, '01', [item]), feeds(1, '10')).catalog.catalog_version, 1);
+});
+
+test('with nothing below the published number, the published files themselves are bundled', () => {
+  const item = { game: 'nap', id: '1', name: 'Old', rarity: 5, kind: 'weapon' };
+  const published = feeds(1, '10');
+  // An equal number would not do: the app takes an equal manifest as current and downloads nothing.
+  for (const version of [1, 4]) assert.deepEqual(stamp(feeds(version, '01', [item]), published), published);
+  // Only the manifest has no number below it.
+  const later = { ...feeds(5, '10'), manifest: { ...published.manifest, components: { catalog: 5, banners: 5, rules: 5 } } };
+  assert.deepEqual(stamp(feeds(3, '01', [item]), later), later);
 });
 
 test('the release build reads the downloaded files, and believes only signed ones', async (t) => {

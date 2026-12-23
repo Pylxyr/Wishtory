@@ -296,6 +296,12 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
+          # FETCH-HELPER (tested by scripts/test_catalog_workflow.py)
+          # Missing when the checkout itself failed: it is read from main instead.
+          if [ ! -s "$RUNNER_TEMP/bot-issue.sh" ]; then
+            gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/scripts/bot-issue.sh" > "$RUNNER_TEMP/bot-issue.sh"
+          fi
+          # END FETCH-HELPER
           title="Scheduled catalog check failed"
           {
             if [ -s "$RUNNER_TEMP/failure.md" ]; then cat "$RUNNER_TEMP/failure.md"; else echo "The daily catalog check did not finish."; fi

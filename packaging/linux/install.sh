@@ -67,29 +67,71 @@ done
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# One run at a time in a checkout: a second one would put back the files the first is building from. The lock
+# is on the folder itself, is held on descriptor 9 until this script ends, and leaves no file behind.
+if have flock; then
+  exec 9<"$root"
+  if ! flock -n 9; then
+    echo "Another run of this script is working in $root. Wait for it to finish, then run this again." >&2
+    exit 1
+  fi
+fi
+
 # The version stamping below rewrites the bundled catalog files. The checkout's own wait here meanwhile, with a
 # copy of what replaced them: a fixed place, so that the run after one that was killed finds them.
 leftover="$root/.wishtory-catalog-before"
+# By checksum: sha256sum is always there, cmp is not.
+same_file() {
+  local one two
+  one="$(sha256sum 2>/dev/null <"$1")" || return 1
+  two="$(sha256sum 2>/dev/null <"$2")" || return 1
+  [ "$one" = "$two" ]
+}
+# Copies beside the target and renames over it, so that a catalog file is never left half written.
+put_file() {
+  local next
+  next="${2%/*}/.${2##*/}.new"
+  if cp "$1" "$next" && mv -f "$next" "$2"; then
+    return 0
+  fi
+  rm -f "$next"
+  return 1
+}
 restore_catalog() {
   [ -d "$leftover" ] || return 0
-  local file name failed=0
+  local file name aside failed=0 skipped=0
   for file in "$leftover/before/"*.json; do
     name="${file##*/}"
-    if cmp -s "$file" "$root/catalog/$name"; then
+    if same_file "$file" "$root/catalog/$name"; then
       continue
     fi
     # Only what this script put there is replaced, never a file changed since (an update, an edit).
-    if ! cmp -s "$leftover/stamped/$name" "$root/catalog/$name"; then
+    if ! same_file "$leftover/stamped/$name" "$root/catalog/$name"; then
       echo "Note: catalog/$name has changed since this script last stamped it, so it is left as it is." >&2
-    elif ! cp "$file" "$root/catalog/$name"; then
+      skipped=1
+    elif ! put_file "$file" "$root/catalog/$name"; then
       echo "Warning: catalog/$name could not be put back; the original is $file." >&2
       failed=1
     fi
   done
-  [ "$failed" -eq 1 ] || rm -rf "$leftover"
+  # After a failed copy everything stays where it is, so that the next run tries again.
+  [ "$failed" -eq 0 ] || return 1
+  if [ "$skipped" -eq 0 ]; then
+    rm -rf "$leftover"
+  else
+    # Kept, out of the way of later runs.
+    if aside="$(mktemp -d "$leftover-kept.XXXXXX")" && mv "$leftover/before" "$leftover/stamped" "$aside/"; then
+      rm -rf "$leftover"
+      echo "The files as they were before that run are kept in $aside/before." >&2
+    else
+      echo "Warning: the files as they were before that run stay in $leftover/before." >&2
+      return 1
+    fi
+  fi
 }
-# First thing, so that nothing below mistakes stamped files of an earlier run for the checkout's own.
-restore_catalog
+# First thing, so that nothing below mistakes stamped files of an earlier run for the checkout's own. What
+# could not be put back is reported, and stays for the next run.
+restore_catalog || true
 
 refresh_desktop_caches() {
   if have update-desktop-database; then
@@ -290,7 +332,7 @@ fi
 # ---- build ---------------------------------------------------------------------------------------------
 cd "$root"
 echo "Installing the front-end packages..."
-npm ci --no-audit --no-fund
+npm ci --no-audit --no-fund 9>&- # nothing it leaves running may keep the lock
 # The bundled catalog takes the version numbers it is published under (as in the release build), so that an
 # older download on this computer does not replace newer bundled data.
 # Stamped in a copy first, so that what goes into the checkout is on record before it goes there.
@@ -304,7 +346,7 @@ else
   if node scripts/stamp-catalog.mjs "$leftover.new/stamped"; then
     mv "$leftover.new" "$leftover"
     for file in "$leftover/stamped/"*.json; do
-      cmp -s "$file" "$root/catalog/${file##*/}" || cp "$file" "$root/catalog/${file##*/}"
+      same_file "$file" "$root/catalog/${file##*/}" || put_file "$file" "$root/catalog/${file##*/}"
     done
   else
     rm -rf "$leftover.new"
@@ -313,7 +355,7 @@ else
 fi
 echo "Building the app (several minutes)..."
 # --no-bundle: this script installs the program itself, so no .deb or AppImage is made.
-npm run tauri -- build --no-bundle
+npm run tauri -- build --no-bundle 9>&-
 
 binary="$target_dir/release/wishtory"
 if [ ! -x "$binary" ]; then

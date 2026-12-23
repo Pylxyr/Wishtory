@@ -29,3 +29,4 @@ __pycache__/
 /.wishtory-tools/
 # The catalog files install.sh sets aside while it builds (left only when it was killed)
 /.wishtory-catalog-before*/
+catalog/.*.json.new
