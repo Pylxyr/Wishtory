@@ -129,7 +129,7 @@ quiet data loss.
 | T13 | Medium | The release guide describes an installer that no longer exists, and CI steps that do not run | Read | Fixed |
 | T14 | Low | CI: no cancelling of outdated runs, no browser cache, no failure screenshots, no size budget; the audit job compiles its tool every time; Dependabot does not group packages that must move together | Read | Fixed; the size limit is measured again once the new interface is in. Not yet run on GitHub |
 | T15 | Low | The browser test waits a fixed 106 s, one of its checks can never fail, and a new unit test file is skipped until it is added to a list | Tested | |
-| T16 | Low | Catalog data: aliases always empty; few 4★ rate-ups; Star Rail and Zenless banner history starts late; two sources of truth for Genshin reruns | Tested | Documented in `docs/game-catalog-updates.md`; the missing data itself is not added, because no reliable source for it was found |
+| T16 | Low | Catalog data: aliases always empty; few 4★ rate-ups; Star Rail and Zenless banner history starts late; two sources of truth for Genshin reruns | Tested | Documented in `docs/game-catalog-updates.md`; the missing data itself is not added yet |
 | T17 | Low | Several documents describe older versions of the app or of the workflows | Read | |
 
 ## Worth keeping
