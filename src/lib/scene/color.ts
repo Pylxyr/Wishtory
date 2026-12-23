@@ -97,7 +97,7 @@ export function brightnessLimit(inks: readonly RGB[], bg: RGB, day: boolean): nu
 export const ROSE: Record<'night' | 'day', RGB> = { night: [0.8, 0.2, 0.33], day: [1, 0.885, 0.86] };
 
 /** The gold of a five-star. As dark as the night has to be, true gold turns olive; amber still reads as gold there. */
-export const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.58, 0.13], day: [1, 0.85, 0.5] };
+export const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.55, 0.1], day: [1, 0.85, 0.5] };
 
 /** `#rgb` or `#rrggbb`; null for anything else. */
 export function hex(s: string): RGB | null {

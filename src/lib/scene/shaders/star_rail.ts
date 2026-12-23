@@ -65,25 +65,30 @@ ${DISC}
   vec3 tint = mix(uA, uB, outer * (1. - wide * smoothstep(.62, .40, a.z)));
   // Pity turns the arms to gold from the heart outwards, with rose where gold ends.
   float gold = min(1., uHeat * 1.15) * smoothstep(.08 + .78 * uHeat, .34 * uHeat - .06, r + (a.x - .5) * .25);
-  tint = warmed(tint, gold);
 #if DAY
+  tint = warmed(tint, gold);
   vec3 pearl = mix(uBg, vec3(1.), .62);
   vec3 c = mix(uBg, pearl, smoothstep(.0, .95, uv.y * .55 + (1. - uv.x) * .55));
   c = mix(c, tint, clamp(arm * 1.15 + halo * .12, 0., .82));
-  c = mix(c, vec3(1.), clamp(core * .9 + halo * .30 + uPulse * halo * .5, 0., 1.));
-  c = mix(c, mix(uGold, vec3(1., .96, .85), .45), clamp(uHeat * (halo * .95 + core * .3), 0., .85));
+  c = mix(c, vec3(1.), clamp(halo * .30 + uPulse * halo * .5, 0., 1.));
+  c = mix(c, mix(uGold, vec3(1., .96, .85), .45), clamp(uHeat * halo * .95, 0., .85));
+  c = mix(c, vec3(1., 1. - .015 * uHeat, 1. - .10 * uHeat), core * .9);             // the brightest point stays the middle, gold or not
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(burstLight(uv), 0., .9));
 #else
+  // At night the arms only get as far as embers, in fine threads with dark between them. Gold everywhere at one strength is brown;
+  // it shines when it is the brightest thing in the middle of its own glow.
+  tint = warmed(tint, gold * mix(.80, .97, exp(-r * 6.)));
+  arm *= mix(1., .16 + 1.15 * smoothstep(.40, .68, grit), gold);
   vec3 c = uBg * mix(1.15, .62, smoothstep(0., 1., uv.y * .6 + uv.x * .4));
   c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, vB.z) * smoothstep(.2, .9, r);   // faint gas between the arms
   // Quieter on the left, which holds most of the text, and a little of the night mixed into every arm.
   c += mix(tint, uBg * 3., .16) * arm * mix(.26, .56, smoothstep(.08, .66, uv.x));
-  c += warmed(uA, gold) * halo * (.10 + .34 * wave * a.y) * (1. + 1.3 * uPulse + .8 * gold);
+  c += warmed(uA, gold * .84) * halo * (.10 + .34 * wave * a.y) * (1. + 1.3 * uPulse - .2 * gold);
   // The heart is the cleanest light of the picture: a paler tint of the colour around it, small and with one bright point. It covers
   // what lies below, since added to red it would turn brown. It stays as it is until soft pity is close.
   float heart = exp(-r * 12.5) * (1. + .5 * uPulse);
   vec3 pale = mix(uA / max(max(uA.r, uA.g), uA.b), vec3(1., .92, .84), .28);
-  pale = mix(warmed(pale, smoothstep(.55, .92, uHeat)), vec3(1., .66, .22), smoothstep(.8, 1., uHeat));
+  pale = mix(warmed(pale, smoothstep(.55, .92, uHeat)), vec3(1., .64, .16), smoothstep(.8, 1., uHeat));
   c = mix(c, pale * (.24 + .36 * heart), clamp(heart * 1.7, 0., 1.));
   float b = burstLight(uv);
   c = mix(c, warmed(c, b) * (.25 + .6 * b), b * .9);

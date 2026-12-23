@@ -11,7 +11,9 @@ import type { RGB, SceneGame } from './types';
 type Field = (u: number, v: number, out: Float64Array) => void;
 type Vec = Float64Array | RGB;
 
-const { abs, atan2, cos, exp, floor, hypot, log, max, min, sin, sqrt } = Math;
+const { abs, atan2, cos, exp, floor, log, max, min, sin, sqrt } = Math;
+/** `Math.hypot` guards against overflow and is many times slower. */
+const hypot = (x: number, y: number) => sqrt(x * x + y * y);
 const fract = (x: number) => x - floor(x);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -158,22 +160,19 @@ function genshin(f: Frame, aspect: number, height: number): Field {
         n4(qx * 0.62 - t * 2, t, n);
         const first = smooth(0.34, 0.66, n[2]);
         for (let i = 0; i < 2; i++) {
-          const up =
-              y - (0.52 + i * 0.16 + 0.085 * sin(x * (1.45 + i * 0.7) + t * (3 - i) + i * 2.4) + 0.04 * sin(x * 3.9 - t * 5 + i)),
+          const up = y - (0.52 + i * 0.16 + 0.085 * sin(x * (1.45 + i * 0.7) + t * (3 - i) + i * 2.4) + 0.04 * sin(x * 3.9 - t * 5 + i)),
             body = smooth(-0.05, 0.035, up);
           if (body <= 0) continue;
-          const rays =
-              vn(x * (6 + i * 3) + i * 40 + w1 * 2, t * 5 + i * 9) * 0.55 + vn(x * 19 - i * 21, t * 8 + up * 1.5) * 0.45,
+          const rays = vn(x * (6 + i * 3) + i * 40 + w1 * 2, t * 5 + i * 9) * 0.55 + vn(x * 19 - i * 21, t * 8 + up * 1.5) * 0.45,
             glow = body * exp(-max(up, 0) * lerp(8.5, 2.6, rays)) * (i ? open : first);
           add(c, blend(hue, A, B, clamp(up * 2.6 + i * 0.5 + (side - 0.5) * 0.6)), glow * (0.22 + 1.05 * rays * rays) * (0.72 - i * 0.16));
         }
       }
     }
     const east = (u - 0.66) * aspect,
-      dawn =
-        min(1, heat * 1.25) * exp(-max(y - 0.33, 0) * lerp(11, 5.6, heat)) * (0.3 + 0.7 * exp(-east * east * lerp(1.1, 0.32, heat)));
+      dawn = min(1, heat * 1.25) * exp(-max(y - 0.33, 0) * lerp(11, 5.6, heat)) * (0.3 + 0.7 * exp(-east * east * lerp(1.5, 0.62, heat)));
     if (day) toward(c, warmed(c, min(1, dawn * 1.3)), min(0.9, dawn * 1.7));
-    else toward(c, warmed(c, min(1, dawn * 1.25)), min(0.96, dawn * 2.1), 0.26 + 0.95 * dawn * dawn);
+    else toward(c, warmed(c, dawn), min(0.96, dawn * 2.1), 0.2 + 0.95 * dawn * dawn);
     if (y < 0.52)
       for (let i = 0; i < 3; i++) {
         const px = qx * (1.7 - 0.3 * i) - t * (1.2 + 1.1 * i) + i * 13,
@@ -194,7 +193,7 @@ function genshin(f: Frame, aspect: number, height: number): Field {
           toward(hue, blend(tmp, WHITE, crest, dawn * (1 - 0.3 * i)), clamp(rim * glint * 1.35));
           toward(c, hue, d * (0.7 + 0.08 * i));
         } else {
-          const lit = warmed(blend(hue, A, B, clamp(side + (w1 - 0.5) * 0.7)), dawn * (0.9 - 0.34 * i));
+          const lit = warmed(blend(hue, A, B, clamp(side + (w1 - 0.5) * 0.7)), dawn * (0.84 - 0.34 * i));
           for (let k = 0; k < 3; k++) tmp[k] = lerp(bg[k] * (0.8 - 0.15 * i), lit[k], 0.13 - 0.03 * i);
           toward(c, tmp, d * (0.84 + 0.05 * i));
           add(c, lit, rim * glint * (0.44 - 0.08 * i));
@@ -230,7 +229,7 @@ function starRail(f: Frame, aspect: number): Field {
     pale = Float64Array.from(
       warmed([lerp(A[0] / top, 1, 0.28), lerp(A[1] / top, 0.92, 0.28), lerp(A[2] / top, 0.84, 0.28)], smooth(0.55, 0.92, heat))
     );
-  toward(pale, [1, 0.66, 0.22], smooth(0.8, 1, heat));
+  toward(pale, [1, 0.64, 0.16], smooth(0.8, 1, heat));
   return (u, v, c) => {
     const qx = (u - HEART.x) * aspect,
       qy = v - HEART.y,
@@ -252,25 +251,32 @@ function starRail(f: Frame, aspect: number): Field {
       wave = 0.5 + 0.5 * cos(2 * turn + (va[0] - 0.5) * 4.2),
       wide = smooth(0.9, 1.7, r),
       arm =
-        wave * wave * (0.35 + 1.3 * smooth(0.28, 0.75, va[1])) * smooth(end, 0.1, r) * smooth(0, 0.26, r) * (1 - 0.45 * wide) *
+        wave *
+        wave *
+        (0.35 + 1.3 * smooth(0.28, 0.75, va[1])) *
+        smooth(end, 0.1, r) *
+        smooth(0, 0.26, r) *
+        (1 - 0.45 * wide) *
         (0.3 + 0.95 * smooth(0.34, 0.66, grit) - 0.3 * wide),
       halo = exp(-r * 5.2),
       outer = smooth(0.16, 0.74, r + (va[3] - 0.5) * 0.5),
       golden = min(1, heat * 1.15) * smooth(0.08 + 0.78 * heat, 0.34 * heat - 0.06, r + (va[0] - 0.5) * 0.25);
     blend(tint, A, B, outer * (1 - wide * smooth(0.62, 0.4, va[2])));
-    tint.set(warmed(tint, golden) as Float64Array);
+    tint.set(warmed(tint, day ? golden : golden * lerp(0.8, 0.97, exp(-r * 6))) as Float64Array);
     if (day) {
       const core = exp(-r * r * 70);
       blend(c, bg, pearl, smooth(0, 0.95, v * 0.55 + (1 - u) * 0.55));
       toward(c, tint, min(0.82, max(0, arm * 1.15 + halo * 0.12)));
-      toward(c, WHITE, clamp(core * 0.9 + halo * 0.3));
-      toward(c, honey, min(0.85, heat * (halo * 0.95 + core * 0.3)));
+      toward(c, WHITE, clamp(halo * 0.3));
+      toward(c, honey, min(0.85, heat * halo * 0.95));
+      toward(c, [1, 1 - 0.015 * heat, 1 - 0.1 * heat], core * 0.9);
     } else {
       for (let i = 0; i < 3; i++) c[i] = bg[i] * lerp(1.15, 0.62, smooth(0, 1, v * 0.6 + u * 0.4));
       add(c, blend(tmp, A, B, smooth(0.35, 0.65, va[3])), 0.1 * smooth(0.42, 0.75, vb[2]) * smooth(0.2, 0.9, r));
       toward(tint, bg, 0.16, 3);
-      add(c, tint, arm * lerp(0.26, 0.56, smooth(0.08, 0.66, u)));
-      add(c, warmed(A, golden), halo * (0.1 + 0.34 * wave * va[1]) * (1 + 0.8 * golden));
+      const threads = lerp(1, 0.16 + 1.15 * smooth(0.4, 0.68, grit), golden);
+      add(c, tint, arm * threads * lerp(0.26, 0.56, smooth(0.08, 0.66, u)));
+      add(c, warmed(A, golden * 0.84), halo * (0.1 + 0.34 * wave * va[1]) * (1 - 0.2 * golden));
       const heart = exp(-r * 12.5);
       toward(c, pale, clamp(heart * 1.7), 0.24 + 0.36 * heart);
     }
@@ -301,22 +307,28 @@ function zenless(f: Frame, aspect: number): Field {
     const edge = 0.3 + 0.7 * smooth(0.25, 1, hypot((u - 0.44) * 1.55, (v - 0.52) * 1.75)),
       one = ramp(fract(slant * 0.46 - t * 0.3), 0.74) * (0.04 + 0.96 * smooth(0.3, 0.66, w[0] * 0.7 + v2[0] * 0.3)) * edge,
       two =
-        ramp(fract(-slant * 0.31 - v * 0.1 - t * 0.17 + 0.35), 0.62) *
-        (0.04 + 0.96 * smooth(0.32, 0.68, w[1] * 0.7 + v2[1] * 0.3)) *
-        edge,
+        ramp(fract(-slant * 0.31 - v * 0.1 - t * 0.17 + 0.35), 0.62) * (0.04 + 0.96 * smooth(0.32, 0.68, w[1] * 0.7 + v2[1] * 0.3)) * edge,
       r = hypot(qx - sx, v - sy),
       n = sqrt(r) * 3.9 - time * 0.05,
       wave = fract(n),
       loud = smooth(0.12, -0.12, ((n - wave + time * 0.05) / 3.9) ** 2 - heat * 1.55),
       sound =
-        wave * wave * (1 - smooth(0.985, 1, wave)) * smooth(far, 0.1, r) * abs(loud * 2 - 1) * (0.55 + 0.45 * w[2]) *
+        wave *
+        wave *
+        (1 - smooth(0.985, 1, wave)) *
+        smooth(far, 0.1, r) *
+        abs(loud * 2 - 1) *
+        (0.55 + 0.45 * w[2]) *
         (1 - smooth(0.05, 0.3, one + two)),
       golden = loud > 0.5 ? sound * 1.7 : 0,
       ring = loud > 0.5 ? 0 : sound,
       sum = one + two * 0.9 + ring + golden;
     for (let i = 0; i < 3; i++)
       out[i] = sqrt(
-        (prints[0][i] ** 2 * (one + 0.001) + prints[1][i] ** 2 * (two * 0.9 + 0.001) + prints[2][i] ** 2 * ring + prints[3][i] ** 2 * golden) /
+        (prints[0][i] ** 2 * (one + 0.001) +
+          prints[1][i] ** 2 * (two * 0.9 + 0.001) +
+          prints[2][i] ** 2 * ring +
+          prints[3][i] ** 2 * golden) /
           (sum + 0.002)
       );
     out[3] = sqrt(min(1, max(0, sum - (day ? 0.07 : 0.045)) * 1.2) * 0.56 * (1 - dim * 0.62));

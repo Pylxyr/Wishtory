@@ -225,6 +225,7 @@ describe('canvas size', () => {
   });
 
   it('gives small windows every pixel', () => {
-    for (const [name, w, h, unit] of windows.filter(([, w, h]) => w * h <= 2560 * 1440)) expect(canvasFor(w, h, unit, 1), name).toMatchObject({ w, h, k: 1 });
+    for (const [name, w, h, unit] of windows.filter(([, w, h]) => w * h <= 2560 * 1440))
+      expect(canvasFor(w, h, unit, 1), name).toMatchObject({ w, h, k: 1 });
   });
 });

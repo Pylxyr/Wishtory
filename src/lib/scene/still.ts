@@ -103,14 +103,15 @@ function planet(f: Frame, px: Uint8ClampedArray, w: number, h: number) {
     thin = 1.5 / h,
     calm = 1 - 0.55 * f.dim,
     [, , , gold, rose] = f.prints;
-  const from = Math.max(0, Math.floor((PLANET.x - reach / aspect) * w)),
-    top = Math.max(0, Math.floor((1 - PLANET.y - reach) * h)),
+  const top = Math.max(0, Math.floor((1 - PLANET.y - reach) * h)),
     rim: RGB = [0, 0, 0];
-  for (let y = top; y < h; y++)
-    for (let x = from; x < w; x++) {
+  for (let y = top; y < h; y++) {
+    const vy = 1 - (y + 0.5) / h - PLANET.y,
+      half = Math.sqrt(Math.max(0, reach * reach - vy * vy)) / aspect,
+      to = Math.min(w, Math.ceil((PLANET.x + half) * w));
+    for (let x = Math.max(0, Math.floor((PLANET.x - half) * w)); x < to; x++) {
       const vx = ((x + 0.5) / w - PLANET.x) * aspect,
-        vy = 1 - (y + 0.5) / h - PLANET.y,
-        R = Math.hypot(vx, vy),
+        R = Math.sqrt(vx * vx + vy * vy),
         d = R - PLANET.r;
       if (d > 0.23) continue;
       const face = smooth(-0.15, 1, (vx * -0.52 + vy * 0.854) / R),
@@ -138,6 +139,7 @@ function planet(f: Frame, px: Uint8ClampedArray, w: number, h: number) {
         px[o + i] = c * 255 + grain(x, y);
       }
     }
+  }
 }
 
 /** See `zenlessComp`. The colours are looked up once for each dot. */

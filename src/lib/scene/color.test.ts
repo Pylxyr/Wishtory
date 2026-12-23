@@ -1,17 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  atLuminance,
-  brightnessLimit,
-  contrast,
-  fromLab,
-  fromLch,
-  hex,
-  inkOf,
-  lights,
-  luminance,
-  toLab,
-  toLch
-} from './color';
+import { atLuminance, brightnessLimit, contrast, fromLab, fromLch, hex, inkOf, lights, luminance, toLab, toLch } from './color';
 import type { RGB, SceneGame } from './types';
 
 const GAMES: SceneGame[] = ['genshin', 'star_rail', 'zenless'];
@@ -22,9 +10,18 @@ const BG: Record<SceneGame, [string, string]> = {
 };
 /** Quiet and gold text, dark and light. */
 const INK: Record<SceneGame, [string[], string[]]> = {
-  genshin: [['#AEB2C4', '#F2BD4B'], ['#4D5162', '#704A00']],
-  star_rail: [['#A6AAC6', '#F2BD4B'], ['#4D5162', '#704A00']],
-  zenless: [['#ADB0A2', '#F2BD4B'], ['#50544A', '#704A00']]
+  genshin: [
+    ['#AEB2C4', '#F2BD4B'],
+    ['#4D5162', '#704A00']
+  ],
+  star_rail: [
+    ['#A6AAC6', '#F2BD4B'],
+    ['#4D5162', '#704A00']
+  ],
+  zenless: [
+    ['#ADB0A2', '#F2BD4B'],
+    ['#50544A', '#704A00']
+  ]
 };
 const inksOf = (game: SceneGame, day: boolean) => INK[game][day ? 1 : 0].map((c) => hex(c)!);
 const EXTREME: RGB[] = [
@@ -66,8 +63,7 @@ describe('brightness limit', () => {
       for (const day of [false, true]) {
         const inks = inksOf(game, day),
           limit = brightnessLimit(inks, hex(BG[game][day ? 1 : 0])!, day);
-        for (const y of inks.map(luminance))
-          expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
+        for (const y of inks.map(luminance)) expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
       }
   });
   it('follows the strictest of several text colours, in whatever order they come', () => {
@@ -91,8 +87,7 @@ describe('brightness limit', () => {
               limit = brightnessLimit(inks, bg, day);
             const l = lights([a, b], bg, [0.5, 0.6, 0.9], day);
             for (const c of [l.a, l.b])
-              for (const s of [0.4, 1])
-                for (const ink of inks) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
+              for (const s of [0.4, 1]) for (const ink of inks) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
           }
   });
 });

@@ -9,7 +9,7 @@ export const THEMES: Record<SceneGame, { bg: Pair; accent: Pair; muted: Pair }> 
   zenless: { bg: ['#121310', '#e9ebe0'], accent: ['#d6f633', '#4d6a00'], muted: ['#adb0a2', '#50544a'] }
 };
 /** Gold text. By day as dark as the quiet text, or it would pale the whole scene. */
-export const GOLD: Pair = ['#f2bd4b', '#6b4700'];
+export const GOLD: Pair = ['#f2bd4b', '#6f4900'];
 
 /** The root font size of the app for a window. */
 export const rem = (w: number, h: number) => Math.min(25.6, Math.max(16, 6.4 + Math.min(w * 0.005, h * 0.008889)));

@@ -14,10 +14,7 @@ const OLD = 3600;
 const VERY_OLD = 12 * 3600;
 const RENEW_FADE = 4;
 
-export type Painter = Pick<
-  Renderer,
-  'size' | 'aspect' | 'heightUnits' | 'draw' | 'prepare' | 'hold' | 'release' | 'build' | 'destroy'
->;
+export type Painter = Pick<Renderer, 'size' | 'aspect' | 'heightUnits' | 'draw' | 'prepare' | 'hold' | 'release' | 'build' | 'destroy'>;
 
 /** Runs a scene on a canvas: the clock, the governor, lost contexts and crossfades. The same in a worker and on the page. */
 export class Engine implements SceneCalls {
@@ -122,9 +119,7 @@ export class Engine implements SceneCalls {
     return !!this.want && (kind.game !== this.want.game || kind.day !== this.want.day);
   }
   private get moving() {
-    return (
-      !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting || this.due)
-    );
+    return !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting || this.due);
   }
 
   /** Books the next picture, moving or still, or stops. All changes that arrive before it are drawn once, together. */

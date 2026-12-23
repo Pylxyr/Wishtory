@@ -75,13 +75,7 @@
 {/if}
 
 {#if !bare}
-  <div
-    class="page"
-    style:--text={day ? '#1a1c26' : g.text}
-    style:--muted={c.muted[i]}
-    style:--gold={GOLD[i]}
-    style:--font={g.font}
-  >
+  <div class="page" style:--text={day ? '#1a1c26' : g.text} style:--muted={c.muted[i]} style:--gold={GOLD[i]} style:--font={g.font}>
     <header>
       <h1>{g.title}</h1>
       {#each Object.keys(GAMES) as k (k)}<button onclick={() => open(k as SceneGame)}>{k}</button>{/each}

@@ -83,12 +83,12 @@ void main() {
   }
   // Pity brings the dawn: gold behind the far peaks, rose above it, higher and wider the closer it gets. Like a real one it stands
   // where the sun will rise, not along the whole horizon.
-  float east = (uv.x - .66) * uAspect, near_ = exp(-east * east * mix(1.1, .32, uHeat));
+  float east = (uv.x - .66) * uAspect, near_ = exp(-east * east * mix(1.5, .62, uHeat));
   float dawn = min(1., uHeat * 1.25) * exp(-max(y - .33, 0.) * mix(11., 5.6, uHeat)) * (.30 + .70 * near_);
 #if DAY
   c = mix(c, warmed(c, min(1., dawn * 1.3)), min(.9, dawn * 1.7));
 #else
-  c = mix(c, warmed(c, min(1., dawn * 1.25)) * (.26 + .95 * dawn * dawn), min(.96, dawn * 2.1));
+  c = mix(c, warmed(c, dawn) * (.20 + .95 * dawn * dawn), min(.96, dawn * 2.1));
 #endif
   if (y < .52) {
     // The sea of cloud: three banks at their own speeds. Their tops catch the light, the depth between them is mist.
@@ -106,7 +106,7 @@ void main() {
       c = mix(c, mix(mix(shade, horizon, .20 + .16 * f), top_, clamp(rim * glint * 1.35, 0., 1.)), d * (.70 + .08 * f));
 #else
       vec3 lit = mix(uA, uB, clamp(side + (w.y - .5) * .7, 0., 1.));
-      lit = warmed(lit, dawn * (.9 - .34 * f));                                         // the near banks still lie in the night
+      lit = warmed(lit, dawn * (.84 - .34 * f));                                         // the near banks still lie in the night
       vec3 deep = mix(uBg * (.80 - .15 * f), lit, .13 - .03 * f);
       c = mix(c, deep, d * (.84 + .05 * f)) + lit * rim * glint * (.44 - .08 * f);
 #endif
