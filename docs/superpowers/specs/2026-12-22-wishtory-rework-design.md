@@ -54,7 +54,9 @@ src/features/<page>      overview, history, insights, collection, transfer, acco
   cached in memory by the account's revision, which every write raises.
 - The app copies the database before a schema upgrade, a clear, an account delete and a restore, keeps the newest five
   copies, and Settings can restore one. A database from a newer version is refused with a clear message.
-- The upgrade fills missing item ids from the catalog. It never deletes pulls. Likely duplicates are reported, not removed.
+- The upgrade fills missing item ids from the catalog. It drops a row in one case only: a pull saved twice, once from a Paimon.moe file and
+  once from the game, with the same second, pool and item. The app says how many on screen, and the untouched original stays in a safety copy
+  that the limit of five never removes. Anything less certain is kept.
 
 ### Odds
 
