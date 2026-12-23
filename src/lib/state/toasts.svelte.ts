@@ -1,8 +1,16 @@
 import { asError } from '../backend/client';
+import type { ApiError } from '../backend/types.gen';
 
-export interface Toast { id: number; kind: 'info' | 'ok' | 'error'; text: string }
+export interface Toast {
+  id: number; kind: 'info' | 'ok' | 'error'; text: string;
+  /** Set when the message cannot say what to do about it, so that its details can be copied for a report. */
+  problem?: ApiError;
+}
 
-const STAYS_MS = 5000;
+/** Long enough to finish what one was doing and then read it. */
+const STAYS_MS = 10_000;
+/** Problems inside Wishtory or a game's server; the others are about something the person can put right. */
+const UNEXPECTED: readonly ApiError['code'][] = ['database', 'api', 'other'];
 /** More than this at once is noise; the oldest goes first. */
 const MOST = 4;
 
@@ -15,7 +23,10 @@ class Toasts {
   info(text: string): void { this.#add('info', text); }
   ok(text: string): void { this.#add('ok', text); }
   /** Takes any caught value: `catch (e) { toasts.error(e); }`. */
-  error(problem: unknown): void { this.#add('error', asError(problem).message); }
+  error(caught: unknown): void {
+    const problem = asError(caught);
+    this.#add('error', problem.message, UNEXPECTED.includes(problem.code) ? problem : undefined);
+  }
 
   close(id: number): void {
     clearTimeout(this.#timers.get(id));
@@ -30,10 +41,10 @@ class Toasts {
   }
   release(): void { for (const t of this.list) this.#expire(t); }
 
-  #add(kind: Toast['kind'], text: string) {
+  #add(kind: Toast['kind'], text: string, problem?: ApiError) {
     // The same message twice says nothing new: it only starts its time again.
     const same = this.list.find((t) => t.kind === kind && t.text === text);
-    const toast = same ?? { id: ++this.#last, kind, text };
+    const toast = same ?? { id: ++this.#last, kind, text, problem };
     if (!same) {
       for (const old of this.list.slice(0, Math.max(0, this.list.length + 1 - MOST))) this.close(old.id);
       this.list = [...this.list, toast];

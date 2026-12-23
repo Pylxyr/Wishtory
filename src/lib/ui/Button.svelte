@@ -8,26 +8,28 @@
     kind?: 'primary' | 'plain' | 'quiet' | 'danger';
     small?: boolean;
     icon?: IconName;
-    /** Shows that it is working and ignores clicks meanwhile, without losing keyboard focus. */
+    /** Shows that it is working and ignores clicks meanwhile, without losing keyboard focus or changing its width. */
     busy?: boolean;
     children: Snippet;
   }
   let { kind = 'plain', small = false, icon, busy = false, children, onclick, class: extra, ...rest }: Props = $props();
 </script>
 
-<button type="button" {...rest} class={['button', kind, { small, busy }, extra]} aria-disabled={busy || undefined} onclick={busy ? undefined : onclick}>
-  {#if busy}<span class="turning"><Icon name="refresh" size={small ? 15 : 17} /></span>{:else if icon}<Icon name={icon} size={small ? 15 : 17} />{/if}
+<button type="button" {...rest} class={['button', kind, { small, busy, bare: !icon }, extra]} aria-busy={busy || undefined} aria-disabled={busy || undefined}
+  onclick={busy ? undefined : onclick}>
+  {#if busy}<span class="turning"><Icon name="refresh" size={16} /></span>{:else if icon}<Icon name={icon} size={16} />{/if}
   {@render children()}
 </button>
 
 <style>
   .button {
+    --side: var(--space-5);
     display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); flex: none;
-    min-height: var(--control-height); padding: 0 20px; border: 1px solid var(--control); border-radius: var(--radius-control);
+    min-height: var(--control-height); padding: 0 var(--side); border: 1px solid var(--control); border-radius: var(--radius-control);
     font-weight: 600; white-space: nowrap; user-select: none; position: relative;
     transition: transform var(--quick) var(--ease-out);
   }
-  .small { min-height: var(--control-height-small); padding: 0 14px; font-size: 14px; }
+  .small { --side: var(--space-4); min-height: var(--control-height-small); font-size: var(--size-small); }
   .primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
   .quiet { border-color: transparent; }
   .danger { border-color: var(--err); color: var(--err); }
@@ -41,7 +43,11 @@
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
   .button:disabled { opacity: 0.5; }
   .busy { cursor: progress; }
+  /* The sign that it is working takes its room (16 wide and a gap of 8) from the sides, so the button keeps its width. */
+  .busy.bare { padding: 0 calc(var(--side) - 12px); }
 
-  .turning { display: inline-flex; animation: turn 900ms linear infinite; }
+  /* Shows after a moment, so what is done at once never flashes it. */
+  .turning { display: inline-flex; animation: turn 900ms linear infinite, appear var(--instant) var(--instant) both; }
   @keyframes turn { to { transform: rotate(1turn); } }
+  @keyframes appear { from { opacity: 0; } }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyErrorDetails } from '../state/report';
   import { toasts } from '../state/toasts.svelte';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
@@ -23,6 +24,7 @@
         <div class={['toast', toast.kind]}>
           <span class="mark"><Icon name={toast.kind === 'ok' ? 'check' : toast.kind === 'error' ? 'warning' : 'info'} /></span>
           <span class="text">{toast.text}</span>
+          {#if toast.problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(toast.problem)} />{/if}
           <IconButton icon="close" label="Close this message" onclick={() => toasts.close(toast.id)} />
         </div>
       {/each}
@@ -32,17 +34,17 @@
 
 <style>
   .toasts {
-    position: fixed; inset: auto var(--space-5) var(--space-5) auto; margin: 0; padding: 0; border: 0; width: min(420px, calc(100vw - 124px));
+    position: fixed; inset: auto var(--space-5) var(--space-5) auto; margin: 0; padding: 0; border: 0; width: min(420px, calc(100vw - 2 * var(--space-5)));
     overflow: visible; background: none; color: inherit; pointer-events: none;
   }
   .box { display: grid; gap: var(--space-2); }
   .box:last-child:not(:empty) { margin-top: var(--space-2); }
   .toast {
-    display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: 6px 8px 6px 16px; pointer-events: auto;
-    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); box-shadow: 0 10px 30px #0005;
+    display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); pointer-events: auto;
+    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); box-shadow: var(--float);
     animation: arrive var(--calm) var(--ease-out);
   }
-  @keyframes arrive { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
   .mark { display: inline-flex; color: var(--accent); }
   .ok .mark { color: var(--ok); }
   .error { border-color: var(--err); }

@@ -1,10 +1,10 @@
 /* The shared look of a labelled field: TextField and SelectField are both one of these. */
-.field { display: grid; gap: 6px; align-content: start; min-width: 0; }
-.field > .name { font-weight: 600; }
+.field { display: grid; gap: var(--space-1); align-content: start; min-width: 0; }
+.field > .name { font-size: var(--size-small); font-weight: 600; }
 .field > .hint { color: var(--muted); font-size: var(--size-small); }
 .field > .error { color: var(--err); font-size: var(--size-small); }
 .field .control {
-  width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
+  width: 100%; min-height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
 }
 .field .control:hover:not(:disabled) { border-color: var(--muted); }
 .field .control:focus-visible { outline-offset: 0; border-color: transparent; }

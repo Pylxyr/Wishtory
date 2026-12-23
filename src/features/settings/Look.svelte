@@ -13,9 +13,9 @@
     <Choice label="Brightness" options={brightness} bind:value={prefs.mode} />
     <SelectField label="Theme" options={themes} bind:value={prefs.themeId} />
   </div>
-  <Switch label="Animations" hint="Off makes every change happen at once and holds the backdrop still." bind:checked={prefs.motion} />
+  <Switch label="Show animations" hint="Off holds the backdrop still and makes every change happen at once." bind:checked={prefs.motion} />
 </Panel>
 
 <style>
-  .choices { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-4); }
+  .choices { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-bottom: var(--space-4); }
 </style>

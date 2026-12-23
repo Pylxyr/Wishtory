@@ -51,7 +51,9 @@ describe('toasts', () => {
     vi.advanceTimersByTime(60_000);
     expect(toasts.list).toHaveLength(1);
     toasts.release();
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(9_000);
+    expect(toasts.list).toHaveLength(1);
+    vi.advanceTimersByTime(1_000);
     expect(toasts.list).toHaveLength(0);
   });
 

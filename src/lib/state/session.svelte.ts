@@ -1,6 +1,6 @@
 import type { Account, GameId, PoolKey } from '../backend/types.gen';
 import { GAMES, INFO, type GameInfo } from '../domain/games';
-import { isForward, isGamePage, isPage, type AppPage, type GamePage, type PageId } from '../domain/pages';
+import { isForward, isGamePage, isPage, type GamePage, type PageId } from '../domain/pages';
 import { likelyServerZone } from '../domain/time';
 import { navigate, type Move } from '../motion/navigate';
 import { accounts } from './accounts.svelte';
@@ -30,9 +30,8 @@ class Session {
    * between has to be compared with the first one's goal, not with what is still on screen.
    */
   #goal = { game: this.#game, page: this.#page };
-  /** Where each half of the app was left, so its button leads back there. */
+  /** Where the games were left, so that their buttons lead back there. */
   #lastGamePage: GamePage = isGamePage(this.#page) ? this.#page : 'overview';
-  #lastAppPage: AppPage = isGamePage(this.#page) ? 'settings' : this.#page;
   #historyFilters = $state<Record<GameId, HistoryFilter>>({
     genshin: { pool: null, query: '' }, star_rail: { pool: null, query: '' }, zenless: { pool: null, query: '' }
   });
@@ -63,9 +62,6 @@ class Session {
   /** Opens a page of the open game or of the app. Resolves when it is shown. */
   openPage(page: PageId): Promise<void> { return this.#go(isForward(this.#goal.page, page) ? 'forward' : 'back', this.#goal.game, page); }
 
-  /** Opens the pages about Wishtory itself, at the one looked at last. */
-  openApp(): Promise<void> { return this.openPage(this.#lastAppPage); }
-
   /** Switches the open game to another of its accounts, and remembers it for the next start. */
   pickAccount(uid: string): Promise<void> {
     if (uid === this.account?.uid) return Promise.resolve();
@@ -75,7 +71,7 @@ class Session {
   async #go(move: Move, game: GameId, page: PageId): Promise<void> {
     if (game === this.#goal.game && page === this.#goal.page) return;
     this.#goal = { game, page };
-    if (isGamePage(page)) this.#lastGamePage = page; else this.#lastAppPage = page;
+    if (isGamePage(page)) this.#lastGamePage = page;
     writeStored(GAME_KEY, game);
     writeStored(PAGE_KEY, page);
     await navigate(() => { this.#game = game; this.#page = page; }, move);

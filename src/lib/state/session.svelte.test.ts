@@ -13,13 +13,9 @@ beforeEach(async () => {
 describe('session', () => {
   it('comes back to the page a game was left on', async () => {
     await session.openPage('history');
-    await session.openApp();
-    expect(session.page).toBe('settings');
     await session.openPage('accounts');
     await session.openGame('genshin');
     expect(session.page).toBe('history');
-    await session.openApp();
-    expect(session.page).toBe('accounts');
   });
 
   it('keeps the page when the game changes', async () => {

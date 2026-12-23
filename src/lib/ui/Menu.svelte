@@ -4,7 +4,7 @@
 
   export interface MenuItem {
     label: string;
-    /** A second, quieter line. */
+    /** A second, quieter line. A disabled item says here why it is. */
     detail?: string;
     icon?: IconName;
     /** Set for items of which one is chosen; it gets a tick. */
@@ -26,6 +26,7 @@
   import { tick, type Snippet } from 'svelte';
   import { createAttachmentKey } from 'svelte/attachments';
   import Icon from './Icon.svelte';
+  import { place } from './place';
 
   interface Props {
     /** What the menu is about, for a screen reader. */
@@ -60,17 +61,9 @@
     await tick();
     if (!menu) return;
     menu.showPopover(); // into the top layer, so no scrolling box can cut it off
-    place(menu);
+    place(menu, opener, 'below-end');
     const list = rows();
     (first === 'last' ? list.at(-1) : list.find((r) => r.ariaChecked === 'true') ?? list[0])?.focus();
-  }
-
-  /** Under the button and lined up with its right edge, but always inside the window. */
-  function place(node: HTMLElement) {
-    const at = opener.getBoundingClientRect(), box = node.getBoundingClientRect(), edge = 8;
-    const below = at.bottom + 6;
-    node.style.left = `${Math.max(edge, Math.min(at.right - box.width, innerWidth - box.width - edge))}px`;
-    node.style.top = `${Math.max(edge, below + box.height > innerHeight - edge ? at.top - 6 - box.height : below)}px`;
   }
 
   function close(returnFocus = true) {
@@ -112,7 +105,7 @@
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
         onclick={() => choose(item)} onpointermove={(e) => e.currentTarget.focus()}>
         <span class="mark">{#if item.checked}<Icon name="check" size={16} />{:else if item.icon}<Icon name={item.icon} size={16} />{/if}</span>
-        <span class="words">{item.label}{#if item.detail}<span class="muted">{item.detail}</span>{/if}</span>
+        <span class="words">{item.label}{#if item.detail}<span class="muted small">{item.detail}</span>{/if}</span>
       </button>
     {/each}
   </div>
@@ -120,17 +113,19 @@
 
 <style>
   .menu {
-    position: fixed; inset: auto; margin: 0; padding: 6px; min-width: 220px; max-width: 340px; max-height: calc(100vh - 16px); overflow: auto;
-    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
-    box-shadow: 0 14px 40px #0006; animation: open var(--quick) var(--ease-out);
+    position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 220px; max-width: min(340px, calc(100vw - 16px)); max-height: calc(100vh - 16px);
+    overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
+    box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
-  @keyframes open { from { opacity: 0; transform: translateY(-6px); } }
-  button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 6px 12px 6px 8px; border-radius: calc(var(--radius-control) - 5px); text-align: left; }
+  @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+  button {
+    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 40px; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+    border-radius: calc(var(--radius-control) - 5px); text-align: left;
+  }
   button:focus { outline: none; background: var(--accent); color: var(--accent-ink); }
   button:focus .muted { color: inherit; }
-  button:disabled { opacity: 0.5; }
+  button:disabled { cursor: default; color: var(--muted); }
   .mark { width: 16px; flex: none; }
   .words { display: grid; overflow-wrap: anywhere; }
-  .words .muted { font-size: var(--size-small); }
-  hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-1) 0; }
 </style>

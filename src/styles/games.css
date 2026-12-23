@@ -1,9 +1,4 @@
-/* What each game changes beyond its colours: the display face and the shape of corners. */
-:root[data-game='genshin'] { --font-display: 'Philosopher', var(--font-body); --display-weight: 700; --radius: 18px; }
-:root[data-game='star_rail'] { --font-display: 'Josefin Sans Variable', var(--font-body); --display-weight: 500; --radius: 4px; }
-:root[data-game='zenless'] { --font-display: 'Dela Gothic One', var(--font-body); --display-weight: 400; --radius: 0px; }
-
-/* Star Rail panels have one corner cut off. Where the engine cannot shape a corner it stays a plain one. */
-@supports (corner-top-right-shape: bevel) {
-  :root[data-game='star_rail'] .cut { border-top-right-radius: 18px; corner-top-right-shape: bevel; }
-}
+/* What each game changes beyond its colours: the display face, in the one weight that suits it, and the shape of corners. */
+:root[data-game='genshin'] { --font-display: 'Philosopher', var(--font-body); --display-weight: 400; --radius: 18px; --radius-control: 12px; }
+:root[data-game='star_rail'] { --font-display: 'Josefin Sans Variable', var(--font-body); --display-weight: 500; --radius: 4px; --radius-control: 4px; }
+:root[data-game='zenless'] { --font-display: 'Dela Gothic One', var(--font-body); --display-weight: 400; --radius: 0px; --radius-control: 0px; }

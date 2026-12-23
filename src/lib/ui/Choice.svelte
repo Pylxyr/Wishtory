@@ -22,10 +22,10 @@
 </fieldset>
 
 <style>
-  legend { margin-bottom: 6px; font-weight: 600; }
-  .options { display: inline-flex; border: 1px solid var(--control); border-radius: var(--radius-control); padding: 2px; }
+  legend { margin-bottom: var(--space-1); font-size: var(--size-small); font-weight: 600; }
+  .options { display: inline-flex; max-width: 100%; border: 1px solid var(--control); border-radius: var(--radius-control); padding: 3px; }
   label {
-    position: relative; display: grid; place-items: center; min-height: 32px; padding: 0 14px; border-radius: calc(var(--radius-control) - 3px);
+    position: relative; display: grid; place-items: center; min-height: 36px; padding: 0 var(--space-4); border-radius: calc(var(--radius-control) - 4px);
     color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; user-select: none;
   }
   label:hover { color: var(--text); }

@@ -12,28 +12,37 @@
   --hover: color-mix(in srgb, var(--text) 9%, transparent);
   --track: color-mix(in srgb, var(--text) 18%, transparent);
 
-  /* Type. `games.css` gives each game its display face; it is for names and big numbers, never for running text. */
+  /* Type. Three sizes for text: what a page says is 16 or 14, never 12, which is for times, notes and keys. Titles grow from
+     16 in steps of 1.2. Three weights: 400 for text, 500 for what can be chosen, 600 for labels and what is chosen.
+     `games.css` gives each game its display face, for names and big numbers, never for running text. */
   --font-body: 'Onest Variable', 'Segoe UI', system-ui, sans-serif;
-  --font-display: var(--font-body);
-  --display-weight: 700; --number-weight: 400;
-  --size-small: 13px; --size-body: 15px; --size-lead: 17px;
-  --size-h3: 20px; --size-h2: 25px; --size-h1: 34px; --size-number: 118px;
+  --font-display: var(--font-body); --display-weight: 500;
+  --size-note: 12px; --size-small: 14px; --size-body: 16px;
+  --size-h3: 19px; --size-h2: 23px; --size-h1: 33px; --size-number: 118px;
 
-  /* Space, in steps of four */
+  /* Space: 4 and 8 inside a part, from 16 up between parts. */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
   /* Left and right edge of every page. */
   --gutter: 40px;
+  /* Running text is never wider than this, however wide the window is. */
+  --measure: 70ch;
 
   /* Shape: `--radius` is a panel's corner, `--radius-control` a button's or a field's. */
-  --radius: 18px;
-  --radius-control: calc(var(--radius) * 0.7);
-  --control-height: 44px; --control-height-small: 34px;
+  --radius: 18px; --radius-control: 12px;
+  /* The height of what a page is used with, and of what is only sometimes needed. Rows of a dense list may go down to 32. */
+  --control-height: 44px; --control-height-small: 36px;
 
-  /* Motion: only `transform`, `opacity` and `clip-path` move. */
-  --quick: 140ms; --calm: 260ms;
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-}
+  /* Depth is a border and a lighter surface; only what floats over the page adds this. `[data-mode]` picks it. */
+  --float: inset 0 1px 0 rgb(255 255 255 / 0.06);
 
-@media (max-width: 1100px) {
-  :root { --gutter: 24px; }
+  /* Motion: only these four durations, and only `transform`, `opacity` and `clip-path` move. What appears eases out,
+     what leaves eases in. */
+  --instant: 100ms; --quick: 150ms; --calm: 200ms; --slow: 300ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
 }
+:root[data-mode='light'] { --float: 0 8px 24px rgb(0 0 0 / 0.07); }
+
+/* Three widths to design for. Wide is 1280 and up. Medium goes down to 980, the smallest window. Narrow is below that and
+   only happens when the person zooms in: 490 is the smallest window at 200%. */
+@media (max-width: 1279.98px) { :root { --gutter: 24px; } }
+@media (max-width: 979.98px) { :root { --gutter: 16px; } }

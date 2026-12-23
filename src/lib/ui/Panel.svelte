@@ -21,7 +21,7 @@
 <style>
   .panel { min-width: 0; padding: var(--space-5); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
   .flush { padding: 0; overflow: hidden; }
-  header { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
   .flush > header { margin: 0; padding: var(--space-4) var(--space-5); }
   h2 { flex: 1; font-size: var(--size-h3); }
 </style>

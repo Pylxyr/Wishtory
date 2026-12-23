@@ -4,24 +4,31 @@
 
   interface Props {
     open: boolean;
-    /** Says what the dialog asks or shows: "Delete Lumine's 1,200 pulls?" */
+    /** Says what the dialog asks or does: "Use a history link". */
     title: string;
     children: Snippet;
-    /** The buttons at the bottom, the main one last. */
+    /** The buttons at the bottom, the safe one first and the main one last. */
     actions?: Snippet;
     /** Runs whenever it closes, however that happened. */
     onclose?: () => void;
+    /**
+     * For a question before something is lost or overwritten. Focus starts on the first button, the safe one, and a
+     * screen reader hears the whole question. The title names what is lost: "Delete Lumine's 1,200 pulls?"
+     */
+    confirm?: boolean;
     /** Turns off closing with Escape, the cross or a click outside while something is being done. */
     locked?: boolean;
     width?: number;
   }
-  let { open = $bindable(), title, children, actions, onclose, locked = false, width = 480 }: Props = $props();
+  let { open = $bindable(), title, children, actions, onclose, confirm = false, locked = false, width = 480 }: Props = $props();
   const id = $props.id();
 
   /** The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. */
   function modal(node: HTMLDialogElement) {
     const before = document.activeElement;
+    typed = false;
     node.showModal();
+    if (confirm) node.querySelector<HTMLElement>('footer button')?.focus();
     return () => {
       node.close();
       if (before instanceof HTMLElement && before.isConnected) before.focus();
@@ -40,38 +47,39 @@
     if (!node.isConnected) return;
     if (locked) node.showModal(); else close();
   }
-  /** A press that began inside, such as selecting text and letting go outside, does not close. */
-  let pressedOutside = false;
+  /** A click outside closes, but not when the press began inside (selecting text), nor when it would lose something typed. */
+  let pressedOutside = false, typed = false;
 </script>
 
 {#if open}
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
-  <dialog aria-labelledby={id} style:width="{width}px" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)}
+  <dialog role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}px" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
-    onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget; }}
+    onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
     <div class="content">
       <h2 {id}>{title}</h2>
-      <div class="body">{@render children()}</div>
+      <div class="body" id="{id}-body">{@render children()}</div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
-      <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />
+      <IconButton class="cross" icon="close" label="Close this window" disabled={locked} onclick={close} />
     </div>
   </dialog>
 {/if}
 
 <style>
   dialog {
-    max-width: calc(100vw - 48px); max-height: none; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius);
-    background: var(--panel-2); color: var(--text); box-shadow: 0 24px 80px #0008; animation: rise var(--calm) var(--ease-out);
+    max-width: calc(100vw - 2 * var(--space-4)); max-height: none; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius);
+    background: var(--panel-2); color: var(--text); box-shadow: var(--float); animation: rise var(--calm) var(--ease-out);
   }
-  dialog::backdrop { background: #0009; animation: dim var(--calm); }
-  @keyframes rise { from { opacity: 0; transform: translateY(16px) scale(0.98); } }
+  dialog::backdrop { background: rgb(0 0 0 / 0.6); animation: dim var(--calm) var(--ease-out); }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   @keyframes dim { from { opacity: 0; } }
   /* Title and buttons stay in view; a long text scrolls between them. */
-  .content { display: flex; flex-direction: column; max-height: calc(100vh - 50px); }
-  h2 { font-size: var(--size-h3); line-height: 1.25; padding: calc(var(--space-5) + 3px) calc(var(--space-5) + 44px) var(--space-3) var(--space-5); }
-  .content > :global(.cross) { position: absolute; top: calc(var(--space-5) - 3px); right: var(--space-4); }
-  .body { display: grid; gap: var(--space-4); overflow: auto; min-height: 0; padding: var(--space-1) var(--space-5) var(--space-5); }
-  footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--space-5) var(--space-5); border-top: 1px solid var(--line); }
+  .content { --edge: var(--space-5); display: flex; flex-direction: column; max-height: calc(100vh - 2 * var(--space-4)); }
+  h2 { font-size: var(--size-h3); padding: var(--edge) calc(var(--edge) + 44px) var(--space-3) var(--edge); }
+  .content > :global(.cross) { position: absolute; top: calc(var(--edge) - var(--space-2)); right: calc(var(--edge) - var(--space-2)); }
+  .body { display: grid; gap: var(--space-4); overflow: auto; min-height: 0; padding: var(--space-1) var(--edge) var(--edge); }
+  footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--edge); border-top: 1px solid var(--line); }
+  @media (max-width: 979.98px) { .content { --edge: var(--space-4); } }
 </style>

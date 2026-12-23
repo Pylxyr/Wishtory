@@ -4,6 +4,7 @@ export { library } from './library.svelte';
 export { accountKey, forgetAccounts, prefs, type Prefs } from './prefs.svelte';
 export { pictures } from './pictures.svelte';
 export { refresh, type RefreshState } from './refresh.svelte';
+export { copyErrorDetails } from './report';
 export { scenery } from './scenery.svelte';
 export { rememberScroll } from './scroll';
 export { session, type HistoryFilter } from './session.svelte';

@@ -4,12 +4,14 @@
   import { iconUrls } from '../domain/art';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
+  import { tip } from './tip.svelte';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string; rank: number;
     size?: number;
-    /** Set where no name stands next to it: the picture then says it, as a tooltip and to a screen reader. */
+    /** Set where no name stands next to it: the picture then says it to a screen reader and in a tooltip. Not enough for a
+        name that is nowhere else on the screen: a tooltip is out of reach for the keyboard. */
     alone?: boolean;
     /** Only for an item of another game than the open one. */
     game?: GameId;
@@ -23,7 +25,7 @@
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
 </script>
 
-<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}px" title={alone ? name : undefined}
+<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}px" {@attach tip(alone ? name : null)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
@@ -35,11 +37,11 @@
 <style>
   .icon {
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
-    border-radius: min(var(--radius), calc(var(--size) * 0.28)); background: var(--track); border: 1px solid transparent;
+    border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: 1px solid transparent;
   }
   .five { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 22%, transparent); }
   .four { border-color: var(--purple); background: color-mix(in srgb, var(--purple) 22%, transparent); }
-  .initial { font-weight: 600; font-size: calc(var(--size) * 0.42); line-height: 1; }
+  .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
   img.visible { opacity: 1; }
 </style>

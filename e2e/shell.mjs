@@ -48,7 +48,7 @@ await check('every page can be reached and shows itself', {}, async (page) => {
     await tab(page, name).click();
     await becomes(() => page.locator('#page h2').first().textContent(), name);
   }
-  await page.getByRole('button', { name: /^Wishtory/ }).click();
+  await page.getByRole('button', { name: /^Open settings/ }).click();
   await becomes(() => heading(page).textContent(), 'Wishtory');
   for (const [name, title = name] of [['Import and export'], ['Accounts'], ['Settings', 'Look'], ['About']]) {
     await tab(page, name).click();
@@ -130,7 +130,7 @@ await check('the account menu works with the keyboard and gives focus back', {},
   await page.keyboard.press('ArrowDown');
   assert.match(await focused(page), /^Lumine/);
   await page.keyboard.press('i');
-  assert.match(await focused(page), /^Import and export/);
+  assert.match(await focused(page), /^Import or export pulls/);
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('menu').count(), 0);
   assert.match(await focused(page), /^Account:/);
@@ -166,7 +166,7 @@ await check('two accounts with the same nickname', {
 });
 
 await check('a dialog keeps focus inside, closes in every way, and gives focus back', { query: '?gallery' }, async (page) => {
-  const button = page.locator('#dialog-button'), dialog = page.getByRole('dialog');
+  const button = page.locator('#dialog-button'), dialog = page.getByRole('alertdialog');
   const open = async () => { await button.focus(); await page.keyboard.press('Enter'); await dialog.waitFor(); };
   const closed = async () => { await becomes(() => dialog.count(), 0); assert.equal(await focused(page), 'dialog-button'); };
   await open();
@@ -177,7 +177,7 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   await page.keyboard.press('Escape');
   await closed();
   await open();
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Close this window' }).click();
   await closed();
   await open();
   await page.mouse.click(20, 400);
@@ -186,7 +186,17 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   await dialog.getByRole('button', { name: 'Delete 1,200 pulls' }).click();
   await closed();
 
-  await open(); // a press that starts inside and ends outside is a selection, not a click outside
+  await open(); // what was typed is not lost by a click beside the dialog
+  await dialog.getByRole('switch').press('Space');
+  await dialog.getByRole('switch').press('Space');
+  await page.mouse.click(20, 400);
+  assert.equal(await dialog.count(), 1);
+  await page.keyboard.press('Escape');
+  await closed();
+
+  await open();
+  assert.equal(await focused(page), 'Keep them', 'a question starts on the safe answer');
+  // a press that starts inside and ends outside is a selection, not a click outside
   const box = await dialog.boundingBox();
   await page.mouse.move(box.x + 60, box.y + 90);
   await page.mouse.down();
@@ -195,7 +205,7 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   assert.equal(await dialog.count(), 1);
 
   await page.evaluate(async () => { // closed and opened again in one moment: the first one's late event must not close the second
-    document.querySelector('dialog button[aria-label="Close"]').click();
+    document.querySelector('dialog button[aria-label="Close this window"]').click();
     await Promise.resolve();
     document.querySelector('#dialog-button').click();
   });
@@ -213,6 +223,54 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   assert.equal(await heading(page).textContent(), 'Genshin Impact');
   await page.keyboard.press('Escape');
   await closed();
+});
+
+await check('every icon button says its name and shortcut in a tooltip', {}, async (page) => {
+  const tooltip = page.getByRole('tooltip');
+  for (const [name, text] of [['Genshin Impact', 'Genshin ImpactCtrl+1'], ['Zenless Zone Zero', 'Zenless Zone ZeroCtrl+3'], ['Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is available', 'Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is availableCtrl+,'], ['Refresh', 'Read new pulls from GenshinCtrl+R']]) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.hover();
+    await becomes(async () => (await tooltip.count()) && (await tooltip.innerText()).trim(), text);
+    const [at, owner] = [await tooltip.boundingBox(), await button.boundingBox()];
+    assert.ok(at.x >= 0 && at.y >= 0 && at.x + at.width <= 1360 && (at.x >= owner.x + owner.width || at.y >= owner.y + owner.height), 'beside the button and inside the window');
+  }
+  await tooltip.hover(); // it can be reached and read with the pointer
+  await page.waitForTimeout(250);
+  assert.equal(await tooltip.count(), 1);
+  await page.mouse.move(600, 500);
+  await becomes(() => tooltip.count(), 0);
+
+  await page.keyboard.press('Tab');
+  await becomes(() => tooltip.innerText(), 'Genshin ImpactCtrl+1');
+  await page.keyboard.press('Tab');
+  await becomes(() => tooltip.innerText(), 'Honkai: Star RailCtrl+2');
+  await page.keyboard.press('Escape');
+  await becomes(() => tooltip.count(), 0);
+  assert.equal(await focused(page), 'Honkai: Star Rail');
+  await page.keyboard.press('Shift+Tab');
+  await becomes(() => tooltip.count(), 1);
+  await page.keyboard.press('Enter');
+  await becomes(() => tooltip.count(), 0);
+  assert.equal(await page.locator('[title]').count(), 0);
+});
+
+await check('the smallest window zoomed to 200% shows everything', { width: 490, height: 320 }, async (page) => {
+  await page.evaluate(async () => {
+    const { backend } = await import('/src/lib/backend/client.ts');
+    const { library, session } = await import('/src/lib/state/index.ts');
+    await backend.setAccountNickname('genshin', session.account.uid, 'Wise and Belle of the Random Play shop');
+    await library.reload();
+  });
+  await page.getByText('Wise and Belle of the Random Play shop').waitFor();
+  for (const key of ['Control+1', 'Control+2', 'Control+3', 'Control+,']) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('nav button, header *, #page')].filter((e) => {
+      const box = e.getBoundingClientRect();
+      return !e.closest('.visually-hidden') && box.width && (box.right > innerWidth || box.bottom > innerHeight || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow === 'hidden');
+    }).map((e) => e.outerHTML.slice(0, 80))), []);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 490);
+  }
 });
 
 await check('the shortcuts', {}, async (page) => {
@@ -236,7 +294,7 @@ await check('a refresh can be stopped, and names its own game', { query: '?slow=
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await page.keyboard.press('Control+2');
   await page.getByText(/^Genshin: Reading/).waitFor();
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Stop refresh' }).click();
   await page.getByText(/^Genshin: Refresh stopped/).waitFor({ timeout: 5000 });
   assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 1);
 });
@@ -254,7 +312,15 @@ await check('the link a person pastes does not stay in the window', { query: '?s
     await page.getByRole('menuitem', { name: 'Use a history link' }).click();
   };
   await open();
-  await page.getByRole('textbox', { name: 'History link' }).fill('https://example.com/log?authkey=SECRET');
+  const field = page.getByRole('textbox', { name: 'History link' });
+  await field.fill('example.com');
+  assert.equal(await page.getByRole('alert').count(), 0);
+  await page.keyboard.press('Tab');
+  await page.getByRole('alert').getByText('Paste the whole address').waitFor();
+  await page.getByRole('button', { name: 'Read pulls from link' }).click();
+  await becomes(() => field.evaluate((e) => document.activeElement === e), true);
+  await field.fill('https://example.com/log?authkey=SECRET');
+  assert.equal(await page.getByRole('alert').count(), 0);
   await page.getByRole('button', { name: 'Read pulls from link' }).click();
   await page.getByText(/Reading/).waitFor();
   assert.ok(!(await page.content()).includes('SECRET'));
@@ -288,7 +354,7 @@ await check('pictures stay after the catalog is loaded again', { query: '?galler
   await page.unroute(/enka\.network|githubusercontent/);
   await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
   await page.reload();
-  const shown = () => page.evaluate(() => [...document.querySelectorAll('[title="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
   await becomes(async () => (await shown()) > 10, true);
   await page.evaluate(async () => {
     const { catalog } = await import('/src/lib/state/index.ts');
@@ -312,6 +378,10 @@ await check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {
   await page.getByRole('alert').getByText('The history file is damaged.').waitFor();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('button', { name: 'Copy error details' }).first().click();
+  await page.getByText('Error details copied.').waitFor();
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Wishtory .*\nPage: overview, genshin\nError: database\nThe history file is damaged\.$/);
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.locator('[data-pity]').waitFor();
@@ -336,7 +406,7 @@ await check('theme, brightness and animations change at once and are kept', { st
   const light = await background();
   await page.getByLabel('Theme').selectOption('ocean');
   assert.notEqual(await background(), light);
-  await page.getByRole('switch', { name: 'Animations' }).press('Space');
+  await page.getByRole('switch', { name: 'Show animations' }).press('Space');
   await becomes(() => page.evaluate(() => document.documentElement.dataset.motion), 'off');
   const chosen = await background();
   await page.reload();

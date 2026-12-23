@@ -6,11 +6,12 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, session, toasts } from '../lib/state';
   import {
-    Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, VirtualList
+    Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), long = $state(false), locked = $state(false);
-  let nickname = $state('Lumine'), wrong = $state('http://example.com');
+  let nickname = $state('Lumine'), wrong = $state('http://example.com'), search = $state('');
+  let problem = $state<string | null>('Paste the whole address, starting with https://.');
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -25,17 +26,17 @@
   <Panel title="Buttons">
     {#snippet actions()}<Button small icon="copy">Copy</Button>{/snippet}
     <div class="row">
-      <Button kind="primary">Refresh</Button><Button>Export history</Button><Button kind="quiet">Not now</Button><Button kind="danger" icon="trash">Delete account</Button>
+      <Button kind="primary">Refresh</Button><Button {@attach tip('As a file for other trackers')}>Export history</Button><Button kind="quiet">Not now</Button><Button kind="danger" icon="trash">Delete account</Button>
     </div>
     <div class="row">
-      <Button kind="primary" busy>Refreshing</Button><Button disabled>Export history</Button><Button small icon="plus">Add folder</Button>
-      <IconButton icon="copy" label="Copy the link" /><IconButton icon="trash" label="Remove" disabled />
+      <Button kind="primary" busy>Refresh</Button><Button disabled>Export history</Button><Button small icon="plus">Add folder</Button>
+      <IconButton icon="copy" label="Copy as CSV" keys="Ctrl+C" /><IconButton icon="trash" label="Remove folder" disabled />
     </div>
     <div class="row">
       <Menu label="Example" items={[
         { label: 'Furina', checked: picked === 'Furina', onselect: () => { picked = 'Furina'; } },
         { label: 'Raiden Shogun', detail: 'With a second line', checked: picked === 'Raiden Shogun', onselect: () => { picked = 'Raiden Shogun'; } },
-        { label: 'Not possible now', disabled: true, onselect: () => {} },
+        { label: 'Not possible now', detail: 'After the refresh that is running', disabled: true, onselect: () => {} },
         { label: 'Open a dialog', icon: 'info', separate: true, onselect: () => { dialog = true; } }
       ]}>
         {#snippet trigger(props)}<Button {...props} icon="down" id="menu-button">{picked}</Button>{/snippet}
@@ -53,8 +54,8 @@
   <Panel title="Fields">
     <div class="row">
       <TextField label="Nickname" hint="Shown in place of the UID." maxlength={40} bind:value={nickname} />
-      <TextField label="History link" error="Paste the whole address, starting with https://." bind:value={wrong} />
-      <TextField label="Search items" hideLabel type="search" placeholder="Search items" value="" />
+      <TextField label="History link" bind:error={problem} bind:value={wrong} check={(v) => (v.startsWith('https://') ? null : 'Paste the whole address, starting with https://.')} />
+      <TextField label="Search" type="search" bind:value={search} />
     </div>
     <Switch label="Not available" checked={false} disabled />
     <Tabs label="Example tabs" controls="gallery-tab" selected={tab} onselect={(id) => { tab = id; }}
@@ -64,9 +65,12 @@
 
   <Panel title="Type and numbers">
     <p class="number" {@attach countUp(() => count)}></p>
-    <p style:font-size="var(--size-h3)" style:font-weight="600">Guaranteed featured</p>
-    <p class="muted">Soft pity in 13, <span class="gold">5★</span> and <span class="purple">4★</span></p>
     <h1>Heading one, Żółć, Чжун Ли</h1>
+    <h2>Heading two, a panel or a page</h2>
+    <h3>Guaranteed featured</h3>
+    <p>What a page says, in 16. Soft pity in 13, <span class="gold">5★</span> and <span class="purple">4★</span></p>
+    <p class="muted small">What goes with it, in 14.</p>
+    <p class="note">A time or a note, in 12: 21 December, 18:59</p>
     <Button small onclick={() => { count = count === 61 ? 1234 : 61; }}>Count to another number</Button>
   </Panel>
 
@@ -87,7 +91,7 @@
 
   <Panel title="Notices">
     <div class="stack">
-      <Notice>Reading Character event wish…{#snippet actions()}<Button small>Cancel</Button>{/snippet}</Notice>
+      <Notice>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}</Notice>
       <Notice kind="ok" onclose={() => {}}>10 new pulls saved.</Notice>
       <Notice kind="error" title="Genshin could not be refreshed" onclose={() => {}}>The sign-in in the history link has ended.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
       <Skeleton height={48} />
@@ -105,7 +109,7 @@
   </Panel>
 </div>
 
-<Dialog bind:open={dialog} {locked} title="Delete Lumine’s 1,200 pulls?">
+<Dialog bind:open={dialog} confirm {locked} title="Delete Lumine’s 1,200 pulls?">
   <p>A safety copy is kept on this PC, so you can bring them back from Accounts.</p>
   <Switch label="Cannot be closed right now" bind:checked={locked} />
   {#snippet actions()}
@@ -119,11 +123,12 @@
 </Dialog>
 
 <style>
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: var(--space-4); align-items: start; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: var(--space-4); align-items: start; }
   .row { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); margin-bottom: var(--space-4); }
   .stack { display: grid; gap: var(--space-3); }
-  .number { font: var(--number-weight) var(--size-number) / 1 var(--font-display); }
-  h1 { font-size: var(--size-h1); margin: var(--space-3) 0; }
+  .number { max-width: none; font: var(--display-weight) var(--size-number) / 1 var(--font-display); }
+  h1 { font-size: var(--size-h1); }
+  h1, h2, h3, h3 + p { margin-bottom: var(--space-2); }
   .line { display: flex; align-items: center; height: 100%; padding: 0 var(--space-5); border-bottom: 1px solid var(--line); }
   .day { font-weight: 600; background: var(--hover); }
 </style>

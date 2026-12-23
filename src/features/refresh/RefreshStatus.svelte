@@ -15,8 +15,8 @@
 {#if now.phase === 'running'}
   <Notice>
     {game}{now.message}
-    {#if now.progress}<span class="muted">Pool {now.progress.pool_index + 1} of {now.progress.pool_count}, {plural(now.progress.pulls, 'pull')} read</span>{/if}
-    {#snippet actions()}<Button small busy={now.cancelling} onclick={() => refresh.cancel()}>{now.cancelling ? 'Stopping' : 'Cancel'}</Button>{/snippet}
+    {#if now.progress}<span class="muted" aria-live="off">Pool {now.progress.pool_index + 1} of {now.progress.pool_count}, {plural(now.progress.pulls, 'pull')} read</span>{/if}
+    {#snippet actions()}<Button small busy={now.cancelling} onclick={() => refresh.cancel()}>Stop refresh</Button>{/snippet}
   </Notice>
 {:else if now.phase === 'done'}
   <Notice kind="ok" onclose={() => refresh.dismiss()}>

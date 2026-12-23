@@ -1,24 +1,26 @@
 <script lang="ts">
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import Icon, { type IconName } from './Icon.svelte';
+  import { tip } from './tip.svelte';
 
   interface Props extends HTMLButtonAttributes {
     icon: IconName;
-    /** What the button does. Shown as a tooltip and read out. */
+    /** What the button does, starting with a verb: "Copy the link". Its name for a screen reader and its tooltip. */
     label: string;
-    size?: number;
+    /** Its shortcut, shown in the tooltip: "Ctrl+C". */
+    keys?: string;
   }
-  let { icon, label, size = 18, class: extra, ...rest }: Props = $props();
+  let { icon, label, keys, class: extra, ...rest }: Props = $props();
 </script>
 
-<button type="button" title={label} aria-label={label} {...rest} class={['icon-button', extra]}><Icon name={icon} {size} /></button>
+<button type="button" aria-label={label} {...rest} class={['icon-button', extra]} {@attach tip(label, { keys })}><Icon name={icon} size={20} /></button>
 
 <style>
   .icon-button {
-    display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-control);
+    display: inline-grid; place-items: center; flex: none; width: var(--control-height-small); height: var(--control-height-small); border-radius: var(--radius-control);
     color: var(--muted); transition: transform var(--quick) var(--ease-out);
   }
   .icon-button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
-  .icon-button:active:not(:disabled) { transform: scale(0.94); }
+  .icon-button:active:not(:disabled) { transform: scale(0.97); }
   .icon-button:disabled { opacity: 0.5; }
 </style>

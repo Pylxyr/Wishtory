@@ -13,8 +13,8 @@
   import type { PageId } from './lib/domain/pages';
   import { motionOn } from './lib/motion';
   import Backdrop from './lib/scene/Backdrop.svelte';
-  import { catalog, clock, rememberScroll, scenery, session, startup, theme } from './lib/state';
-  import { Button, EmptyState, Skeleton, Toasts } from './lib/ui';
+  import { catalog, clock, copyErrorDetails, rememberScroll, scenery, session, startup, theme } from './lib/state';
+  import { Button, EmptyState, Skeleton, Toasts, Tooltip } from './lib/ui';
   import LoadError from './shell/LoadError.svelte';
   import PageBar from './shell/PageBar.svelte';
   import Rail from './shell/Rail.svelte';
@@ -41,7 +41,10 @@
   <main class="failed">
     <EmptyState title="Wishtory could not start">
       {startup.error?.message}
-      {#snippet actions()}<Button onclick={() => location.reload()}>Try again</Button>{/snippet}
+      {#snippet actions()}
+        <Button kind="primary" onclick={() => location.reload()}>Try again</Button>
+        <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(startup.error)}>Copy error details</Button>
+      {/snippet}
     </EmptyState>
   </main>
 {:else}
@@ -49,16 +52,20 @@
     <Rail />
     <main>
       <PageBar controls="page" />
-      <div class="status"><RefreshStatus /><LoadError /></div>
+      <!-- Always there, so that a screen reader hears what is added to it. -->
+      <div class="status" aria-live="polite"><RefreshStatus /><LoadError /></div>
       {#key session.view}
-        <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="tab-{session.page}" {@attach rememberScroll(session.view)}>
+        <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="tab-{session.page}" aria-busy={startup.phase === 'loading'} {@attach rememberScroll(session.view)}>
           {#if startup.phase === 'ready'}
             <svelte:boundary onerror={(e) => console.error(e)}>
               <Page />
-              {#snippet failed(_, reset)}
+              {#snippet failed(problem, reset)}
                 <EmptyState title="This page could not be shown">
                   Something went wrong while drawing it. Your saved history is not affected.
-                  {#snippet actions()}<Button onclick={reset}>Try again</Button>{/snippet}
+                  {#snippet actions()}
+                    <Button kind="primary" onclick={reset}>Try again</Button>
+                    <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(problem)}>Copy error details</Button>
+                  {/snippet}
                 </EmptyState>
               {/snippet}
             </svelte:boundary>
@@ -70,12 +77,14 @@
   <LinkDialog />
 {/if}
 <Toasts />
+<Tooltip />
 
 <style>
-  .app { position: relative; display: grid; grid-template-columns: 76px minmax(0, 1fr); height: 100%; }
+  .app { position: relative; display: grid; grid-template-columns: 80px minmax(0, 1fr); height: 100%; }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .status { display: grid; gap: var(--space-3); padding: 0 var(--gutter); }
   .page { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-6); }
   .page:focus-visible { outline-offset: -2px; }
+  @media (max-width: 979.98px) { .app { grid-template-columns: 64px minmax(0, 1fr); } }
   main.failed { position: relative; display: grid; place-content: center; height: 100%; padding: var(--gutter); }
 </style>
