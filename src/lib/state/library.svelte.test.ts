@@ -62,10 +62,12 @@ describe('library', () => {
     await library.reload();
     const { seen, stop } = watch(() => ({ open: session.account, label: library.pity?.[0].label }));
     const games: GameId[] = ['star_rail', 'zenless', 'genshin', 'zenless', 'star_rail', 'genshin', 'star_rail', 'zenless', 'star_rail', 'genshin'];
-    for (const game of games) {
+    const visits = { genshin: 0, star_rail: 0, zenless: 0 };
+    for (const [i, game] of games.entries()) {
       await session.openGame(game);
-      if (game !== 'zenless') await session.pickAccount(session.gameAccounts[1].uid);
-      if (Math.random() < 0.5) void library.reload();
+      flushSync();
+      if (game !== 'zenless') await session.pickAccount(session.gameAccounts[visits[game]++ % 2].uid);
+      if (i === 3 || i === 8) void library.reload();
       await new Promise((done) => setTimeout(done, 8));
       flushSync();
     }
@@ -73,7 +75,7 @@ describe('library', () => {
     flushSync();
     expect(seen.length).toBeGreaterThan(10);
     for (const { open, label } of seen) if (label) expect(label).toBe(`${open!.game}|${open!.uid}`);
-    expect(seen.at(-1)!.label).toBe('genshin|700246813');
+    expect(seen.at(-1)!.label).toBe('genshin|812345678');
     stop();
   });
 
