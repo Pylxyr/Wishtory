@@ -22,6 +22,9 @@ pub const VERSION: u32 = 6;
 // where a pull came from), may be the same pull as one that arrives later under another id.
 //
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
+//
+// `upgrade_notice` holds at most one row, written with the upgrade that dropped second copies of pulls and removed
+// when the person has read about it.
 const TABLES: &str = "
     CREATE TABLE accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,7 +49,10 @@ const TABLES: &str = "
     CREATE TABLE sync_marks (
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         wish_type TEXT NOT NULL, complete_to TEXT NOT NULL,
-        PRIMARY KEY (account_id, wish_type)) STRICT, WITHOUT ROWID;";
+        PRIMARY KEY (account_id, wish_type)) STRICT, WITHOUT ROWID;
+    CREATE TABLE upgrade_notice (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        pulls_saved_twice INTEGER NOT NULL, safety_copy_id TEXT NOT NULL) STRICT;";
 
 pub fn version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -74,14 +80,29 @@ pub fn check_not_newer(conn: &Connection) -> Result<(), AppError> {
 }
 
 /// Brings an empty or older file to [`VERSION`], in one transaction: a crash leaves the old file.
-pub fn upgrade(conn: &mut Connection, names: &Names) -> Result<(), AppError> {
+///
+/// `safety_copy` is the copy made just before. When the upgrade drops second copies of pulls, a notice that names it
+/// is saved with the result, so nobody finds pulls gone without being told.
+pub fn upgrade(
+    conn: &mut Connection,
+    names: &Names,
+    safety_copy: Option<&str>,
+) -> Result<(), AppError> {
     if version(conn)? == VERSION {
         return Ok(());
     }
     let old = has_old_history(conn)?;
     let tx = conn.transaction()?;
     if old {
-        carry_over(&tx, names)?;
+        let saved_twice = carry_over(&tx, names)?;
+        if saved_twice > 0
+            && let Some(safety_copy) = safety_copy
+        {
+            tx.execute(
+                "INSERT INTO upgrade_notice (id, pulls_saved_twice, safety_copy_id) VALUES (1, ?1, ?2)",
+                params![i64::try_from(saved_twice).unwrap_or(i64::MAX), safety_copy],
+            )?;
+        }
     } else {
         tx.execute_batch(TABLES)?;
     }
@@ -115,8 +136,9 @@ fn or_default(columns: &HashSet<String>, column: &str, default: &str) -> String 
 /// Older versions compared names, so a Paimon.moe file in English and a game in any other language stored every pull
 /// twice. The ids Wishtory gave the file's rows say which is which, and the rule for one pull in two sources (see
 /// `merge.rs`) settles them here: a refresh could only do it for the year the game still keeps. As many rows stay as
-/// the source with more of them has, so nothing is lost when one source knew less.
-fn carry_over(tx: &Transaction, names: &Names) -> Result<(), AppError> {
+/// the source with more of them has, so nothing is lost when one source knew less. Returns how many rows were such
+/// second copies.
+fn carry_over(tx: &Transaction, names: &Names) -> Result<usize, AppError> {
     let account_columns = columns(tx, "accounts")?;
     let pull_columns = columns(tx, "pulls")?;
     for table in ["accounts", "pulls"] {
@@ -149,8 +171,9 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<(), AppError> {
             accounts.insert(key, id);
         }
     }
+    let mut copies = 0;
     if !pull_columns.is_empty() {
-        let copies = carry_pulls(tx, names, &pull_columns, &mut accounts)?;
+        copies = carry_pulls(tx, names, &pull_columns, &mut accounts)?;
         if copies > 0 {
             wlog!(
                 Level::Info,
@@ -162,7 +185,7 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<(), AppError> {
     if !account_columns.is_empty() {
         tx.execute_batch("DROP TABLE old_accounts;")?;
     }
-    Ok(())
+    Ok(copies)
 }
 
 fn carry_pulls(

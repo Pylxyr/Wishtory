@@ -116,7 +116,7 @@ fn a_banner_is_found_by_the_servers_clock() {
 
 #[test]
 fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
-    // D12: 11:00 in Asia is 22:00 the evening before in America, and 04:00 in Europe. The second banner of a version
+    // 11:00 in Asia is 22:00 the evening before in America, and 04:00 in Europe. The second banner of a version
     // opens at the same hour of every server.
     let list = [
         event(
@@ -413,7 +413,7 @@ fn lost(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
 
 #[test]
 fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
-    // D3: Seele, Blade and Fu Xuan joined Star Rail's pool in 2025, Yunli, Argenti and Silver Wolf in 2026.
+    // Seele, Blade and Fu Xuan joined Star Rail's pool in 2025, Yunli, Argenti and Silver Wolf in 2026.
     for item in ["1102", "1205", "1208", "1221", "1302", "1006"] {
         assert!(
             lost(Game::Hkrpg, 8, Pool::Character, item, "2026-12-05 12:00:00"),
@@ -477,7 +477,7 @@ fn permanent_items_pulled_while_featured_are_not_losses() {
 
 #[test]
 fn a_banner_that_opens_with_a_version_is_open_the_evening_before_in_america() {
-    // D12: version 3.0 opened at 11:00 in Asia on 2022-08-24. The rules only name the day, so without a banner list
+    // Version 3.0 opened at 11:00 in Asia on 2022-08-24. The rules only name the day, so without a banner list
     // the hour has to come from the server's time zone.
     let rules = RuleSet::bundled();
     let tighnari = |zone, time: &str| {

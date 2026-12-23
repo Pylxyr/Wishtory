@@ -274,7 +274,7 @@ fn if_the_pulls_changed_after_the_review_the_impact_is_recomputed_first() {
 
 #[test]
 fn a_pull_that_was_only_filled_in_makes_a_review_stale() {
-    // D19: no pull came or went, but one now says which item it is.
+    // No pull came or went, but one now says which item it is.
     let w = World::new("stale-item", true);
     w.publish("2026-01-31 17:59:59");
     w.check(true);

@@ -232,7 +232,7 @@ fn merge_many_is_all_or_nothing() {
 fn a_new_pull_of_the_same_item_in_the_same_second_is_kept() {
     let folder = Folder::new("same-second");
     let db = folder.open();
-    // D9: two real ids are two real pulls, whether they come in one download or in two.
+    // Two real ids are two real pulls, whether they come in one download or in two.
     let first = stamped("1000", "Slingshot", "2025-01-01 10:00:00");
     let second = stamped("1001", "Slingshot", "2025-01-01 10:00:00");
     assert_eq!(
@@ -253,7 +253,7 @@ fn a_new_pull_of_the_same_item_in_the_same_second_is_kept() {
 fn a_file_copy_becomes_the_official_pull_and_keeps_its_real_id() {
     let folder = Folder::new("official-wins");
     let db = folder.open();
-    // D10: saved from a file under a made-up id, then seen on the server.
+    // Saved from a file under a made-up id, then seen on the server.
     let t = "2024-03-01 10:00:00";
     db.merge_many(&file(
         "1",
@@ -288,7 +288,7 @@ fn a_file_copy_becomes_the_official_pull_and_keeps_its_real_id() {
 fn copies_are_matched_by_what_the_item_is_in_whatever_language() {
     let folder = Folder::new("language");
     let db = folder.open();
-    // D2: English from a file, Japanese from the game.
+    // English from a file, Japanese from the game.
     let t = "2024-01-05 03:04:05";
     let mut jean = stamped("1000000000000000001", "Jean", t);
     jean.rank_type = 5;
@@ -312,7 +312,7 @@ fn copies_are_matched_by_what_the_item_is_in_whatever_language() {
 fn both_character_banners_of_genshin_are_one_pool_when_copies_are_matched() {
     let folder = Folder::new("second-banner");
     let db = folder.open();
-    // D11: a file that knows only the pool says 301, the game says 400.
+    // A file that knows only the pool says 301, the game says 400.
     let t = "2024-01-05 03:04:05";
     db.merge_many(&file("1", 8, vec![stamped("pmoe-1", "Bennett", t)]))
         .unwrap();
@@ -332,7 +332,7 @@ fn both_character_banners_of_genshin_are_one_pool_when_copies_are_matched() {
 fn what_the_game_says_repairs_a_wrong_row_and_a_file_never_does_the_reverse() {
     let folder = Folder::new("repair");
     let db = folder.open();
-    // D8: the file had the wrong item, rank, wish and time for this id.
+    // The file had the wrong item, rank, wish and time for this id.
     let wrong = stamped("77", "Wrong", "2024-01-05 11:04:05");
     db.merge_many(&file("1", 8, vec![wrong.clone()])).unwrap();
     let mut right = stamped("77", "Jean", "2024-01-05 03:04:05");
@@ -702,7 +702,7 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
 
 #[test]
 fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
-    // D2, for the histories it already happened to: also those older than what a refresh can still read.
+    // Older versions matched copies by name. This also has to reach pulls too old for the game to send again.
     let (one, two) = ("2021-01-05 03:04:05", "2021-01-06 03:04:05");
     let paimon = |n: u32, time: &str, wish: &str, name: &str| {
         old_pull(
@@ -865,7 +865,6 @@ fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
 
 #[test]
 fn a_file_that_is_damaged_or_from_a_newer_version_is_left_alone() {
-    // D21
     let folder = Folder::new("damaged");
     let bytes = vec![b'x'; 8192];
     std::fs::write(folder.file(), &bytes).unwrap();
@@ -1009,6 +1008,142 @@ fn a_safety_copy_from_an_older_version_is_brought_up_to_date() {
         db.names().catalog().items.len(),
         Catalog::bundled().items.len()
     );
+}
+
+/// The ids and names in a database file of an older version, read without Wishtory.
+fn rows_in_old_file(path: &Path) -> Vec<(String, String)> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut query = conn.prepare("SELECT id, name FROM pulls").unwrap();
+    let mut rows: Vec<(String, String)> = query
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_upgrade_that_drops_second_copies_says_so_until_it_is_dismissed() {
+    let folder = Folder::new("notice");
+    old_file(&folder, 5, &old_rows());
+    let everything = rows_in_old_file(&folder.file());
+    let db = folder.open();
+    let notice = db.upgrade_notice().unwrap().unwrap();
+    assert_eq!(notice.pulls_saved_twice, 1);
+    assert_eq!(notice.safety_copy_id, db.list_safety_copies()[0].id);
+
+    // The copy it names has every row of both sources, as the older version left them.
+    let copy = db
+        .safety_folder()
+        .unwrap()
+        .join(format!("{}.db", notice.safety_copy_id));
+    assert_eq!(rows_in_old_file(&copy), everything);
+    assert_eq!(everything.len(), old_rows().len());
+    assert!(everything.iter().any(|(id, _)| id == "pmoe-3-1"));
+
+    drop(db);
+    let db = folder.open();
+    assert_eq!(db.upgrade_notice().unwrap(), Some(notice));
+    db.dismiss_upgrade_notice().unwrap();
+    assert_eq!(db.upgrade_notice().unwrap(), None);
+    drop(db);
+    assert_eq!(folder.open().upgrade_notice().unwrap(), None);
+
+    // Nothing dropped, nothing to say.
+    let folder = Folder::new("notice-none");
+    let rows: Vec<Pull> = old_rows()
+        .into_iter()
+        .filter(|p| !p.id.starts_with("pmoe-"))
+        .collect();
+    old_file(&folder, 5, &rows);
+    assert_eq!(folder.open().upgrade_notice().unwrap(), None);
+    assert_eq!(
+        Folder::new("notice-new").open().upgrade_notice().unwrap(),
+        None
+    );
+}
+
+#[test]
+fn bringing_back_the_copy_of_an_upgrade_gives_the_same_history_once() {
+    let folder = Folder::new("notice-restore");
+    old_file(&folder, 5, &old_rows());
+    let db = folder.open();
+    let settled = db.pulls_for("hk4e", "600000001").unwrap();
+    let notice = db.upgrade_notice().unwrap().unwrap();
+    let copy = db
+        .safety_folder()
+        .unwrap()
+        .join(format!("{}.db", notice.safety_copy_id));
+    let original = std::fs::read(&copy).unwrap();
+    let same = |db: &Db| {
+        let now = db.pulls_for("hk4e", "600000001").unwrap();
+        assert_eq!(format!("{now:?}"), format!("{settled:?}"));
+        assert_eq!(std::fs::read(&copy).unwrap(), original);
+    };
+
+    // It is upgraded again and settles the same rows, so nothing is different, and nothing is said a second time.
+    db.restore_safety_copy(&notice.safety_copy_id).unwrap();
+    same(&db);
+    assert_eq!(db.upgrade_notice().unwrap().as_ref(), Some(&notice));
+    db.dismiss_upgrade_notice().unwrap();
+    db.restore_safety_copy(&notice.safety_copy_id).unwrap();
+    same(&db);
+    assert_eq!(db.upgrade_notice().unwrap(), None);
+
+    // The next start finds a history of this version: no upgrade, no copy, no notice.
+    let copies = db.list_safety_copies().len();
+    drop(db);
+    let db = folder.open();
+    same(&db);
+    assert_eq!(db.list_safety_copies().len(), copies);
+    assert_eq!(db.upgrade_notice().unwrap(), None);
+}
+
+#[test]
+fn the_copy_made_before_an_upgrade_is_never_pushed_out() {
+    let folder = Folder::new("notice-rotation");
+    old_file(&folder, 5, &old_rows());
+    let db = folder.open();
+    let id = db.upgrade_notice().unwrap().unwrap().safety_copy_id;
+    for n in 0..7 {
+        db.merge("hk4e", "1", 8, &[pull(&n.to_string(), "Jean")])
+            .unwrap();
+        db.clear_all_history().unwrap();
+    }
+    let copies = db.list_safety_copies();
+    let clears = copies.iter().filter(|c| c.reason == SafetyReason::Clear);
+    assert_eq!((clears.count(), copies.len()), (5, 6));
+    assert!(copies.iter().any(|c| c.id == id));
+    db.restore_safety_copy(&id).unwrap();
+    assert_eq!(ids(&db, "hk4e", "600000001").len(), 6);
+}
+
+#[test]
+fn an_upgrade_that_was_cut_short_does_not_fill_the_disk_with_copies() {
+    let folder = Folder::new("notice-again");
+    old_file(&folder, 5, &old_rows());
+    let backups = safety::folder(&folder.file());
+    // Two starts that ended right after the copy was made.
+    let start = || {
+        let conn = Connection::open(folder.file()).unwrap();
+        safety::create(&conn, &backups, SafetyReason::Upgrade, None).unwrap()
+    };
+    let first = start();
+    assert_eq!(start(), first);
+    // The older version was used once more in between: this is another history.
+    Connection::open(folder.file())
+        .unwrap()
+        .execute("DELETE FROM pulls WHERE id = '7'", [])
+        .unwrap();
+    let db = folder.open();
+    let copies = db.list_safety_copies();
+    assert_eq!(copies.len(), 2);
+    let notice = db.upgrade_notice().unwrap().unwrap();
+    assert_ne!(notice.safety_copy_id, first);
+    assert!(copies.iter().any(|c| c.id == notice.safety_copy_id));
+    let left = std::fs::read_dir(&backups).unwrap().count();
+    assert_eq!(left, 2, "and no unfinished file");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use wishtory_core::{
         self, BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog, GameMeta,
         LogEntry,
     },
-    db::SafetyCopy,
+    db::{SafetyCopy, UpgradeNotice},
     error::{ApiError, AppError},
     impact::AffectedPull,
     insights::{HistoryTable, Insights, PoolPity, PoolStars, PullPlan},
@@ -82,6 +82,22 @@ pub async fn list_safety_copies(shell: State<'_, Shell>) -> Reply<Vec<SafetyCopy
 #[tauri::command]
 pub async fn restore_safety_copy(shell: State<'_, Shell>, id: String) -> Reply<()> {
     Ok(shell.app()?.restore_safety_copy(id).await?)
+}
+
+/// Shows the folder of the safety copies in the file manager.
+#[tauri::command]
+pub async fn open_safety_folder(shell: State<'_, Shell>) -> Reply<()> {
+    Ok(shell.app()?.open_safety_folder().await?)
+}
+
+#[tauri::command]
+pub async fn get_upgrade_notice(shell: State<'_, Shell>) -> Reply<Option<UpgradeNotice>> {
+    Ok(shell.app()?.upgrade_notice().await?)
+}
+
+#[tauri::command]
+pub async fn dismiss_upgrade_notice(shell: State<'_, Shell>) -> Reply<()> {
+    Ok(shell.app()?.dismiss_upgrade_notice().await?)
 }
 
 // ---- What the saved pulls say ----

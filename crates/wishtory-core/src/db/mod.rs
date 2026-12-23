@@ -11,7 +11,7 @@ mod schema;
 mod tests;
 
 pub use merge::{Saved, SyncMarks};
-pub use safety::{SafetyCopy, SafetyReason};
+pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{
     catalog::Catalog,
@@ -135,7 +135,7 @@ fn damaged(path: &Path) -> AppError {
     let folder = safety::folder(path);
     let advice = match safety::list(&folder).first() {
         Some(copy) => format!(
-            "To go back to the newest safety copy, move that file somewhere else, copy \"{}\" from {} to its place and give it the name \"{}\".",
+            "To go back to the newest safety copy, move that file somewhere else, copy \"{}.db\" from {} to its place and give it the name \"{}\".",
             copy.id,
             folder.display(),
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -178,6 +178,7 @@ impl Db {
         };
         let old = schema::has_old_history(&conn).map_err(readable)?;
         schema::check_not_newer(&conn)?;
+        let mut safety_copy = None;
         if old {
             let sound: String = conn
                 .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
@@ -185,12 +186,13 @@ impl Db {
             if sound != "ok" {
                 return Err(damaged(path));
             }
-            safety::create(&conn, &safety::folder(path), SafetyReason::Upgrade, None)?;
+            let id = safety::create(&conn, &safety::folder(path), SafetyReason::Upgrade, None)?;
+            safety_copy = Some(id);
         }
         // WAL with `synchronous = NORMAL` cannot corrupt the file on a crash; at worst a power cut loses the last few
         // commits, which the next refresh downloads again. It makes every merge noticeably cheaper.
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
-        schema::upgrade(&mut conn, &names)?;
+        schema::upgrade(&mut conn, &names, safety_copy.as_deref())?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         items::identify(&mut conn, &names)?;
         let mut readers = Vec::with_capacity(READERS);
@@ -556,6 +558,34 @@ impl Db {
     /// Newest first.
     pub fn list_safety_copies(&self) -> Vec<SafetyCopy> {
         safety::list(&safety::folder(&self.path))
+    }
+
+    /// The folder the safety copies lie in, once there is one.
+    pub fn safety_folder(&self) -> Option<PathBuf> {
+        let folder = safety::folder(&self.path);
+        folder.is_dir().then_some(folder)
+    }
+
+    /// What the upgrade of this history did that the person has not dismissed yet.
+    pub fn upgrade_notice(&self) -> Result<Option<UpgradeNotice>, AppError> {
+        Ok(self
+            .reader()
+            .query_row(
+                "SELECT pulls_saved_twice, safety_copy_id FROM upgrade_notice",
+                [],
+                |r| {
+                    Ok(UpgradeNotice {
+                        pulls_saved_twice: r.get(0)?,
+                        safety_copy_id: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn dismiss_upgrade_notice(&self) -> Result<(), AppError> {
+        self.conn().execute("DELETE FROM upgrade_notice", [])?;
+        Ok(())
     }
 
     /// Replaces the whole history with a safety copy. The present one is copied first, so this can be undone too.

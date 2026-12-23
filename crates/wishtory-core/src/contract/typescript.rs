@@ -96,7 +96,7 @@ fn contract() -> String {
             releases::ApplyResult, contract::CatalogHistoryEntry;
         "Import, export, backup":
             uigf::ExportFormat, uigf::ImportSummary, contract::CloudState, contract::CloudStatus,
-            contract::CloudBackup, db::SafetyCopy;
+            contract::CloudBackup, db::SafetyCopy, db::UpgradeNotice;
         "App":
             about::Credit, about::CreditGroup, about::About, update::AppUpdate, contract::LogLevel,
             contract::LogEntry, error::ErrorCode, error::ApiError;

@@ -51,8 +51,18 @@ fn a_second_copy_on_the_same_data_is_refused() {
 }
 
 #[tokio::test]
+async fn the_folder_of_the_safety_copies_is_only_opened_when_there_is_one() {
+    let folder = Folder::new("no-copies");
+    let app = App::open(&folder.0).unwrap();
+    let text = app.open_safety_folder().await.unwrap_err().to_string();
+    assert!(text.contains("no safety copies yet"), "{text}");
+    assert_eq!(app.upgrade_notice().await.unwrap(), None);
+    app.dismiss_upgrade_notice().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_japanese_history_from_an_older_version_has_ids_and_results_right_after_the_upgrade() {
-    // Review focus 1: no refresh, no import, only opening the app.
+    // No refresh, no import, only opening the app.
     let folder = Folder::new("japanese");
     std::fs::create_dir_all(&folder.0).unwrap();
     let conn = rusqlite::Connection::open(folder.0.join("wishtory.db")).unwrap();
@@ -97,7 +107,6 @@ async fn a_japanese_history_from_an_older_version_has_ids_and_results_right_afte
 
 #[tokio::test]
 async fn an_analysis_is_kept_until_its_account_changes() {
-    // P4
     let folder = Folder::new("kept");
     let app = App::open(&folder.0).unwrap();
     app.db

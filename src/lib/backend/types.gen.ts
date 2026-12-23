@@ -493,6 +493,14 @@ export type SafetyCopy = {
   reason: "upgrade" | "clear" | "delete_account" | "restore",
 };
 
+/** What an upgrade did that the person should know. Kept until it is dismissed. Bringing the copy back upgrades it again, with the same result. Only the file itself still holds the rows as they were, for an older Wishtory or another tool to read. */
+export type UpgradeNotice = {
+  /** Pulls that were there twice, from a Paimon.moe file and from the game, and are now there once. */
+  pulls_saved_twice: number,
+  /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
+  safety_copy_id: string,
+};
+
 // ---- App ----
 
 export type Credit = {

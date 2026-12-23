@@ -204,7 +204,7 @@ fn insights_add_up() {
 
 #[test]
 fn a_record_is_measured_against_the_odds_of_its_own_time() {
-    // D16: half of these tosses were made before Capturing Radiance.
+    // Half of these tosses were made before Capturing Radiance.
     let mut pulls = history(Game::Hk4e, "301", [5, 5, 5, 5]);
     for p in &mut pulls[2..] {
         p.time.replace_range(..10, "2025-06-01");
@@ -246,7 +246,6 @@ fn luck_is_left_out_where_it_cannot_be_told() {
 
 #[test]
 fn accounts_with_next_to_nothing_get_true_numbers_and_no_nan() {
-    // Review focus 4.
     let nullable = [
         "soft_pity",
         "guaranteed",
@@ -325,7 +324,7 @@ fn highlights_are_the_new_five_stars_with_their_result() {
 
 #[test]
 fn history_of_50k_pulls_is_columns_and_under_4_mb() {
-    // P2: the old answer was one object per pull and 14 MB.
+    // One object per pull would be 14 MB.
     let pulls: Vec<Pull> = (0..50_000)
         .map(|n| {
             let mut p = pull(

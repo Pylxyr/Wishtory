@@ -423,7 +423,7 @@ async fn a_download_reads_every_page_and_marks_how_far_each_wish_is_complete() {
 
 #[tokio::test]
 async fn pulls_known_only_from_a_file_do_not_end_a_download_early() {
-    // D7: the newest pulls came from a file, everything older is only on the server.
+    // The newest pulls came from a file, everything older is only on the server.
     let (server, _) = serve(Pretend {
         records: weapons(1..=60),
         ..Pretend::default()

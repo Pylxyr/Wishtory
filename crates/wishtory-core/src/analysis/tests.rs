@@ -100,7 +100,7 @@ fn a_loss_makes_the_next_one_certain_and_the_one_after_that_open() {
         (Game::Hkrpg, "12", Pool::Weapon, "23013", "23020"),
         (Game::Nap, "2", Pool::Character, "1181", "1391"),
         (Game::Nap, "3", Pool::Weapon, "14102", "14999"),
-        // D20: the collaboration warps know a loss too.
+        // The collaboration warps know a loss too.
         (Game::Hkrpg, "21", Pool::Collab, "1003", "9001"),
         (Game::Hkrpg, "22", Pool::CollabWeapon, "23013", "9002"),
     ] {
@@ -135,7 +135,7 @@ fn a_history_from_the_first_day_knows_that_nothing_was_guaranteed() {
 
 #[test]
 fn an_item_is_recognised_in_any_language_and_without_an_id() {
-    // D1: a game that runs in Japanese, saved before ids were filled in.
+    // A game that runs in Japanese, saved before ids were filled in.
     for (game, wish, rank_five) in [
         (Game::Hk4e, "301", "ディルック"),
         (Game::Hk4e, "301", "Diluc"),
@@ -257,7 +257,7 @@ fn pools_out_of_season_are_hidden_until_used() {
 
 #[test]
 fn the_beginners_wish_of_genshin_has_no_counter_to_ninety() {
-    // D22: it ends after 20 pulls, so "of 90" would be wrong.
+    // It ends after 20 pulls, so "of 90" would be wrong.
     let a = of_rows(
         Game::Hk4e,
         &[("100", 3, "a"), ("100", 4, "b"), ("100", 5, JEAN)],
@@ -283,7 +283,7 @@ fn the_beginners_wish_of_genshin_has_no_counter_to_ninety() {
 
 #[test]
 fn a_five_star_does_not_start_the_four_star_count_again() {
-    // D15: the 5★ is pull 5, the 4★ pull 11.
+    // The 5★ is pull 5, the 4★ pull 11.
     let rows: Vec<Row<'_>> = (1..=14)
         .map(|n| {
             (
@@ -306,7 +306,7 @@ fn a_five_star_does_not_start_the_four_star_count_again() {
 
 #[test]
 fn a_gap_in_the_history_is_said_and_left_out_of_averages() {
-    // D13: two blocks of 60 pulls without a 5★ cannot be one run of 120.
+    // Two blocks of 60 pulls without a 5★ cannot be one run of 120.
     let mut rows = vec![("301", 5, JEAN), ("301", 3, "x"), ("301", 5, LIMITED)];
     rows.extend([("301", 3, "x"); 120]);
     let a = of_rows(Game::Hk4e, &rows);
@@ -335,7 +335,7 @@ fn a_gap_in_the_history_is_said_and_left_out_of_averages() {
 
 #[test]
 fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
-    // D14: the first 5★ says "at least 2 pulls", the second exactly 4.
+    // The first 5★ says "at least 2 pulls", the second exactly 4.
     let a = of_rows(
         Game::Hk4e,
         &[

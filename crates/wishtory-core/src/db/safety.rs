@@ -1,5 +1,8 @@
 //! Copies of the whole history, made before anything that cannot be undone. They lie in `backups` beside the
-//! database, the newest five are kept, and any of them can be brought back.
+//! database, and any of them can be brought back.
+//!
+//! The newest five are kept, and besides them every copy made before an upgrade: that one is the only history nobody
+//! has converted yet, and it is the only file an older Wishtory can still read.
 
 use super::schema;
 use crate::{clock, error::AppError, identity::Names};
@@ -50,6 +53,19 @@ pub struct SafetyCopy {
     pub size: u64,
     #[cfg_attr(test, ts(inline))]
     pub reason: SafetyReason,
+}
+
+/// What an upgrade did that the person should know. Kept until it is dismissed.
+///
+/// Bringing the copy back upgrades it again, with the same result. Only the file itself still holds the rows as they
+/// were, for an older Wishtory or another tool to read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UpgradeNotice {
+    /// Pulls that were there twice, from a Paimon.moe file and from the game, and are now there once.
+    pub pulls_saved_twice: u32,
+    /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
+    pub safety_copy_id: String,
 }
 
 /// The folder of the copies that belong to a database file.
@@ -117,8 +133,20 @@ pub fn list(folder: &Path) -> Vec<SafetyCopy> {
     copies
 }
 
-/// Copies the database behind `conn` and removes the oldest copies beyond the ones kept. `spare` is a copy that must
-/// stay whatever its age (the one being restored).
+fn file(folder: &Path, id: &str) -> PathBuf {
+    folder.join(format!("{id}.{EXTENSION}"))
+}
+
+/// Whether two files hold the same. A file that cannot be read is like no other.
+fn same_content(a: &Path, b: &Path) -> bool {
+    let size = |path| std::fs::metadata(path).map(|m| m.len()).ok();
+    size(a).is_some()
+        && size(a) == size(b)
+        && matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Copies the database behind `conn`, removes the oldest copies beyond the ones kept and returns the id of the new
+/// one. `spare` is a copy that must stay whatever its age (the one being restored).
 ///
 /// # Errors
 /// When the copy cannot be written; whatever was to follow must then not happen.
@@ -148,24 +176,38 @@ pub fn create(
                 format!("{base}-{n}")
             }
         })
-        .map(|id| (id.clone(), folder.join(format!("{id}.{EXTENSION}"))))
+        .map(|id| (id.clone(), file(folder, &id)))
         .find(|(_, path)| !path.exists())
         .ok_or_else(|| failed(&"no free name"))?;
     // Written under another name first, so a copy that was cut short is never listed as one.
     let unfinished = folder.join(format!("{id}.part"));
     let _ = std::fs::remove_file(&unfinished);
-    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])
-        .map_err(|e| failed(&e))
+    let written = conn
+        .execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])
+        .map_err(|e| failed(&e));
+    // An upgrade that was cut short starts again from the same history. Its copies are never removed, so a second one
+    // of the same content would only fill the disk.
+    if written.is_ok()
+        && reason == SafetyReason::Upgrade
+        && let Some(same) = list(folder).into_iter().find(|copy| {
+            copy.reason == reason && same_content(&file(folder, &copy.id), &unfinished)
+        })
+    {
+        let _ = std::fs::remove_file(&unfinished);
+        return Ok(same.id);
+    }
+    written
         .and_then(|_| std::fs::rename(&unfinished, &path).map_err(|e| failed(&e)))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&unfinished);
         })?;
     for old in list(folder)
         .iter()
+        .filter(|copy| copy.reason != SafetyReason::Upgrade)
         .skip(KEEP)
         .filter(|copy| Some(copy.id.as_str()) != spare)
     {
-        let _ = std::fs::remove_file(folder.join(format!("{}.{EXTENSION}", old.id)));
+        let _ = std::fs::remove_file(file(folder, &old.id));
     }
     Ok(id)
 }
@@ -186,7 +228,7 @@ pub fn restore(
     }
     let source = folder.join("restoring.part");
     let result = (|| {
-        std::fs::copy(folder.join(format!("{id}.{EXTENSION}")), &source)?;
+        std::fs::copy(file(folder, id), &source)?;
         // A copy made before an upgrade is brought to the present tables first; the kept file stays as it was.
         let mut copy = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let sound: String = copy.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
@@ -197,7 +239,9 @@ pub fn restore(
             ));
         }
         schema::check_not_newer(&copy)?;
-        schema::upgrade(&mut copy, names)?;
+        // Pulls that were there twice are settled again. The person was told when it happened first, so this leaves
+        // the notice as it is: still there, or dismissed.
+        schema::upgrade(&mut copy, names, None)?;
         copy.close().map_err(|(_, e)| e)?;
         create(conn, folder, SafetyReason::Restore, Some(id))?;
         conn.execute("ATTACH DATABASE ?1 AS copy", [source.to_string_lossy()])?;

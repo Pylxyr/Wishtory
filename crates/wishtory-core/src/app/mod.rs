@@ -6,11 +6,12 @@ mod analyses;
 mod tests;
 
 use crate::{
+    about,
     analysis::GameData,
     catalog::{BannerStore, CatalogStore, ReleaseStore},
     cloud::Cloud,
     contract::{BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog},
-    db::{Db, SafetyCopy},
+    db::{Db, SafetyCopy, UpgradeNotice},
     discover,
     error::{ApiError, AppError},
     fetch::RefreshProgress,
@@ -314,6 +315,38 @@ impl App {
                     .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
             })
             .await
+    }
+
+    /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
+    pub async fn open_safety_folder(&self) -> Result<(), AppError> {
+        self.db
+            .run(|db| {
+                let folder = db.safety_folder().ok_or_else(|| {
+                    AppError::Message(
+                        "There are no safety copies yet. Wishtory makes one before it deletes or converts anything."
+                            .into(),
+                    )
+                })?;
+                folder
+                    .to_str()
+                    .and_then(|path| about::open_in_browser(path).ok())
+                    .ok_or_else(|| {
+                        AppError::Message(format!(
+                            "Wishtory could not open the folder. Your safety copies are in {}.",
+                            folder.display()
+                        ))
+                    })
+            })
+            .await
+    }
+
+    /// What an upgrade did that the person has not dismissed yet.
+    pub async fn upgrade_notice(&self) -> Result<Option<UpgradeNotice>, AppError> {
+        self.db.run(Db::upgrade_notice).await
+    }
+
+    pub async fn dismiss_upgrade_notice(&self) -> Result<(), AppError> {
+        self.db.run(Db::dismiss_upgrade_notice).await
     }
 
     // ---- What the saved pulls say ----
