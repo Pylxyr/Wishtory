@@ -253,3 +253,16 @@ async fn an_import_with_new_pulls_makes_a_cloud_backup_due() {
     assert_eq!(app.import_file(path.into()).await.unwrap().added, 0);
     assert!(!due());
 }
+
+#[test]
+fn a_data_folder_that_cannot_be_used_is_named_with_what_to_do() {
+    let folder = Folder::new("no-folder");
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let in_the_way = folder.0.join("a-file");
+    std::fs::write(&in_the_way, "").unwrap();
+    let error = App::open(&in_the_way).err().unwrap().to_string();
+    assert!(
+        error.contains(in_the_way.to_str().unwrap()) && error.contains("start Wishtory again"),
+        "{error}"
+    );
+}

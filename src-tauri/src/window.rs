@@ -103,13 +103,23 @@ fn place_on_axis(value: i64) -> i32 {
     value.try_into().unwrap_or_default()
 }
 
-/// Where the window goes instead, or `None` when it can stay. It can when nine tenths of it are on screens, whichever:
-/// a window may lie across two of them, and Windows counts an invisible frame. Otherwise it goes completely onto the
-/// screen it shares most with, or the first one, no larger than that screen.
+/// What a window may reach over the edge of a screen: Windows counts an invisible frame around it.
+const FRAME: i64 = 16;
+
+/// Where the window goes instead, or `None` when it can stay. It can when nine tenths of it are on screens, whichever
+/// (it may lie across two of them), and it is not too large for them. Otherwise it goes completely onto the screen it
+/// shares most with, or the first one, no larger than that screen.
 fn fit(window: Area, screens: &[Area]) -> Option<Area> {
-    let seen: i64 = screens.iter().map(|s| window.shared_with(s)).sum();
+    let touched: Vec<&Area> = screens
+        .iter()
+        .filter(|s| window.shared_with(s) > 0)
+        .collect();
+    let seen: i64 = touched.iter().map(|s| window.shared_with(s)).sum();
     let all = window.width * window.height;
-    if all == 0 || seen * 10 >= all * 9 {
+    let wide = touched.iter().map(|s| s.width).sum::<i64>() + FRAME;
+    let tall = touched.iter().map(|s| s.height).max().unwrap_or_default() + FRAME;
+    let fits = window.width <= wide && window.height <= tall;
+    if all == 0 || seen == all || (fits && seen * 10 >= all * 9) {
         return None;
     }
     // The first of equals, so the main screen when the window is on none.
@@ -179,12 +189,24 @@ mod tests {
                 &[laptop],
                 Some(area(0, 0, 1920, 1040)),
             ),
+            // The first start on a small screen: only the last lines are missing, but they stay out of reach.
+            (
+                area(100, -20, 1240, 839),
+                &[area(0, 0, 1440, 800)],
+                Some(area(100, 0, 1240, 800)),
+            ),
+            (
+                area(-40, 0, 1240, 700),
+                &[area(0, 0, 1152, 820)],
+                Some(area(0, 0, 1152, 700)),
+            ),
             // The left monitor is still there.
             (area(-1800, 100, 1240, 800), &[laptop, left], None),
             (area(300, 100, 1240, 800), &[laptop, left], None),
             // Across both, and snapped to an edge with the frame Windows does not draw.
             (area(-600, 100, 1240, 800), &[laptop, left], None),
             (area(-7, 0, 974, 1047), &[laptop], None),
+            (area(-2567, -7, 4494, 1054), &[laptop, left], None),
             // Partly under the left monitor, which it shares more with.
             (
                 area(-1000, 1300, 1240, 800),

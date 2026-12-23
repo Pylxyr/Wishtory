@@ -102,6 +102,13 @@ pub struct App {
     _instance_lock: std::fs::File,
 }
 
+fn unusable(dir: &Path, e: &std::io::Error) -> AppError {
+    AppError::Io(format!(
+        "Wishtory cannot use the folder for your history, {} ({e}). Make sure it is a folder you can write to, then start Wishtory again.",
+        dir.display()
+    ))
+}
+
 /// Takes the exclusive lock on the data folder, or says that another copy of Wishtory has it. A file
 /// system that cannot lock (some network shares) is not a reason to refuse to start.
 fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
@@ -109,7 +116,8 @@ fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("wishtory.lock"))?;
+        .open(dir.join("wishtory.lock"))
+        .map_err(|e| unusable(dir, &e))?;
     match file.try_lock() {
         Err(std::fs::TryLockError::WouldBlock) => Err(AppError::Message(
             "Wishtory is already open. Close the other window first: two copies must not use the same data."
@@ -122,7 +130,7 @@ fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
 impl App {
     /// Opens Wishtory's data in `dir`, creating it when there is none.
     pub fn open(dir: &Path) -> Result<Self, AppError> {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| unusable(dir, &e))?;
         let instance_lock = lock_data_dir(dir)?;
         let feeds = ReleaseStore::open(dir);
         let db = Db::open_with(&dir.join("wishtory.db"), feeds.catalog.current())?;
