@@ -23,12 +23,12 @@ void main() {
   float slant = q.x + q.y * .42;
   // Two layers of ramps at their own speeds. The noise only opens and closes them.
   float a = fract(slant * .46 - t * .30), b = fract(-slant * .31 - q.y * .10 - t * .17 + .35);
-  float one = ramp(a, .74) * smoothstep(.36, .74, w.x * .7 + v.x * .3);
-  float two = ramp(b, .62) * smoothstep(.40, .76, w.y * .7 + v.y * .3);
+  float one = ramp(a, .74) * (.12 + .88 * smoothstep(.30, .66, w.x * .7 + v.x * .3));
+  float two = ramp(b, .62) * (.12 + .88 * smoothstep(.32, .68, w.y * .7 + v.y * .3));
   // Sound rings from a speaker that wanders outside the picture.
   vec2 speaker = vec2(uAspect * (1.02 + .06 * sin(t * .7)), -.10 + .08 * cos(t * .9));
   float r = length(q - speaker);
-  float ring = pow(.5 + .5 * sin(r * 21. - uTime * .55), 3.) * smoothstep(1.35, .15, r) * (.35 + .65 * w.z);
+  float ring = pow(.5 + .5 * sin(r * 19. - uTime * .55), 2.5) * smoothstep(1.5, .15, r) * (.45 + .65 * w.z);
   float edge = smoothstep(.25, 1., length((uv - vec2(.44, .52)) * vec2(1.55, 1.75)));     // quieter where the page has most to say
   one *= .30 + .70 * edge;
   two *= .30 + .70 * edge;
@@ -37,7 +37,7 @@ void main() {
   vec3 ink = (uInkA * one + uInkB * two * .9 + uInkC * ring * .55 + uInkD * gold * .6) / sum;
   float burst = burstLight(uv);
   ink = mix(ink, uInkD, clamp(burst * 1.4, 0., 1.));
-  float much = min(sum, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
+  float much = min(sum * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
   // Changing the channel: the ink breaks into wide cells for a moment.
   if (uPulse > 0.) much = mix(much, .10 + .42 * vn(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 9.)), uPulse * .75);
   much *= 1. - uDim * .62;

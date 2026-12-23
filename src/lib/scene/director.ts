@@ -29,7 +29,8 @@ export interface Frame {
   strokes: Float32Array; strokeCount: number;
 }
 
-const GOLD: Record<'night' | 'day', RGB> = { night: [0.95, 0.74, 0.29], day: [0.98, 0.83, 0.47] };
+/** As dark as the night has to be, true gold turns olive. Amber still reads as gold there. */
+const GOLD: Record<'night' | 'day', RGB> = { night: [1, 0.64, 0.2], day: [0.98, 0.83, 0.47] };
 const SPARK: Record<'night' | 'day', RGB> = { night: [1, 0.84, 0.46], day: [0.86, 0.58, 0.06] };
 export const PULSE_TIME = 0.9;
 export const BURST_TIME = 1.6;
@@ -139,7 +140,7 @@ export class Director {
     const ink = (c: RGB, strength = 1) => inkOf(c, limit, day, strength), white: RGB = [1, 1, 1];
     // At night small lights take all the brightness there is, and strong colour makes them look brighter still.
     let inks: [RGB, RGB, RGB];
-    if (!day) inks = [ink(mix(a, white, 0.22)), ink(mix(b, white, 0.18)), ink(mix(mix(accent, white, 0.3), gold, this.heat * 0.6))];
+    if (!day) inks = [ink(mix(a, white, 0.3)), ink(mix(b, white, 0.25)), ink(mix(mix(a, b, 0.3), white, 0.62))];
     else if (kind.game === 'star_rail') inks = [ink(a), ink(b), ink(accent)];
     else inks = [white, mix(white, a, 0.35), ink(a)];
 
@@ -158,7 +159,7 @@ export class Director {
       kind, time, bg, accent, a, b, gold, inks, limit,
       loops: [wrap(time / 64, 1), wrap(time / 240, 1), wrap(time / 95, 1)],
       prints: [ink(accent), ink(a), ink(b), ink(gold)],
-      rim: ink(mix(mix(accent, a, 0.5), gold, day ? 0 : this.heat > 0.6 ? (this.heat - 0.6) * 1.8 : 0)),
+      rim: ink(mix(accent, a, 0.5)),
       shade: kind.game === 'genshin' ? (day ? ink(mix(a, b, 0.4), 0.72) : mix(bg, [0, 0, 0], 0.3)) : day ? ink(mix(a, b, 0.5), 0.6) : bg,
       orbitInk: ink(mix(accent, a, day ? 0.25 : 0.1)),
       heat: this.heat, dim: this.dim, pointer: [this.lean[0], this.lean[1]],

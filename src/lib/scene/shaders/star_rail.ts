@@ -43,7 +43,7 @@ ${DISC}
   float wave = .5 + .5 * cos(2. * turn + (a.x - .5) * 4.2);
   float arm = wave * wave * (.35 + 1.3 * smoothstep(.28, .75, a.y)) * smoothstep(1.35, .1, r) * smoothstep(.0, .26, r);
   arm *= .30 + .95 * smoothstep(.34, .66, grit);
-  float core = exp(-r * r * 34.), halo = exp(-r * 4.6);
+  float core = exp(-r * r * 70.), halo = exp(-r * 5.2);
   // One colour lives near the heart, the other in the outer arms. They meet once instead of alternating.
   float outer = smoothstep(.16, .74, r + (a.w - .5) * .5);
   vec3 tint = mix(uA, uB, outer);
@@ -52,16 +52,17 @@ ${DISC}
   vec3 c = mix(uBg, pearl, smoothstep(.0, .95, uv.y * .55 + (1. - uv.x) * .55));
   c = mix(c, tint, clamp(arm * 1.15 + halo * .12, 0., .82));
   c = mix(c, vec3(1.), clamp(core * .9 + halo * .30 + uPulse * halo * .5, 0., 1.));
-  c = mix(c, mix(uGold, vec3(1., .96, .85), .45), clamp(uHeat * (halo * .85 + core * .3), 0., .8));
+  c = mix(c, mix(uGold, vec3(1., .96, .85), .45), clamp(uHeat * (halo * .95 + core * .3), 0., .85));
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(burstLight(uv), 0., .9));
 #else
   vec3 c = uBg * mix(1.15, .62, smoothstep(0., 1., uv.y * .6 + uv.x * .4));
   c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, vB.z) * smoothstep(.2, .9, r);   // faint gas between the arms
-  c += tint * arm * mix(.34, .60, smoothstep(.10, .62, uv.x));                                    // quieter on the side that holds most text
-  c += (mix(uA, uAccent, .3) * core * .80 + uA * halo * .30) * (1. + .9 * uPulse);
+  // Quieter on the left, which holds most of the text, and a little of the night mixed into every arm.
+  c += mix(tint, uBg * 3., .16) * arm * mix(.26, .56, smoothstep(.08, .66, uv.x));
+  c += (uA * halo * (.10 + .34 * wave * a.y) + mix(uA, uAccent, .45) * core * .62) * (1. + 1.3 * uPulse);
   // Pity turns the heart to gold and lets the gold run out along the inner arms.
-  float warm = uHeat * (exp(-r * mix(9., 3.2, uHeat)) * (.55 + .8 * wave * a.y) + core * uHeat);
-  c = mix(c, uGold * .62, clamp(warm * 1.1, 0., .92));
+  float warm = uHeat * uHeat, reach = exp(-r * mix(8., 3., uHeat));
+  c = mix(c, uGold * (.30 + .45 * wave * a.y + .3 * core), clamp(warm * (reach * (.35 + 1.1 * wave * a.y) + core), 0., .95));
   c += uGold * burstLight(uv) * .55;
 #endif
   o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);
