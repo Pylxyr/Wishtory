@@ -1,0 +1,404 @@
+use super::*;
+use crate::{catalog::Catalog, models::Pull};
+use std::sync::Arc;
+
+/// `id`, wish type, rank and item id; one pull a minute from 2024-01-01 on.
+type Row<'a> = (&'a str, u8, &'a str);
+
+pub fn pull(game: Game, wish_type: &str, n: usize, rank: u8, item_id: &str) -> Pull {
+    Pull {
+        id: (n + 1).to_string(),
+        game: game.as_str().into(),
+        uid: "1".into(),
+        gacha_type: wish_type.into(),
+        gacha_id: String::new(),
+        item_id: item_id.into(),
+        name: format!("name of {item_id}"),
+        item_type: "Character".into(),
+        rank_type: rank,
+        time: clock::format(
+            clock::parse("2024-01-01 00:00:00").unwrap() + 60 * i64::try_from(n).unwrap(),
+        ),
+        lang: "en-us".into(),
+        count: 1,
+    }
+}
+
+pub fn read_with(game: Game, pulls: &[Pull], banners: &BannerSet, rules: &RuleSet) -> Analysis {
+    let names = Names::new(Arc::new(Catalog::bundled()));
+    let data = GameData {
+        names: &names,
+        banners,
+        rules,
+    };
+    Analysis::new(SavedAccount::of(&names, game, 8, pulls), data)
+}
+
+pub fn read(game: Game, pulls: &[Pull]) -> Analysis {
+    read_with(game, pulls, &BannerSet::bundled(), &RuleSet::bundled())
+}
+
+fn of_rows(game: Game, rows: &[Row<'_>]) -> Analysis {
+    let pulls: Vec<Pull> = rows
+        .iter()
+        .enumerate()
+        .map(|(n, (wish, rank, item))| pull(game, wish, n, *rank, item))
+        .collect();
+    read(game, &pulls)
+}
+
+fn outcomes(analysis: &Analysis, pool: Pool) -> Vec<Option<Outcome>> {
+    let run = analysis.run(pool).unwrap();
+    run.fives
+        .iter()
+        .map(|s| analysis.pulls[s.pull].outcome)
+        .collect()
+}
+
+const JEAN: &str = "10000003";
+/// A character that was never in the permanent pool.
+const LIMITED: &str = "10000099";
+const NEVER: Option<Outcome> = None;
+const WIN: Option<Outcome> = Some(Outcome::Win);
+const LOSS: Option<Outcome> = Some(Outcome::Loss);
+const SURE: Option<Outcome> = Some(Outcome::Guaranteed);
+
+#[test]
+fn counts_pity_and_fifty_fifty() {
+    // 3 pulls, a standard-pool 5* (loses 50/50), then 2 more pulls.
+    let a = of_rows(
+        Game::Hk4e,
+        &[
+            ("301", 3, "a"),
+            ("301", 4, "b"),
+            ("301", 5, JEAN),
+            ("301", 3, "c"),
+            ("301", 3, "d"),
+        ],
+    );
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!(
+        (run.pity, run.total, run.fives.len(), run.fours.len()),
+        (2, 5, 1, 1)
+    );
+    assert_eq!(run.guaranteed, Some(true));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS]);
+    assert_eq!(
+        a.pulls.iter().map(|p| p.pity).collect::<Vec<_>>(),
+        [None, Some(2), Some(3), None, None]
+    );
+}
+
+#[test]
+fn a_loss_makes_the_next_one_certain_and_the_one_after_that_open() {
+    for (game, wish, pool, lost, featured) in [
+        (Game::Hk4e, "301", Pool::Character, JEAN, LIMITED),
+        (Game::Hkrpg, "11", Pool::Character, "1003", "1202"),
+        // Skyward Harp, then featured bows. A featured weapon counts as a win even when it is not the one chosen on
+        // the Epitomized Path.
+        (Game::Hk4e, "302", Pool::Weapon, "15501", "14516"),
+        (Game::Hkrpg, "12", Pool::Weapon, "23013", "23020"),
+        (Game::Nap, "2", Pool::Character, "1181", "1391"),
+        (Game::Nap, "3", Pool::Weapon, "14102", "14999"),
+        // D20: the collaboration warps know a loss too.
+        (Game::Hkrpg, "21", Pool::Collab, "1003", "9001"),
+        (Game::Hkrpg, "22", Pool::CollabWeapon, "23013", "9002"),
+    ] {
+        let a = of_rows(
+            game,
+            &[
+                (wish, 5, featured), // won or guaranteed: a history that starts here cannot say
+                (wish, 5, lost),
+                (wish, 5, featured),
+                (wish, 5, featured),
+            ],
+        );
+        assert_eq!(
+            outcomes(&a, pool),
+            [NEVER, LOSS, SURE, WIN],
+            "{game:?} {pool:?}"
+        );
+        assert_eq!(a.run(pool).unwrap().guaranteed, Some(false));
+    }
+}
+
+#[test]
+fn a_history_from_the_first_day_knows_that_nothing_was_guaranteed() {
+    let a = of_rows(
+        Game::Hk4e,
+        &[("100", 3, "a"), ("301", 3, "a"), ("301", 5, LIMITED)],
+    );
+    assert_eq!(outcomes(&a, Pool::Character), [WIN]);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(run.fives[0].whole, "and that the first run is all there");
+}
+
+#[test]
+fn an_item_is_recognised_in_any_language_and_without_an_id() {
+    // D1: a game that runs in Japanese, saved before ids were filled in.
+    for (game, wish, rank_five) in [
+        (Game::Hk4e, "301", "ディルック"),
+        (Game::Hk4e, "301", "Diluc"),
+        (Game::Hk4e, "302", "Amos\u{2019} Bow"), // typographic apostrophe
+        (Game::Hkrpg, "11", "Clara"),
+        (Game::Hkrpg, "12", "time waits for no one"),
+        (Game::Nap, "3", "Weeping Cradle"),
+    ] {
+        let mut p = pull(game, wish, 0, 5, "");
+        p.name = rank_five.into();
+        let a = read(game, &[p]);
+        assert_eq!(a.pulls[0].outcome, LOSS, "{rank_five}");
+        assert!(!a.items[0].item_id.is_empty());
+    }
+    // Paimon.moe's own keys as well.
+    let a = of_rows(Game::Hk4e, &[("301", 5, "tighnari")]);
+    assert_eq!(a.pulls[0].outcome, LOSS);
+}
+
+#[test]
+fn a_weapon_is_no_loss_on_a_character_banner_nor_the_other_way_round() {
+    let a = of_rows(Game::Hk4e, &[("301", 5, "15502"), ("302", 5, JEAN)]);
+    assert_eq!(
+        a.pulls.iter().map(|p| p.outcome).collect::<Vec<_>>(),
+        [NEVER, NEVER]
+    );
+    // Mizuki joined the permanent pool right away.
+    let a = of_rows(Game::Hk4e, &[("301", 5, "10000109")]);
+    assert_eq!(a.pulls[0].outcome, LOSS);
+}
+
+#[test]
+fn pools_without_a_featured_item_record_no_result() {
+    let a = of_rows(
+        Game::Hk4e,
+        &[("500", 5, JEAN), ("500", 5, "x"), ("200", 5, JEAN)],
+    );
+    assert!(a.pulls.iter().all(|p| p.outcome.is_none()));
+    assert_eq!(a.run(Pool::Chronicled).unwrap().guaranteed, None);
+    let a = of_rows(Game::Nap, &[("5", 5, "14102")]);
+    assert_eq!(
+        (a.pulls[0].outcome, a.run(Pool::Bangboo).unwrap().guaranteed),
+        (None, None)
+    );
+}
+
+#[test]
+fn the_two_character_banners_of_genshin_share_a_counter() {
+    let a = of_rows(
+        Game::Hk4e,
+        &[("301", 3, "a"), ("400", 3, "b"), ("301", 3, "c")],
+    );
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.pity, run.total), (3, 3));
+}
+
+#[test]
+fn every_kind_of_warp_and_channel_has_its_own_counter() {
+    let a = of_rows(
+        Game::Hkrpg,
+        &[
+            ("11", 3, "a"),
+            ("21", 3, "b"),
+            ("21", 5, "9001"),
+            ("22", 3, "c"),
+            ("12", 3, "d"),
+            ("99", 5, "1"),
+        ],
+    );
+    let of = |pool| {
+        let run = a.run(pool).unwrap();
+        (run.pity, run.total)
+    };
+    assert_eq!(of(Pool::Character), (1, 1));
+    assert_eq!(of(Pool::Collab), (0, 2));
+    assert_eq!(of(Pool::CollabWeapon), (1, 1));
+    assert_eq!(of(Pool::Weapon), (1, 1));
+    // A wish type this version does not know is shown in the history and counted nowhere.
+    assert_eq!((a.pulls[5].pool, a.pulls[5].pity), (None, None));
+    assert_eq!(a.pools.iter().map(|r| r.total).sum::<u32>(), 5);
+
+    // The Zenless rerun channels count over every period and apart from the ordinary ones.
+    let mut rows = vec![("2", 3, "x"); 4];
+    rows.extend([("102", 3, "x"); 5]);
+    rows.extend([("102", 5, "x"), ("103", 3, "x")]);
+    let a = of_rows(Game::Nap, &rows);
+    assert_eq!(a.run(Pool::Character).unwrap().pity, 4);
+    let run = a.run(Pool::Rescreening).unwrap();
+    assert_eq!(
+        (run.fives[0].pity, run.pity, run.label.as_str()),
+        (6, 0, "Exclusive Rescreening")
+    );
+    assert_eq!(
+        outcomes(&a, Pool::Rescreening),
+        [NEVER],
+        "the player picks the agent"
+    );
+    assert_eq!(a.run(Pool::Reverberation).unwrap().total, 1);
+}
+
+#[test]
+fn pools_out_of_season_are_hidden_until_used() {
+    let shown = |a: &Analysis| a.counters().map(|(run, _)| run.pool).collect::<Vec<_>>();
+    let always = [Pool::Character, Pool::Weapon, Pool::Standard];
+    assert_eq!(shown(&of_rows(Game::Hkrpg, &[])), always);
+    assert_eq!(
+        shown(&of_rows(Game::Nap, &[])),
+        [&always[..], &[Pool::Bangboo]].concat()
+    );
+    assert_eq!(
+        shown(&of_rows(Game::Hk4e, &[])),
+        [&always[..], &[Pool::Chronicled]].concat()
+    );
+    assert_eq!(
+        shown(&of_rows(Game::Hkrpg, &[("21", 3, "a")])),
+        [&always[..], &[Pool::Collab]].concat()
+    );
+}
+
+#[test]
+fn the_beginners_wish_of_genshin_has_no_counter_to_ninety() {
+    // D22: it ends after 20 pulls, so "of 90" would be wrong.
+    let a = of_rows(
+        Game::Hk4e,
+        &[("100", 3, "a"), ("100", 4, "b"), ("100", 5, JEAN)],
+    );
+    assert!(a.counters().all(|(run, _)| run.pool != Pool::Beginner));
+    let run = a.run(Pool::Beginner).unwrap();
+    assert_eq!(
+        (run.total, run.fives.len()),
+        (3, 1),
+        "its pulls are still counted"
+    );
+    assert_eq!(a.pulls[2].pity, Some(3));
+    // Star Rail's Departure Warp does guarantee a 5★, at 50.
+    let a = of_rows(Game::Hkrpg, &[("2", 3, "a")]);
+    let (_, odds) = a
+        .counters()
+        .find(|(run, _)| run.pool == Pool::Beginner)
+        .unwrap();
+    assert_eq!(odds.hard, 50);
+}
+
+// ---- What a history with holes can still tell ----
+
+#[test]
+fn a_five_star_does_not_start_the_four_star_count_again() {
+    // D15: the 5★ is pull 5, the 4★ pull 11.
+    let rows: Vec<Row<'_>> = (1..=14)
+        .map(|n| {
+            (
+                "301",
+                match n {
+                    5 => 5,
+                    11 => 4,
+                    _ => 3,
+                },
+                "x",
+            )
+        })
+        .collect();
+    let a = of_rows(Game::Hk4e, &rows);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!(run.fours[0].pity, 11);
+    assert_eq!((run.pity, run.four_pity), (9, 3));
+    assert_eq!(run.current_fours, [6], "the sixth pull of the open run");
+}
+
+#[test]
+fn a_gap_in_the_history_is_said_and_left_out_of_averages() {
+    // D13: two blocks of 60 pulls without a 5★ cannot be one run of 120.
+    let mut rows = vec![("301", 5, JEAN), ("301", 3, "x"), ("301", 5, LIMITED)];
+    rows.extend([("301", 3, "x"); 120]);
+    let a = of_rows(Game::Hk4e, &rows);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(run.incomplete);
+    assert_eq!(
+        run.guaranteed, None,
+        "whatever was guaranteed may have been used in the gap"
+    );
+    assert_eq!(average(&run.fives), Some(2.0));
+
+    rows.push(("301", 5, LIMITED));
+    rows.extend([("301", 3, "x"), ("301", 5, LIMITED)]);
+    let a = of_rows(Game::Hk4e, &rows);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(!run.fives[2].whole && run.fives[3].whole);
+    assert_eq!(average(&run.fives), Some(2.0));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, SURE, NEVER, WIN]);
+    // A long run without a 4★ is a gap as well.
+    let mut rows = vec![("301", 4, "x"), ("301", 4, "x")];
+    rows.extend([("301", 3, "x"); 12]);
+    rows.push(("301", 4, "x"));
+    let a = of_rows(Game::Hk4e, &rows);
+    assert_eq!(average(&a.run(Pool::Character).unwrap().fours), Some(1.0));
+}
+
+#[test]
+fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
+    // D14: the first 5★ says "at least 2 pulls", the second exactly 4.
+    let a = of_rows(
+        Game::Hk4e,
+        &[
+            ("301", 3, "a"),
+            ("301", 5, JEAN),
+            ("301", 3, "a"),
+            ("301", 3, "a"),
+            ("301", 3, "a"),
+            ("301", 5, JEAN),
+        ],
+    );
+    assert_eq!(average(&a.run(Pool::Character).unwrap().fives), Some(4.0));
+    let a = of_rows(Game::Hk4e, &[("301", 3, "a"), ("301", 5, JEAN)]);
+    assert_eq!(average(&a.run(Pool::Character).unwrap().fives), None);
+}
+
+// ---- What the signed data decides ----
+
+#[test]
+fn the_rules_and_the_banner_list_decide_not_the_code() {
+    let pulls = [
+        pull(Game::Hk4e, "301", 0, 5, "diluc"),
+        pull(Game::Hk4e, "301", 1, 5, "hu_tao"),
+    ];
+    let a = read(Game::Hk4e, &pulls);
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, SURE]);
+    assert_eq!(
+        a.run(Pool::Character).unwrap().odds.as_ref().unwrap().hard,
+        90
+    );
+
+    // Here Diluc leaves the permanent pool and the guarantee moves.
+    let mut rules = RuleSet::bundled();
+    rules.game_mut(Game::Hk4e).standard.character = crate::rules::ItemSet::default();
+    rules.game_mut(Game::Hk4e).banners[0].hard = 80;
+    let a = read_with(Game::Hk4e, &pulls, &BannerSet::bundled(), &rules);
+    assert_eq!(outcomes(&a, Pool::Character), [NEVER, WIN]);
+    assert_eq!(
+        a.run(Pool::Character).unwrap().odds.as_ref().unwrap().hard,
+        80
+    );
+
+    // And here a banner about Jean makes her the featured one while it runs.
+    let mut list = BannerSet::bundled();
+    let mut entry = list
+        .banners
+        .iter()
+        .find(|b| b.game == "hk4e" && b.pool == "character")
+        .unwrap()
+        .clone();
+    (entry.id, entry.name) = ("jean".into(), "Jean's Banner".into());
+    (entry.start, entry.end) = ("2030-01-01 18:00:00".into(), "2030-01-21 17:59:59".into());
+    entry.featured_5 = vec![JEAN.into()];
+    list.banners.push(entry);
+    let mut jean = pull(Game::Hk4e, "301", 0, 5, "");
+    (jean.name, jean.time) = ("Jean".into(), "2030-01-05 12:00:00".into());
+    let mut later = jean.clone();
+    (later.id, later.time) = ("2".into(), "2030-02-05 12:00:00".into());
+    let a = read_with(Game::Hk4e, &[jean, later], &list, &RuleSet::bundled());
+    assert_eq!(outcomes(&a, Pool::Character), [NEVER, LOSS]);
+    let placed = &a.banners[a.pulls[0].banner.unwrap()];
+    assert_eq!(
+        (placed.name.as_str(), &placed.featured[..]),
+        ("Jean's Banner", &["Jean".to_string()][..])
+    );
+}

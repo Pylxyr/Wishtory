@@ -1,4 +1,4 @@
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 
 /// Every error is shown to the user as-is, so messages are written to be friendly.
 #[derive(Debug, thiserror::Error)]
@@ -27,26 +27,91 @@ pub enum AppError {
         "Network problem: {0}. Check your internet connection (and turn off any VPN or proxy that blocks HoYoverse), then click Refresh again."
     )]
     Network(String),
-    #[error("Database error: {0}")]
+    /// The message is already written for the person.
+    #[error("{0}")]
     Db(String),
     #[error("File error: {0}")]
     Io(String),
     #[error("Unsupported or invalid file: {0}")]
     Format(String),
+    /// The person stopped it. The interface is told with an event of its own.
+    #[error("Cancelled.")]
+    Cancelled,
     /// A failure whose message is already written for the user (update checks, the signed
     /// catalog / banner / rule feeds, links that may not be opened).
     #[error("{0}")]
     Message(String),
 }
 
-impl Serialize for AppError {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.to_string())
+/// What went wrong, as a code the interface can act on, so it never has to read the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ErrorCode {
+    GameNotFound,
+    HistoryPageNotOpened,
+    AuthExpired,
+    InvalidUrl,
+    RateLimited,
+    Api,
+    Network,
+    Database,
+    File,
+    Format,
+    Other,
+}
+
+/// Returned to the interface by every call that can fail. `message` is already written for the person.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ApiError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl From<AppError> for ApiError {
+    fn from(e: AppError) -> Self {
+        let code = match &e {
+            AppError::GameNotFound(_) => ErrorCode::GameNotFound,
+            AppError::HistoryPageNotOpened => ErrorCode::HistoryPageNotOpened,
+            AppError::AuthExpired => ErrorCode::AuthExpired,
+            AppError::InvalidUrl => ErrorCode::InvalidUrl,
+            AppError::RateLimited => ErrorCode::RateLimited,
+            AppError::Api(_) => ErrorCode::Api,
+            AppError::Network(_) => ErrorCode::Network,
+            AppError::Db(_) => ErrorCode::Database,
+            AppError::Io(_) => ErrorCode::File,
+            AppError::Format(_) => ErrorCode::Format,
+            AppError::Cancelled | AppError::Message(_) => ErrorCode::Other,
+        };
+        Self {
+            code,
+            message: e.to_string(),
+        }
     }
 }
+
 impl From<rusqlite::Error> for AppError {
     fn from(e: rusqlite::Error) -> Self {
-        Self::Db(e.to_string())
+        use rusqlite::ErrorCode as Sql;
+        let advice = match e.sqlite_error_code() {
+            Some(Sql::DatabaseCorrupt | Sql::NotADatabase) => {
+                "The file of your saved history is damaged. Close Wishtory and open it again: it will tell you how to go back to a safety copy."
+            }
+            Some(Sql::DiskFull) => {
+                "The disk is full, so nothing was changed. Free some space, then try again."
+            }
+            Some(Sql::DatabaseBusy | Sql::DatabaseLocked) => {
+                "Another program is using the file of your saved history, so nothing was changed. Close it, then try again."
+            }
+            Some(Sql::ReadOnly | Sql::PermissionDenied | Sql::CannotOpen) => {
+                "Wishtory may not write to the file of your saved history, so nothing was changed. Check the permissions of its data folder, then try again."
+            }
+            _ => {
+                "Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory."
+            }
+        };
+        Self::Db(format!("{advice} ({e})"))
     }
 }
 impl From<reqwest::Error> for AppError {

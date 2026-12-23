@@ -1,0 +1,224 @@
+//! Copies of the whole history, made before anything that cannot be undone. They lie in `backups` beside the
+//! database, the newest five are kept, and any of them can be brought back.
+
+use super::schema;
+use crate::{clock, error::AppError, identity::Names};
+use rusqlite::{Connection, OpenFlags};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+const KEEP: usize = 5;
+const PREFIX: &str = "wishtory-";
+const EXTENSION: &str = "db";
+
+/// What was about to happen when a copy was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum SafetyReason {
+    Upgrade,
+    Clear,
+    DeleteAccount,
+    Restore,
+}
+
+impl SafetyReason {
+    const ALL: [SafetyReason; 4] = [
+        SafetyReason::Upgrade,
+        SafetyReason::Clear,
+        SafetyReason::DeleteAccount,
+        SafetyReason::Restore,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            SafetyReason::Upgrade => "upgrade",
+            SafetyReason::Clear => "clear",
+            SafetyReason::DeleteAccount => "delete_account",
+            SafetyReason::Restore => "restore",
+        }
+    }
+}
+
+/// A copy of the database the app made on its own before something that cannot be undone.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SafetyCopy {
+    pub id: String,
+    /// UTC, like `2026-12-22T09:36:00Z`.
+    pub created: String,
+    pub size: u64,
+    #[cfg_attr(test, ts(inline))]
+    pub reason: SafetyReason,
+}
+
+/// The folder of the copies that belong to a database file.
+pub fn folder(database: &Path) -> PathBuf {
+    database.with_file_name("backups")
+}
+
+/// Reads `wishtory-20261222T093600Z-clear`, or `…-clear-2` for a second one in the same second.
+fn parse_id(id: &str) -> Option<(String, SafetyReason)> {
+    let (stamp, rest) = id.strip_prefix(PREFIX)?.split_once('-')?;
+    let b = stamp.as_bytes();
+    let shaped = b.len() == 16
+        && b.iter().enumerate().all(|(at, c)| match at {
+            8 => *c == b'T',
+            15 => *c == b'Z',
+            _ => c.is_ascii_digit(),
+        });
+    if !shaped {
+        return None;
+    }
+    let (word, again) = rest.split_once('-').unwrap_or((rest, "0"));
+    if !again.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let reason = SafetyReason::ALL.into_iter().find(|r| r.as_str() == word)?;
+    let created = format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &stamp[..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[9..11],
+        &stamp[11..13],
+        &stamp[13..15]
+    );
+    Some((created, reason))
+}
+
+/// Newest first.
+pub fn list(folder: &Path) -> Vec<SafetyCopy> {
+    let mut copies: Vec<SafetyCopy> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.extension()? != EXTENSION {
+                return None;
+            }
+            let id = path.file_stem()?.to_str()?.to_owned();
+            let (created, reason) = parse_id(&id)?;
+            let size = entry
+                .metadata()
+                .ok()
+                .filter(std::fs::Metadata::is_file)?
+                .len();
+            Some(SafetyCopy {
+                id,
+                created,
+                size,
+                reason,
+            })
+        })
+        .collect();
+    copies.sort_by(|a, b| (&b.created, &b.id).cmp(&(&a.created, &a.id)));
+    copies
+}
+
+/// Copies the database behind `conn` and removes the oldest copies beyond the ones kept. `spare` is a copy that must
+/// stay whatever its age (the one being restored).
+///
+/// # Errors
+/// When the copy cannot be written; whatever was to follow must then not happen.
+pub fn create(
+    conn: &Connection,
+    folder: &Path,
+    reason: SafetyReason,
+    spare: Option<&str>,
+) -> Result<String, AppError> {
+    let failed = |e: &dyn std::fmt::Display| {
+        AppError::Io(format!(
+            "Wishtory could not make a safety copy of your history first, so nothing was changed ({e}). Check that the disk has free space, then try again."
+        ))
+    };
+    std::fs::create_dir_all(folder).map_err(|e| failed(&e))?;
+    let stamp: String = clock::format(clock::utc_now())
+        .chars()
+        .filter(|c| *c != '-' && *c != ':')
+        .map(|c| if c == ' ' { 'T' } else { c })
+        .collect();
+    let base = format!("{PREFIX}{stamp}Z-{}", reason.as_str());
+    let (id, path) = (1..100)
+        .map(|n| {
+            if n == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            }
+        })
+        .map(|id| (id.clone(), folder.join(format!("{id}.{EXTENSION}"))))
+        .find(|(_, path)| !path.exists())
+        .ok_or_else(|| failed(&"no free name"))?;
+    // Written under another name first, so a copy that was cut short is never listed as one.
+    let unfinished = folder.join(format!("{id}.part"));
+    let _ = std::fs::remove_file(&unfinished);
+    conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])
+        .map_err(|e| failed(&e))
+        .and_then(|_| std::fs::rename(&unfinished, &path).map_err(|e| failed(&e)))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&unfinished);
+        })?;
+    for old in list(folder)
+        .iter()
+        .skip(KEEP)
+        .filter(|copy| Some(copy.id.as_str()) != spare)
+    {
+        let _ = std::fs::remove_file(folder.join(format!("{}.{EXTENSION}", old.id)));
+    }
+    Ok(id)
+}
+
+/// Replaces everything behind `conn` with a copy, in one transaction. The history as it is now is copied first.
+pub fn restore(
+    conn: &mut Connection,
+    folder: &Path,
+    id: &str,
+    names: &Names,
+) -> Result<(), AppError> {
+    // Only a name from the list is ever turned into a path.
+    if !list(folder).iter().any(|copy| copy.id == id) {
+        return Err(AppError::Message(
+            "That safety copy is no longer there. Open the list again to see the ones that are."
+                .into(),
+        ));
+    }
+    let source = folder.join("restoring.part");
+    let result = (|| {
+        std::fs::copy(folder.join(format!("{id}.{EXTENSION}")), &source)?;
+        // A copy made before an upgrade is brought to the present tables first; the kept file stays as it was.
+        let mut copy = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let sound: String = copy.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if sound != "ok" {
+            return Err(AppError::Message(
+                "This safety copy is damaged and cannot be brought back. Nothing was changed."
+                    .into(),
+            ));
+        }
+        schema::check_not_newer(&copy)?;
+        schema::upgrade(&mut copy, names)?;
+        copy.close().map_err(|(_, e)| e)?;
+        create(conn, folder, SafetyReason::Restore, Some(id))?;
+        conn.execute("ATTACH DATABASE ?1 AS copy", [source.to_string_lossy()])?;
+        let replaced = replace(conn);
+        let detached = conn.execute_batch("DETACH DATABASE copy;");
+        replaced?;
+        Ok(detached?)
+    })();
+    let _ = std::fs::remove_file(&source);
+    result
+}
+
+fn replace(conn: &mut Connection) -> Result<(), AppError> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(
+        "DELETE FROM sync_marks; DELETE FROM pulls; DELETE FROM items; DELETE FROM accounts;
+         INSERT INTO accounts SELECT * FROM copy.accounts;
+         INSERT INTO items SELECT * FROM copy.items;
+         INSERT INTO pulls SELECT * FROM copy.pulls;
+         INSERT INTO sync_marks SELECT * FROM copy.sync_marks;",
+    )?;
+    tx.commit()?;
+    Ok(())
+}

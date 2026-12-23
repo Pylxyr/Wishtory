@@ -1,7 +1,7 @@
 # Building the app
 
-Wishtory is a Tauri 2 app: the Rust core (`crates/wishtory-core`) is wrapped by a typed command layer
-(`crates/wishtory-api`), exposed to the window by the Tauri shell (`src-tauri`), and the window itself is a
+Wishtory is a Tauri 2 app: the Rust core (`crates/wishtory-core`) is exposed to the window by the Tauri shell
+(`src-tauri`), with every type of that boundary generated into `src/lib/backend/types.gen.ts`, and the window itself is a
 Svelte 5 + TypeScript app built with Vite (`src`). Node is also used by `scripts/` for the signed catalog.
 
 ## One-time setup
@@ -33,7 +33,7 @@ python3 -m unittest discover -s scripts -p "test_*.py"
 
 `VITE_MOCK=1` swaps the Rust commands for `src/lib/mock.ts`, which answers with the real catalog and a made-up
 history. It is what `e2e/` drives with Playwright. The mock is not the backend: keep its answers the same shape
-as `crates/wishtory-api/src/api/types.rs`.
+as `src/lib/backend/types.gen.ts`.
 
 ## Release builds
 

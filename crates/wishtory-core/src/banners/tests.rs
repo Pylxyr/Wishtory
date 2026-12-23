@@ -1,0 +1,537 @@
+use super::*;
+use crate::{catalog::BannerSet, rules::RuleSet};
+
+fn event(id: &str, game: &str, pool: &str, window: (&str, &str), featured: &[&str]) -> BannerEntry {
+    BannerEntry {
+        id: id.into(),
+        game: game.into(),
+        pool: pool.into(),
+        name: id.into(),
+        gacha_ids: vec![],
+        start: window.0.into(),
+        end: window.1.into(),
+        featured_5: featured.iter().map(ToString::to_string).collect(),
+        featured_4: vec![],
+    }
+}
+
+fn moment<'a>(pool: Pool, time: &str, item_id: &'a str) -> Moment<'a> {
+    Moment {
+        pool,
+        at: clock::parse(time),
+        gacha_id: "",
+        item_id,
+    }
+}
+
+fn id_of(found: Option<&BannerEntry>) -> Option<&str> {
+    found.map(|b| b.id.as_str())
+}
+
+#[test]
+fn overlapping_and_long_windows_are_found_by_the_index() {
+    // A long window that started early and still runs, with shorter ones inside and after it.
+    let list = [
+        event(
+            "long",
+            "hk4e",
+            "character",
+            ("2024-01-01 00:00:00", "2024-12-31 23:59:59"),
+            &["a"],
+        ),
+        event(
+            "early",
+            "hk4e",
+            "character",
+            ("2024-01-05 00:00:00", "2024-01-10 23:59:59"),
+            &["b"],
+        ),
+        event(
+            "later",
+            "hk4e",
+            "character",
+            ("2024-03-01 00:00:00", "2024-03-20 23:59:59"),
+            &["c"],
+        ),
+        event(
+            "other",
+            "hk4e",
+            "weapon",
+            ("2024-01-01 00:00:00", "2024-12-31 23:59:59"),
+            &["w"],
+        ),
+    ];
+    let index = BannerIndex::new(&list, Game::Hk4e, 8);
+    let id = |time: &str, item: &str| id_of(index.place(moment(Pool::Character, time, item)));
+    // Only the long window runs in February, so it is the one banner.
+    assert_eq!(id("2024-02-10 12:00:00", "z"), Some("long"));
+    // Two windows run in early January; the featured 5★ tells them apart, anything else cannot.
+    assert_eq!(id("2024-01-07 12:00:00", "b"), Some("early"));
+    assert_eq!(id("2024-01-07 12:00:00", "z"), None);
+    // The long window is still found after the later ones have started and ended.
+    assert_eq!(id("2024-06-01 00:00:00", "z"), Some("long"));
+    assert_eq!(id("2025-01-01 00:00:00", "z"), None);
+    assert_eq!(id("2023-12-31 23:59:59", "z"), None);
+}
+
+#[test]
+fn a_banner_is_found_by_the_servers_clock() {
+    let list = [
+        event(
+            "a",
+            "hk4e",
+            "character",
+            ("2026-01-01 18:00:00", "2026-01-21 17:59:59"),
+            &["1"],
+        ),
+        event(
+            "b",
+            "hk4e",
+            "character",
+            ("2026-01-21 18:00:00", "2026-02-10 17:59:59"),
+            &["2"],
+        ),
+        event(
+            "w",
+            "hk4e",
+            "weapon",
+            ("2026-01-01 18:00:00", "2026-02-10 17:59:59"),
+            &["3"],
+        ),
+    ];
+    for zone in [8, 1, -5] {
+        let index = BannerIndex::new(&list, Game::Hk4e, zone);
+        let id = |pool, time: &str| id_of(index.place(moment(pool, time, "x")));
+        assert_eq!(id(Pool::Character, "2026-01-21 17:59:59"), Some("a"));
+        assert_eq!(id(Pool::Character, "2026-01-21 18:00:00"), Some("b"));
+        assert_eq!(id(Pool::Character, "2025-12-31 23:59:59"), None);
+        assert_eq!(id(Pool::Character, "2026-02-10 18:00:00"), None);
+        // The weapon banner is a separate pool, and standard / chronicled pulls have no event.
+        assert_eq!(id(Pool::Weapon, "2026-01-05 12:00:00"), Some("w"));
+        assert_eq!(id(Pool::Standard, "2026-01-05 12:00:00"), None);
+        assert_eq!(id(Pool::Chronicled, "2026-01-05 12:00:00"), None);
+        assert_eq!(id(Pool::Character, "not a time"), None);
+    }
+}
+
+#[test]
+fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
+    // D12: 11:00 in Asia is 22:00 the evening before in America, and 04:00 in Europe. The second banner of a version
+    // opens at the same hour of every server.
+    let list = [
+        event(
+            "first",
+            "hkrpg",
+            "character",
+            ("2030-01-10 11:00:00", "2030-01-30 11:59:59"),
+            &["1003"],
+        ),
+        event(
+            "second",
+            "hkrpg",
+            "character",
+            ("2030-01-30 12:00:00", "2030-02-19 10:59:59"),
+            &["1101"],
+        ),
+    ];
+    for (zone, before, opens, ends) in [
+        (
+            8,
+            "2030-01-10 10:59:59",
+            "2030-01-10 11:00:00",
+            "2030-02-19 10:59:59",
+        ),
+        (
+            1,
+            "2030-01-10 03:59:59",
+            "2030-01-10 04:00:00",
+            "2030-02-19 03:59:59",
+        ),
+        (
+            -5,
+            "2030-01-09 21:59:59",
+            "2030-01-09 22:00:00",
+            "2030-02-18 21:59:59",
+        ),
+    ] {
+        let index = BannerIndex::new(&list, Game::Hkrpg, zone);
+        let id = |time: &str| id_of(index.place(moment(Pool::Character, time, "x")));
+        assert_eq!(id(before), None, "{zone}");
+        assert_eq!(id(opens), Some("first"), "{zone}");
+        assert_eq!(id("2030-01-30 11:59:59"), Some("first"), "{zone}");
+        assert_eq!(id("2030-01-30 12:00:00"), Some("second"), "{zone}");
+        assert_eq!(id(ends), Some("second"), "{zone}");
+        let rules = RuleSet::bundled();
+        let judge = Judge::new(rules.game(Game::Hkrpg), &index, zone);
+        // Himeko is in the permanent pool, but she is what this banner is about.
+        let himeko = moment(Pool::Character, opens, "1003");
+        assert!(!judge.lost(himeko, "Himeko", index.place(himeko)), "{zone}");
+        let earlier = moment(Pool::Character, before, "1003");
+        assert!(
+            judge.lost(earlier, "Himeko", index.place(earlier)),
+            "{zone}"
+        );
+    }
+}
+
+/// Zenless 3.4 runs three Exclusive Channels at once from 2027-01-01 (Sunbringer and Robin until
+/// 01-12, Alice until 01-12, Kafka until 01-21), the same for the W-Engine channels. The real list
+/// must tell them apart by featured 5-star, and leave the rest alone while they overlap.
+#[test]
+fn zenless_3_4_overlapping_channels_resolve_in_the_bundled_list() {
+    let list = BannerSet::bundled().banners;
+    let index = BannerIndex::new(&list, Game::Nap, 8);
+    let id = |pool, item: &str, time: &str| {
+        index
+            .place(moment(pool, time, item))
+            .map_or_default(|b| b.id.clone())
+    };
+    let during = "2027-01-05 12:00:00";
+    for (pool, item, time, expected) in [
+        (Pool::Character, "1601", during, "nap-character-2026-12-02"),
+        (Pool::Character, "1651", during, "nap-character-2027-01-01"),
+        (
+            Pool::Character,
+            "1401",
+            during,
+            "nap-character-2027-01-01-alice",
+        ),
+        (Pool::Weapon, "14165", during, "nap-weapon-2027-01-01"),
+        (
+            Pool::Weapon,
+            "14140",
+            during,
+            "nap-weapon-2027-01-01-practiced-perfection",
+        ),
+        // A pull of anything else cannot be told apart while three channels are open.
+        (Pool::Character, "x", during, ""),
+        (Pool::Weapon, "x", during, ""),
+        // Before Kafka's channel opens, and after the others close, only one is open.
+        (
+            Pool::Character,
+            "x",
+            "2026-12-20 12:00:00",
+            "nap-character-2026-12-02",
+        ),
+        (
+            Pool::Character,
+            "x",
+            "2027-01-15 12:00:00",
+            "nap-character-2027-01-01",
+        ),
+        (
+            Pool::Weapon,
+            "x",
+            "2027-01-15 12:00:00",
+            "nap-weapon-2027-01-01",
+        ),
+        // The windows end where the game says: 14:59 server time on 01-12 and 01-21.
+        (
+            Pool::Character,
+            "1401",
+            "2027-01-12 14:59:59",
+            "nap-character-2027-01-01-alice",
+        ),
+        // One second later only Kafka's channel is left open, so a pull belongs to it.
+        (
+            Pool::Character,
+            "1401",
+            "2027-01-12 15:00:00",
+            "nap-character-2027-01-01",
+        ),
+        (
+            Pool::Character,
+            "1651",
+            "2027-01-21 14:59:59",
+            "nap-character-2027-01-01",
+        ),
+        (Pool::Character, "1651", "2027-01-21 15:00:00", ""),
+    ] {
+        assert_eq!(id(pool, item, time), expected, "{item} {time}");
+    }
+}
+
+fn two_at_once() -> [BannerEntry; 2] {
+    let window = ("2026-01-01 12:00:00", "2026-01-21 11:59:59");
+    [
+        event("one", "nap", "character", window, &["10"]),
+        event("two", "nap", "character", window, &["20"]),
+    ]
+}
+
+fn with_gacha_id<'a>(item_id: &'a str, gacha_id: &'a str) -> Moment<'a> {
+    Moment {
+        gacha_id,
+        ..moment(Pool::Character, "2026-01-05 12:00:00", item_id)
+    }
+}
+
+#[test]
+fn concurrent_banners_need_a_gacha_id_or_a_featured_five_star() {
+    let mut list = two_at_once();
+    list[0].gacha_ids = vec!["2001".into()];
+    list[1].gacha_ids = vec!["2002".into()];
+    let index = BannerIndex::new(&list, Game::Nap, 8);
+    let id = |item: &str, gacha_id: &str| {
+        index
+            .place(with_gacha_id(item, gacha_id))
+            .map(|b| b.id.clone())
+    };
+    // The pull's own gacha_id decides, even when no featured item is involved.
+    assert_eq!(id("x", "2002").as_deref(), Some("two"));
+    // Without a gacha_id the two windows overlap: only a featured 5-star can tell them apart.
+    assert_eq!(id("x", ""), None);
+    assert_eq!(id("10", "").as_deref(), Some("one"));
+    assert_eq!(id("20", "").as_deref(), Some("two"));
+    // A gacha_id that no listed banner knows falls back to the time window.
+    assert_eq!(id("20", "9999").as_deref(), Some("two"));
+}
+
+#[test]
+fn a_known_five_star_places_every_pull_sharing_its_gacha_id() {
+    let list = two_at_once();
+    let index = BannerIndex::new(&list, Game::Nap, 8);
+    let ids = |pulls: &[(&str, &str)]| -> Vec<Option<String>> {
+        index
+            .place_all(pulls.iter().map(|(item, id)| Some(with_gacha_id(item, id))))
+            .iter()
+            .map(|b| b.map(|b| b.id.clone()))
+            .collect()
+    };
+    let found = ids(&[
+        ("x", "2001"),
+        ("x", "2002"),
+        ("x", "3000"),
+        ("10", "2001"),
+        ("20", "2002"),
+    ]);
+    let expected = [Some("one"), Some("two"), None, Some("one"), Some("two")];
+    assert_eq!(found, expected.map(|e| e.map(String::from)));
+    // One gacha_id claimed by two different banners teaches nothing.
+    assert_eq!(
+        ids(&[("10", "2001"), ("20", "2001"), ("x", "2001")])[2],
+        None
+    );
+    // Zenless records carry "0", which is not an id at all.
+    assert_eq!(
+        ids(&[("x", "0"), ("10", "0"), ("x", "0")]),
+        [None, Some("one".into()), None]
+    );
+}
+
+#[test]
+fn rerun_channel_pulls_find_their_own_banner_entries() {
+    let window = ("2026-08-19 12:00:00", "2026-09-08 14:59:59");
+    let list = [
+        event("nap-character-a", "nap", "character", window, &["1591"]),
+        event(
+            "nap-character-2026-08-19-rescreening",
+            "nap",
+            "character",
+            window,
+            &["1481"],
+        ),
+        event(
+            "nap-weapon-2026-08-19-reverberation",
+            "nap",
+            "weapon",
+            window,
+            &["14148"],
+        ),
+    ];
+    let index = BannerIndex::new(&list, Game::Nap, 8);
+    let id = |pool| id_of(index.place(moment(pool, "2026-08-20 12:00:00", "x")));
+    // Two character entries are live, yet each channel finds exactly its own.
+    assert_eq!(id(Pool::Character), Some("nap-character-a"));
+    assert_eq!(
+        id(Pool::Rescreening),
+        Some("nap-character-2026-08-19-rescreening")
+    );
+    assert_eq!(
+        id(Pool::Reverberation),
+        Some("nap-weapon-2026-08-19-reverberation")
+    );
+    // The ordinary W-Engine channel has no entry of its own here and must not take the
+    // Reverberation one.
+    assert_eq!(id(Pool::Weapon), None);
+}
+
+/// `cargo test -p wishtory-core --release -- --ignored placing_twenty`: 20,000 pulls against 300 rows.
+#[test]
+#[ignore = "timing check, run by hand"]
+fn placing_twenty_thousand_pulls_is_fast() {
+    let list: Vec<BannerEntry> = (0..300)
+        .map(|i| {
+            let day = format!(
+                "{}-{:02}-{:02}",
+                2020 + i / 336,
+                i / 28 % 12 + 1,
+                i % 28 + 1
+            );
+            let window = (format!("{day} 00:00:00"), format!("{day} 23:59:59"));
+            event(
+                &format!("e{i}"),
+                "hk4e",
+                "character",
+                (&window.0, &window.1),
+                &["x"],
+            )
+        })
+        .collect();
+    let pulls: Vec<Option<Moment<'_>>> = (0..20_000)
+        .map(|i| {
+            let time = format!(
+                "{}-{:02}-{:02} 12:00:00",
+                2020 + i % 3,
+                i % 12 + 1,
+                i % 28 + 1
+            );
+            Some(moment(Pool::Character, &time, "n"))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let placed = BannerIndex::new(&list, Game::Hk4e, 8).place_all(pulls.iter().copied());
+    let took = started.elapsed();
+    println!(
+        "placed {} of {} in {took:?}",
+        placed.iter().flatten().count(),
+        pulls.len()
+    );
+    assert!(took < std::time::Duration::from_millis(250), "{took:?}");
+}
+
+// ---- Lost or not ----
+
+/// Whether the bundled rules and banner list call this 5★ a loss.
+fn lost(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
+    let list = BannerSet::bundled().banners;
+    let rules = RuleSet::bundled();
+    let index = BannerIndex::new(&list, game, zone);
+    let pull = moment(pool, time, item_id);
+    Judge::new(rules.game(game), &index, zone).lost(pull, "", index.place(pull))
+}
+
+#[test]
+fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
+    // D3: Seele, Blade and Fu Xuan joined Star Rail's pool in 2025, Yunli, Argenti and Silver Wolf in 2026.
+    for item in ["1102", "1205", "1208", "1221", "1302", "1006"] {
+        assert!(
+            lost(Game::Hkrpg, 8, Pool::Character, item, "2026-12-05 12:00:00"),
+            "{item}"
+        );
+        assert!(
+            !lost(Game::Hkrpg, 8, Pool::Character, item, "2025-04-01 12:00:00"),
+            "{item} was limited"
+        );
+    }
+    assert!(lost(
+        Game::Hkrpg,
+        8,
+        Pool::Character,
+        "1102",
+        "2025-06-01 12:00:00"
+    ));
+    assert!(!lost(
+        Game::Hkrpg,
+        8,
+        Pool::Character,
+        "1221",
+        "2025-06-01 12:00:00"
+    ));
+}
+
+#[test]
+fn permanent_items_pulled_while_featured_are_not_losses() {
+    // Skyward Atlas (14501) was a rate-up weapon in version 1.2 (2020-12-23 to 2021-01-12).
+    assert!(!lost(
+        Game::Hk4e,
+        8,
+        Pool::Weapon,
+        "14501",
+        "2021-01-05 12:00:00"
+    ));
+    assert!(lost(
+        Game::Hk4e,
+        8,
+        Pool::Weapon,
+        "14501",
+        "2024-01-05 12:00:00"
+    ));
+    // Tighnari (10000069) headlined the 3.0 banner (2022-08-24 to 2022-09-09), before he
+    // joined the permanent pool.
+    assert!(!lost(
+        Game::Hk4e,
+        8,
+        Pool::Character,
+        "10000069",
+        "2022-09-01 12:00:00"
+    ));
+    assert!(lost(
+        Game::Hk4e,
+        8,
+        Pool::Character,
+        "10000069",
+        "2024-01-01 12:00:00"
+    ));
+}
+
+#[test]
+fn a_banner_that_opens_with_a_version_is_open_the_evening_before_in_america() {
+    // D12: version 3.0 opened at 11:00 in Asia on 2022-08-24. The rules only name the day, so without a banner list
+    // the hour has to come from the server's time zone.
+    let rules = RuleSet::bundled();
+    let tighnari = |zone, time: &str| {
+        let index = BannerIndex::new(&[], Game::Hk4e, zone);
+        Judge::new(rules.game(Game::Hk4e), &index, zone).lost(
+            moment(Pool::Character, time, "10000069"),
+            "",
+            None,
+        )
+    };
+    assert!(!tighnari(-5, "2022-08-23 22:30:00"));
+    assert!(tighnari(-5, "2022-08-23 21:30:00"));
+    assert!(tighnari(8, "2022-08-23 22:30:00"));
+    assert!(!tighnari(8, "2022-08-24 11:00:00"));
+    // The published list, which knows the hours, says the same about that evening.
+    assert!(!lost(
+        Game::Hk4e,
+        -5,
+        Pool::Character,
+        "10000069",
+        "2022-08-23 22:30:00"
+    ));
+}
+
+#[test]
+fn the_hour_a_banner_closed_counts_not_only_the_day() {
+    // Primordial Jade Winged-Spear was featured until 2022-01-25 17:59:59.
+    let spear = |time: &str| lost(Game::Hk4e, 8, Pool::Weapon, "13505", time);
+    assert!(!spear("2022-01-25 17:00:00"));
+    assert!(spear("2022-01-25 20:00:00"));
+}
+
+#[test]
+fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
+    // Custom Search: a limited S-Rank agent that no live Exclusive Channel features is a lost
+    // 50/50. The agents of the Rescreening channel running at the same time are no exception.
+    let window = ("2026-08-19 12:00:00", "2026-09-08 14:59:59");
+    let list = [
+        event("nap-character-a", "nap", "character", window, &["1591"]),
+        event(
+            "nap-character-2026-08-19-rescreening",
+            "nap",
+            "character",
+            window,
+            &["1481", "1411"],
+        ),
+    ];
+    let rules = RuleSet::bundled();
+    let index = BannerIndex::new(&list, Game::Nap, 8);
+    let judge = Judge::new(rules.game(Game::Nap), &index, 8);
+    let is_lost = |item: &str| {
+        let pull = moment(Pool::Character, "2026-08-20 12:00:00", item);
+        judge.lost(pull, "", index.place(pull))
+    };
+    assert!(is_lost("1481"));
+    assert!(!is_lost("1591"));
+}

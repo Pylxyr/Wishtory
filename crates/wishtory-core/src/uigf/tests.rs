@@ -1,0 +1,775 @@
+use super::{export::BACKUP_SECTION, *};
+use crate::{
+    catalog::Catalog,
+    db::Db,
+    models::{Game, Pull},
+};
+use serde_json::json;
+use std::sync::Arc;
+
+fn path_of(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("wishtory-uigf-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("wishtory.db")
+}
+
+fn temp_db(name: &str) -> Db {
+    Db::open(&path_of(name)).unwrap()
+}
+
+fn pull(id: &str, gt: &str, rank: u8) -> Pull {
+    Pull {
+        id: id.into(),
+        game: "hk4e".into(),
+        uid: "800000001".into(),
+        gacha_type: gt.into(),
+        gacha_id: String::new(),
+        item_id: "10000003".into(),
+        name: "Jean".into(),
+        item_type: "Character".into(),
+        rank_type: rank,
+        time: "2024-01-01 10:00:00".into(),
+        lang: "en-us".into(),
+        count: 1,
+    }
+}
+
+fn exported(db: &Db, format: ExportFormat, game: Game, uid: &str) -> Value {
+    serde_json::from_str(&export(db, format, Some(game), Some(uid)).unwrap()).unwrap()
+}
+
+fn v4(game: &str, uid: &str, rows: &Value) -> String {
+    json!({
+        "info": {"export_timestamp": 1, "export_app": "f", "export_app_version": "1", "version": "v4.2"},
+        game: [{"uid": uid, "lang": "en-us", "list": rows}]
+    })
+    .to_string()
+}
+
+fn wish_types(db: &Db, game: &str, uid: &str) -> Vec<String> {
+    db.pulls_for(game, uid)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.gacha_type)
+        .collect()
+}
+
+#[test]
+fn export_formats_are_named_once_and_unknown_names_are_refused() {
+    let read = |name: &str| serde_json::from_value::<ExportFormat>(Value::from(name));
+    for (name, format) in [
+        ("uigf4", ExportFormat::Uigf4),
+        ("uigf3", ExportFormat::Uigf3),
+        ("srgf1", ExportFormat::Srgf1),
+        ("paimon", ExportFormat::Paimon),
+    ] {
+        assert_eq!(read(name).unwrap(), format);
+    }
+    for bad in ["", "UIGF4", "csv", "uigf4 "] {
+        assert!(read(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn single_account_formats_refuse_the_wrong_game_and_several_accounts() {
+    let db = temp_db("single-format");
+    db.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+        .unwrap();
+    let one = |format| export(&db, format, Some(Game::Hk4e), Some("800000001"));
+    assert!(one(ExportFormat::Uigf3).is_ok());
+    let wrong = one(ExportFormat::Srgf1).unwrap_err().to_string();
+    assert!(
+        wrong.contains("exactly one Honkai: Star Rail account"),
+        "{wrong}"
+    );
+    db.merge("hk4e", "800000002", 8, &[pull("1", "301", 5)])
+        .unwrap();
+    assert!(export(&db, ExportFormat::Uigf3, Some(Game::Hk4e), None).is_err());
+}
+
+#[test]
+fn backups_carry_nicknames_but_standard_exports_do_not() {
+    let a = temp_db("nick-a");
+    a.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+        .unwrap();
+    a.set_nickname(Game::Hk4e, "800000001", "Lumine").unwrap();
+
+    // The standard export has no place for a nickname and must not leak it.
+    let plain = export(&a, ExportFormat::Uigf4, None, None).unwrap();
+    assert!(!plain.contains("Lumine") && !plain.contains(BACKUP_SECTION));
+
+    let backup = export_backup(&a, &Catalog::bundled()).unwrap();
+    assert!(backup.contains("Lumine"));
+    // It is still a UIGF file the importer reads.
+    let b = temp_db("nick-b");
+    let s = import(&b, &backup).unwrap();
+    assert_eq!((s.accounts, s.added), (1, 1));
+    assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 1);
+    let nick = |db: &Db| db.list_accounts().unwrap()[0].nickname.clone();
+    assert_eq!(nick(&b), "Lumine");
+
+    // Restoring again changes nothing, and never replaces a nickname chosen here.
+    b.set_nickname(Game::Hk4e, "800000001", "Mine").unwrap();
+    assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 0);
+    assert_eq!(nick(&b), "Mine");
+}
+
+#[test]
+fn restore_ignores_bad_nicknames_and_files_that_are_not_backups() {
+    let db = temp_db("nick-bad");
+    db.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
+        .unwrap();
+    let hostile = r#"{"info":{},"wishtory":{"nicknames":[
+        {"game":"hk4e","uid":"800000001","nickname":"evil\u202Ename"},
+        {"game":"hk4e","uid":"123","nickname":"No such account"},
+        {"game":"hk4e","uid":"800000001","nickname":""}]}}"#;
+    assert_eq!(restore_backup_extras(&db, hostile).unwrap(), 0);
+    assert_eq!(db.list_accounts().unwrap()[0].nickname, "");
+    for text in [
+        "not json at all",
+        r#"{"wishtory":5}"#,
+        r#"{"wishtory":{"nicknames":"x"}}"#,
+        r#"{"info":{}}"#,
+    ] {
+        assert_eq!(restore_backup_extras(&db, text).unwrap(), 0);
+    }
+}
+
+#[test]
+fn uigf4_roundtrip_is_idempotent() {
+    let a = temp_db("a");
+    a.merge(
+        "hk4e",
+        "800000001",
+        8,
+        &[pull("1", "301", 5), pull("2", "400", 5)],
+    )
+    .unwrap();
+    let json = export(&a, ExportFormat::Uigf4, None, None).unwrap();
+    let b = temp_db("b");
+    let s = import(&b, &json).unwrap();
+    assert_eq!((s.accounts, s.added), (1, 2));
+    assert_eq!(
+        import(&b, &json).unwrap().added,
+        0,
+        "re-import must not duplicate"
+    );
+    assert!(json.contains("\"uigf_gacha_type\": \"301\""));
+}
+
+#[test]
+fn imports_legacy_uigf3_and_srgf() {
+    let db = temp_db("legacy");
+    let v3 = r#"{"info":{"uid":"800000002","lang":"en-us","uigf_version":"v3.0","region_time_zone":-5},
+        "list":[{"gacha_type":"301","item_id":"1","count":"1","time":"2024-01-01 00:00:00","name":"X","item_type":"Weapon","rank_type":"4","id":"9","uigf_gacha_type":"301"}]}"#;
+    assert_eq!(import(&db, v3).unwrap().added, 1);
+    let sr = r#"{"info":{"uid":"100000001","lang":"en-us","region_time_zone":8,"srgf_version":"v1.0"},
+        "list":[{"gacha_id":"1","gacha_type":"11","item_id":"1","time":"2024-01-01 00:00:00","name":"Y","item_type":"Character","rank_type":"5","id":"7","count":"1"}]}"#;
+    assert_eq!(import(&db, sr).unwrap().added, 1);
+    for bad in ["{\"info\":{}}", "{}", "x", r#"{"info":{"version":"v4.0"}}"#] {
+        assert!(import(&db, bad).is_err(), "{bad}");
+    }
+    // The older formats come out as they went in.
+    let back = exported(&db, ExportFormat::Srgf1, Game::Hkrpg, "100000001");
+    assert_eq!(back["info"]["srgf_version"], "v1.0");
+    assert_eq!(back["list"][0]["gacha_id"], "1");
+    assert_eq!(back["list"][0]["rank_type"], "5");
+}
+
+#[test]
+fn imports_paimon_moe_uigf_v22_export_and_exports_compatible_v3() {
+    // Shape emitted by Paimon.moe's published UIGF converter: a legacy `info` block
+    // (`uigf_version`) and a flat list with string count/rank fields.
+    let db = temp_db("paimon-v22");
+    let paimon = r#"{"info":{"uid":"800000009","lang":"en-us","export_timestamp":1700000000,
+        "export_app":"Paimon Wish Converter","export_app_version":"1.0.0","uigf_version":"v2.2"},
+        "list":[{"gacha_type":"400","uigf_gacha_type":"301","count":"1",
+        "time":"2024-01-05 03:04:05","name":"Jean","item_type":"Character","rank_type":"5","id":"1665723900010000001"}]}"#;
+    let imported = import(&db, paimon).unwrap();
+    assert_eq!((imported.accounts, imported.added), (1, 1));
+    let pulls = db.pulls_for("hk4e", "800000009").unwrap();
+    assert_eq!(
+        (pulls[0].gacha_type.as_str(), pulls[0].rank_type),
+        ("400", 5)
+    );
+    assert_eq!(pulls[0].name, "Jean");
+    let value = exported(&db, ExportFormat::Uigf3, Game::Hk4e, "800000009");
+    assert_eq!(value["info"]["uigf_version"], "v3.0");
+    assert_eq!(value["list"][0]["uigf_gacha_type"], "301");
+}
+
+// ---- Paimon.moe's own backup ----
+
+const PAIMON: &str = r#"{"wish-uid":"800000009","locale":"en-us",
+  "wish-counter-character-event":{"total":5,"legendary":0,"rare":2,"pulls":[
+    {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:05","pity":1},
+    {"type":"character","code":"400","id":"albedo","time":"2024-01-05 03:05:05","pity":2},
+    {"type":"character","code":"301","id":"amber","time":"2024-01-05 03:06:05","pity":3},
+    {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:07:05","pity":1},
+    {"type":"character","code":"301","id":"albedo","time":"2024-01-05 03:07:05","pity":3}]}}"#;
+
+#[test]
+fn imports_native_paimon_backup_and_roundtrips_the_wish_collections() {
+    let from = temp_db("native-paimon-a");
+    let imported = import(&from, PAIMON).unwrap();
+    assert_eq!(
+        (imported.accounts, imported.added, imported.skipped),
+        (1, 5, 0)
+    );
+    let rows = from.pulls_for("hk4e", "800000009").unwrap();
+    assert_eq!(
+        rows.iter().map(|p| p.rank_type).collect::<Vec<_>>(),
+        vec![3, 5, 4, 3, 5],
+        "pulls sharing a timestamp keep the order of the backup"
+    );
+    assert_eq!(rows[1].name, "Albedo");
+    assert_eq!(import(&from, PAIMON).unwrap().added, 0);
+
+    // D5: every number of the collection comes back as Paimon.moe counts it.
+    let out = exported(&from, ExportFormat::Paimon, Game::Hk4e, "800000009");
+    let source: Value = serde_json::from_str(PAIMON).unwrap();
+    assert_eq!(out["wish-uid"], "800000009");
+    assert_eq!(
+        out["wish-counter-character-event"],
+        source["wish-counter-character-event"]
+    );
+
+    let to = temp_db("native-paimon-b");
+    assert_eq!(import(&to, &out.to_string()).unwrap().added, 5);
+    assert_eq!(to.pulls_for("hk4e", "800000009").unwrap().len(), 5);
+}
+
+#[test]
+fn a_paimon_export_counts_pulls_since_the_last_five_and_four_star() {
+    // D5: 3★, 3★, 5★, 3★ gives the 5★ a pity of 3 and leaves the counters at 1 and 4.
+    let db = temp_db("paimon-counters");
+    let at = |id: &str, rank: u8, item: &str, second: u32| {
+        let mut p = pull(id, "301", rank);
+        (p.item_id, p.name) = (item.into(), String::new());
+        p.time = format!("2024-01-01 10:00:{second:02}");
+        p
+    };
+    db.merge(
+        "hk4e",
+        "800000001",
+        8,
+        &[
+            at("1", 3, "11301", 1),
+            at("2", 3, "11301", 2),
+            at("3", 5, "10000003", 3),
+            at("4", 3, "11301", 4),
+        ],
+    )
+    .unwrap();
+    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000001");
+    let wish = &out["wish-counter-character-event"];
+    assert_eq!(wish["pulls"][2]["pity"], 3);
+    assert_eq!(
+        (&wish["total"], &wish["legendary"], &wish["rare"]),
+        (&json!(4), &json!(1), &json!(4))
+    );
+}
+
+#[test]
+fn native_paimon_import_and_live_refresh_do_not_duplicate_same_pull() {
+    let db = temp_db("paimon-live");
+    let source = r#"{"wish-uid":"800000009","locale":"en-us",
+      "wish-counter-character-event":{"pulls":[
+        {"type":"character","code":"301","id":"jean","time":"2024-01-05 03:04:05","pity":78}]}}"#;
+    assert_eq!(import(&db, source).unwrap().added, 1);
+
+    let mut refreshed = pull("1665723900010000001", "301", 5);
+    refreshed.item_id.clear(); // The live HoYoverse record omits this field.
+    refreshed.time = "2024-01-05 03:04:05".into();
+    assert_eq!(db.merge("hk4e", "800000009", 8, &[refreshed]).unwrap(), 0);
+    let rows = db.pulls_for("hk4e", "800000009").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "1665723900010000001", "D10: the real id wins");
+}
+
+#[test]
+fn a_paimon_file_then_a_sync_then_the_same_file_again_saves_every_pull_once() {
+    // Review focus 2, for a game that runs in Japanese (D2) and pulls on the second banner (D11).
+    let db = temp_db("paimon-sync-paimon");
+    let file = r#"{"wish-uid":"800000009","locale":"ja",
+      "wish-counter-character-event":{"pulls":[
+        {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:05","pity":1},
+        {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:05","pity":1},
+        {"type":"character","code":"301","id":"jean","time":"2024-01-05 03:04:05","pity":3},
+        {"type":"character","id":"amber","time":"2024-01-05 03:05:05","pity":4}]}}"#;
+    assert_eq!(import(&db, file).unwrap().added, 4);
+    let live = |n: u32, name: &str, rank: u8, wish: &str, time: &str| {
+        let mut p = pull(&format!("17043950450000000{n:02}"), wish, rank);
+        (p.item_id, p.name, p.lang) = (String::new(), name.into(), "ja-jp".into());
+        p.time = time.into();
+        p
+    };
+    let sync = [
+        live(5, "冷刃", 3, "301", "2024-01-06 03:04:05"),
+        live(4, "アンバー", 4, "400", "2024-01-05 03:05:05"),
+        live(3, "ジン", 5, "301", "2024-01-05 03:04:05"),
+        live(2, "冷刃", 3, "301", "2024-01-05 03:04:05"),
+        live(1, "冷刃", 3, "301", "2024-01-05 03:04:05"),
+    ];
+    assert_eq!(db.merge("hk4e", "800000009", 8, &sync).unwrap(), 1);
+    assert_eq!(import(&db, file).unwrap().added, 0);
+    assert_eq!(db.merge("hk4e", "800000009", 8, &sync).unwrap(), 0);
+    let ids: Vec<String> = db
+        .pulls_for("hk4e", "800000009")
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    let expected: Vec<String> = sync.iter().rev().map(|p| p.id.clone()).collect();
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn paimon_export_maps_english_api_item_names_to_native_keys() {
+    let db = temp_db("paimon-api-name-export");
+    db.merge("hk4e", "800000001", 8, &[pull("987654321", "301", 5)])
+        .unwrap();
+    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000001");
+    let row = &out["wish-counter-character-event"]["pulls"][0];
+    assert_eq!(row["id"], "jean");
+    assert_eq!(row["type"], "character");
+}
+
+#[test]
+fn an_unknown_item_of_a_paimon_file_is_saved_with_the_rarity_its_counters_show() {
+    // D17: leaving the row out would make every later pity one too small.
+    let db = temp_db("paimon-unknown");
+    let source = r#"{"wish-uid":"800000010","wish-counter-character-event":{"pulls":[
+      {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:01","pity":1},
+      {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:02","pity":1},
+      {"type":"character","code":"301","id":"brand_new_five_star","time":"2024-01-05 03:04:03","pity":3},
+      {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:04:04","pity":1},
+      {"type":"character","code":"301","id":"jean","time":"2024-01-05 03:04:05","pity":2}]}}"#;
+    let result = import(&db, source).unwrap();
+    assert_eq!((result.added, result.skipped), (5, 0));
+    assert_eq!(result.warnings.len(), 1);
+    assert!(
+        result.warnings[0].contains("Brand New Five Star"),
+        "{:?}",
+        result.warnings
+    );
+    let rows = db.pulls_for("hk4e", "800000010").unwrap();
+    assert_eq!(
+        rows.iter().map(|p| p.rank_type).collect::<Vec<_>>(),
+        [3, 3, 5, 3, 5]
+    );
+    // It goes back to Paimon.moe under the key it came with, and the counters stay right.
+    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000010");
+    let pulls = &out["wish-counter-character-event"]["pulls"];
+    assert_eq!(pulls[2]["id"], "brand_new_five_star");
+    assert_eq!(pulls[4]["pity"], 2);
+}
+
+#[test]
+fn an_item_paimon_moe_cannot_name_does_not_stop_the_export() {
+    // D17
+    let db = temp_db("paimon-unmappable");
+    let mut odd = pull("1", "301", 4);
+    (odd.item_id, odd.name) = (String::new(), "Something Nobody Knows".into());
+    odd.time = "2024-01-01 09:00:00".into();
+    db.merge("hk4e", "800000001", 8, &[odd.clone(), pull("2", "301", 5)])
+        .unwrap();
+    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000001");
+    let wish = &out["wish-counter-character-event"];
+    assert_eq!(wish["pulls"].as_array().unwrap().len(), 1);
+    assert_eq!(wish["pulls"][0]["pity"], 2, "the pull before it is counted");
+
+    let empty = temp_db("paimon-unmappable-only");
+    empty.merge("hk4e", "800000001", 8, &[odd]).unwrap();
+    assert!(export(&empty, ExportFormat::Paimon, None, None).is_err());
+}
+
+#[test]
+fn a_newer_catalog_maps_new_paimon_keys_for_import_and_export() {
+    let catalog = Catalog::parse_and_validate(br#"{"schema_version":1,"catalog_version":2,"generated_at":"2026-10-24T00:00:00Z","items":[{"game":"hk4e","id":"10000077","name":"Future Blade","aliases":[],"rarity":5,"kind":"weapon","traits":{},"paimon_key":"future_blade"}]}"#).unwrap();
+    let db = Db::open_with(&path_of("paimon-live-catalog"), Arc::new(catalog)).unwrap();
+    let source = r#"{"wish-uid":"800000011","wish-counter-standard":{"pulls":[{"type":"weapon","code":"200","id":"future_blade","time":"2024-01-05 03:04:05","pity":1}]}}"#;
+    let summary = import(&db, source).unwrap();
+    assert_eq!((summary.added, summary.warnings.len()), (1, 0));
+    let row = &db.pulls_for("hk4e", "800000011").unwrap()[0];
+    assert_eq!((row.name.as_str(), row.rank_type), ("Future Blade", 5));
+    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000011");
+    assert_eq!(
+        out["wish-counter-standard"]["pulls"][0]["id"],
+        "future_blade"
+    );
+}
+
+#[test]
+fn native_paimon_catalog_covers_missing_weapon_keys_from_real_backup() {
+    // These keys were found in a real Paimon.moe backup. Keep a small, identifier-only fixture here so future
+    // catalog edits don't silently drop them.
+    let keys = [
+        ("sharpshooters_oath", 3, "weapon"),
+        ("dragons_bane", 4, "weapon"),
+        ("lions_roar", 4, "weapon"),
+        ("flower-wreathed_feathers", 4, "weapon"),
+        ("moonweavers_dawn", 4, "weapon"),
+        ("amos_bow", 5, "weapon"),
+        ("primordial_jade_winged-spear", 5, "weapon"),
+        ("the_dockhands_assistant", 4, "weapon"),
+        ("astral_vultures_crimson_plumage", 5, "weapon"),
+        ("cranes_echoing_call", 5, "weapon"),
+        ("kaguras_verity", 5, "weapon"),
+        ("key_of_khaj-nisut", 5, "weapon"),
+        ("mouuns_moon", 4, "weapon"),
+        ("nocturnes_curtain_call", 5, "weapon"),
+        ("sacrificers_staff", 4, "weapon"),
+        ("xiphos_moonlight", 4, "weapon"),
+    ];
+    for (id, rarity, kind) in keys {
+        assert_eq!(
+            crate::paimon_items::lookup(id).map(|(_, r, k)| (r, k)),
+            Some((rarity, kind)),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn a_paimon_account_without_a_valid_uid_is_reported_and_the_others_are_read() {
+    let db = temp_db("paimon-accounts");
+    let row = r#"{"pulls":[{"type":"character","code":"301","id":"jean","time":"2024-01-05 03:04:05","pity":1}]}"#;
+    let source = format!(
+        r#"{{"accounts":"main,alt,old","wish-uid":"abc","wish-counter-character-event":{row},
+          "alt-wish-uid":"600000001","alt-wish-counter-character-event":{row},"old-wish-uid":"700000001"}}"#
+    );
+    let summary = import(&db, &source).unwrap();
+    assert_eq!(
+        (summary.accounts, summary.added, summary.skipped),
+        (1, 1, 1)
+    );
+    assert!(summary.warnings[0].contains("no valid UID"));
+    let accounts = db.list_accounts().unwrap();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(
+        (accounts[0].uid.as_str(), accounts[0].timezone),
+        ("600000001", -5)
+    );
+}
+
+// ---- Zenless ----
+
+#[test]
+fn uigf4_preserves_zenless_channel_types_and_item_data() {
+    let db = temp_db("nap-roundtrip");
+    let source = r#"{"info":{"export_timestamp":1700000000,"export_app":"fixture","export_app_version":"1","version":"v4.2"},
+      "nap":[{"uid":"1000000012","timezone":8,"lang":"en-us","list":[
+        {"gacha_id":"2001","gacha_type":"2","item_id":"1181","count":"1","time":"2024-01-05 03:04:05","name":"Grace","item_type":"Agent","rank_type":"4","id":"1234567890123456789"},
+        {"gacha_id":"3001","gacha_type":"5","item_id":"2001","count":"1","time":"2024-01-05 03:05:05","name":"Bangboo","item_type":"Bangboo","rank_type":"3","id":"1234567890123456790"}]}]}"#;
+    assert_eq!(import(&db, source).unwrap().added, 2);
+    let stored = db.pulls_for("nap", "1000000012").unwrap();
+    assert_eq!((stored[0].rank_type, stored[1].rank_type), (5, 4));
+    let encoded = exported(&db, ExportFormat::Uigf4, Game::Nap, "1000000012");
+    let rows = encoded["nap"][0]["list"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["gacha_type"], "2");
+    assert_eq!(rows[1]["gacha_type"], "5");
+    assert_eq!(rows[0]["id"], "1234567890123456789");
+    assert_eq!(
+        (rows[0]["rank_type"].as_str(), rows[1]["rank_type"].as_str()),
+        (Some("4"), Some("3")),
+        "Zenless counts its ranks 2, 3, 4"
+    );
+}
+
+#[test]
+fn zenless_files_on_either_rank_scale_give_the_same_ranks() {
+    // D18: Anby (1011) is A-rank, Soldier 11 (1041) S-rank, 12001 a B-rank W-Engine nobody has to know.
+    let rows = |ranks: [&str; 2]| {
+        let row = |id: &str, item: &str, name: &str, rank: &str| {
+            json!({"gacha_id": "1", "gacha_type": "2", "item_id": item, "name": name, "rank_type": rank,
+                   "time": format!("2024-08-05 03:04:0{id}"), "id": id})
+        };
+        json!([
+            row("1", "1011", "Anby", ranks[0]),
+            row("2", "1041", "Soldier 11", ranks[1])
+        ])
+    };
+    for (tag, ranks) in [("low", ["3", "4"]), ("high", ["4", "5"])] {
+        let db = temp_db(&format!("nap-scale-{tag}"));
+        import(&db, &v4("nap", "1000000012", &rows(ranks))).unwrap();
+        let found: Vec<u8> = db
+            .pulls_for("nap", "1000000012")
+            .unwrap()
+            .iter()
+            .map(|p| p.rank_type)
+            .collect();
+        assert_eq!(found, [4, 5], "{tag}");
+    }
+    // One list of the second scale without an S-rank: the catalog decides.
+    let db = temp_db("nap-scale-one");
+    let one = json!([{"gacha_id": "1", "gacha_type": "2", "item_id": "1011", "name": "Anby", "rank_type": "4",
+                      "time": "2024-08-05 03:04:05", "id": "1"}]);
+    import(&db, &v4("nap", "1000000012", &one)).unwrap();
+    assert_eq!(db.pulls_for("nap", "1000000012").unwrap()[0].rank_type, 4);
+}
+
+#[test]
+fn rescreening_and_reverberation_survive_an_export_and_import_of_our_own_file() {
+    let nap = |id: &str, gacha_type: &str| {
+        json!({"gacha_id": "x", "gacha_type": gacha_type, "item_id": "1401", "count": "1", "name": "Alice",
+               "time": format!("2026-08-20 03:00:0{id}"), "item_type": "Agent", "rank_type": "4", "id": id})
+    };
+    let db = temp_db("nap-rerun-source");
+    // A raw 102 / 103 (as a tool that kept the channel numbers would write) is accepted too.
+    let source = json!([nap("1", "2"), nap("2", "102"), nap("3", "103")]);
+    import(&db, &v4("nap", "1000000012", &source)).unwrap();
+    assert_eq!(wish_types(&db, "nap", "1000000012"), ["2", "102", "103"]);
+
+    // The export stays valid UIGF 4 (only 1, 2, 3, 5) and carries the real channel on the side.
+    let text = exported(&db, ExportFormat::Uigf4, Game::Nap, "1000000012");
+    let rows = text["nap"][0]["list"].as_array().unwrap();
+    let types: Vec<_> = rows
+        .iter()
+        .map(|r| r["gacha_type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["2", "2", "3"]);
+    assert!(rows[0].get("wishtory_gacha_type").is_none());
+    assert_eq!(rows[1]["wishtory_gacha_type"], "102");
+    assert_eq!(rows[2]["wishtory_gacha_type"], "103");
+
+    // Importing that file again restores the channels exactly.
+    let again = temp_db("nap-rerun-restore");
+    import(&again, &text.to_string()).unwrap();
+    assert_eq!(wish_types(&again, "nap", "1000000012"), ["2", "102", "103"]);
+}
+
+#[test]
+fn a_file_from_another_tool_stays_on_the_ordinary_channels() {
+    // Without the extra field there is nothing to tell Rescreening from the Exclusive Channel,
+    // and a mismatching hint is ignored.
+    let db = temp_db("nap-rerun-foreign");
+    let source = json!([
+        {"gacha_id":"x","gacha_type":"2","item_id":"1","count":"1","time":"2026-08-20 03:00:00","name":"A","item_type":"Agent","rank_type":"3","id":"1"},
+        {"gacha_id":"x","gacha_type":"3","wishtory_gacha_type":"102","item_id":"1","count":"1","time":"2026-08-20 03:00:01","name":"B","item_type":"W-Engine","rank_type":"3","id":"2"}]);
+    import(&db, &v4("nap", "1000000012", &source)).unwrap();
+    assert_eq!(wish_types(&db, "nap", "1000000012"), ["2", "3"]);
+}
+
+// ---- Times, zones and languages ----
+
+#[test]
+fn a_time_with_a_zone_is_converted_and_one_without_is_the_servers() {
+    // D22
+    let db = temp_db("times");
+    let row = |id: &str, time: &str| json!({"id": id, "time": time, "rank_type": "3", "gacha_type": "301", "name": "Slingshot"});
+    let rows = json!([
+        row("1", "2024-01-05T03:04:05Z"),
+        row("2", "2024-01-05 03:04:05+08:00"),
+        row("3", "2024-1-5 3:04:05"),
+        row("4", "2024-01-05"),
+        row("5", "1/5/24"),
+        row("6", "2024-13-45 03:04:05"),
+    ]);
+    let summary = import(&db, &v4("hk4e", "600000001", &rows)).unwrap();
+    assert_eq!(
+        (summary.added, summary.skipped, summary.warnings.len()),
+        (3, 3, 1)
+    );
+    let times: Vec<(String, String)> = db
+        .pulls_for("hk4e", "600000001")
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.id, p.time))
+        .collect();
+    let of = |id: &str| times.iter().find(|(i, _)| i == id).unwrap().1.clone();
+    // 600000001 plays in America, five hours behind UTC.
+    assert_eq!(of("1"), "2024-01-04 22:04:05");
+    assert_eq!(of("2"), "2024-01-04 14:04:05");
+    assert_eq!(of("3"), "2024-01-05 03:04:05");
+}
+
+#[test]
+fn a_file_without_a_time_zone_uses_the_account_then_the_region_of_the_uid() {
+    // D22: Zenless UIDs name their region too.
+    let rows = json!([{"gacha_id": "1", "gacha_type": "2", "item_id": "1041", "rank_type": "4", "name": "",
+                       "time": "2024-08-05 03:04:05", "id": "1"}]);
+    for (uid, zone) in [
+        ("1000000012", -5),
+        ("1500000012", 1),
+        ("1300000012", 8),
+        ("1700000012", 8),
+        ("10000012", 8),
+    ] {
+        let db = temp_db(&format!("zone-{uid}"));
+        import(&db, &v4("nap", uid, &rows)).unwrap();
+        assert_eq!(db.list_accounts().unwrap()[0].timezone, zone, "{uid}");
+    }
+    // What the server said about this account is not forgotten.
+    let db = temp_db("zone-known");
+    db.merge("nap", "1000000012", 8, &[pull("9", "2", 5)])
+        .unwrap();
+    import(&db, &v4("nap", "1000000012", &rows)).unwrap();
+    assert_eq!(db.list_accounts().unwrap()[0].timezone, 8);
+}
+
+#[test]
+fn only_time_zones_that_exist_are_taken_from_a_file() {
+    use super::import::stated_zone;
+    assert_eq!(stated_zone(&json!({"timezone": "-5"})), Some(-5));
+    assert_eq!(stated_zone(&json!({"region_time_zone": 1})), Some(1));
+    assert_eq!(stated_zone(&json!({})), None);
+    // Out-of-range and wrapped-around values are ignored instead of being truncated.
+    assert_eq!(stated_zone(&json!({"timezone": 4_294_967_304_i64})), None);
+    assert_eq!(stated_zone(&json!({"timezone": 99})), None);
+    assert_eq!(stated_zone(&json!({"timezone": "-13"})), None);
+    assert_eq!(stated_zone(&json!({"timezone": 14})), Some(14));
+    assert_eq!(Game::Hk4e.server_zone("600000001"), -5);
+    assert_eq!(Game::Hkrpg.server_zone("700000001"), 1);
+    assert_eq!(Game::Hk4e.server_zone("800000001"), 8);
+    assert_eq!(Game::Hk4e.server_zone("1800000001"), 8);
+}
+
+#[test]
+fn languages_are_mapped_into_the_uigf_list() {
+    assert_eq!(normalize_lang("EN_US"), "en-us");
+    assert_eq!(normalize_lang("en"), "en-us");
+    assert_eq!(normalize_lang("ja"), "ja-jp");
+    assert_eq!(normalize_lang("klingon"), "en-us");
+}
+
+// ---- What a file may leave out ----
+
+#[test]
+fn v4_import_fills_name_kind_and_rank_from_the_item_id() {
+    // D4: UIGF v4 makes name, item_type and rank_type optional.
+    let db = temp_db("v4-optional");
+    let row = |id: &str, item: &str| json!({"gacha_type": "301", "uigf_gacha_type": "301", "item_id": item, "time": "2024-01-05 03:04:05", "id": id});
+    let rows = json!([
+        row("1", "10000003"),
+        row("2", "11301"),
+        row("3", "10999999")
+    ]);
+    let summary = import(&db, &v4("hk4e", "800000001", &rows)).unwrap();
+    assert_eq!(
+        (summary.accounts, summary.added, summary.skipped),
+        (1, 2, 1)
+    );
+    assert!(
+        summary.warnings[0].contains("does not know it yet"),
+        "without a rank no counter is right: {:?}",
+        summary.warnings
+    );
+    let found = db.pulls_for("hk4e", "800000001").unwrap();
+    assert_eq!(
+        (
+            found[0].name.as_str(),
+            found[0].item_type.as_str(),
+            found[0].rank_type
+        ),
+        ("Jean", "Character", 5)
+    );
+    assert_eq!(
+        (
+            found[1].name.as_str(),
+            found[1].item_type.as_str(),
+            found[1].rank_type
+        ),
+        ("Cool Steel", "Weapon", 3)
+    );
+}
+
+#[test]
+fn v4_import_reads_numbers_where_text_belongs() {
+    let db = temp_db("v4-numbers");
+    let file = r#"{"info":{"export_timestamp":"1700000000","export_app":"x","export_app_version":"1","version":"v4.2"},
+      "hkrpg":[{"uid":700000005,"timezone":"1","list":[
+        {"gacha_id":1,"gacha_type":11,"item_id":1003,"time":"2024-1-5 3:04:05","id":100,"rank_type":5}]}]}"#;
+    let s = import(&db, file).unwrap();
+    assert_eq!((s.accounts, s.added, s.skipped), (1, 1, 0));
+    let rows = db.pulls_for("hkrpg", "700000005").unwrap();
+    assert_eq!(rows[0].time, "2024-01-05 03:04:05");
+    assert_eq!(rows[0].name, "Himeko");
+    assert_eq!(db.list_accounts().unwrap()[0].timezone, 1);
+}
+
+#[test]
+fn a_file_whose_rows_are_all_skipped_leaves_no_account() {
+    // D22, and the empty account of D4.
+    let db = temp_db("all-skipped");
+    let rows = json!([{"gacha_type": "301", "time": "yesterday", "id": "1"}]);
+    let summary = import(&db, &v4("hk4e", "800000001", &rows)).unwrap();
+    assert_eq!(
+        (summary.accounts, summary.added, summary.skipped),
+        (0, 0, 1)
+    );
+    assert!(db.list_accounts().unwrap().is_empty());
+}
+
+#[test]
+fn accounts_with_an_impossible_uid_are_left_out() {
+    // D22
+    let rows = json!([{"gacha_type": "301", "item_id": "10000003", "time": "2024-01-05 03:04:05", "id": "1"}]);
+    for uid in [
+        "1",
+        "12345678901234",
+        "8000000a1",
+        "0",
+        "-80000001",
+        "../8000001",
+    ] {
+        let db = temp_db("bad-uid");
+        let summary = import(&db, &v4("hk4e", uid, &rows)).unwrap();
+        assert_eq!((summary.accounts, summary.skipped), (0, 1), "{uid}");
+        assert!(summary.warnings[0].contains("8 to 10 digits"), "{uid}");
+        assert!(db.list_accounts().unwrap().is_empty(), "{uid}");
+    }
+}
+
+// ---- What an export says ----
+
+#[test]
+fn uigf4_export_only_contains_games_with_data_and_valid_types() {
+    let a = temp_db("shape");
+    a.merge("hkrpg", "100000001", 8, &[pull("5", "11", 4)])
+        .unwrap();
+    let v: Value =
+        serde_json::from_str(&export(&a, ExportFormat::Uigf4, None, None).unwrap()).unwrap();
+    assert!(v.get("hk4e").is_none() && v.get("nap").is_none());
+    let acc = &v["hkrpg"][0];
+    assert!(acc["uid"].is_u64() && acc["timezone"].is_i64());
+    assert_eq!(acc["lang"], "en-us");
+    assert!(
+        v["info"]["export_timestamp"].is_i64()
+            && v["info"]["version"].as_str().unwrap().starts_with("v4.")
+    );
+    assert!(acc["list"][0]["gacha_id"].is_string() && acc["list"][0]["id"].is_string());
+}
+
+#[test]
+fn a_genshin_export_carries_the_item_id_the_game_never_sends() {
+    // D6
+    let db = temp_db("item-ids");
+    let mut live = pull("1", "301", 5);
+    live.item_id.clear();
+    let mut translated = pull("2", "301", 5);
+    (translated.item_id, translated.name) = (String::new(), "ディルック".into());
+    db.merge("hk4e", "800000001", 8, &[live, translated])
+        .unwrap();
+    for format in [ExportFormat::Uigf4, ExportFormat::Uigf3] {
+        let out = exported(&db, format, Game::Hk4e, "800000001");
+        let list = if format == ExportFormat::Uigf4 {
+            &out["hk4e"][0]["list"]
+        } else {
+            &out["list"]
+        };
+        assert_eq!(list[0]["item_id"], "10000003");
+        assert_eq!(list[1]["item_id"], "10000016");
+    }
+}
+
+#[test]
+fn an_empty_history_says_what_to_do_first() {
+    let db = temp_db("nothing");
+    let text = export(&db, ExportFormat::Uigf4, None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("nothing to export yet"), "{text}");
+}

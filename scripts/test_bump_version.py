@@ -14,7 +14,6 @@ CARGO = '[workspace]\nmembers = ["a"]\n\n[workspace.package]\nversion = "{v}"\n\
 LOCK = (
     'version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.1"\n\n'
     '[[package]]\nname = "wishtory"\nversion = "{v}"\n\n'
-    '[[package]]\nname = "wishtory-api"\nversion = "{v}"\n\n'
     '[[package]]\nname = "wishtory-core"\nversion = "{v}"\n'
 )
 
@@ -67,7 +66,7 @@ class Bump(Repo):
         self.assertIn('"version": "0.3.0"', self.text("tauri.conf.json"))
         self.assertRegex(self.text("Cargo.toml"), r'\[workspace\.package\]\r?\nversion = "0\.3\.0"')
         lock = self.text("Cargo.lock")
-        self.assertEqual(lock.count('version = "0.3.0"'), 3)
+        self.assertEqual(lock.count('version = "0.3.0"'), 2)
         self.assertRegex(lock, r'name = "serde"\r?\nversion = "1\.0\.1"')
 
     def test_check_agrees_after_a_bump_and_fails_before(self):

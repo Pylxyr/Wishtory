@@ -79,8 +79,13 @@
       ],
       "standard": {
         "character": {
-          "ids": ["1003", "1004", "1101", "1104", "1107", "1209", "1211"],
-          "names": ["Himeko", "Welt", "Bronya", "Gepard", "Clara", "Yanqing", "Bailu"]
+          "ids": [
+            "1003", "1004", "1101", "1104", "1107", "1209", "1211", "1102", "1205", "1208", "1221", "1302", "1006"
+          ],
+          "names": [
+            "Himeko", "Welt", "Bronya", "Gepard", "Clara", "Yanqing", "Bailu", "Seele", "Blade", "Fu Xuan", "Yunli",
+            "Argenti", "Silver Wolf"
+          ]
         },
         "weapon": {
           "ids": ["23003", "23004", "23005", "23000", "23012", "23002", "23013"],
@@ -91,7 +96,14 @@
           ]
         }
       },
-      "featured_windows": []
+      "featured_windows": [
+        {"id": "1102", "name": "Seele", "from": "2023-04-26", "to": "2025-04-08"},
+        {"id": "1205", "name": "Blade", "from": "2023-04-26", "to": "2025-04-08"},
+        {"id": "1208", "name": "Fu Xuan", "from": "2023-04-26", "to": "2025-04-08"},
+        {"id": "1221", "name": "Yunli", "from": "2023-04-26", "to": "2026-04-21"},
+        {"id": "1302", "name": "Argenti", "from": "2023-04-26", "to": "2026-04-21"},
+        {"id": "1006", "name": "Silver Wolf", "from": "2023-04-26", "to": "2026-04-21"}
+      ]
     },
     "nap": {
       "banners": [

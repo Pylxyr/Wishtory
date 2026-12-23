@@ -509,7 +509,12 @@ mod tests {
             uid: "100000001".into(),
             gacha_type: "301".into(),
             gacha_id: String::new(),
-            item_id: "10000089".into(),
+            item_id: if name == "Navia" {
+                "10000091"
+            } else {
+                "10000089"
+            }
+            .into(),
             name: name.into(),
             item_type: "Character".into(),
             rank_type: 5,

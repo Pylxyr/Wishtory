@@ -1,6 +1,5 @@
 //! Game rules that change over time: pity limits, the permanent pool, items that were also
-//! featured at some point, and Zenless Custom Search. They used to be tables in `pity.rs`, which
-//! meant every rule change needed a new app release. They now live in `catalog/rules.json`,
+//! featured at some point, and Zenless Custom Search. They live in `catalog/rules.json`,
 //! bundled with the app and updated at runtime through the same signed feed as the catalog.
 //!
 //! Soft pity values are community estimates (the games do not publish them); hard pity values
@@ -24,7 +23,7 @@ pub type RulesStore = FeedStore<RuleSet>;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BannerRule {
-    /// Matches `pity::banner_key` ("character", "weapon", ...).
+    /// [`Pool::as_str`](crate::models::Pool::as_str): "character", "weapon", ...
     pub key: String,
     pub label: String,
     pub hard: u32,
@@ -178,9 +177,10 @@ impl GameRules {
         }
         // Every pool this app can place a pull in needs its rule, or its pity would silently vanish
         // from the Pity page. (Keys the app does not know are fine: a newer release may add pools.)
-        let missing = crate::pity::PITY_GACHA_TYPES
+        let missing = game
+            .pools()
             .iter()
-            .filter_map(|t| crate::pity::banner_key(game, t))
+            .map(|spec| spec.pool.as_str())
             .find(|key| !keys.contains(key));
         if let Some(key) = missing {
             return Err(format!(
@@ -252,14 +252,16 @@ mod tests {
         for game in Game::ALL {
             let game_rules = rules.game(game);
             // Every pool the API can report must have a banner row to be counted in.
-            for gacha_type in game.gacha_types().iter().chain(&["400"]) {
-                if let Some(key) = crate::pity::banner_key(game, gacha_type) {
-                    assert!(
-                        game_rules.banners.iter().any(|b| b.key == key),
-                        "{}: no banner rule for {key}",
-                        game.as_str()
-                    );
-                }
+            for spec in game.pools() {
+                assert!(
+                    game_rules
+                        .banners
+                        .iter()
+                        .any(|b| b.key == spec.pool.as_str()),
+                    "{}: no banner rule for {:?}",
+                    game.as_str(),
+                    spec.pool
+                );
             }
         }
         assert!(rules.game(Game::Nap).custom_search.is_some());
