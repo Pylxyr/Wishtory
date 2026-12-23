@@ -1,7 +1,7 @@
 //! The one window: when it appears, and where.
 
 use std::time::Duration;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, window::Color};
 use tauri_plugin_window_state::StateFlags;
 
 /// The page says when it has drawn itself. One that never does must not leave an app nobody can see.
@@ -16,7 +16,15 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
-/// The window starts hidden and appears with its page already drawn, not as an empty rectangle first.
+/// The color of the window where the page has not drawn yet. Until the page names its own it is the one in
+/// `tauri.conf.json`, which is dark and would flash up before a light page.
+pub fn paint(app: &AppHandle, color: Color) {
+    if let Some(window) = main_window(app) {
+        let _ = window.set_background_color(Some(color));
+    }
+}
+
+/// The window starts hidden and appears when its page is ready, not as an empty rectangle first.
 pub fn show(app: &AppHandle) {
     if let Some(window) = main_window(app)
         && !window.is_visible().unwrap_or_default()

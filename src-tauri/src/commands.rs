@@ -52,9 +52,13 @@ impl Shell {
 
 type Reply<T> = Result<T, ApiError>;
 
-/// The page has drawn itself. Shows the window, which was hidden until now.
+/// The page has something to show. Shows the window, which was hidden until now, in `background` (`#rrggbb`): a web
+/// view draws nothing while it is hidden, so the page itself is there only a moment after the window.
 #[tauri::command]
-pub async fn window_ready(app: AppHandle) -> Reply<()> {
+pub async fn window_ready(app: AppHandle, background: Option<String>) -> Reply<()> {
+    if let Some(color) = background.and_then(|color| color.parse().ok()) {
+        window::paint(&app, color);
+    }
     window::show(&app);
     Ok(())
 }
