@@ -80,7 +80,13 @@ export class Governor {
     this.last = this.drawn = this.calmFrom = -1;
     this.gaps = [];
     this.late = 0;
-    if (measure) { this.probe = []; this.accused = 0; } else if (this.accused) { this.probe = null; this.accused = 0; }
+    if (measure) {
+      this.probe = [];
+      this.accused = 0;
+    } else if (this.accused) {
+      this.probe = null;
+      this.accused = 0;
+    }
   }
 
   /** Called when a still scene has rested long enough. */
@@ -94,7 +100,10 @@ export class Governor {
   tick(now: number): boolean {
     const step = this.last < 0 ? 0 : now - this.last;
     this.last = now;
-    if (step > PAUSE) { this.reset(); this.last = now; }
+    if (step > PAUSE) {
+      this.reset();
+      this.last = now;
+    }
     if (this.probe) return this.measure(now, step);
     if (this.drawn < 0) return this.draw(now);
     const gap = now - this.drawn;
@@ -144,7 +153,8 @@ export class Governor {
     if (this.calmFrom < 0) this.calmFrom = this.since = now;
     this.gaps.push(gap);
     if (gap > this.gap + this.pace * 0.6) this.late++;
-    const n = this.gaps.length, time = now - this.since;
+    const n = this.gaps.length,
+      time = now - this.since;
     const swamped = n >= 12 && time > 600 && this.late > n * 0.6;
     const uneven = time > 3_000 && n >= 20 && this.late > n * 0.12;
     if (swamped || uneven) {
@@ -155,7 +165,10 @@ export class Governor {
       return;
     }
     if (time > 3_000) this.turn(now);
-    if (now - this.climbed > SETTLED && this.climbed > 0) { this.climbed = -Infinity; this.wait = Math.max(FIRST_WAIT, this.wait / 2); }
+    if (now - this.climbed > SETTLED && this.climbed > 0) {
+      this.climbed = -Infinity;
+      this.wait = Math.max(FIRST_WAIT, this.wait / 2);
+    }
     if (this.level > 0 && now - this.calmFrom > this.wait) this.climb(now);
   }
 

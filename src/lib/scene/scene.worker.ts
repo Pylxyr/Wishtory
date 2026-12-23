@@ -23,8 +23,11 @@ self.onmessage = (e: MessageEvent<SceneOrder>) => {
   const order = e.data;
   try {
     if ('canvas' in order) engine = new Engine(order.canvas, post, order.level);
-    else if ('stop' in order) { engine?.destroy(); engine = null; self.close(); }
-    else for (const [name, ...args] of order.calls) (engine?.[name] as ((...a: unknown[]) => void) | undefined)?.call(engine, ...args);
+    else if ('stop' in order) {
+      engine?.destroy();
+      engine = null;
+      self.close();
+    } else for (const [name, ...args] of order.calls) (engine?.[name] as ((...a: unknown[]) => void) | undefined)?.call(engine, ...args);
   } catch {
     // A driver that refuses a program, for example. The page falls back to its still picture.
     engine?.destroy();

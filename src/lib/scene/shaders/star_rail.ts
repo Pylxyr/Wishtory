@@ -29,12 +29,23 @@ const DISC = `
   float r = length(p), turn = atan(p.y, p.x) + 1.9 * log(r + .16) - t * 1.7;
   vec2 s = vec2(cos(turn), sin(turn));
 `;
-export const starRailFieldVs = (day: boolean) => fieldVs(day, DISC + `
+export const starRailFieldVs = (day: boolean) =>
+  fieldVs(
+    day,
+    DISC +
+      `
   vA = fbm(s * (r * 1.5 + .45) * 1.4 + vec2(t * .5, 3.));
   vB = n4(s * (r * 1.7 + .3) * 2.6 + 11. - t * .4);
-`).replace('void main', PLACE + 'void main');
+`
+  ).replace('void main', PLACE + 'void main');
 
-export const starRailField = (day: boolean) => HEAD(day) + VALUE + CAP + BURST + PLACE + `
+export const starRailField = (day: boolean) =>
+  HEAD(day) +
+  VALUE +
+  CAP +
+  BURST +
+  PLACE +
+  `
 void main() {
 ${DISC}
   vec4 a = vA;
@@ -83,7 +94,8 @@ uniform float uAspect;
 out vec2 v;
 ${PLACE}
 void main() {
-  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1), top = PLANET.xy + (PLANET.z + .24) * vec2(1. / uAspect, 1.), from = vec2(PLANET.x - (PLANET.z + .24) / uAspect, 0.);
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+  vec2 top = PLANET.xy + (PLANET.z + .24) * vec2(1. / uAspect, 1.), from = vec2(PLANET.x - (PLANET.z + .24) / uAspect, 0.);
   vec2 at = mix(max(from, 0.), min(top, 1.), q);
   v = (at - PLANET.xy) * vec2(uAspect, 1.);
   gl_Position = vec4(at * 2. - 1., 0., 1.);

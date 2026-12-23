@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Art } from './measure-pixels';
 
-const ART: Art = { hues: [[0.2, 0.4, 0.8], [0.6, 0.2, 0]], box: { x0: 0.1, y0: 0, x1: 0.9, y1: 1 }, kind: 'cutout' };
+const ART: Art = {
+  hues: [
+    [0.2, 0.4, 0.8],
+    [0.6, 0.2, 0]
+  ],
+  box: { x0: 0.1, y0: 0, x1: 0.9, y1: 1 },
+  kind: 'cutout'
+};
 const KEY = 'wishtory.art.v1';
 let store: Record<string, string>;
 let asked: string[];
@@ -11,7 +18,10 @@ class FakeWorker {
   onmessage: ((e: { data: unknown }) => void) | null = null;
   postMessage(job: { id: number; url: string }) {
     asked.push(job.url);
-    setTimeout(() => this.onmessage?.({ data: job.url.includes('good') ? { id: job.id, art: ART } : { id: job.id, art: null, unread: true } }), 5);
+    setTimeout(
+      () => this.onmessage?.({ data: job.url.includes('good') ? { id: job.id, art: ART } : { id: job.id, art: null, unread: true } }),
+      5
+    );
   }
   terminate() {}
 }
@@ -21,10 +31,22 @@ beforeEach(() => {
   vi.useFakeTimers();
   store = {};
   asked = [];
-  vi.stubGlobal('localStorage', { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; } });
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store[k] ?? null,
+    setItem: (k: string, v: string) => {
+      store[k] = v;
+    }
+  });
   vi.stubGlobal('Worker', FakeWorker);
   vi.stubGlobal('OffscreenCanvas', class {});
-  vi.stubGlobal('Image', class { decode() { return Promise.reject(new Error('not an image')); } });
+  vi.stubGlobal(
+    'Image',
+    class {
+      decode() {
+        return Promise.reject(new Error('not an image'));
+      }
+    }
+  );
 });
 
 const load = () => import('./measure');

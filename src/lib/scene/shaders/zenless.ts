@@ -5,17 +5,28 @@ import { BURST, DITHER, HEAD, VALUE, fieldVs } from './common';
  * a halftone. Slanted ramps with one hard edge slide across, so the dots always run from fine to bold and never pool into a
  * flat patch.
  */
-export const zenlessFieldVs = (day: boolean) => fieldVs(day, `
+export const zenlessFieldVs = (day: boolean) =>
+  fieldVs(
+    day,
+    `
   float t = uTime * .05;
   vec2 q = vec2(uv.x * uAspect, uv.y) + uPtr * .015;
   vA = n4(q * 1.1 + vec2(t * .5, -t * .35));
   vB = n4(q * 2.3 + vec2(-t * .4, t * .6) + 9.);
-`);
+`
+  );
 
-export const zenlessField = (day: boolean) => HEAD(day) + VALUE + BURST + `
+export const zenlessField = (day: boolean) =>
+  HEAD(day) +
+  VALUE +
+  BURST +
+  `
 // A ramp that grows along its width and ends in a hard edge.
 // By day ink is the loud part and paper the quiet one, so there the ramp stays away for longer and rises late.
-float ramp(float x, float width) { float k = x / width; return k > 0. && k < 1. ? ${day ? 'k * k * k * k' : 'k * k'} * (1. - smoothstep(.985, 1., k)) : 0.; }
+float ramp(float x, float width) {
+  float k = x / width;
+  return k > 0. && k < 1. ? ${day ? 'k * k * k * k' : 'k * k'} * (1. - smoothstep(.985, 1., k)) : 0.;
+}
 uniform vec3 uInkA, uInkB, uInkC, uInkD;              // accent, the art's two colours and gold, as strong as the limit allows
 void main() {
   float t = uTime * .05;
@@ -36,10 +47,12 @@ void main() {
   float gold = uHeat * smoothstep(.75, .0, uv.y + (w.w - .5) * .5) * (.25 + .35 * v.z);
   float sum = one + two * .9 + ring * .55 + gold * .6;
   // Inks mix as light (squares, then the root). Mixed as screen colours, two pastels give a darker one than either of them.
-  vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001) + uInkC * uInkC * ring * .55 + uInkD * uInkD * gold * .6) / (sum + .002);
+  vec3 ink = (uInkA * uInkA * (one + .001) + uInkB * uInkB * (two * .9 + .001)
+    + uInkC * uInkC * ring * .55 + uInkD * uInkD * gold * .6) / (sum + .002);
   float burst = burstLight(uv);
   ink = sqrt(mix(ink, uInkD * uInkD, clamp(burst * 1.4, 0., 1.)));
-  float much = min(${day ? 'max(0., sum - .07)' : 'sum'} * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
+  // Dots touch at most; they never close into a flat area.
+  float much = min(${day ? 'max(0., sum - .07)' : 'sum'} * 1.15, 1.) * .56 + burst * .4;
   // Changing the channel: the ink breaks into wide cells for a moment. Each cell changes only once, at its own time, since cells
   // that flicker together would be a flash.
   if (uPulse > 0.) {
@@ -54,7 +67,10 @@ void main() {
  * The dots stand on a lattice of whole screen pixels turned by 45 degrees: every dot meets the pixel grid in the same way, so
  * none shimmers, whatever the display's scale.
  */
-export const zenlessComp = (day: boolean) => HEAD(day, false) + DITHER + `
+export const zenlessComp = (day: boolean) =>
+  HEAD(day, false) +
+  DITHER +
+  `
 #define WASH ${day ? '.20' : '.16'}
 uniform sampler2D uField;
 uniform float uCell;                                  // half the lattice's diagonal, a whole number of pixels

@@ -6,34 +6,52 @@ class Desk {
   now = 1000;
   drawn = 0;
   levels: number[] = [];
-  constructor(readonly g: Governor, public pace: number, public cost: (level: number) => number, public busy = 0) {}
+  constructor(
+    readonly g: Governor,
+    public pace: number,
+    public cost: (level: number) => number,
+    public busy = 0
+  ) {}
 
   run(seconds: number) {
     const end = this.now + seconds * 1000;
     while (this.now < end) {
       let took = this.busy;
       if (this.g.level === STILL) {
-        if (this.now + this.g.rest > end) { this.now = end; break; }
+        if (this.now + this.g.rest > end) {
+          this.now = end;
+          break;
+        }
         this.now += this.g.rest;
         this.g.wake(this.now);
         this.note();
         continue;
       }
-      if (this.g.tick(this.now)) { took += this.cost(this.g.level); this.drawn++; }
+      if (this.g.tick(this.now)) {
+        took += this.cost(this.g.level);
+        this.drawn++;
+      }
       this.note();
       this.now += Math.max(1, Math.ceil((took - 0.01) / this.pace)) * this.pace;
     }
     return this;
   }
-  private note() { if (this.levels.at(-1) !== this.g.level) this.levels.push(this.g.level); }
+  private note() {
+    if (this.levels.at(-1) !== this.g.level) this.levels.push(this.g.level);
+  }
 }
 const HZ60 = 1000 / 60;
 /** Cost that follows the number of pixels, plus a fixed part. */
-const pixels = (full: number, fixed = 1) => (l: number) => fixed + full * LADDER[l].scale ** 2;
+const pixels =
+  (full: number, fixed = 1) =>
+  (l: number) =>
+    fixed + full * LADDER[l].scale ** 2;
 
 describe('ladder', () => {
   it('gives up resolution first, then sprites, then the frame rate, then motion', () => {
-    const steps = LADDER.slice(1).map((q, i) => (q.scale < LADDER[i].scale ? 'scale' : q.sprites < LADDER[i].sprites ? 'sprites' : q.fps === 30 ? 'fps' : 'still'));
+    const steps = LADDER.slice(1).map((q, i) =>
+      q.scale < LADDER[i].scale ? 'scale' : q.sprites < LADDER[i].sprites ? 'sprites' : q.fps === 30 ? 'fps' : 'still'
+    );
     expect(steps).toEqual(['scale', 'scale', 'scale', 'sprites', 'fps', 'still']);
   });
 });
@@ -74,7 +92,10 @@ describe('governor', () => {
 
   it('ignores a few late pictures', () => {
     const d = new Desk(new Governor(), HZ60, () => 5);
-    for (let i = 0; i < 20; i++) { d.run(2); d.now += 80; }
+    for (let i = 0; i < 20; i++) {
+      d.run(2);
+      d.now += 80;
+    }
     expect(d.levels).toEqual([0]);
   });
 
@@ -103,7 +124,15 @@ describe('governor', () => {
   });
 
   it('draws no more than about a hundred pictures a second, at an even pace', () => {
-    for (const [hz, wanted] of [[60, 60], [75, 75], [100, 100], [120, 60], [144, 72], [165, 82.5], [240, 80]]) {
+    for (const [hz, wanted] of [
+      [60, 60],
+      [75, 75],
+      [100, 100],
+      [120, 60],
+      [144, 72],
+      [165, 82.5],
+      [240, 80]
+    ]) {
       const d = new Desk(new Governor(), 1000 / hz, () => 1).run(10);
       expect(d.levels).toEqual([0]);
       expect(Math.abs(d.drawn / 10 - wanted)).toBeLessThan(wanted * 0.04);
@@ -118,12 +147,16 @@ describe('governor', () => {
 
   it('takes a long gap for a pause, not for a slow picture', () => {
     const d = new Desk(new Governor(), HZ60, () => 5);
-    for (let i = 0; i < 30; i++) { d.run(0.7); d.now += 5000; }
+    for (let i = 0; i < 30; i++) {
+      d.run(0.7);
+      d.now += 5000;
+    }
     expect(d.levels).toEqual([0]);
   });
 
   it('measures the display again after a reset, and draws the first picture at once', () => {
-    const g = new Governor(), d = new Desk(g, HZ60, () => 3).run(3);
+    const g = new Governor(),
+      d = new Desk(g, HZ60, () => 3).run(3);
     g.reset(true);
     expect(g.tick(d.now)).toBe(true);
     d.pace = 1000 / 144;

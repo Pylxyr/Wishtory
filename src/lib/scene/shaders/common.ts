@@ -128,7 +128,13 @@ void main() { o = vec4(texture(uField, uv).rgb + grain(gl_FragCoord.xy) / 255., 
 
 /** Two triangles for every cell of the grid. */
 export function gridCells(): Uint16Array {
-  const { x: nx, y: ny } = GRID, out = new Uint16Array(nx * ny * 6), row = nx + 1;
-  for (let y = 0, i = 0; y < ny; y++) for (let x = 0; x < nx; x++, i += 6) { const a = y * row + x; out.set([a, a + 1, a + row, a + row, a + 1, a + row + 1], i); }
+  const { x: nx, y: ny } = GRID,
+    out = new Uint16Array(nx * ny * 6),
+    row = nx + 1;
+  for (let y = 0, i = 0; y < ny; y++)
+    for (let x = 0; x < nx; x++, i += 6) {
+      const a = y * row + x;
+      out.set([a, a + 1, a + row, a + row, a + 1, a + row + 1], i);
+    }
   return out;
 }

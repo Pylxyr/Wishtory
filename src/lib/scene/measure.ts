@@ -16,13 +16,23 @@ const IDLE = 30_000;
 type Packed = number[];
 
 export const pack = (a: Art): Packed => [
-  ...a.hues.flat().map((v) => Math.round(v * 255)), ...[a.box.x0, a.box.y0, a.box.x1, a.box.y1].map((v) => Math.round(v * 1000)), a.kind === 'painting' ? 1 : 0
+  ...a.hues.flat().map((v) => Math.round(v * 255)),
+  ...[a.box.x0, a.box.y0, a.box.x1, a.box.y1].map((v) => Math.round(v * 1000)),
+  a.kind === 'painting' ? 1 : 0
 ];
 
 export function unpack(p: unknown): Art | null {
   if (!Array.isArray(p) || p.length !== 11 || !p.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-  const c = p.slice(0, 6).map((v) => v / 255), b = p.slice(6, 10).map((v) => v / 1000);
-  return { hues: [[c[0], c[1], c[2]], [c[3], c[4], c[5]]], box: { x0: b[0], y0: b[1], x1: b[2], y1: b[3] }, kind: p[10] ? 'painting' : 'cutout' };
+  const c = p.slice(0, 6).map((v) => v / 255),
+    b = p.slice(6, 10).map((v) => v / 1000);
+  return {
+    hues: [
+      [c[0], c[1], c[2]],
+      [c[3], c[4], c[5]]
+    ],
+    box: { x0: b[0], y0: b[1], x1: b[2], y1: b[3] },
+    kind: p[10] ? 'painting' : 'cutout'
+  };
 }
 
 let stored: Map<string, Packed> | null = null;
@@ -64,7 +74,10 @@ const waiting = new Map<number, (a: MeasureAnswer | null) => void>();
 function rest() {
   clearTimeout(idle);
   if (waiting.size) return;
-  idle = setTimeout(() => { worker?.terminate(); worker = null; }, IDLE);
+  idle = setTimeout(() => {
+    worker?.terminate();
+    worker = null;
+  }, IDLE);
 }
 
 /** Null when there is no worker to ask. */
@@ -73,8 +86,15 @@ function ask(job: { url: string } | { bitmap: ImageBitmap; sourceWidth: number }
   try {
     if (!worker) {
       worker = new Worker(new URL('./measure.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (e: MessageEvent<MeasureAnswer>) => { waiting.get(e.data.id)?.(e.data); };
-      worker.onerror = () => { noWorker = true; worker?.terminate(); worker = null; for (const done of [...waiting.values()]) done(null); };
+      worker.onmessage = (e: MessageEvent<MeasureAnswer>) => {
+        waiting.get(e.data.id)?.(e.data);
+      };
+      worker.onerror = () => {
+        noWorker = true;
+        worker?.terminate();
+        worker = null;
+        for (const done of [...waiting.values()]) done(null);
+      };
     }
   } catch {
     noWorker = true;
@@ -82,7 +102,11 @@ function ask(job: { url: string } | { bitmap: ImageBitmap; sourceWidth: number }
   }
   const id = ++ids;
   return new Promise((resolve) => {
-    waiting.set(id, (a) => { waiting.delete(id); rest(); resolve(a); });
+    waiting.set(id, (a) => {
+      waiting.delete(id);
+      rest();
+      resolve(a);
+    });
     worker!.postMessage({ id, ...job } satisfies MeasureJob, 'bitmap' in job ? [job.bitmap] : []);
   });
 }
@@ -95,7 +119,8 @@ async function throughPage(url: string): Promise<Art | null> {
   img.src = url;
   await img.decode();
   const k = Math.min(1, MEASURE_SIZE / Math.max(img.naturalWidth, img.naturalHeight, 1));
-  const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+  const w = Math.max(1, Math.round(img.naturalWidth * k)),
+    h = Math.max(1, Math.round(img.naturalHeight * k));
   const bitmap = await createImageBitmap(img, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' });
   const answer = await ask({ bitmap, sourceWidth: img.naturalWidth });
   if (answer) return answer.art;

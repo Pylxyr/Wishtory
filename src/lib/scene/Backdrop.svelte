@@ -43,7 +43,11 @@
     if (!probe) return null;
     const faint = DEFAULT_INK[day ? 'day' : 'night'][game];
     return {
-      game, day, motion, heat: unit(heat), dim: unit(dim),
+      game,
+      day,
+      motion,
+      heat: unit(heat),
+      dim: unit(dim),
       bg: readColor(bg, probe, day ? [0.9, 0.91, 0.95] : [0.05, 0.06, 0.1]),
       accent: readColor(accent, probe, [0.5, 0.6, 0.9]),
       ink: ink ? readColor(ink, probe, hex(faint)!) : hex(faint)!,
@@ -61,7 +65,11 @@
       clearTimeout(revive);
       live = true;
     } else if (news.kind === 'level') {
-      try { localStorage.setItem(LEVEL, String(news.level)); } catch { /* it is then found out again next time */ }
+      try {
+        localStorage.setItem(LEVEL, String(news.level));
+      } catch {
+        /* it is then found out again next time */
+      }
     } else if (news.kind === 'lost') {
       live = false;
       // The browser normally gives the context back within a moment. If not, start over on a new canvas.
@@ -77,7 +85,10 @@
     clearTimeout(revive);
     host?.destroy();
     host = null;
-    if (rounds < 3) { rounds++; round++; }
+    if (rounds < 3) {
+      rounds++;
+      round++;
+    }
   }
 
   function measure(box: HTMLElement, exact?: ResizeObserverSize) {
@@ -88,13 +99,18 @@
   }
 
   function remembered() {
-    try { return Number(localStorage.getItem(LEVEL)) || 0; } catch { return 0; }
+    try {
+      return Number(localStorage.getItem(LEVEL)) || 0;
+    } catch {
+      return 0;
+    }
   }
 
   $effect(() => {
     const at = canvas;
     if (!at) return;
-    let gone = false, sizes: ResizeObserver | undefined;
+    let gone = false,
+      sizes: ResizeObserver | undefined;
     void openScene(at, untrack(remembered), hear, () => gone).then((h) => {
       if (gone) return h?.destroy();
       if (!h) return;
@@ -102,7 +118,11 @@
       if (look) h.call('look', look);
       h.call('shown', document.visibilityState !== 'hidden');
       sizes = new ResizeObserver(([e]) => measure(at, e.devicePixelContentBoxSize?.[0]));
-      try { sizes.observe(at, { box: 'device-pixel-content-box' }); } catch { sizes.observe(at); }
+      try {
+        sizes.observe(at, { box: 'device-pixel-content-box' });
+      } catch {
+        sizes.observe(at);
+      }
     });
     return () => {
       gone = true;
@@ -115,7 +135,9 @@
 
   onMount(() => {
     const shown = () => host?.call('shown', document.visibilityState !== 'hidden');
-    const lean = (e: PointerEvent) => { if (motion) host?.call('pointer', (e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); };
+    const lean = (e: PointerEvent) => {
+      if (motion) host?.call('pointer', (e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2);
+    };
     document.addEventListener('visibilitychange', shown);
     addEventListener('pointermove', lean, { passive: true });
     const mute = listen((call) => host?.call(...call));
@@ -141,9 +163,29 @@
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; }
-  .still, canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  canvas { opacity: 0; transition: opacity 0.7s ease; }
-  canvas.live { opacity: 1; }
-  canvas.instant { transition: none; }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+    contain: strict;
+  }
+  .still,
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  canvas {
+    opacity: 0;
+    transition: opacity 0.7s ease;
+  }
+  canvas.live {
+    opacity: 1;
+  }
+  canvas.instant {
+    transition: none;
+  }
 </style>

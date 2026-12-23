@@ -27,7 +27,11 @@ export class Engine implements SceneCalls {
   private dead = false;
   private half = false;
 
-  constructor(private canvas: SceneCanvas, private tell: (news: SceneNews) => void, level = 0) {
+  constructor(
+    private canvas: SceneCanvas,
+    private tell: (news: SceneNews) => void,
+    level = 0
+  ) {
     this.renderer = new Renderer(canvas);
     // A scene that ended on a still picture tries again with the lightest moving one.
     this.governor = new Governor(Math.min(level, STILL - 1));
@@ -36,7 +40,8 @@ export class Engine implements SceneCalls {
   }
 
   look(look: Look) {
-    const first = !this.want, was = this.want;
+    const first = !this.want,
+      was = this.want;
     this.want = look;
     if (first) this.director.kind = { game: look.game, day: look.day };
     const same = this.director.kind.game === look.game && this.director.kind.day === look.day;
@@ -63,7 +68,9 @@ export class Engine implements SceneCalls {
     this.refresh();
   }
 
-  pointer(x: number, y: number) { this.director.point(x, y); }
+  pointer(x: number, y: number) {
+    this.director.point(x, y);
+  }
 
   pulse() {
     if (!this.want?.motion) return;
@@ -85,18 +92,33 @@ export class Engine implements SceneCalls {
     this.renderer.destroy();
   }
 
-  private get able() { return !this.dead && !this.lost && this.visible && this.sized && !!this.want; }
-  private get waiting() { const { kind } = this.director; return !!this.want && (kind.game !== this.want.game || kind.day !== this.want.day); }
+  private get able() {
+    return !this.dead && !this.lost && this.visible && this.sized && !!this.want;
+  }
+  private get waiting() {
+    const { kind } = this.director;
+    return !!this.want && (kind.game !== this.want.game || kind.day !== this.want.day);
+  }
   /** A scene the governor has stilled still moves while something changes, at the lightest moving level. */
-  private get quality(): Quality { return this.governor.level === STILL ? LADDER[STILL - 1] : this.governor.quality; }
-  private get moving() { return !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting); }
+  private get quality(): Quality {
+    return this.governor.level === STILL ? LADDER[STILL - 1] : this.governor.quality;
+  }
+  private get moving() {
+    return !!this.want?.motion && (this.governor.level !== STILL || this.director.busy || !!this.fade || this.waiting);
+  }
 
   /** Starts, stops or draws one picture, whichever the present state asks for. */
   private refresh() {
     if (!this.able) return this.stop();
-    if (this.moving) { this.run(); return; }
+    if (this.moving) {
+      this.run();
+      return;
+    }
     this.stop();
-    if (this.want!.motion) { this.rest(); return; }
+    if (this.want!.motion) {
+      this.rest();
+      return;
+    }
     if (this.waiting) this.change(true);
     this.paint();
   }
@@ -136,7 +158,10 @@ export class Engine implements SceneCalls {
     const dt = this.last < 0 ? 0 : Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     this.director.step(dt);
-    if (this.fade && this.director.time - this.fade.from > this.fade.time) { this.fade = null; this.renderer.release(); }
+    if (this.fade && this.director.time - this.fade.from > this.fade.time) {
+      this.fade = null;
+      this.renderer.release();
+    }
     if (this.waiting && this.renderer.prepare(this.wanted)) this.change(false);
     // The soft field is redrawn every second time, except when it has something quick to show.
     this.half = !this.half;
@@ -144,16 +169,23 @@ export class Engine implements SceneCalls {
     this.warmUp();
   };
 
-  private get wanted(): Kind { return { game: this.want!.game, day: this.want!.day }; }
+  private get wanted(): Kind {
+    return { game: this.want!.game, day: this.want!.day };
+  }
 
   /** Puts the other game or mode on. The picture before stays on top and fades. */
   private change(cut: boolean) {
-    const before = this.director.kind, next = this.wanted;
+    const before = this.director.kind,
+      next = this.wanted;
     if (!cut && this.drawnOnce) {
       this.paint();
       this.renderer.hold();
       const game = before.game !== next.game;
-      this.fade = { from: this.director.time, time: game ? GAME_FADE : DAY_FADE, way: game ? { genshin: 0, star_rail: 1, zenless: 2 }[next.game] : 3 };
+      this.fade = {
+        from: this.director.time,
+        time: game ? GAME_FADE : DAY_FADE,
+        way: game ? { genshin: 0, star_rail: 1, zenless: 2 }[next.game] : 3
+      };
     }
     this.director.kind = next;
     this.director.setLook(this.want!, true);
@@ -163,12 +195,20 @@ export class Engine implements SceneCalls {
   private paint(soft = true) {
     if (this.lost || !this.sized) return;
     const veil = this.fade ? { gone: Math.min(1, (this.director.time - this.fade.from) / this.fade.time), way: this.fade.way } : null;
-    this.renderer.draw(this.director.frame(this.renderer.aspect, this.renderer.heightCss), this.want!.motion ? this.quality : { ...this.quality, scale: 1, sprites: 1 }, veil, soft);
+    this.renderer.draw(
+      this.director.frame(this.renderer.aspect, this.renderer.heightCss),
+      this.want!.motion ? this.quality : { ...this.quality, scale: 1, sprites: 1 },
+      veil,
+      soft
+    );
     if (this.drawnOnce) return;
     this.drawnOnce = true;
     this.warmAt = this.director.time + WARM_AFTER;
     const { game, day } = this.director.kind;
-    this.warm = [{ game, day: !day }, ...(['genshin', 'star_rail', 'zenless'] as const).filter((g) => g !== game).map((g) => ({ game: g, day }))];
+    this.warm = [
+      { game, day: !day },
+      ...(['genshin', 'star_rail', 'zenless'] as const).filter((g) => g !== game).map((g) => ({ game: g, day }))
+    ];
     this.tell({ kind: 'drawn' });
   }
 

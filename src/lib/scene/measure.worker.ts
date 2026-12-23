@@ -21,7 +21,11 @@ async function read(url: string): Promise<{ bitmap: ImageBitmap; sourceWidth: nu
   const full = await createImageBitmap(await answer.blob());
   const k = Math.min(1, MEASURE_SIZE / Math.max(full.width, full.height));
   const sourceWidth = full.width;
-  const bitmap = await createImageBitmap(full, { resizeWidth: Math.max(1, Math.round(full.width * k)), resizeHeight: Math.max(1, Math.round(full.height * k)), resizeQuality: 'medium' });
+  const bitmap = await createImageBitmap(full, {
+    resizeWidth: Math.max(1, Math.round(full.width * k)),
+    resizeHeight: Math.max(1, Math.round(full.height * k)),
+    resizeQuality: 'medium'
+  });
   full.close();
   return { bitmap, sourceWidth };
 }

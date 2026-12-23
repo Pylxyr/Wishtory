@@ -11,7 +11,8 @@ let workerWorks: boolean | null = null;
 const ANSWER_TIME = 4000;
 
 function startWorker(): Promise<Worker | null> {
-  if (workerWorks === false || typeof Worker === 'undefined' || !('transferControlToOffscreen' in HTMLCanvasElement.prototype)) return Promise.resolve(null);
+  if (workerWorks === false || typeof Worker === 'undefined' || !('transferControlToOffscreen' in HTMLCanvasElement.prototype))
+    return Promise.resolve(null);
   return new Promise((resolve) => {
     let worker: Worker;
     const done = (works: boolean) => {
@@ -29,7 +30,9 @@ function startWorker(): Promise<Worker | null> {
       workerWorks = false;
       return resolve(null);
     }
-    worker.onmessage = (e: MessageEvent<SceneAnswer>) => { if ('able' in e.data) done(e.data.able); };
+    worker.onmessage = (e: MessageEvent<SceneAnswer>) => {
+      if ('able' in e.data) done(e.data.able);
+    };
     worker.onerror = () => done(false);
   });
 }
@@ -38,12 +41,22 @@ function startWorker(): Promise<Worker | null> {
  * Starts a scene on this canvas, in a worker where one can draw and on the page where not. Null when nothing here can draw it.
  * `gone` says whether the page has moved on while this was waiting; the canvas is not touched in that case.
  */
-export async function openScene(canvas: HTMLCanvasElement, level: number, tell: (news: SceneNews) => void, gone: () => boolean): Promise<Host | null> {
+export async function openScene(
+  canvas: HTMLCanvasElement,
+  level: number,
+  tell: (news: SceneNews) => void,
+  gone: () => boolean
+): Promise<Host | null> {
   const worker = await startWorker();
-  if (gone()) { worker?.terminate(); return null; }
+  if (gone()) {
+    worker?.terminate();
+    return null;
+  }
   if (worker) {
     const send = (order: SceneOrder, move: Transferable[] = []) => worker.postMessage(order, move);
-    worker.onmessage = (e: MessageEvent<SceneAnswer>) => { if ('kind' in e.data) tell(e.data); };
+    worker.onmessage = (e: MessageEvent<SceneAnswer>) => {
+      if ('kind' in e.data) tell(e.data);
+    };
     worker.onerror = () => tell({ kind: 'failed' });
     const off = canvas.transferControlToOffscreen();
     send({ canvas: off, level }, [off]);
@@ -51,7 +64,11 @@ export async function openScene(canvas: HTMLCanvasElement, level: number, tell: 
     let batch: SceneCall[] = [];
     return {
       call: (...call) => {
-        if (batch.push(call) === 1) queueMicrotask(() => { send({ calls: batch }); batch = []; });
+        if (batch.push(call) === 1)
+          queueMicrotask(() => {
+            send({ calls: batch });
+            batch = [];
+          });
       },
       destroy: () => {
         worker.onmessage = worker.onerror = null;

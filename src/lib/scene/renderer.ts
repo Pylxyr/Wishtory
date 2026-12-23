@@ -10,8 +10,16 @@ import { SPRITE_FS, SPRITE_VS, STROKE_FLOATS, STROKE_FS, STROKE_VS } from './sha
 type GL = WebGL2RenderingContext;
 export type SceneCanvas = HTMLCanvasElement | OffscreenCanvas;
 
-interface Program { p: WebGLProgram; ready: boolean; u: Record<string, WebGLUniformLocation | null> }
-interface Set { field: Program; comp: Program; over: Program | null }
+interface Program {
+  p: WebGLProgram;
+  ready: boolean;
+  u: Record<string, WebGLUniformLocation | null>;
+}
+interface Set {
+  field: Program;
+  comp: Program;
+  over: Program | null;
+}
 
 /** The picture before a change of game or mode lies over the new one and leaves in the way of the world that arrives. */
 const VEIL_FS = `#version 300 es
@@ -33,7 +41,9 @@ void main() {
 }`;
 
 const SPRITES = 520;
-const STARS = 0, MOTES = 1, STREAKS = 2;
+const STARS = 0,
+  MOTES = 1,
+  STREAKS = 2;
 /** The field is a quarter of the window per side, a little more for the galaxy's finer arms: it only holds soft things. */
 const FIELD_SHARE = { genshin: 4, star_rail: 3.4, zenless: 4 };
 const FIELD_WIDTH = 480;
@@ -44,17 +54,35 @@ const MOST_PIXELS = 2560 * 1600;
 export class Renderer {
   readonly gl: GL;
   private programs = new Map<string, Program>();
-  private sprites!: WebGLVertexArrayObject; private strokes!: WebGLVertexArrayObject; private empty!: WebGLVertexArrayObject; private grid!: WebGLVertexArrayObject;
+  private sprites!: WebGLVertexArrayObject;
+  private strokes!: WebGLVertexArrayObject;
+  private empty!: WebGLVertexArrayObject;
+  private grid!: WebGLVertexArrayObject;
   private strokeData!: WebGLBuffer;
-  private noise!: WebGLTexture; private ridge!: WebGLTexture;
-  private field!: WebGLTexture; private fieldAt!: WebGLFramebuffer; private fieldKey = ''; private fieldHolds = ''; private fw = 1; private fh = 1;
+  private noise!: WebGLTexture;
+  private ridge!: WebGLTexture;
+  private field!: WebGLTexture;
+  private fieldAt!: WebGLFramebuffer;
+  private fieldKey = '';
+  private fieldHolds = '';
+  private fw = 1;
+  private fh = 1;
   private old: WebGLTexture | null = null;
   private deep = false;
   private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
-  private w = 1; private h = 1; private dpr = 1; private scale = 1;
+  private w = 1;
+  private h = 1;
+  private dpr = 1;
+  private scale = 1;
 
   constructor(private canvas: SceneCanvas) {
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' }) as GL | null;
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      powerPreference: 'low-power'
+    }) as GL | null;
     if (!gl) throw new Error('no WebGL2');
     this.gl = gl;
     this.build();
@@ -91,7 +119,11 @@ export class Renderer {
     this.strokeData = gl.createBuffer()!;
     gl.bindVertexArray(this.strokes);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.strokeData);
-    [[0, 4, 0], [1, 4, 16], [2, 3, 32]].forEach(([i, size, at]) => {
+    [
+      [0, 4, 0],
+      [1, 4, 16],
+      [2, 3, 32]
+    ].forEach(([i, size, at]) => {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, size, gl.FLOAT, false, STROKE_FLOATS * 4, at);
       gl.vertexAttribDivisor(i, 1);
@@ -99,7 +131,17 @@ export class Renderer {
     gl.bindVertexArray(this.empty);
 
     this.noise = this.texture(gl.LINEAR, gl.REPEAT);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, Uint8Array.from({ length: 256 * 256 * 4 }, () => rnd() * 256));
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA8,
+      256,
+      256,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      Uint8Array.from({ length: 256 * 256 * 4 }, () => rnd() * 256)
+    );
     this.ridge = this.texture(gl.LINEAR, gl.REPEAT);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1024, 1, 0, gl.RGBA, gl.FLOAT, ridges(1024, rnd));
     this.field = this.texture(gl.LINEAR, gl.CLAMP_TO_EDGE);
@@ -107,7 +149,8 @@ export class Renderer {
   }
 
   private texture(filter: number, wrap: number): WebGLTexture {
-    const gl = this.gl, t = gl.createTexture()!;
+    const gl = this.gl,
+      t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter);
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, wrap);
@@ -117,8 +160,12 @@ export class Renderer {
   private program(key: string, vs: string, fs: string): Program {
     const old = this.programs.get(key);
     if (old) return old;
-    const gl = this.gl, p = gl.createProgram()!;
-    for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+    const gl = this.gl,
+      p = gl.createProgram()!;
+    for (const [type, text] of [
+      [gl.VERTEX_SHADER, vs],
+      [gl.FRAGMENT_SHADER, fs]
+    ] as const) {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, text);
       gl.compileShader(s);
@@ -142,24 +189,45 @@ export class Renderer {
       throw new Error(`scene shader: ${gl.getProgramInfoLog(made.p)}\n${why}`);
     }
     const n = gl.getProgramParameter(made.p, gl.ACTIVE_UNIFORMS) as number;
-    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(made.p, i)!.name; made.u[name] = gl.getUniformLocation(made.p, name); }
+    for (let i = 0; i < n; i++) {
+      const name = gl.getActiveUniform(made.p, i)!.name;
+      made.u[name] = gl.getUniformLocation(made.p, name);
+    }
     gl.useProgram(made.p);
-    ['uNoise', 'uField', 'uRidge', 'uOld'].forEach((name, unit) => { if (made.u[name]) gl.uniform1i(made.u[name], unit); });
+    ['uNoise', 'uField', 'uRidge', 'uOld'].forEach((name, unit) => {
+      if (made.u[name]) gl.uniform1i(made.u[name], unit);
+    });
     return (made.ready = true);
   }
 
   /** The programs of one game and mode: the soft field, the full-size pass, and what stands in front of it. */
   private programsOf({ game, day }: Kind): Set {
     const field = (vs: string, fs: string) => this.program(`${game} ${day} field`, vs, fs);
-    if (game === 'genshin') return { field: field(genshinFieldVs(day), genshinField(day)), comp: this.program(`genshin ${day} comp`, FULL_VS, genshinComp(day)), over: null };
-    if (game === 'star_rail') return { field: field(starRailFieldVs(day), starRailField(day)), comp: this.program('soft', FULL_VS, SOFT_FS), over: this.program('planet', PLANET_VS, PLANET_FS) };
-    return { field: field(zenlessFieldVs(day), zenlessField(day)), comp: this.program(`zenless ${day} comp`, FULL_VS, zenlessComp(day)), over: null };
+    if (game === 'genshin')
+      return {
+        field: field(genshinFieldVs(day), genshinField(day)),
+        comp: this.program(`genshin ${day} comp`, FULL_VS, genshinComp(day)),
+        over: null
+      };
+    if (game === 'star_rail')
+      return {
+        field: field(starRailFieldVs(day), starRailField(day)),
+        comp: this.program('soft', FULL_VS, SOFT_FS),
+        over: this.program('planet', PLANET_VS, PLANET_FS)
+      };
+    return {
+      field: field(zenlessFieldVs(day), zenlessField(day)),
+      comp: this.program(`zenless ${day} comp`, FULL_VS, zenlessComp(day)),
+      over: null
+    };
   }
 
   private small() {
     return {
-      sprite: this.program('sprite', SPRITE_VS, SPRITE_FS), stroke: this.program('stroke', STROKE_VS, STROKE_FS),
-      orbit: this.program('orbit', ORBIT_VS, ORBIT_FS), veil: this.program('veil', FULL_VS, VEIL_FS)
+      sprite: this.program('sprite', SPRITE_VS, SPRITE_FS),
+      stroke: this.program('stroke', STROKE_VS, STROKE_FS),
+      orbit: this.program('orbit', ORBIT_VS, ORBIT_FS),
+      veil: this.program('veil', FULL_VS, VEIL_FS)
     };
   }
 
@@ -176,16 +244,25 @@ export class Renderer {
     this.dpr = dpr;
   }
 
-  get aspect() { return this.w / this.h; }
-  get heightCss() { return this.h / this.dpr; }
+  get aspect() {
+    return this.w / this.h;
+  }
+  get heightCss() {
+    return this.h / this.dpr;
+  }
 
   private fit(scale: number, game: SceneGame) {
-    const gl = this.gl, zenless = game === 'zenless', k = Math.min(scale, Math.sqrt(MOST_PIXELS / (this.w * this.h)));
-    const w = Math.max(1, Math.round(this.w * k)), h = Math.max(1, Math.round(this.h * k));
+    const gl = this.gl,
+      zenless = game === 'zenless',
+      k = Math.min(scale, Math.sqrt(MOST_PIXELS / (this.w * this.h)));
+    const w = Math.max(1, Math.round(this.w * k)),
+      h = Math.max(1, Math.round(this.h * k));
     this.scale = k;
     if (this.canvas.width !== w) this.canvas.width = w;
     if (this.canvas.height !== h) this.canvas.height = h;
-    const cssW = this.w / this.dpr, fw = Math.max(16, Math.round(Math.min(FIELD_WIDTH, cssW / FIELD_SHARE[game]) * (scale < 0.6 ? 0.8 : 1))), fh = Math.max(9, Math.round((fw * this.h) / this.w));
+    const cssW = this.w / this.dpr,
+      fw = Math.max(16, Math.round(Math.min(FIELD_WIDTH, cssW / FIELD_SHARE[game]) * (scale < 0.6 ? 0.8 : 1))),
+      fh = Math.max(9, Math.round((fw * this.h) / this.w));
     const key = `${fw} ${fh} ${zenless}`;
     if (key === this.fieldKey) return;
     this.fieldKey = key;
@@ -218,15 +295,37 @@ export class Renderer {
 
   private give(u: Program['u'], f: Frame, w: number, h: number) {
     const gl = this.gl;
-    const one = (k: string, v: number) => { if (u[k]) gl.uniform1f(u[k], v); };
-    const two = (k: string, x: number, y: number) => { if (u[k]) gl.uniform2f(u[k], x, y); };
-    const rgb = (k: string, c: RGB) => { if (u[k]) gl.uniform3f(u[k], c[0], c[1], c[2]); };
-    two('uRes', w, h); two('uPtr', f.pointer[0], f.pointer[1]);
-    one('uAspect', this.aspect); one('uTime', f.time); one('uHeat', f.heat); one('uDim', f.dim); one('uLimit', f.limit);
-    one('uDay', f.kind.day ? 1 : 0); one('uPulse', f.pulse); one('uPulseAge', f.pulseAge); one('uDpr', this.dpr * this.scale);
-    rgb('uBg', f.bg); rgb('uAccent', f.accent); rgb('uA', f.a); rgb('uB', f.b); rgb('uGold', f.gold); rgb('uRim', f.rim); rgb('uShade', f.shade);
+    const one = (k: string, v: number) => {
+      if (u[k]) gl.uniform1f(u[k], v);
+    };
+    const two = (k: string, x: number, y: number) => {
+      if (u[k]) gl.uniform2f(u[k], x, y);
+    };
+    const rgb = (k: string, c: RGB) => {
+      if (u[k]) gl.uniform3f(u[k], c[0], c[1], c[2]);
+    };
+    two('uRes', w, h);
+    two('uPtr', f.pointer[0], f.pointer[1]);
+    one('uAspect', this.aspect);
+    one('uTime', f.time);
+    one('uHeat', f.heat);
+    one('uDim', f.dim);
+    one('uLimit', f.limit);
+    one('uDay', f.kind.day ? 1 : 0);
+    one('uPulse', f.pulse);
+    one('uPulseAge', f.pulseAge);
+    one('uDpr', this.dpr * this.scale);
+    rgb('uBg', f.bg);
+    rgb('uAccent', f.accent);
+    rgb('uA', f.a);
+    rgb('uB', f.b);
+    rgb('uGold', f.gold);
+    rgb('uRim', f.rim);
+    rgb('uShade', f.shade);
     const inks = f.kind.game === 'zenless' ? f.prints : f.inks;
-    ['uInkA', 'uInkB', 'uInkC', 'uInkD'].forEach((k, i) => { if (inks[i]) rgb(k, inks[i]); });
+    ['uInkA', 'uInkB', 'uInkC', 'uInkD'].forEach((k, i) => {
+      if (inks[i]) rgb(k, inks[i]);
+    });
     if (u.uClear) gl.uniform3f(u.uClear, ...f.clear);
     if (u.uBurst) gl.uniform4f(u.uBurst, ...f.burst);
   }
@@ -236,11 +335,19 @@ export class Renderer {
    * it moves by a fraction of a pixel per frame, so in quiet moments every second one is enough.
    */
   draw(f: Frame, quality: Quality, veil: { gone: number; way: number } | null, soft = true) {
-    const gl = this.gl, { game, day } = f.kind, { field, comp, over } = this.programsOf(f.kind), { sprite, stroke, orbit, veil: cover } = this.small();
+    const gl = this.gl,
+      { game, day } = f.kind,
+      { field, comp, over } = this.programsOf(f.kind),
+      { sprite, stroke, orbit, veil: cover } = this.small();
     this.prepare(f.kind, true);
     this.fit(quality.scale, game);
-    const W = this.canvas.width, H = this.canvas.height, dpr = this.dpr * this.scale;
-    [this.noise, this.field, this.ridge].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, i === 1 ? null : t); });
+    const W = this.canvas.width,
+      H = this.canvas.height,
+      dpr = this.dpr * this.scale;
+    [this.noise, this.field, this.ridge].forEach((t, i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, i === 1 ? null : t);
+    });
 
     gl.disable(gl.BLEND);
     const holds = `${this.fieldKey} ${game} ${day}`;
@@ -335,14 +442,20 @@ export function ridges(n: number, rnd: () => number): Float32Array {
   for (let layer = 0; layer < 3; layer++) {
     const line = new Float32Array(n);
     for (let octave = 0; octave < 6; octave++) {
-      const cells = (6 + layer * 2) * 2 ** octave, knots = Array.from({ length: cells }, rnd), amp = 0.55 ** octave * (octave > 3 ? 0.8 - layer * 0.2 : 1);
+      const cells = (6 + layer * 2) * 2 ** octave,
+        knots = Array.from({ length: cells }, rnd),
+        amp = 0.55 ** octave * (octave > 3 ? 0.8 - layer * 0.2 : 1);
       for (let i = 0; i < n; i++) {
-        const x = (i / n) * cells, k = Math.floor(x), f = x - k, s = layer ? f * f * (3 - 2 * f) : f;
+        const x = (i / n) * cells,
+          k = Math.floor(x),
+          f = x - k,
+          s = layer ? f * f * (3 - 2 * f) : f;
         const v = knots[k] + (knots[(k + 1) % cells] - knots[k]) * s;
         line[i] += amp * (layer === 2 ? v : 1 - Math.abs(v * 2 - 1));
       }
     }
-    const lo = Math.min(...line), hi = Math.max(...line);
+    const lo = Math.min(...line),
+      hi = Math.max(...line);
     for (let i = 0; i < n; i++) out[i * 4 + layer] = (line[i] - lo) / (hi - lo);
   }
   return out;

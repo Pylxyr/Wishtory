@@ -32,8 +32,4 @@ export interface SceneCalls {
 export type SceneCall = { [K in keyof SceneCalls]: [K, ...Parameters<SceneCalls[K]>] }[keyof SceneCalls];
 
 /** What a running scene reports back. */
-export type SceneNews =
-  | { kind: 'drawn' }
-  | { kind: 'lost' }
-  | { kind: 'failed' }
-  | { kind: 'level'; level: number };
+export type SceneNews = { kind: 'drawn' } | { kind: 'lost' } | { kind: 'failed' } | { kind: 'level'; level: number };

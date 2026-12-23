@@ -1,7 +1,10 @@
 import { BURST, CAP, DITHER, HEAD, VALUE, fieldVs } from './common';
 
 /** Night over Teyvat: aurora in the art's colours over a sea of cloud. By day: a clear morning above the same clouds. */
-export const genshinFieldVs = (day: boolean) => fieldVs(day, `
+export const genshinFieldVs = (day: boolean) =>
+  fieldVs(
+    day,
+    `
   float t = uTime * .016;
   vec2 q = vec2(uv.x * uAspect, uv.y) + uPtr * .015;
   vec4 w = fbm(q * 1.35 + vec2(t * .7, -t * .4));
@@ -20,9 +23,15 @@ export const genshinFieldVs = (day: boolean) => fieldVs(day, `
   }
   vC.z = x;
   vC.w = .03 * sin(q.x * 1.7 + t * 3.);
-`);
+`
+  );
 
-export const genshinField = (day: boolean) => HEAD(day) + VALUE + CAP + BURST + `
+export const genshinField = (day: boolean) =>
+  HEAD(day) +
+  VALUE +
+  CAP +
+  BURST +
+  `
 uniform sampler2D uRidge;
 uniform vec3 uShade;
 uniform vec3 uClear;                                 // where the sky clears for a star picture, and how much
@@ -53,7 +62,8 @@ void main() {
     for (int i = 0; i < 2; i++) {
       float f = float(i);
       float up = vC[i];
-      float rays = vn(vec2(x * (6. + f * 3.) + f * 40. + w.y * 2., t * 5. + f * 9.)) * .55 + vn(vec2(x * 19. - f * 21., t * 8. + up * 1.5)) * .45;
+      float rays = vn(vec2(x * (6. + f * 3.) + f * 40. + w.y * 2., t * 5. + f * 9.)) * .55
+        + vn(vec2(x * 19. - f * 21., t * 8. + up * 1.5)) * .45;
       float body = smoothstep(-.05, .035, up) * exp(-max(up, 0.) * mix(8.5, 2.6, rays));
       float reach = i == 0 ? vB.w : w.z;
       vec3 hue = mix(uA, uB, clamp(up * 2.6 + f * .5 + (side - .5) * .6, 0., 1.));
@@ -99,7 +109,8 @@ void main() {
   c = mix(c, mix(vec3(1., .955, .85), uGold, .40), clamp(dawn * .80 + rise * .95, 0., .95));
   c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(b, 0., .9));
 #else
-  c = mix(c, uGold * (.22 + .42 * w.x), dawn * .85) + mix(uGold * .8, mix(uA, uB, side), smoothstep(.34, .60, y)) * rise * .95 + uGold * b * .55;
+  c = mix(c, uGold * (.22 + .42 * w.x), dawn * .85) + uGold * b * .55;
+  c += mix(uGold * .8, mix(uA, uB, side), smoothstep(.34, .60, y)) * rise * .95;
 #endif
   c = cap(mix(c, uBg, uDim * .62));
   // Far peaks above the cloud. The first line stands in the haze and is drawn here; the second only leaves its distance, which
@@ -115,7 +126,10 @@ void main() {
 }`.replace('FAR', day ? '1.' : '1.5');
 
 /** At full size: the near ridge, cut cleanly from the distance the field carries, its foot melting into the cloud. */
-export const genshinComp = (day: boolean) => HEAD(day, false) + DITHER + `
+export const genshinComp = (day: boolean) =>
+  HEAD(day, false) +
+  DITHER +
+  `
 uniform sampler2D uField;
 uniform vec3 uShade;
 void main() {

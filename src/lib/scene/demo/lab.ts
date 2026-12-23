@@ -10,7 +10,19 @@ const BASE: Record<SceneGame, { bg: [string, string]; accent: [string, string] }
   star_rail: { bg: ['#0A0918', '#E4E5F3'], accent: ['#8AD7FF', '#4048C4'] },
   zenless: { bg: ['#121310', '#E9EBE0'], accent: ['#D6F633', '#4D6A00'] }
 };
-export interface Shot { game: SceneGame; day: boolean; hues?: RGB[] | null; heat?: number; dim?: number; w?: number; h?: number; dpr?: number; level?: number; bg?: string; accent?: string }
+export interface Shot {
+  game: SceneGame;
+  day: boolean;
+  hues?: RGB[] | null;
+  heat?: number;
+  dim?: number;
+  w?: number;
+  h?: number;
+  dpr?: number;
+  level?: number;
+  bg?: string;
+  accent?: string;
+}
 
 const canvas = document.querySelector('canvas')!;
 const renderer = new Renderer(canvas);
@@ -23,10 +35,22 @@ function open(s: Shot, time = 40, seed = 1) {
   let n = seed * 7919;
   director = new Director(() => (n = (n * 16807) % 2147483647) / 2147483647);
   director.time = time;
-  const look: Look = { game: s.game, day: s.day, bg: hex(s.bg ?? BASE[s.game].bg[i])!, accent: hex(s.accent ?? BASE[s.game].accent[i])!, hues: s.hues ?? null, ink: hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!, heat: s.heat ?? 0.4, dim: s.dim ?? 0, motion: true };
+  const look: Look = {
+    game: s.game,
+    day: s.day,
+    bg: hex(s.bg ?? BASE[s.game].bg[i])!,
+    accent: hex(s.accent ?? BASE[s.game].accent[i])!,
+    hues: s.hues ?? null,
+    ink: hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!,
+    heat: s.heat ?? 0.4,
+    dim: s.dim ?? 0,
+    motion: true
+  };
   director.kind = { game: s.game, day: s.day };
   director.setLook(look, true);
-  const w = s.w ?? 1360, h = s.h ?? 900, dpr = s.dpr ?? 1;
+  const w = s.w ?? 1360,
+    h = s.h ?? 900,
+    dpr = s.dpr ?? 1;
   renderer.size(w * dpr, h * dpr, dpr);
   canvas.style.width = `${w}px`;
   canvas.style.height = `${h}px`;
@@ -34,11 +58,18 @@ function open(s: Shot, time = 40, seed = 1) {
 }
 const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null, soft);
 /** Lets time pass; rare events are decided while pictures are made, so it makes them too. */
-const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds - 1e-6; t += dt) { director.step(dt); director.frame(renderer.aspect, renderer.heightCss); } };
+const run = (seconds: number, dt = 1 / 30) => {
+  for (let t = 0; t < seconds - 1e-6; t += dt) {
+    director.step(dt);
+    director.frame(renderer.aspect, renderer.heightCss);
+  }
+};
 
 /** The pixels of the whole picture, bottom row first. */
 function read() {
-  const w = canvas.width, h = canvas.height, px = new Uint8Array(w * h * 4);
+  const w = canvas.width,
+    h = canvas.height,
+    px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   return { w, h, px };
 }
@@ -46,12 +77,19 @@ const LIN = Float64Array.from({ length: 256 }, (_, i) => luminance([i / 255, i /
 
 /** The lowest contrast of the text colours against any pixel, and the mean luminance. */
 function measure(s: Shot) {
-  const { px } = read(), muted = luminance(hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!);
-  let worst = Infinity, at = 0, sum = 0, under = 0;
+  const { px } = read(),
+    muted = luminance(hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!);
+  let worst = Infinity,
+    at = 0,
+    sum = 0,
+    under = 0;
   for (let i = 0; i < px.length; i += 4) {
     const y = 0.2126 * LIN[px[i]] + 0.7152 * LIN[px[i + 1]] + 0.0722 * LIN[px[i + 2]];
     const c = (Math.max(y, muted) + 0.05) / (Math.min(y, muted) + 0.05);
-    if (c < worst) { worst = c; at = i; }
+    if (c < worst) {
+      worst = c;
+      at = i;
+    }
     if (c < 4.5) under++;
     sum += y;
   }
@@ -60,7 +98,8 @@ function measure(s: Shot) {
 
 /** Milliseconds per picture, with the queue emptied after each one: as in quiet moments, and when everything is redrawn. */
 function cost(n = 40) {
-  const one = new Uint8Array(4), wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+  const one = new Uint8Array(4),
+    wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
   const series = (every: boolean) => {
     const out: number[] = [];
     for (let i = -6; i < n; i++) {
@@ -76,4 +115,18 @@ function cost(n = 40) {
   return { quiet: series(false), full: series(true) };
 }
 
-Object.assign(window, { lab: { open, draw, run, read, measure, cost, contrast, get director() { return director; }, renderer } });
+Object.assign(window, {
+  lab: {
+    open,
+    draw,
+    run,
+    read,
+    measure,
+    cost,
+    contrast,
+    get director() {
+      return director;
+    },
+    renderer
+  }
+});

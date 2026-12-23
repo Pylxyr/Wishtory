@@ -27,8 +27,11 @@ void main() {
     ink.rgb = s.z > .8 ? uInkC : mix(uInkA, uInkB, step(.5, fract(s.w * 7.)));
   } else if (uKind == 1) {
     float deep = s.z, k = floor(1. + s.w * 3.);
-    vec2 at = vec2(fract(s.x + uLoop.y * k + .02 * sin(TAU * (uLoop.x * 3. + s.w))), fract(s.y + uLoop.y * floor(1. + s.z * 2.) + .015 * sin(TAU * (uLoop.x * 5. + s.x))));
-    a = smoothstep(0., .12, at.y) * smoothstep(1., .82, at.y) * (.25 + .6 * deep) * (.7 + .3 * sin(TAU * (uLoop.x * floor(4. + s.w * 9.) + s.z)));
+    vec2 at = vec2(
+      fract(s.x + uLoop.y * k + .02 * sin(TAU * (uLoop.x * 3. + s.w))),
+      fract(s.y + uLoop.y * floor(1. + s.z * 2.) + .015 * sin(TAU * (uLoop.x * 5. + s.x))));
+    a = smoothstep(0., .12, at.y) * smoothstep(1., .82, at.y) * (.25 + .6 * deep)
+      * (.7 + .3 * sin(TAU * (uLoop.x * floor(4. + s.w * 9.) + s.z)));
     at = at * 1.12 - .06;
     float r = mix(1.4, 5.2, deep * deep * deep);
     shape = 2;

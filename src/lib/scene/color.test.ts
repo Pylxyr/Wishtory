@@ -1,11 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_INK, atLuminance, brightnessLimit, contrast, fromLab, fromLch, hex, inkOf, lights, luminance, toLab, toLch } from './color';
+import {
+  DEFAULT_INK,
+  atLuminance,
+  brightnessLimit,
+  contrast,
+  fromLab,
+  fromLch,
+  hex,
+  inkOf,
+  lights,
+  luminance,
+  toLab,
+  toLch
+} from './color';
 import { stillPicture } from './still';
 import type { RGB, SceneGame } from './types';
 
 const GAMES: SceneGame[] = ['genshin', 'star_rail', 'zenless'];
-const BG: Record<SceneGame, [string, string]> = { genshin: ['#0C1020', '#DFE8F4'], star_rail: ['#0A0918', '#E4E5F3'], zenless: ['#121310', '#E9EBE0'] };
-const EXTREME: RGB[] = [[1, 0, 0], [1, 1, 0], [1, 1, 1], [0, 0, 1], [0, 1, 0], [0, 0, 0], [1, 0, 1], [0, 1, 1]];
+const BG: Record<SceneGame, [string, string]> = {
+  genshin: ['#0C1020', '#DFE8F4'],
+  star_rail: ['#0A0918', '#E4E5F3'],
+  zenless: ['#121310', '#E9EBE0']
+};
+const EXTREME: RGB[] = [
+  [1, 0, 0],
+  [1, 1, 0],
+  [1, 1, 1],
+  [0, 0, 1],
+  [0, 1, 0],
+  [0, 0, 0],
+  [1, 0, 1],
+  [0, 1, 1]
+];
 
 describe('colours', () => {
   it('go to OKLab and back', () => {
@@ -31,25 +57,44 @@ describe('colours', () => {
 
 describe('brightness limit', () => {
   it('keeps the faintest text at 4.5:1 or better', () => {
-    for (const game of GAMES) for (const day of [false, true]) {
-      const ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!, y = luminance(ink), limit = brightnessLimit(ink, hex(BG[game][day ? 1 : 0])!, day);
-      expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
-    }
+    for (const game of GAMES)
+      for (const day of [false, true]) {
+        const ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!,
+          y = luminance(ink),
+          limit = brightnessLimit(ink, hex(BG[game][day ? 1 : 0])!, day);
+        expect((Math.max(y, limit) + 0.05) / (Math.min(y, limit) + 0.05)).toBeGreaterThan(4.6);
+      }
   });
   it('keeps every flat ink inside it, whatever the art', () => {
-    for (const game of GAMES) for (const day of [false, true]) for (const a of EXTREME) for (const b of EXTREME) {
-      const bg = hex(BG[game][day ? 1 : 0])!, ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!, limit = brightnessLimit(ink, bg, day);
-      const l = lights([a, b], bg, [0.5, 0.6, 0.9], day);
-      for (const c of [l.a, l.b]) for (const s of [0.4, 1]) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
-    }
+    for (const game of GAMES)
+      for (const day of [false, true])
+        for (const a of EXTREME)
+          for (const b of EXTREME) {
+            const bg = hex(BG[game][day ? 1 : 0])!,
+              ink = hex(DEFAULT_INK[day ? 'day' : 'night'][game])!,
+              limit = brightnessLimit(ink, bg, day);
+            const l = lights([a, b], bg, [0.5, 0.6, 0.9], day);
+            for (const c of [l.a, l.b]) for (const s of [0.4, 1]) expect(contrast(inkOf(c, limit, day, s), ink)).toBeGreaterThan(4.5);
+          }
   });
 });
 
 describe('lights', () => {
-  const bg = hex('#0C1020')!, accent = hex('#E3CF9C')!;
+  const bg = hex('#0C1020')!,
+    accent = hex('#E3CF9C')!;
   it('come from the art when there is some, else from the theme', () => {
     expect(lights(null, bg, accent, false)).toEqual(lights([], bg, accent, false));
-    expect(lights([[1, 0, 0], [0, 0, 1]], bg, accent, false)).not.toEqual(lights(null, bg, accent, false));
+    expect(
+      lights(
+        [
+          [1, 0, 0],
+          [0, 0, 1]
+        ],
+        bg,
+        accent,
+        false
+      )
+    ).not.toEqual(lights(null, bg, accent, false));
   });
   it('make a second one from a single colour', () => {
     const { a, b } = lights([[0.1, 0.3, 0.9]], bg, accent, false);
@@ -66,10 +111,21 @@ describe('lights', () => {
 
 describe('still picture', () => {
   it('loads nothing, animates nothing and has no broken numbers', () => {
-    for (const game of GAMES) for (const day of [false, true]) {
-      const s = stillPicture({ game, day, bg: hex(BG[game][day ? 1 : 0])!, accent: [0.8, 0.9, 0.2], hues: null, heat: 0.5, dim: 0.5, motion: true, ink: hex(DEFAULT_INK[day ? 'day' : 'night'][game])! });
-      expect(s).toMatch(/^background: /);
-      expect(s).not.toMatch(/NaN|undefined|url\("(?!data:)|backdrop-filter|animation/);
-    }
+    for (const game of GAMES)
+      for (const day of [false, true]) {
+        const s = stillPicture({
+          game,
+          day,
+          bg: hex(BG[game][day ? 1 : 0])!,
+          accent: [0.8, 0.9, 0.2],
+          hues: null,
+          heat: 0.5,
+          dim: 0.5,
+          motion: true,
+          ink: hex(DEFAULT_INK[day ? 'day' : 'night'][game])!
+        });
+        expect(s).toMatch(/^background: /);
+        expect(s).not.toMatch(/NaN|undefined|url\("(?!data:)|backdrop-filter|animation/);
+      }
   });
 });
