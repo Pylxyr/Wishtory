@@ -17,15 +17,16 @@ STUBS = {
     "pkg-config": "exit 0",
     "rustup": "exit 0",
     # The stamping rewrites a catalog file, as the real one does.
-    "node": 'if [ "$1" = --version ]; then echo "$FAKE_NODE"; else echo stamped > catalog/catalog.json; fi',
+    "node": 'if [ "$1" = --version ]; then echo "$FAKE_NODE"; else echo stamped > "${2:-catalog}/catalog.json"; fi',
     "npm": """case "$1" in
   ci) mkdir -p node_modules ;;
   run)
     out="${CARGO_TARGET_DIR:-$PWD/target}/release"
+    cp catalog/catalog.json "$SEEN"
+    if [ -n "${KILL:-}" ]; then kill -9 "$PPID"; exit 1; fi
     mkdir -p "$out" dist
     printf '#!/bin/sh\\n' > "$out/wishtory"
     chmod +x "$out/wishtory"
-    cp catalog/catalog.json "$SEEN"
     ;;
 esac""",
 }
@@ -44,6 +45,7 @@ class Install(unittest.TestCase):
         shutil.copytree(ROOT / "src-tauri" / "icons", self.src / "src-tauri" / "icons")
         (self.src / "catalog").mkdir()
         (self.src / "catalog" / "catalog.json").write_text("original\n")
+        (self.src / "catalog" / "catalog-public-key.txt").write_text("key\n")
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         for name, body in STUBS.items():
@@ -54,7 +56,10 @@ class Install(unittest.TestCase):
         path.write_text(f"#!/bin/bash\n{body}\n")
         path.chmod(0o755)
 
-    def install(self, **env):
+    def catalog(self):
+        return (self.src / "catalog" / "catalog.json").read_text()
+
+    def install(self, *args, **env):
         env = {
             **os.environ,
             "PATH": f"{self.bin}:{os.environ['PATH']}",
@@ -66,7 +71,7 @@ class Install(unittest.TestCase):
         }
         if "CARGO_TARGET_DIR" not in env:
             env.pop("CARGO_TARGET_DIR", None)
-        return subprocess.run(["bash", str(self.src / "packaging/linux/install.sh"), "--yes"], cwd=self.tmp, env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(self.src / "packaging/linux/install.sh"), "--yes", *args], cwd=self.tmp, env=env, capture_output=True, text=True)
 
     def test_it_installs_and_removes_only_what_it_created(self):
         (self.src / "target").mkdir()
@@ -90,6 +95,34 @@ class Install(unittest.TestCase):
         self.assertTrue((self.tmp / "prefix/share/wishtory/wishtory").is_file())
         self.assertFalse((self.tmp / "elsewhere").exists())
         self.assertFalse((self.src / "target").exists())
+
+    def test_a_run_after_a_hard_kill_puts_the_checkouts_files_back_first(self):
+        for args in [("--keep-build",), ()]:
+            with self.subTest(args=args):
+                killed = self.install(*args, KILL="1")
+                self.assertNotEqual(killed.returncode, 0)
+                self.assertEqual(self.catalog(), "stamped\n")
+                run = self.install("--uninstall")
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertEqual(self.catalog(), "original\n")
+
+    def test_a_file_changed_since_the_kill_is_never_overwritten(self):
+        self.install("--keep-build", KILL="1")
+        (self.src / "catalog" / "catalog.json").write_text("updated since\n")
+        run = self.install("--keep-build")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.catalog(), "updated since\n")
+        self.assertIn("catalog.json", run.stderr)
+
+    def test_a_failed_restore_is_reported_and_the_clean_up_goes_on(self):
+        # The second time a file is copied into the checkout is the restore.
+        copies = self.tmp / "copies"
+        self.stub("cp", f'if [ "${{@: -1}}" = "{self.src}/catalog/catalog.json" ]; then echo x >> "{copies}"; [ "$(wc -l < "{copies}")" -lt 2 ] || exit 1; fi; exec /bin/cp "$@"')
+        run = self.install()
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("could not be put back", run.stderr)
+        self.assertFalse((self.src / "node_modules").exists())
+        self.assertFalse((self.src / "dist").exists())
 
     def test_a_failed_apt_get_update_stops_before_anything_is_installed(self):
         if shutil.which("pacman"):

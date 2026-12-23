@@ -67,6 +67,30 @@ done
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# The version stamping below rewrites the bundled catalog files. The checkout's own wait here meanwhile, with a
+# copy of what replaced them: a fixed place, so that the run after one that was killed finds them.
+leftover="$root/.wishtory-catalog-before"
+restore_catalog() {
+  [ -d "$leftover" ] || return 0
+  local file name failed=0
+  for file in "$leftover/before/"*.json; do
+    name="${file##*/}"
+    if cmp -s "$file" "$root/catalog/$name"; then
+      continue
+    fi
+    # Only what this script put there is replaced, never a file changed since (an update, an edit).
+    if ! cmp -s "$leftover/stamped/$name" "$root/catalog/$name"; then
+      echo "Note: catalog/$name has changed since this script last stamped it, so it is left as it is." >&2
+    elif ! cp "$file" "$root/catalog/$name"; then
+      echo "Warning: catalog/$name could not be put back; the original is $file." >&2
+      failed=1
+    fi
+  done
+  [ "$failed" -eq 1 ] || rm -rf "$leftover"
+}
+# First thing, so that nothing below mistakes stamped files of an earlier run for the checkout's own.
+restore_catalog
+
 refresh_desktop_caches() {
   if have update-desktop-database; then
     update-desktop-database "$prefix/share/applications" >/dev/null 2>&1 || true
@@ -193,11 +217,8 @@ for folder in "$target_dir" "$root/node_modules" "$root/dist"; do
   [ -e "$folder" ] || created+=("$folder")
 done
 cleanup() {
-  # The version stamping below rewrites the bundled catalog files: put the checkout's own back.
-  if [ -d "$work/catalog-before" ]; then
-    cp "$work/catalog-before/"*.json "$root/catalog/"
-    rm -rf "$work/catalog-before"
-  fi
+  # A failure here is reported and the rest of the clean-up still happens.
+  restore_catalog || true
   if [ "$keep" -eq 0 ]; then
     echo "Cleaning up..."
     rm -rf "$work" "${created[@]}"
@@ -272,9 +293,24 @@ echo "Installing the front-end packages..."
 npm ci --no-audit --no-fund
 # The bundled catalog takes the version numbers it is published under (as in the release build), so that an
 # older download on this computer does not replace newer bundled data.
-mkdir -p "$work/catalog-before"
-cp "$root/catalog/"*.json "$work/catalog-before/"
-node scripts/stamp-catalog.mjs || echo "Note: the published catalog versions could not be read; building with the versions in this folder."
+# Stamped in a copy first, so that what goes into the checkout is on record before it goes there.
+if [ -e "$leftover" ]; then
+  echo "Note: $leftover still holds files to put back, so this build keeps the versions in this folder."
+else
+  rm -rf "$leftover.new"
+  mkdir -p "$leftover.new/before" "$leftover.new/stamped"
+  cp "$root/catalog/"*.json "$leftover.new/before/"
+  cp "$root/catalog/"*.json "$root/catalog/catalog-public-key.txt" "$leftover.new/stamped/"
+  if node scripts/stamp-catalog.mjs "$leftover.new/stamped"; then
+    mv "$leftover.new" "$leftover"
+    for file in "$leftover/stamped/"*.json; do
+      cmp -s "$file" "$root/catalog/${file##*/}" || cp "$file" "$root/catalog/${file##*/}"
+    done
+  else
+    rm -rf "$leftover.new"
+    echo "Note: the published catalog versions could not be read; building with the versions in this folder."
+  fi
+fi
 echo "Building the app (several minutes)..."
 # --no-bundle: this script installs the program itself, so no .deb or AppImage is made.
 npm run tauri -- build --no-bundle
