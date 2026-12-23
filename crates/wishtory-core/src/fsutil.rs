@@ -1,5 +1,5 @@
-//! The app's two ways of touching files: reading a game's files without getting in its way, and replacing one of
-//! Wishtory's own files in one step.
+//! The app's two ways of touching files: reading a game's files without getting in its way, and writing one of
+//! Wishtory's own files or an export in one step.
 //!
 //! SAFETY: a game file is opened for reading only and with every sharing flag, so a running game is never blocked.
 //! It is never copied anywhere: the cache that holds the history link also holds the login key in it, and a copy in
@@ -35,8 +35,8 @@ pub fn read_shared_head(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Replaces one of Wishtory's own files in one step: a private temporary file next to it, flushed to the disk, then
-/// a rename. Whatever interrupts it (a crash, a power cut, a full disk), the file is either the old or the new one.
+/// Writes a file in one step: a temporary file next to it, flushed to the disk, then a rename. Only its owner can read
+/// it: an export or the settings hold account numbers, and sharing them is up to the owner. Whatever interrupts it (a crash, a power cut, a full disk), the file is either the old or the new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, true)
 }
@@ -63,10 +63,11 @@ fn replace(path: &Path, bytes: &[u8], flush: bool) -> io::Result<()> {
         // Left by an earlier process that had the same number and was stopped half-way.
         let _ = fs::remove_file(&tmp);
         // `create_new` never follows a link somebody else put there.
-        let mut out = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut out = options.open(&tmp)?;
         out.write_all(bytes)?;
         if flush {
             out.sync_all()?;
@@ -173,6 +174,12 @@ mod tests {
         write_atomic(&path, b"two").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"two");
         assert_eq!(dir.names(), ["settings.json"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "for its owner only");
+        }
         // A failed write changes nothing: here the target is a folder, which no rename replaces.
         let folder = dir.join("folder");
         fs::create_dir_all(folder.join("inside")).unwrap();

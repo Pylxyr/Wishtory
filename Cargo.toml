@@ -43,7 +43,6 @@ tokio = { version = "1.54.2", features = ["time", "rt", "rt-multi-thread", "sync
 tokio-util = "0.7.20"
 ts-rs = "12.0.1"
 url = "2.5.9"
-windows-sys = "0.101.0"
 wishtory-core = { path = "crates/wishtory-core" }
 zeroize = "1.9.2"
 

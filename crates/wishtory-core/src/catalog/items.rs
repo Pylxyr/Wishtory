@@ -66,17 +66,9 @@ struct Document {
     items: Rows<CatalogItem>,
 }
 
-/// Hash indexes over `items`, built on first use (a catalog can hold thousands of items and is
-/// searched once per imported or exported pull).
-#[derive(Debug)]
-struct CatalogIndex {
-    by_paimon_key: HashMap<String, usize>,
-    /// game -> normalized name or alias -> position of the first item that carries it.
-    by_name: HashMap<String, HashMap<String, usize>>,
-}
-
+/// Paimon.moe key -> position of the first item with it, built on first use: a file is looked up pull by pull.
 #[derive(Default)]
-struct Lookup(OnceLock<CatalogIndex>);
+struct Lookup(OnceLock<HashMap<String, usize>>);
 
 impl Clone for Lookup {
     fn clone(&self) -> Self {
@@ -152,35 +144,22 @@ impl Catalog {
         })
     }
 
-    fn index(&self) -> &CatalogIndex {
+    fn by_paimon_key(&self) -> &HashMap<String, usize> {
         self.lookup.0.get_or_init(|| {
-            let mut by_paimon_key = HashMap::new();
-            let mut by_name = HashMap::<String, HashMap<String, usize>>::new();
+            let mut positions = HashMap::new();
             for (position, item) in self.items.iter().enumerate() {
                 if item.game == "hk4e"
                     && let Some(key) = &item.paimon_key
                 {
-                    by_paimon_key.entry(key.clone()).or_insert(position);
-                }
-                let names = by_name.entry(item.game.clone()).or_default();
-                for name in std::iter::once(&item.name).chain(&item.aliases) {
-                    names.entry(normalize_name(name)).or_insert(position);
+                    positions.entry(key.clone()).or_insert(position);
                 }
             }
-            CatalogIndex {
-                by_paimon_key,
-                by_name,
-            }
+            positions
         })
     }
 
     pub fn item_by_paimon_key(&self, key: &str) -> Option<&CatalogItem> {
-        self.items.get(*self.index().by_paimon_key.get(key)?)
-    }
-
-    pub fn item_by_english_name(&self, game: &str, name: &str) -> Option<&CatalogItem> {
-        let position = *self.index().by_name.get(game)?.get(&normalize_name(name))?;
-        self.items.get(position)
+        self.items.get(*self.by_paimon_key().get(key)?)
     }
 }
 
@@ -197,16 +176,6 @@ impl Feed for Catalog {
     fn version(&self) -> u64 {
         self.catalog_version
     }
-}
-
-fn normalize_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
-        .flat_map(char::to_lowercase)
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]
@@ -343,28 +312,18 @@ mod tests {
     }
 
     #[test]
-    fn lookups_use_the_first_matching_item_like_the_old_linear_scan() {
+    fn an_item_is_found_by_its_paimon_key() {
         let catalog = parse(&sample()).unwrap();
-        let by_name = |game: &str, name: &str| {
-            catalog
-                .item_by_english_name(game, name)
-                .map(|i| i.id.as_str())
-        };
+        let found =
+            |catalog: &Catalog, key: &str| Some(catalog.item_by_paimon_key(key)?.id.clone());
         assert_eq!(
-            catalog
-                .item_by_paimon_key("kamisato_ayaka")
-                .map(|i| i.id.as_str()),
+            found(&catalog, "kamisato_ayaka").as_deref(),
             Some("10000002")
         );
-        assert!(catalog.item_by_paimon_key("nobody").is_none());
-        for name in ["Kamisato Ayaka", "ayaka", "  KAMISATO   ayaka "] {
-            assert_eq!(by_name("hk4e", name), Some("10000002"), "{name}");
-        }
-        assert!(by_name("hkrpg", "Ayaka").is_none());
-        assert_eq!(by_name("hkrpg", "march 7th"), Some("1001"));
-        // The derived index never affects equality or cloning.
+        assert_eq!(found(&catalog, "nobody"), None);
+        // What was built for looking up never affects equality or cloning.
         let copy = catalog.clone();
         assert_eq!(copy, catalog);
-        assert!(copy.item_by_english_name("nap", "Anby").is_some());
+        assert_eq!(found(&copy, "kamisato_ayaka").as_deref(), Some("10000002"));
     }
 }

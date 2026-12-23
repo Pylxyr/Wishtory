@@ -37,9 +37,6 @@ icu_normalizer.workspace = true
 keyring.workspace = true
 zeroize.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
-
 [dev-dependencies]
 # `test-util` lets a test skip the pauses between two attempts.
 tokio = { workspace = true, features = ["test-util"] }
