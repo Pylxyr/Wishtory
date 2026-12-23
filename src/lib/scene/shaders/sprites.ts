@@ -1,3 +1,5 @@
+import { PLANET } from './star_rail';
+
 /** Small things that move on their own: stars, motes and warp streaks. All motion is made of whole turns, so it loops for ever. */
 export const SPRITE_VS = `#version 300 es
 precision highp float;
@@ -21,7 +23,10 @@ void main() {
     bool big = s.w > .955;
     float r = big ? mix(7., 13., fract(s.z * 13.)) * (.72 + .28 * beat) : mix(1., 2.3, s.z * s.z * s.z);
     shape = big ? 1 : 0;
-    a = mix(.28, 1., s.z) * (big ? .45 + .55 * beat : .42 + .58 * beat) * mix(1., smoothstep(.26, .50, s.y), uSky);
+    a = mix(.28, 1., s.z) * (big ? .45 + .55 * beat : .42 + .58 * beat);
+    // No star shines through a mountain or a planet.
+    if (uSky > .5) a *= smoothstep(.40, .56, s.y);
+    else a *= step(${PLANET.r.toFixed(3)}, length((s.xy - vec2(${PLANET.x.toFixed(3)}, ${PLANET.y.toFixed(3)})) * vec2(uAspect, 1.)));
     vec2 at = s.xy * 2. - 1. - uPtr * .012 * (.4 + s.z * 1.6);
     gl_Position = vec4(at + q * (r * uUnit + .5) * 2. / uRes, 0., 1.);
     ink.rgb = s.z > .8 ? uInkC : mix(uInkA, uInkB, step(.5, fract(s.w * 7.)));

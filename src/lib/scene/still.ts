@@ -17,11 +17,13 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const css = (c: RGB, a = 1) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')} / ${a.toFixed(3)})`;
 /** Half a step of an 8-bit screen up or down, so that slow gradients never show bands. The same pattern as in the shaders. */
-const grain = (x: number, y: number) => {
-  const a = 0.06711056 * x + 0.00583715 * y,
+const TILE = 128;
+const grain = Float32Array.from({ length: TILE * TILE }, (_, i) => {
+  const a = 0.06711056 * (i % TILE) + 0.00583715 * Math.floor(i / TILE),
     b = 52.9829189 * (a - Math.floor(a));
   return b - Math.floor(b) - 0.5;
-};
+});
+const grainRow = (y: number) => (y % TILE) * TILE;
 
 /**
  * The picture the live scene starts from, painted by the processor: for the moment before the first frame, and for a computer without
@@ -51,17 +53,18 @@ export function paintPixels(f: Frame, px: Uint8ClampedArray, w: number, h: numbe
     fh = Math.max(9, Math.round(h / share)),
     soft = softPicture(f, fw, fh);
   if (f.kind.game === 'zenless') return halftone(f, soft, fw, fh, px, w, h, unit);
-  const { day } = f.kind,
-    genshin = f.kind.game === 'genshin',
-    { shade } = f;
+  const genshin = f.kind.game === 'genshin',
+    [sr, sg, sb] = f.shade.map((v) => v * 255),
+    deep = (f.kind.day ? 0.8 : 0.86) * (1 - 0.5 * f.dim);
   // Where each column stands between two points of the soft layer.
   const left = new Int32Array(w),
     part = new Float32Array(w),
     near = new Float32Array(w);
   for (let x = 0; x < w; x++) {
     const at = Math.min(fw - 1, Math.max(0, ((x + 0.5) / w) * fw - 0.5));
-    left[x] = Math.min(fw - 2, Math.floor(at));
-    part[x] = at - left[x];
+    const l = Math.min(fw - 2, Math.floor(at));
+    left[x] = l * 3;
+    part[x] = at - l;
     if (genshin) near[x] = 0.21 + ridge(1, ((x + 0.5) / h) * 0.16 + 0.48) * 0.115;
   }
   const row = new Float32Array(fw * 3);
@@ -75,20 +78,25 @@ export function paintPixels(f: Frame, px: Uint8ClampedArray, w: number, h: numbe
         const a = soft[(low * fw + x) * 4 + i];
         row[x * 3 + i] = (a + (soft[((low + 1) * fw + x) * 4 + i] - a) * k) * 255;
       }
+    const gy = grainRow(y);
     for (let x = 0, o = y * w * 4; x < w; x++, o += 4) {
-      const l = left[x] * 3,
+      const l = left[x],
         p = part[x],
-        g = grain(x, y);
-      let cut = 0;
-      if (genshin && near[x] > v) {
-        const inside = near[x] - v,
-          fall = Math.max(0, 1 - inside / 0.17);
-        cut = clamp(inside * h * 0.7) * fall * fall * (day ? 0.8 : 0.86) * (1 - 0.5 * f.dim);
+        g = grain[gy + (x & (TILE - 1))];
+      let r = row[l] + (row[l + 3] - row[l]) * p,
+        green = row[l + 1] + (row[l + 4] - row[l + 1]) * p,
+        b = row[l + 2] + (row[l + 5] - row[l + 2]) * p;
+      const inside = near[x] - v;
+      if (inside > 0 && inside < 0.17) {
+        const fall = 1 - inside / 0.17,
+          cut = Math.min(1, inside * h * 0.7) * fall * fall * deep;
+        r += (sr - r) * cut;
+        green += (sg - green) * cut;
+        b += (sb - b) * cut;
       }
-      for (let i = 0; i < 3; i++) {
-        const c = row[l + i] + (row[l + 3 + i] - row[l + i]) * p;
-        px[o + i] = c + (shade[i] * 255 - c) * cut + g;
-      }
+      px[o] = r + g;
+      px[o + 1] = green + g;
+      px[o + 2] = b + g;
       px[o + 3] = 255;
     }
   }
@@ -106,7 +114,8 @@ function planet(f: Frame, px: Uint8ClampedArray, w: number, h: number) {
   const top = Math.max(0, Math.floor((1 - PLANET.y - reach) * h)),
     rim: RGB = [0, 0, 0];
   for (let y = top; y < h; y++) {
-    const vy = 1 - (y + 0.5) / h - PLANET.y,
+    const gy = grainRow(y),
+      vy = 1 - (y + 0.5) / h - PLANET.y,
       half = Math.sqrt(Math.max(0, reach * reach - vy * vy)) / aspect,
       to = Math.min(w, Math.ceil((PLANET.x + half) * w));
     for (let x = Math.max(0, Math.floor((PLANET.x - half) * w)); x < to; x++) {
@@ -123,6 +132,7 @@ function planet(f: Frame, px: Uint8ClampedArray, w: number, h: number) {
         glow = haze ** 3 * 0.6 * face * calm * (1 - inside),
         far = smooth(0, 0.62, -d + (1 - face) * 0.3),
         air = day ? line * 0.55 * face * calm : (d > 0 ? haze ** 4 * 0.62 : 0.8 * Math.exp(d * 26)) * face * face * calm,
+        g = grain[gy + (x & (TILE - 1))],
         o = (y * w + x) * 4;
       for (let i = 0; i < 3; i++) {
         rim[i] = risen < 0.5 ? f.rim[i] + (rose[i] - f.rim[i]) * risen * 2 : rose[i] + (gold[i] - rose[i]) * (risen * 2 - 1);
@@ -136,7 +146,7 @@ function planet(f: Frame, px: Uint8ClampedArray, w: number, h: number) {
           c += (rim[i] - c) * air;
           c += (rim[i] - c) * line * face * calm;
         }
-        px[o + i] = c * 255 + grain(x, y);
+        px[o + i] = c * 255 + g;
       }
     }
   }
@@ -171,9 +181,11 @@ function halftone(f: Frame, soft: Float32Array, fw: number, fh: number, px: Uint
   const by = 0.5 / cell;
   for (let row = 0; row < h; row++) {
     const y = h - row - 0.5,
+      grainy = grainRow(row),
       n = (y * 2) / cell,
-      dark = 1 - lines * Math.abs(n - Math.floor(n) - 0.5) * 2,
-      lift = day ? 0.16 + (0.3 * y) / h : 0;
+      bright = (1 - lines * Math.abs(n - Math.floor(n) - 0.5) * 2) * 255,
+      lift = day ? 0.16 + (0.3 * y) / h : 0,
+      [pr, pg, pb] = f.bg.map((v) => v + (1 - v) * lift);
     for (let col = 0, o = row * w * 4; col < w; col++, o += 4) {
       const x = col + 0.5,
         gx = (x + y) * by,
@@ -187,11 +199,10 @@ function halftone(f: Frame, soft: Float32Array, fw: number, fh: number, px: Uint
         edge = clamp((r * 0.7071 - Math.sqrt(dx * dx + dy * dy)) * cell * 0.8 + 0.5) * Math.min(1, r * 9),
         thin = r * r * wash,
         ink = thin + edge * (1 - thin),
-        g = grain(x, y);
-      for (let k = 0; k < 3; k++) {
-        const paper = f.bg[k] + (1 - f.bg[k]) * lift;
-        px[o + k] = (paper + (dots[i + k] - paper) * ink) * dark * 255 + g;
-      }
+        g = grain[grainy + (col & (TILE - 1))];
+      px[o] = (pr + (dots[i] - pr) * ink) * bright + g;
+      px[o + 1] = (pg + (dots[i + 1] - pg) * ink) * bright + g;
+      px[o + 2] = (pb + (dots[i + 2] - pb) * ink) * bright + g;
       px[o + 3] = 255;
     }
   }
@@ -234,10 +245,10 @@ function stars(ctx: CanvasRenderingContext2D, f: Frame, w: number, h: number, un
       beat = 0.5 + 0.5 * Math.sin(2 * Math.PI * (f.loops[0] * Math.floor(6 + k * 22) + z * 7)),
       big = k > 0.955,
       r = (big ? (7 + 6 * ((z * 13) % 1)) * (0.72 + 0.28 * beat) : 1 + 1.3 * z ** 3) * unit,
-      strong = (0.28 + 0.72 * z) * (big ? 0.45 + 0.55 * beat : 0.42 + 0.58 * beat) * (genshin ? smooth(0.26, 0.5, y) : 1) * calm,
+      strong = (0.28 + 0.72 * z) * (big ? 0.45 + 0.55 * beat : 0.42 + 0.58 * beat) * (genshin ? smooth(0.4, 0.56, y) : 1) * calm,
       cx = x * w,
       cy = (1 - y) * h;
-    if (strong < 0.02) continue;
+    if (strong < 0.02 || (!genshin && Math.hypot((x - PLANET.x) * (w / h), y - PLANET.y) < PLANET.r)) continue;
     ctx.fillStyle = css(f.inks[z > 0.8 ? 2 : (k * 7) % 1 < 0.5 ? 0 : 1], strong);
     ctx.beginPath();
     if (big) {

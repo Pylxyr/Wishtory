@@ -177,7 +177,7 @@ function genshin(f: Frame, aspect: number, height: number): Field {
       for (let i = 0; i < 3; i++) {
         const px = qx * (1.7 - 0.3 * i) - t * (1.2 + 1.1 * i) + i * 13,
           py = y * (5.2 - 1.1 * i) + i * 5 + t * 0.3,
-          detail = vn(px * 2.3 + 17, py * 2.3 + 17);
+          detail = vn(px * 2 + py * 1.1 + 17, py * 2 - px * 1.1 + 17);
         n4(px, py, n);
         const e = (n[0] * 0.56 + detail * 0.29 + vn(px * 5.1 + 31, py * 5.1 + 31) * 0.15) * 2 - 1,
           puff = 1 - ((e * e) / (abs(e) + 0.14)) * 1.5,

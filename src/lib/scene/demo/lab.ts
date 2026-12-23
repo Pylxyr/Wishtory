@@ -76,9 +76,8 @@ function read() {
 const LIN = Float64Array.from({ length: 256 }, (_, i) => luminance([i / 255, i / 255, i / 255]));
 
 /** The lowest contrast of the faintest text colour against any pixel, and the mean luminance. */
-function measure(s: Shot) {
-  const { px } = read(),
-    inks = inkOf(s).map(luminance),
+function measure(s: Shot, px: ArrayLike<number> = read().px) {
+  const inks = inkOf(s).map(luminance),
     faint = s.day ? Math.max(...inks) : Math.min(...inks);
   let worst = Infinity,
     at = 0,
