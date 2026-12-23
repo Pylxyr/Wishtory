@@ -515,7 +515,12 @@ _MD_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _MD_REFERENCE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
 _HTML_TAG = re.compile(r"</?[A-Za-z!][^>]*>|<https?://[^>]*>")
-_BARE_URL = re.compile(r"(?:https?|ftp)://\S+|\bwww\.\S+", re.IGNORECASE)
+# "_" and "*" before "www." do not stop GitHub from linking it, so only a letter or digit counts as part of a word.
+_BARE_URL = re.compile(r"(?:https?|ftp)://\S+|(?<![A-Za-z0-9])www\.\S+", re.IGNORECASE)
+# "&#64;name" would be a mention once rendered. "&amp;" and "&lt;" are left, so that cleaning twice changes nothing.
+_AMPERSAND = re.compile(r"&(?!(?:amp|lt);)")
+# Another repository's issue. Our own "#12" stays: it is a useful link in the notes.
+_FOREIGN_ISSUE = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#)(?=\d)")
 _MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 _BROKEN_LINK = re.compile(r"\]([(:\[])")
 _MAX_BULLET = 300
@@ -531,9 +536,11 @@ def plain(text: str) -> str:
     text = _MD_REFERENCE.sub(r"\1", text)
     text = _HTML_TAG.sub("", text)
     text = _BARE_URL.sub("", text)
+    text = _AMPERSAND.sub("&amp;", text)  # before "&lt;" is written
     text = text.replace("<", "&lt;")  # whatever is left cannot open a tag
     text = _BROKEN_LINK.sub(r"] \1", text)  # nor a link the patterns above missed
     text = _MENTION.sub("@\u200b", text)
+    text = _FOREIGN_ISSUE.sub("\\1\u200b", text)
     text = " ".join(text.split())
     return text if len(text) <= _MAX_BULLET else text[: _MAX_BULLET - 1].rstrip() + "…"
 

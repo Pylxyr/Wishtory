@@ -61,6 +61,21 @@ class TidyAiNotes(unittest.TestCase):
         self.assertIsNone(rn.tidy_ai_notes("Sorry, I cannot help with that."))
 
 
+class ReferencesAndEntities(unittest.TestCase):
+    def test_an_address_after_an_underscore_does_not_survive(self):
+        for text in ["_www.evil.example", "*www.evil.example*"]:
+            self.assertNotIn("www.", rn.plain(text))
+
+    def test_a_character_reference_cannot_spell_a_mention(self):
+        for text in ["&#64;octocat", "&commat;octocat", "@&#111;ctocat"]:
+            self.assertNotRegex(rn.plain(text), r"&(?!amp;|lt;)")
+        self.assertEqual(rn.plain(rn.plain("a < b & c")), rn.plain("a < b & c"))
+
+    def test_our_own_issue_numbers_stay_and_other_repositories_are_not_linked(self):
+        self.assertEqual(rn.plain("Fix the crash (#12)"), "Fix the crash (#12)")
+        self.assertNotRegex(rn.plain("Port owner/repo#1"), r"repo#\d")
+
+
 class CommitSubjects(unittest.TestCase):
     def test_subjects_cannot_mention_link_or_add_markup(self):
         commits = [("a1", "Fix the crash for @octocat, see [here](https://evil.example) <img src=x>"), ("b2", "https://evil.example/only")]

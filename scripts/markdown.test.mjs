@@ -14,6 +14,24 @@ test('a mention cannot notify anyone, and ordinary text stays as it is', () => {
   assert.equal(plain('a < b'), 'a &lt; b');
 });
 
+test('an address after an underscore or an asterisk does not survive either', () => {
+  for (const text of ['_www.evil.example', '*www.evil.example*', '(_www.evil.example)']) assert.ok(!plain(text).includes('www.'), plain(text));
+  assert.equal(plain('newwww.thing'), 'newwww.thing');
+});
+
+test('a character reference cannot spell a mention', () => {
+  for (const text of ['&#64;octocat', '&commat;octocat', '@&#111;ctocat', '&#x40;octocat']) {
+    // GitHub decodes a reference only after a bare "&", so none may be left.
+    assert.doesNotMatch(plain(text), /&(?!amp;|lt;)/, plain(text));
+  }
+  assert.equal(plain('Tom & Jerry'), 'Tom &amp; Jerry');
+  assert.equal(plain(plain('a < b & c')), plain('a < b & c'));
+});
+
+test('an issue reference cannot link or close an issue', () => {
+  for (const text of ['Fixes #12', 'closes owner/repo#1', 'resolves GH-7']) assert.doesNotMatch(plain(text), /#\d|GH-\d/i, plain(text));
+});
+
 test('very long text is cut', () => {
   assert.ok(plain('word '.repeat(200)).length <= 300);
 });
