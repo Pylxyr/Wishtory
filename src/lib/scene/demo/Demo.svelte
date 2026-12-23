@@ -5,9 +5,9 @@
   const q = new URLSearchParams(location.search);
   const ART = 'https://enka.network/ui/';
   const GAMES: Record<SceneGame, { title: string; bg: [string, string]; accent: [string, string]; text: string; muted: string; font: string; names: string[]; art: string[] }> = {
-    genshin: { title: 'Genshin Impact', bg: ['#0C1020', '#DFE8F4'], accent: ['#E3CF9C', '#38568C'], text: '#F1EEE6', muted: '#AEB2C4', font: 'Georgia, serif', names: ['Furina', 'Raiden Shogun'], art: ['UI_Gacha_AvatarImg_Furina.png', 'UI_Gacha_AvatarImg_Shougun.png'] },
-    star_rail: { title: 'Honkai: Star Rail', bg: ['#0A0918', '#E4E5F3'], accent: ['#8AD7FF', '#4048C4'], text: '#EEF1FA', muted: '#A6AAC6', font: 'Verdana, sans-serif', names: ['Sparkle', 'Robin'], art: ['hsr/SpriteOutput/AvatarDrawCard/1306.png', 'hsr/SpriteOutput/AvatarDrawCard/1309.png'] },
-    zenless: { title: 'Zenless Zone Zero', bg: ['#121310', '#E9EBE0'], accent: ['#D6F633', '#4D6A00'], text: '#F4F5EE', muted: '#ADB0A2', font: 'Impact, sans-serif', names: ['Miyabi', 'Lighter'], art: ['zzz/IconRole13.png', 'zzz/IconRole31.png'] }
+    genshin: { title: 'Genshin Impact', bg: ['#0C1020', '#DFE8F4'], accent: ['#E3CF9C', '#38568C'], text: '#F1EEE6', muted: '#AEB2C4', font: 'Georgia, serif', names: ['First banner', 'Second banner'], art: ['UI_Gacha_AvatarImg_Furina.png', 'UI_Gacha_AvatarImg_Shougun.png'] },
+    star_rail: { title: 'Honkai: Star Rail', bg: ['#0A0918', '#E4E5F3'], accent: ['#8AD7FF', '#4048C4'], text: '#EEF1FA', muted: '#A6AAC6', font: 'Verdana, sans-serif', names: ['First banner', 'Second banner'], art: ['hsr/SpriteOutput/AvatarDrawCard/1306.png', 'hsr/SpriteOutput/AvatarDrawCard/1309.png'] },
+    zenless: { title: 'Zenless Zone Zero', bg: ['#121310', '#E9EBE0'], accent: ['#D6F633', '#4D6A00'], text: '#F4F5EE', muted: '#ADB0A2', font: 'Impact, sans-serif', names: ['First banner', 'Second banner'], art: ['zzz/IconRole13.png', 'zzz/IconRole31.png'] }
   };
   let game = $state((q.get('game') ?? 'genshin') as SceneGame);
   let day = $state(q.has('light'));

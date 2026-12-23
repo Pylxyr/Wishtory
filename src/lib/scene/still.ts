@@ -1,11 +1,44 @@
 import { GOLD, atLuminance, brightnessLimit, lights, mix } from './color';
-import { HEART, PLANET } from './shaders/star_rail';
+import { HEART, ORBITS, PLANET } from './shaders/star_rail';
 import type { Look, RGB } from './types';
 
 const css = (c: RGB, a = 1) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')} / ${a})`;
 
+/** Half the side of the galaxy's picture, in window heights. */
+const REACH = 1.6;
+
 /**
- * The same three places as plain CSS, for a computer without WebGL2 and for the moment before the first picture. Only gradients in
+ * The galaxy, drawn with the same formula as the live one: two arms that widen as they unwind, tilted orbits, stars. CSS gradients
+ * alone cannot wind, and round patches of colour are not a galaxy. `scale` 1000 units are one window height.
+ */
+function galaxy(a: string, b: string, heart: string, line: string, k: number): string {
+  const c = Math.cos(HEART.tilt), s = Math.sin(HEART.tilt), squash = HEART.flat * 0.62;
+  const at = (r: number, turn: number, off: number) => {
+    const angle = turn - 1.9 * Math.log(r + 0.16) + off, x = r * Math.cos(angle), y = (r * Math.sin(angle)) / squash;
+    return `${Math.round((c * x - s * y) * 1000)} ${Math.round(-(s * x + c * y) * 1000)}`;
+  };
+  const steps = Array.from({ length: 30 }, (_, i) => 0.03 + 1.45 * (i / 29) ** 1.35);
+  const arm = (turn: number, wide: number, alpha: number) =>
+    `<path fill="url(#g)" fill-opacity="${(alpha * k).toFixed(3)}" d="M${steps.map((r) => at(r, turn, wide)).join('L')}L${[...steps].reverse().map((r) => at(r, turn, -wide * 0.8)).join('L')}Z"/>`;
+  // Each arm is a broad haze, a denser strand in it and a loose one beside it. The blur works on screen colours: in linear light 8 bits
+  // are too few for colours this dark.
+  const arms = [0, Math.PI].map((turn) => arm(turn, 0.5, 0.4) + arm(turn, 0.2, 0.65) + arm(turn + 0.62, 0.09, 0.4)).join('');
+  const orbits = ORBITS.map((o) => `<ellipse rx="${o.r * 1000}" ry="${Math.round((o.r * 1000) / HEART.flat)}"/>`).join('');
+  let n = 5;
+  const next = () => (n = (n * 16807) % 2147483647) / 2147483647;
+  const stars = Array.from({ length: 150 }, () => `<circle cx="${Math.round((next() * 2 - 1) * REACH * 1000)}" cy="${Math.round((next() * 2 - 1) * 750)}" r="${(0.9 + 1.5 * next() ** 3).toFixed(1)}"/>`).join('');
+  const side = REACH * 1000;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-side} ${-side} ${2 * side} ${2 * side}"><defs>` +
+    `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="${side * 0.94}"><stop offset=".08" stop-color="${a}"/><stop offset=".42" stop-color="${b}"/><stop offset="1" stop-color="${b}" stop-opacity="0"/></radialGradient>` +
+    `<radialGradient id="h"><stop stop-color="${heart}"/><stop offset=".4" stop-color="${heart}" stop-opacity=".5"/><stop offset="1" stop-color="${heart}" stop-opacity="0"/></radialGradient>` +
+    `<filter id="s" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${-side}" y="${-side}" width="${2 * side}" height="${2 * side}"><feGaussianBlur stdDeviation="21"/></filter></defs>` +
+    `<g filter="url(#s)">${arms}</g><ellipse rx="190" ry="125" fill="url(#h)" transform="rotate(${((-HEART.tilt * 180) / Math.PI).toFixed(1)})"/>` +
+    `<g fill="none" stroke="${line}" stroke-opacity="${(0.35 * k).toFixed(2)}" stroke-width="1.2" transform="rotate(${((-HEART.tilt * 180) / Math.PI).toFixed(1)})">${orbits}</g><g fill="${line}" fill-opacity="${(0.9 * k).toFixed(2)}">${stars}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") calc(${HEART.x * 100}vw - ${REACH * 100}vh) ${((1 - HEART.y - REACH) * 100).toFixed(2)}vh / ${REACH * 200}vh ${REACH * 200}vh no-repeat`;
+}
+
+/**
+ * The same three places as plain CSS, for a computer without WebGL2 and for the moment before the first picture. Only
  * colours that respect the brightness limit; laid over each other they can never pass it.
  */
 export function stillPicture({ game, day, bg, accent, hues, heat, dim, ink }: Look): string {
@@ -25,15 +58,11 @@ export function stillPicture({ game, day, bg, accent, hues, heat, dim, ink }: Lo
       `linear-gradient(${css(day ? mix(bg, pale, 0.35) : mix(bg, black, 0.35))}, ${base} 70%)`;
   }
   if (game === 'star_rail') {
-    // The heart, the glow around it and the planet's edge. The heart covers the glow instead of tinting it, which would give grey.
-    const at = `${HEART.x * 100}% ${(1 - HEART.y) * 100}%`, planet = `circle ${PLANET.r * 100}vh at ${PLANET.x * 100}% ${(1 - PLANET.y) * 100}vh`;
-    const body = css(day ? mix(bg, pale, 0.75) : mix(bg, black, 0.55)), rim = css(safe(mix(accent, a, 0.35), 0.95)), glow = css(safe(mix(accent, a, 0.35), 0.8), 0.45 * k);
-    const heart = heat > 0.5 ? gold : mix(a, accent, 0.35), space = css(day ? mix(bg, pale, 0.45) : mix(bg, black, 0.4));
-    return `background: radial-gradient(${planet}, ${body} 99.4%, ${rim} 99.7%, ${glow} 100.1%, ${none} 112%), ` +
-      `radial-gradient(15% 13% at ${at}, ${light(heart, 0.95, 1)}, ${light(heart, 0.7, 0.5)} 45%, ${none}), ` +
-      `radial-gradient(38% 24% at ${at}, ${light(a, 0.85, 0.9)}, ${light(a, 0.6, 0.45)} 45%, ${none}), ` +
-      `radial-gradient(62% 52% at 84% 24%, ${light(b, 0.7, 0.7)}, ${none}), radial-gradient(60% 40% at 22% 88%, ${light(b, 0.55, 0.55)}, ${none}), ` +
-      `linear-gradient(200deg, ${space}, ${base})`;
+    const planet = `circle ${PLANET.r * 100}vh at ${PLANET.x * 100}% ${(1 - PLANET.y) * 100}vh`, rim = safe(mix(accent, a, 0.35), 0.95);
+    const body = css(day ? mix(bg, pale, 0.75) : mix(bg, black, 0.55)), glow = css(safe(mix(accent, a, 0.35), 0.8), 0.45 * k), space = css(day ? mix(bg, pale, 0.45) : mix(bg, black, 0.4));
+    const heart = safe(heat > 0.6 ? gold : mix(a, pale, 0.3), day ? 0.5 : 0.95);
+    return `background: radial-gradient(${planet}, ${body} 99.6%, ${css(rim)} 99.8%, ${glow} 100.1%, ${none} 112%), ` +
+      `${galaxy(css(safe(a, 0.95)), css(safe(b, 0.85)), css(heart), css(rim), k)}, linear-gradient(200deg, ${space}, ${base})`;
   }
   // Ink ramps with one hard edge, seen through a sheet of paper with holes: a halftone without a single picture.
   const ramp = (c: RGB, from: number, to: number, share: number) => `linear-gradient(113deg, ${none} ${from}%, ${light(c, share, 1)} ${to}%, ${none} ${to + 0.15}%)`;

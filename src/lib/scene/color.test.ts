@@ -65,11 +65,11 @@ describe('lights', () => {
 });
 
 describe('still picture', () => {
-  it('is only gradients, with no broken numbers', () => {
+  it('loads nothing, animates nothing and has no broken numbers', () => {
     for (const game of GAMES) for (const day of [false, true]) {
       const s = stillPicture({ game, day, bg: hex(BG[game][day ? 1 : 0])!, accent: [0.8, 0.9, 0.2], hues: null, heat: 0.5, dim: 0.5, motion: true, ink: hex(DEFAULT_INK[day ? 'day' : 'night'][game])! });
       expect(s).toMatch(/^background: /);
-      expect(s).not.toMatch(/NaN|undefined|url\(|filter/);
+      expect(s).not.toMatch(/NaN|undefined|url\("(?!data:)|backdrop-filter|animation/);
     }
   });
 });
