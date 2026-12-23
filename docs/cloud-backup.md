@@ -98,10 +98,10 @@ The person can remove Wishtory under Google Account → Security → Third-party
 ## Backup file format
 
 ```text
-"WSHB" | version u8 (1) | kdf u8 (1 = Argon2id) | m_cost_kib u32 | t_cost u32 | p_cost u32 | salt[16] | nonce[12] | ciphertext + 16-byte tag
+"WSHB" | version u8 (2) | kdf u8 (1 = Argon2id) | m_cost_kib u32 | t_cost u32 | p_cost u32 | salt[16] | nonce[12] | ciphertext + 16-byte tag
 ```
 
-Integers are little-endian. The plaintext is a UIGF v4 JSON file, with an optional `wishtory` section holding the nicknames. On restore a nickname is only given to an account that has none, so a restore never replaces one you set on this PC. Changing the version or the format later means a
+Integers are little-endian. The plaintext is a UIGF v4 JSON file (as it is in version 1, compressed with DEFLATE in version 2; both are read), with an optional `wishtory` section holding the nicknames. On restore a nickname is only given to an account that has none, so a restore never replaces one you set on this PC. Changing the version or the format later means a
 new `version` byte; older files stay readable.
 
 ## Tests

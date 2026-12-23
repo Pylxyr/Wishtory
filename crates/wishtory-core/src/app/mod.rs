@@ -344,15 +344,12 @@ impl App {
                             .into(),
                     )
                 })?;
-                folder
-                    .to_str()
-                    .and_then(|path| about::open_in_browser(path).ok())
-                    .ok_or_else(|| {
-                        AppError::Message(format!(
-                            "Wishtory could not open the folder. Your safety copies are in {}.",
-                            folder.display()
-                        ))
-                    })
+                about::open_folder(&folder).map_err(|e| {
+                    AppError::Message(format!(
+                        "Wishtory could not open the folder ({e}). Your safety copies are in {}.",
+                        folder.display()
+                    ))
+                })
             })
             .await
     }

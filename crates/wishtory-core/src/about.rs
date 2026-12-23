@@ -5,6 +5,9 @@
 
 use crate::error::AppError;
 use serde::Serialize;
+#[cfg(not(windows))]
+use std::process::Stdio;
+use std::{ffi::OsStr, io, path::Path, process::Command};
 
 pub const REPOSITORY: &str = "https://github.com/Pylxyr/Wishtory";
 pub const RELEASES: &str = "https://github.com/Pylxyr/Wishtory/releases";
@@ -243,51 +246,56 @@ pub fn open_external(url: &str) -> Result<(), AppError> {
     open_in_browser(url).map_err(AppError::Message)
 }
 
-#[cfg(windows)]
 pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
-    // The URL is one argument, never parsed by a shell.
-    std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not open the browser: {e}"))
+    open(url.as_ref())
+        .map_err(|e| format!("Your browser could not be opened ({e}). {OPENER_ADVICE}"))
 }
 
-#[cfg(unix)]
-pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-    // xdg-open opens the default browser on every Linux desktop (KDE, GNOME, ...); gio is the
-    // fallback. The URL is one argument, never parsed by a shell, and it was checked against the
-    // fixed list above.
-    for (program, prefix) in [("xdg-open", None), ("gio", Some("open"))] {
-        let mut command = Command::new(program);
-        command
+/// Shows one of Wishtory's own folders in the file manager.
+pub(crate) fn open_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Explorer reports failure even when it worked, so only its start counts.
+        Command::new("explorer").arg(folder).spawn().map(drop)
+    }
+    #[cfg(not(windows))]
+    open(folder.as_os_str())
+}
+
+#[cfg(windows)]
+const OPENER_ADVICE: &str = "Open your browser once by hand, then try again.";
+#[cfg(not(windows))]
+const OPENER_ADVICE: &str = "Install xdg-utils, then try again.";
+
+/// Hands a checked address to the system's default program. It is one argument, never parsed by a shell.
+#[cfg(windows)]
+fn open(target: &OsStr) -> io::Result<()> {
+    Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(target)
+        .spawn()
+        .map(drop)
+}
+
+/// `xdg-open` knows the default program on every Linux desktop; `gio` is there where it is not.
+#[cfg(not(windows))]
+fn open(target: &OsStr) -> io::Result<()> {
+    let start = |program: &str, prefix: &[&str]| {
+        Command::new(program)
             .args(prefix)
-            .arg(url)
+            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match command.spawn() {
-            Ok(mut child) => {
-                // Reap the helper when it exits, so it does not linger as a zombie process.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Ok(());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Could not open the browser: {e}")),
-        }
-    }
-    Err(
-        "Could not open the browser. Install xdg-utils (xdg-open) or open the link yourself."
-            .into(),
-    )
-}
-
-#[cfg(not(any(windows, unix)))]
-pub(crate) fn open_in_browser(_url: &str) -> Result<(), String> {
-    Err("Opening links is not supported on this system.".into())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    let mut child = match start("xdg-open", &[]) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => start("gio", &["open"]),
+        started => started,
+    }?;
+    // Reaped when it exits, so that it does not linger as a zombie process.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[cfg(test)]

@@ -114,7 +114,8 @@ pub(crate) mod testkit {
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
-        /// A folder inside, created with everything above it.
+        /// A folder inside, created with everything above it. (Only the tests about Wine need one.)
+        #[cfg(unix)]
         pub fn dir(&self, path: &str) -> PathBuf {
             let dir = self.0.join(path);
             std::fs::create_dir_all(&dir).unwrap();
