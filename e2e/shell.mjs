@@ -470,16 +470,32 @@ await check('the first start and a start that fails', { query: '?accounts=0' }, 
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
 });
 
-await check('the hidden window is shown once, with the page in it or its outline', {}, async (page) => {
+await check('the hidden window is shown once, in the colour of its page, with the page in it or its outline', { prefs: { mode: 'light' } }, async (page) => {
   await becomes(() => calls(page, 'window_ready'), 1);
-  const order = await page.evaluate(() => window.__wishtoryCalls.map((c) => c.cmd));
+  const { order, sent, bg } = await page.evaluate(() => ({
+    order: window.__wishtoryCalls.map((c) => c.cmd), sent: window.__wishtoryCalls.find((c) => c.cmd === 'window_ready').args,
+    bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+  }));
   assert.ok(order.indexOf('window_ready') > order.indexOf('list_accounts'));
+  assert.deepEqual(sent, { background: bg });
+  assert.match(bg, /^#[0-9a-f]{6}$/);
   await page.goto(`${app.url}/?slow=1`); // the answers take longer than anyone should look at nothing
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
   assert.equal(await page.locator('#page').getAttribute('aria-busy'), 'true');
   await page.locator('#page[aria-busy=false]').waitFor();
   await page.waitForTimeout(150);
   assert.equal(await calls(page, 'window_ready'), 1);
+});
+
+await check('a window that had no size at the start is laid out by its first one', { query: '?gallery', width: 1, height: 1 }, async (page) => {
+  await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
+  for (const [width, height, root] of [[3840, 2160, '25.6px'], [640, 480, '16px']]) {
+    await page.setViewportSize({ width, height });
+    await becomes(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize), root);
+    await page.getByRole('list', { name: 'Example rows' }).scrollIntoViewIfNeeded();
+    await becomes(async () => (await page.getByRole('list', { name: 'Example rows' }).getByRole('listitem').count()) > 5, true);
+    assert.deepEqual(await misfits(page), []);
+  }
 });
 
 await check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {

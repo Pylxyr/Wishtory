@@ -18,8 +18,8 @@ const channel = (onmessage: OnRefresh) => (isTauri() ? new Channel<RefreshEvent>
 
 /** One function per command of the Rust side. Each rejects with an `ApiError`; read a caught value through `asError`. */
 export const backend = {
-  /** Shows the window, which is hidden until then. The shell calls it once; see `shell/show-window`. */
-  windowReady: () => call('window_ready'),
+  /** Shows the window, which is hidden until then, filled with a colour ("#rrggbb") until the page is drawn. Only `shell/show-window` calls it. */
+  windowReady: (background: string) => call('window_ready', { background }),
   /** Why Wishtory could not open its data, or null. Ask this first: every other call fails when it is set. */
   startupError: () => call('startup_error'),
   gameMeta: () => call('game_meta'),

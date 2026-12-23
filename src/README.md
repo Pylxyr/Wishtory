@@ -168,6 +168,7 @@ The shell gives a page the space under the bar, with the gutter around it, and s
 
   `panels` lays `Panel`s side by side, as many as fit, with the right gap: `<div class="wide panels">`. Running text ends at `--measure` by itself.
 - **Another layout** in less room asks the page's own box, not the window: `@container page (width < 50rem) { … }`, and `(height < 30rem)` for a low one. `cqw` and `cqh` are hundredths of it. Do not use a media query for this: a `rem` in one is always 16 pixels.
+- **Measured sizes** change. The window is hidden while the app starts and is 0 by 0 until it is shown, so never measure once: use CSS, `bind:clientWidth`, or something else that hears about every resize.
 - **Low windows** matter as much as narrow ones. Half of a 1080p screen is 960 wide and 1008 high, a quarter only 504 high.
 
 ### The shape of each page

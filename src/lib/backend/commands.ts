@@ -10,7 +10,7 @@ type Of = { game: T.GameId; uid: string };
  * this list, so a command that one of them forgets does not compile.
  */
 export interface Commands {
-  window_ready: { args: void; result: void };
+  window_ready: { args: { background: string }; result: void };
   startup_error: { args: void; result: T.ApiError | null };
   game_meta: { args: void; result: T.GameMeta[] };
 
