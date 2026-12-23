@@ -11,12 +11,11 @@ export default defineConfig({
   },
   // The two web views the app runs in: WebView2, which updates itself, and WebKitGTK 2.52, which matches Safari 26.
   build: { target: ['chrome130', 'safari26'] },
-  // Stores use runes, which need Svelte's browser build even though the tests run in Node.
+  // Stores use runes, whose effects only exist in Svelte's browser build.
   resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   test: {
-    environment: 'node',
+    environment: './src/lib/test-environment.ts',
     include: ['src/**/*.test.ts'],
-    setupFiles: ['src/lib/test-setup.ts'],
     env: { VITE_MOCK: '1' }
   }
 });

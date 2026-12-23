@@ -20,12 +20,14 @@ const world = new World(options);
 const hooks = globalThis as TestHooks;
 
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-/** With `?slow=1` the game asked for first answers last, so a page that mixes up late answers is caught. */
+/** With `?slow=1` the first game, and the first account in it, answer last, so a page that mixes up late answers is caught. */
 const SLOW: Record<T.GameId, number> = { genshin: 900, star_rail: 500, zenless: 200 };
 const delay = (args: unknown) => {
   if (!options.slow) return 10;
-  const game = (args as { game?: T.GameId } | undefined)?.game;
-  return game ? SLOW[game] : 300;
+  const { game, uid } = (args ?? {}) as { game?: T.GameId; uid?: string };
+  if (!game) return 300;
+  const first = !uid || world.accounts.find((a) => a.summary.game === game)?.summary.uid === uid;
+  return first ? SLOW[game] : SLOW[game] / 2;
 };
 const refuse = (message: string, code: T.ErrorCode = 'other'): never => { throw { code, message } satisfies T.ApiError; };
 

@@ -1,5 +1,6 @@
 import { asError, backend } from '../backend/client';
 import type { ApiError, FetchSummary, GameId, Highlight, RefreshEvent, RefreshProgress } from '../backend/types.gen';
+import { accounts } from './accounts.svelte';
 import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
 import { session } from './session.svelte';
@@ -66,8 +67,11 @@ class Refresh {
 
   async #finish(game: GameId, summary: FetchSummary) {
     prefs.lastRefresh[accountKey(summary)] = Date.now();
-    prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
-    try { await library.reload(); } catch (e) { toasts.error(e); }
+    try {
+      await accounts.load(); // the account may be new, and only one that is listed can be picked
+      prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
+      await library.reload();
+    } catch (e) { toasts.error(e); }
     this.state = { phase: 'done', game, summary };
     this.highlights = summary.highlights;
   }
