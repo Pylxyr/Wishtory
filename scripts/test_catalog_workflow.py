@@ -11,6 +11,7 @@
 Each block is cut out of its workflow file (not copied here, so the two cannot drift apart) and run in temporary
 git repositories, with `gh` replaced by a stub that answers from environment variables.
 """
+import base64
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "catalog-proposal.yml"
 AUTOMERGE = ROOT / ".github" / "workflows" / "catalog-automerge.yml"
+RELEASE = ROOT / ".github" / "workflows" / "catalog-release.yml"
 ICONS = "src/data/icons.json"
 BOT_ISSUE = ROOT / "scripts" / "bot-issue.sh"
 BOT = "github-actions[bot]"
@@ -347,6 +349,140 @@ class ConflictReport(unittest.TestCase):
             self.assertEqual(out.returncode, 1, out.stderr)
             self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [["pr", "edit", "catalog-refresh", "--body", "text"]])
             self.assertIn("delete the branch", Path(tmp, "failure.md").read_text())
+
+
+class SignStep(unittest.TestCase):
+    """The versioning and signing step of catalog-release.yml, run with a throw-away key."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        shutil.copytree(ROOT / "scripts", self.root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "catalog", self.root / "catalog", ignore=shutil.ignore_patterns("*.pem", "*.envelope.json"))
+        make = (
+            "const{generateKeyPairSync}=require('node:crypto');const k=generateKeyPairSync('ed25519');"
+            "console.log(JSON.stringify([k.privateKey.export({format:'pem',type:'pkcs8'}),"
+            "k.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('base64')]))"
+        )
+        self.key, public = json.loads(subprocess.run(["node", "-e", make], check=True, capture_output=True, text=True).stdout)
+        (self.root / "catalog" / "catalog-public-key.txt").write_text(public + "\n")
+        (self.root / "published").mkdir()
+        (self.root / "published" / "assets.txt").write_text("")
+
+    def publish(self, name, doc):
+        payload = base64.b64encode(json.dumps(doc).encode()).decode()
+        (self.root / "published" / f"{name}.envelope.json").write_text(json.dumps({"payload": payload, "signature": "x"}))
+
+    def publish_all_but(self, *missing):
+        versions = {"catalog": 8, "banners": 16, "rules": 3}
+        for name, version in versions.items():
+            if name not in missing:
+                doc = json.loads((self.root / "catalog" / f"{name}.json").read_text())
+                self.publish(name, {**doc, f"{name}_version": version})
+        if "manifest" not in missing:
+            self.publish("manifest", {"manifest_version": 10, "components": versions, "changes": []})
+
+    def sign(self, **env):
+        script = f"set -euo pipefail\n{cut(RELEASE, 'SIGN')}"
+        env = {**os.environ, "CATALOG_SIGNING_KEY": self.key, "FORCE": "false", "ALLOW_MISSING": "false", "MANIFEST_MIN": "", "FEED_MIN": "",
+               "GITHUB_OUTPUT": str(self.root / "output"), "GITHUB_STEP_SUMMARY": str(self.root / "summary"), **env}
+        return subprocess.run(["bash", "-c", script], cwd=self.root, env=env, capture_output=True, text=True)
+
+    def signed(self, name):
+        return json.loads(base64.b64decode(json.loads((self.root / "out" / f"{name}.envelope.json").read_text())["payload"]))
+
+    def test_a_missing_feed_is_published_above_the_manifests_number(self):
+        self.publish_all_but("banners")
+        run = self.sign(ALLOW_MISSING="true")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.signed("banners")["banners_version"], 17)
+
+    def test_a_missing_manifest_needs_its_number(self):
+        self.publish_all_but("manifest")
+        run = self.sign(ALLOW_MISSING="true")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("manifest_min", run.stderr)
+        run = self.sign(ALLOW_MISSING="true", MANIFEST_MIN="11")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.signed("manifest")["manifest_version"], 11)
+
+    def test_a_first_publish_needs_nothing(self):
+        run = self.sign()
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+
+class OnlyCurrentMain(unittest.TestCase):
+    """An old publish run, started again, must not sign old data as the newest."""
+
+    def check(self, then) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin, work = root / "origin.git", root / "work"
+            git(root, "init", "--bare", "-b", "main", str(origin))
+            git(root, "clone", str(origin), str(work))
+            git(work, "checkout", "-b", "main")
+            write(work, "catalog/catalog.json", "1\n")
+            git(work, "add", "-A")
+            git(work, "commit", "-m", "base")
+            git(work, "push", "origin", "main")
+            old = git(work, "rev-parse", "HEAD")
+            write(work, then, "2\n")
+            git(work, "add", "-A")
+            git(work, "commit", "-m", "later")
+            git(work, "push", "origin", "main")
+            git(work, "checkout", "--detach", old)
+            script = f'set -eo pipefail\n{cut(RELEASE, "CHECK-MAIN")}\necho SIGNING\n'
+            return subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True)
+
+    def test_an_old_catalog_is_refused(self):
+        run = self.check("catalog/catalog.json")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("SIGNING", run.stdout)
+        self.assertIn("no longer what main holds", run.stdout)
+
+    def test_other_changes_on_main_do_not_matter(self):
+        run = self.check("README.md")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("SIGNING", run.stdout)
+
+    def test_it_runs_before_the_key_is_used(self):
+        text = RELEASE.read_text()
+        self.assertLess(text.index("# CHECK-MAIN"), text.index("secrets.CATALOG_SIGNING_KEY"))
+
+
+class PublishFailureIssue(unittest.TestCase):
+    """A publish that fails leaves one issue, and the next one that works closes it."""
+
+    def report(self, test, publish, open_issue=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_gh(Path(tmp))
+            log = Path(tmp, "log")
+            script = f"set -euo pipefail\n{cut(RELEASE, 'REPORT')}"
+            issues = [issue("Publishing the game catalog failed", state="open")] if open_issue else []
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GH_LOG": str(log), "RUNNER_TEMP": tmp,
+                   "FAKE_ISSUES": json.dumps(issues), "TEST_RESULT": test, "PUBLISH_RESULT": publish, "RUN_URL": "https://run"}
+            out = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return [json.loads(line)[:2] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_a_failure_opens_or_updates_the_issue(self):
+        for results in [("success", "failure"), ("failure", "skipped"), ("success", "cancelled")]:
+            with self.subTest(results=results):
+                self.assertEqual(self.report(*results), [["issue", "create"]])
+                self.assertEqual(self.report(*results, open_issue=True), [["issue", "edit"]])
+
+    def test_a_success_closes_it(self):
+        self.assertEqual(self.report("success", "success", open_issue=True), [["issue", "close"]])
+        self.assertEqual(self.report("success", "success"), [])
+
+    def test_the_job_that_writes_issues_has_no_key(self):
+        text = RELEASE.read_text()
+        job = text[text.index("\n  report:"):]
+        self.assertNotIn("CATALOG_SIGNING_KEY", job)
+        self.assertNotIn("environment:", job)
+        self.assertNotIn("contents: write", job)
+        self.assertEqual(text.count("issues: write"), 1)
 
 
 class AllowedFiles(unittest.TestCase):

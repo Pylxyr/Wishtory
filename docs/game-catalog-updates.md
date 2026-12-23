@@ -42,7 +42,13 @@ Two details keep the version numbers trustworthy:
 
 ### When an upload failed
 
-An upload replaces a file by deleting it first, so a failure half-way can leave the release without it, and the next run stops with "lacks: <file>". The published manifest still names the last version of each feed under `components`. Make sure the version in the matching `catalog/<name>.json` is higher than that number (raise it in a PR if not), then run **Publish signed game catalog** by hand with `allow_missing` ticked. If the manifest itself is what is missing, set `manifest_version` in `catalog/manifest.json` above the last one you know was published (the catalog history in the app, or an earlier run's log).
+An upload replaces a file by deleting it first, so a failure half-way can leave the release without it. The next run looks for it a few times (an upload may still be going on), then stops with "lacks: <file>". Run **Publish signed game catalog** by hand with `allow_missing` ticked:
+
+- A missing feed is published above the number the published manifest names for it under `components`.
+- A missing manifest needs `manifest_min`: a number above the last manifest version published (the catalog history in the app, or an earlier run's log).
+- If a feed and the manifest are both missing, `feed_min` is needed too: a number above the last version of that feed. A number that is too high does no harm.
+
+A publish that fails opens or updates the issue "Publishing the game catalog failed", which the next successful publish closes. A run that is started again is refused once `catalog/` on `main` has changed since, because it would sign old data as the newest: start a new run instead.
 
 App versions up to 0.0.2 asked for `catalog.json` and `banners.json`, names the workflow never uploaded, so their update checks always ended in a 404. The workflow keeps a copy of both envelopes under those old names so those apps start receiving updates.
 

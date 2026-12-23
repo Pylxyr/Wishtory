@@ -11,9 +11,17 @@ on:
         type: boolean
         default: false
       allow_missing:
-        description: "Publish although the release lacks a file (a failed upload). First check the versions: docs/game-catalog-updates.md"
+        description: "Publish although the release lacks a file (a failed upload). See docs/game-catalog-updates.md"
         type: boolean
         default: false
+      manifest_min:
+        description: "Only if the manifest is the missing file: the lowest version number it may have"
+        type: string
+        default: ""
+      feed_min:
+        description: "Only if a feed and the manifest are both missing: the lowest version number for the feed"
+        type: string
+        default: ""
 
 # Three signed feeds live on one rolling release: the item catalog, the banner list and the pity
 # rules, and a fourth, the manifest, names the exact versions that make one catalog release and
@@ -85,6 +93,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
+      # A run that is started again keeps its old commit, and signing that would publish old data as the
+      # newest version.
+      - name: Only what main holds now is signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CHECK-MAIN (tested by scripts/test_catalog_workflow.py)
+          git -c credential.helper='!gh auth git-credential' fetch --depth=1 origin main
+          if [ "$(git rev-parse HEAD:catalog)" != "$(git rev-parse FETCH_HEAD:catalog)" ]; then
+            echo "::error::The catalog/ folder of this run is no longer what main holds. Nothing is signed: start a new run on main."
+            exit 1
+          fi
+          # END CHECK-MAIN
       # Stops the job when the release exists but cannot be read, or lacks a file, instead of mistaking
       # that for "first publish" and publishing a version number that may be lower than the live one.
       - name: Fetch what is published now
@@ -97,10 +118,20 @@ jobs:
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
           FORCE: ${{ inputs.force }}
+          ALLOW_MISSING: ${{ inputs.allow_missing }}
+          MANIFEST_MIN: ${{ inputs.manifest_min }}
+          FEED_MIN: ${{ inputs.feed_min }}
         run: |
+          # SIGN (tested by scripts/test_catalog_workflow.py)
           set -euo pipefail
           force_flag=""
           if [ "$FORCE" = "true" ]; then force_flag="--force"; fi
+          missing_flags=()
+          if [ "$ALLOW_MISSING" = "true" ]; then
+            missing_flags=(--allow-missing)
+            if [ -f published/manifest.envelope.json ]; then missing_flags+=(--manifest published/manifest.envelope.json); fi
+            if [ -n "$FEED_MIN" ]; then missing_flags+=(--feed-min "$FEED_MIN"); fi
+          fi
           mkdir -p out new
           for name in catalog banners rules; do
             published=""
@@ -108,7 +139,7 @@ jobs:
             # --stamp writes the document as it is (or will be) published into new/, whatever the
             # status, so the manifest is built from exactly what the app will see.
             # shellcheck disable=SC2086
-            status="$(node scripts/prepare-catalog.mjs "catalog/$name.json" "new/$name.json" $published $force_flag --stamp)"
+            status="$(node scripts/prepare-catalog.mjs "catalog/$name.json" "new/$name.json" $published $force_flag --stamp "${missing_flags[@]}")"
             echo "$name: $status"
             if [ "$status" = "publish" ]; then
               node scripts/sign-catalog.mjs "new/$name.json" "out/$name.envelope.json"
@@ -128,8 +159,10 @@ jobs:
           # The manifest: one catalog version, naming the components above, with the change log.
           # The checked-in catalog/manifest.json only supplies the lowest version number to use.
           cp catalog/manifest.json new/manifest.json
+          manifest_flags=()
+          if [ "$ALLOW_MISSING" = "true" ]; then manifest_flags=(--allow-missing --min-version "$MANIFEST_MIN"); fi
           # shellcheck disable=SC2086
-          status="$(node scripts/changelog.mjs --new new --published published --out new/manifest.out.json --notes catalog/changes.json --summary new/summary.md $force_flag)"
+          status="$(node scripts/changelog.mjs --new new --published published --out new/manifest.out.json --notes catalog/changes.json --summary new/summary.md $force_flag "${manifest_flags[@]}")"
           echo "manifest: $status"
           if [ "$status" = "publish" ]; then
             node scripts/sign-catalog.mjs new/manifest.out.json out/manifest.envelope.json
@@ -137,6 +170,7 @@ jobs:
           fi
           echo "files=$(find out -type f ! -name manifest.envelope.json | sort | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
           echo "manifest=$(find out -type f -name manifest.envelope.json | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
+          # END SIGN
       # Step 1 of 2: the component feeds. Nothing a manifest names is missing once this step is done.
       - name: Publish component feeds
         if: steps.sign.outputs.files != ''
@@ -163,3 +197,38 @@ jobs:
           else
             gh release create catalog-v1 "$MANIFEST" --title "Wishtory game catalog" --notes "Signed metadata for Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero. This release contains data only."
           fi
+
+  # A failed publish would otherwise tell nobody: one issue, updated while it keeps failing and closed by the
+  # next publish that works. A job of its own, so that the job holding the key cannot write issues.
+  report:
+    needs: [test, publish]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, update or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST_RESULT: ${{ needs.test.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # REPORT (tested by scripts/test_catalog_workflow.py)
+          title="Publishing the game catalog failed"
+          if [ "$PUBLISH_RESULT" = success ]; then
+            bash scripts/bot-issue.sh resolve "$title" "A later publish worked."
+            exit 0
+          fi
+          {
+            echo "The signed game catalog was not published (tests: $TEST_RESULT, publishing: $PUBLISH_RESULT). Apps keep the last published version."
+            echo
+            echo "[The run]($RUN_URL). docs/game-catalog-updates.md says what to do after a failed upload."
+          } > "$RUNNER_TEMP/publish-failure.md"
+          bash scripts/bot-issue.sh report "$title" "$RUNNER_TEMP/publish-failure.md"
+          # END REPORT

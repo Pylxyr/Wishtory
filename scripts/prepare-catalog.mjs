@@ -1,6 +1,10 @@
 // Decides whether a catalog file needs publishing and sets its version, so nobody bumps versions by hand.
 //
 //   node scripts/prepare-catalog.mjs <feed.json> <out.json> [published.envelope.json] [--force] [--stamp]
+//        [--allow-missing] [--manifest <published manifest envelope>] [--feed-min <number>]
+//
+// With --allow-missing and no published envelope, the release lost this file (a failed upload): the version
+// must be above the last one published, which the published manifest names, or else --feed-min gives it.
 //
 // Prints `publish` and writes <out.json> when the content differs from what is published now (the
 // version becomes one more than the published one, if the file's own version is not already higher),
@@ -23,8 +27,20 @@ export function versionKey(doc) {
 // Everything except the version and the timestamp, which are the only things this script sets.
 const content = (doc, key) => JSON.stringify({ ...doc, [key]: 0, generated_at: '' });
 
-export function prepare(doc, published, { now = new Date(), force = false } = {}) {
+const NAMES = { catalog_version: 'catalog', banners_version: 'banners', rules_version: 'rules' };
+
+/** The lowest version a file the release lost may be published as. */
+export function lowestForMissing(doc, manifest, feedMin) {
+  const name = NAMES[versionKey(doc)];
+  const last = manifest?.components?.[name];
+  if (Number.isSafeInteger(last)) return last + 1;
+  if (/^[1-9][0-9]*$/.test(feedMin ?? '')) return Number(feedMin);
+  throw new Error(`The release lacks ${name} and nothing published says its last version. Give the lowest number it may have as feed_min.`);
+}
+
+export function prepare(doc, published, { now = new Date(), force = false, minimum } = {}) {
   const key = versionKey(doc);
+  if (!published && minimum) return { publish: true, doc: { ...doc, [key]: Math.max(doc[key], minimum), generated_at: now.toISOString() } };
   if (!published) return { publish: true, doc };
   if (versionKey(published) !== key) throw new Error('The published file is a different kind of catalog.');
   if (!force && content(doc, key) === content(published, key)) return { publish: false, doc: published };
@@ -41,13 +57,24 @@ export function readEnvelope(text) {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  const option = (name) => {
+    const at = args.indexOf(name);
+    return at >= 0 ? args.splice(at, 2)[1] : undefined;
+  };
+  const manifestPath = option('--manifest');
+  const feedMin = option('--feed-min');
   const force = args.includes('--force');
   const stamp = args.includes('--stamp');
   const [input, output, envelopePath] = args.filter((a) => !a.startsWith('--'));
   if (!input || !output) throw new Error('Usage: prepare-catalog.mjs <feed.json> <out.json> [published.envelope.json] [--force] [--stamp]');
   const doc = JSON.parse(await readFile(input, 'utf8'));
   const published = envelopePath ? readEnvelope(await readFile(envelopePath, 'utf8')) : null;
-  const result = prepare(doc, published, { force });
+  let minimum;
+  if (!published && args.includes('--allow-missing')) {
+    const manifest = manifestPath ? readEnvelope(await readFile(manifestPath, 'utf8')) : null;
+    minimum = lowestForMissing(doc, manifest, feedMin);
+  }
+  const result = prepare(doc, published, { force, minimum });
   if (result.publish || stamp) await writeFile(output, `${JSON.stringify(result.doc)}\n`);
   console.log(result.publish ? 'publish' : 'skip');
 }

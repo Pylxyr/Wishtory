@@ -3,6 +3,10 @@
 //
 //   node scripts/changelog.mjs --new <dir> --published <dir> --out <manifest.json>
 //        [--notes catalog/changes.json] [--summary <file.md>] [--force] [--stamp]
+//        [--allow-missing] [--min-version <number>]
+//
+// With --allow-missing, a manifest that is not published counts as lost (a failed upload), and the lowest
+// number it may have must be given with --min-version.
 //
 // <dir> for --new holds `catalog.json`, `banners.json` and `rules.json` (what will be published: the
 // prepared file when it changed, otherwise the published one). <dir> for --published holds the
@@ -372,12 +376,18 @@ if (import.meta.main) {
   const notesPath = option('notes');
   const notes = notesPath ? await readIfPresent(notesPath, readJson) : null;
   const floorFile = await readIfPresent(join(newDir, 'manifest.json'), readJson);
+  let minimum = 1;
+  if (!published && args.includes('--allow-missing')) {
+    const given = option('min-version') ?? '';
+    if (!/^[1-9][0-9]*$/.test(given)) throw new Error('The release lacks the manifest. Give the lowest number it may have as manifest_min.');
+    minimum = Number(given);
+  }
   const result = buildManifest({
     published,
     publishedFeeds,
     newFeeds,
     notes,
-    floor: floorFile?.manifest_version ?? 1,
+    floor: Math.max(floorFile?.manifest_version ?? 1, minimum),
     force: args.includes('--force'),
   });
   for (const id of result.unused) console.error(`catalog/changes.json: note for ${id} matches nothing in this release.`);
