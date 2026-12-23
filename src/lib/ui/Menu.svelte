@@ -107,7 +107,7 @@
 {@render trigger(triggerProps)}
 {#if open}
   <div class="menu" {id} role="menu" tabindex="-1" aria-label={label} popover="manual" bind:this={menu} {onkeydown}>
-    {#each items as item (item.label)}
+    {#each items as item, i (i)}
       {#if item.separate}<hr />{/if}
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
         onclick={() => choose(item)} onpointermove={(e) => e.currentTarget.focus()}>

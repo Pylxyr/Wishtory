@@ -35,5 +35,5 @@
   .account:hover, .account[aria-expanded='true'] { color: var(--text); background: var(--hover); }
   .nickname { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
   /* The menu shows it in full; next to a nickname it is the first thing to go. */
-  @media (max-width: 1100px) { .uid { display: none; } }
+  @media (max-width: 1280px) { .uid { display: none; } }
 </style>

@@ -158,6 +158,13 @@ await check('the account menu works with the keyboard and gives focus back', {},
   assert.match(await focused(page), /^Account:/);
 });
 
+await check('two accounts with the same nickname', {
+  mock: () => { window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: 'Same' })) }; }
+}, async (page) => {
+  await page.getByRole('button', { name: /^Account:/ }).click();
+  assert.equal(await page.getByRole('menuitemradio', { name: /^Same/ }).count(), 2);
+});
+
 await check('a dialog keeps focus inside, closes in every way, and gives focus back', { query: '?gallery' }, async (page) => {
   const button = page.locator('#dialog-button'), dialog = page.getByRole('dialog');
   const open = async () => { await button.focus(); await page.keyboard.press('Enter'); await dialog.waitFor(); };
