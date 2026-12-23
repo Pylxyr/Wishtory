@@ -69,7 +69,7 @@ class Session {
   /** Switches the open game to another of its accounts, and remembers it for the next start. */
   pickAccount(uid: string): Promise<void> {
     if (uid === this.account?.uid) return Promise.resolve();
-    return navigate('forward', () => { prefs.accountOf[this.#game] = uid; });
+    return navigate(() => { prefs.accountOf[this.#game] = uid; });
   }
 
   async #go(move: Move, game: GameId, page: PageId): Promise<void> {
@@ -78,7 +78,7 @@ class Session {
     if (isGamePage(page)) this.#lastGamePage = page; else this.#lastAppPage = page;
     writeStored(GAME_KEY, game);
     writeStored(PAGE_KEY, page);
-    await navigate(move, () => { this.#game = game; this.#page = page; });
+    await navigate(() => { this.#game = game; this.#page = page; }, move);
   }
 }
 export const session = new Session();

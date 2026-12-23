@@ -14,7 +14,7 @@ let newest: ViewTransition | null = null;
  * the page shows the change. A move made while another one is still playing cuts that one short, so nothing has to be
  * waited for.
  */
-export async function navigate(move: Move, change: () => void): Promise<void> {
+export async function navigate(change: () => void, move: Move = 'forward'): Promise<void> {
   if (typeof document === 'undefined' || !document.startViewTransition || document.hidden || !motionOn()) {
     change();
     return tick();
