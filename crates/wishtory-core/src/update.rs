@@ -16,6 +16,7 @@ const RELEASES_API: &str = "https://api.github.com/repos/Pylxyr/Wishtory/release
 const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AppUpdate {
     pub current: String,
     pub latest: String,

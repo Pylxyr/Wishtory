@@ -1,0 +1,201 @@
+//! The one window: when it appears, and where.
+
+use std::time::Duration;
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri_plugin_window_state::StateFlags;
+
+/// The page says when it has drawn itself. One that never does must not leave an app nobody can see.
+pub const SHOWN_AT_LATEST: Duration = Duration::from_secs(3);
+
+/// What is remembered from the last time. Not whether the window is visible: that is up to [`show`].
+pub fn remembered() -> StateFlags {
+    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+/// The window starts hidden and appears with its page already drawn, not as an empty rectangle first.
+pub fn show(app: &AppHandle) {
+    if let Some(window) = main_window(app)
+        && !window.is_visible().unwrap_or_default()
+    {
+        let _ = bring_onto_a_screen(&window);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// What a second start does instead of opening a second window.
+pub fn bring_to_front(app: &AppHandle) {
+    show(app);
+    if let Some(window) = main_window(app) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The remembered place can be on a monitor that is gone, or larger than the one that is left.
+fn bring_onto_a_screen(window: &WebviewWindow) -> tauri::Result<()> {
+    let (outer, inner) = (window.outer_size()?, window.inner_size()?);
+    let place = Area::new(window.outer_position()?, outer);
+    let screens: Vec<Area> = window
+        .available_monitors()?
+        .iter()
+        .map(|m| Area::new(m.work_area().position, m.work_area().size))
+        .collect();
+    let Some(new) = fit(place, &screens) else {
+        return Ok(());
+    };
+    // Setting a size takes a window out of its maximized state.
+    let maximized = window.is_maximized()?;
+    let (frame_width, frame_height) = (
+        outer.width.saturating_sub(inner.width),
+        outer.height.saturating_sub(inner.height),
+    );
+    window.set_size(PhysicalSize {
+        width: size(new.width).saturating_sub(frame_width),
+        height: size(new.height).saturating_sub(frame_height),
+    })?;
+    window.set_position(PhysicalPosition {
+        x: place_on_axis(new.x),
+        y: place_on_axis(new.y),
+    })?;
+    if maximized {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+/// A rectangle in pixels, in wide numbers so that no sum overflows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Area {
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+}
+
+impl Area {
+    fn new(position: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> Self {
+        Self {
+            x: position.x.into(),
+            y: position.y.into(),
+            width: size.width.into(),
+            height: size.height.into(),
+        }
+    }
+
+    fn shared_with(&self, other: &Self) -> i64 {
+        let shared =
+            |a: i64, a_len: i64, b: i64, b_len: i64| ((a + a_len).min(b + b_len) - a.max(b)).max(0);
+        shared(self.x, self.width, other.x, other.width)
+            * shared(self.y, self.height, other.y, other.height)
+    }
+}
+
+fn size(value: i64) -> u32 {
+    value.try_into().unwrap_or_default()
+}
+
+fn place_on_axis(value: i64) -> i32 {
+    value.try_into().unwrap_or_default()
+}
+
+/// Where the window goes instead, or `None` when it can stay. It can when nine tenths of it are on screens, whichever:
+/// a window may lie across two of them, and Windows counts an invisible frame. Otherwise it goes completely onto the
+/// screen it shares most with, or the first one, no larger than that screen.
+fn fit(window: Area, screens: &[Area]) -> Option<Area> {
+    let seen: i64 = screens.iter().map(|s| window.shared_with(s)).sum();
+    let all = window.width * window.height;
+    if all == 0 || seen * 10 >= all * 9 {
+        return None;
+    }
+    // The first of equals, so the main screen when the window is on none.
+    let screen = screens
+        .iter()
+        .rev()
+        .max_by_key(|s| window.shared_with(s))
+        .copied()?;
+    let (width, height) = (
+        window.width.min(screen.width),
+        window.height.min(screen.height),
+    );
+    let on_none = seen == 0;
+    let along = |at: i64, len: i64, start: i64, room: i64| {
+        if on_none {
+            start + (room - len) / 2
+        } else {
+            at.clamp(start, start + room - len)
+        }
+    };
+    Some(Area {
+        x: along(window.x, width, screen.x, screen.width),
+        y: along(window.y, height, screen.y, screen.height),
+        width,
+        height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(x: i64, y: i64, width: i64, height: i64) -> Area {
+        Area {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_window_from_a_monitor_that_is_gone_comes_back_on_one_that_is_there() {
+        let laptop = area(0, 0, 1920, 1040);
+        let left = area(-2560, 0, 2560, 1400);
+        for (window, screens, new) in [
+            // On a second monitor to the right, on the left, and far above.
+            (
+                area(2100, 200, 1240, 800),
+                &[laptop][..],
+                Some(area(340, 120, 1240, 800)),
+            ),
+            (
+                area(-1800, 100, 1240, 800),
+                &[laptop],
+                Some(area(340, 120, 1240, 800)),
+            ),
+            // Only a corner is left on the screen, with the title bar out of reach.
+            (
+                area(1800, -700, 1240, 800),
+                &[laptop],
+                Some(area(680, 0, 1240, 800)),
+            ),
+            // It filled a 4K monitor.
+            (
+                area(0, 0, 3840, 2100),
+                &[laptop],
+                Some(area(0, 0, 1920, 1040)),
+            ),
+            // The left monitor is still there.
+            (area(-1800, 100, 1240, 800), &[laptop, left], None),
+            (area(300, 100, 1240, 800), &[laptop, left], None),
+            // Across both, and snapped to an edge with the frame Windows does not draw.
+            (area(-600, 100, 1240, 800), &[laptop, left], None),
+            (area(-7, 0, 974, 1047), &[laptop], None),
+            // Partly under the left monitor, which it shares more with.
+            (
+                area(-1000, 1300, 1240, 800),
+                &[laptop, left],
+                Some(area(-1240, 600, 1240, 800)),
+            ),
+            // Nothing is known: leave it to the system.
+            (area(0, 0, 0, 0), &[laptop], None),
+            (area(2100, 200, 1240, 800), &[], None),
+        ] {
+            assert_eq!(fit(window, screens), new, "{window:?} on {screens:?}");
+        }
+    }
+}

@@ -43,3 +43,5 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 # `test-util` lets a test skip the pauses between two attempts.
 tokio = { workspace = true, features = ["test-util"] }
+# Writes the TypeScript side of the contract (src/lib/backend/types.gen.ts) from the Rust types, in a test.
+ts-rs.workspace = true

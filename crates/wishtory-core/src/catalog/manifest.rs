@@ -9,10 +9,11 @@ const MAX_CHANGES: usize = 2_000;
 const MAX_CHANGE_IDS: usize = 100;
 const GAME_IDS: [&str; 3] = ["hk4e", "hkrpg", "nap"];
 
-/// How much a change can matter for saved pulls; the fixed rules are in the design document and
-/// are applied by `scripts/changelog.mjs`. Ordered from most to least important.
+/// How much a change can matter for saved pulls, by the fixed rules of `scripts/changelog.mjs`. Ordered from most to
+/// least important.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChangeSeverity"))]
 pub enum Severity {
     Major,
     Minor,
@@ -21,6 +22,7 @@ pub enum Severity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ChangeScope {
     Items,
     Banners,
@@ -45,6 +47,7 @@ pub struct ChangeEntry {
 
 /// The exact feed versions that make up one catalog release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "CatalogComponents"))]
 pub struct Components {
     pub catalog: u64,
     pub banners: u64,

@@ -1,0 +1,276 @@
+//! Which catalog item a record means. Records arrive with a `HoYoverse` item id, with a Paimon.moe key, or with
+//! nothing but a name in whatever language the game ran in. Everything the app says about a pull (its picture, a
+//! lost 50/50, whether two copies are the same pull) hangs on the item id, so it is worked out once, when a record
+//! is saved, and tried again for the unknown ones whenever the catalog changes.
+
+use crate::{
+    catalog::{Catalog, CatalogItem},
+    models::{Game, Kind, Pull},
+    paimon_items,
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
+
+/// Every Genshin item's names in the other game languages; see `scripts/item-names.mjs`.
+const GENSHIN_NAMES: &str = include_str!("identity/genshin_names.tsv");
+
+static TRANSLATED: LazyLock<HashMap<String, Vec<&'static str>>> = LazyLock::new(|| {
+    let mut names: HashMap<String, Vec<&'static str>> = HashMap::new();
+    for line in GENSHIN_NAMES.lines() {
+        let mut cells = line.split('\t');
+        let Some(id) = cells.next() else { continue };
+        for name in cells {
+            let ids = names.entry(fold(name)).or_default();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    names
+});
+
+/// The letters and digits of a name in lower case, so `Amos’ Bow`, `Amos' Bow` and `amos_bow` compare equal. Letters
+/// of every script count: dropping them would make unrelated Japanese names equal.
+pub fn fold(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// [`Kind::as_str`], or the word itself when it is in another language.
+fn kind_word(word: &str) -> String {
+    Kind::parse(word).map_or_else(|| word.trim().to_owned(), |kind| kind.as_str().to_owned())
+}
+
+/// What is stored about an item.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Item {
+    /// The catalog id; for an item the catalog does not know, whatever id the record had, or nothing.
+    pub item_id: String,
+    pub name: String,
+    /// [`Kind::as_str`], or the record's own word when it is not one the app knows.
+    pub kind: String,
+    /// 5, 4 or 3 in every game.
+    pub rank: u8,
+    /// The language `name` is in, as the record had it.
+    pub lang: String,
+}
+
+/// The catalog, indexed for finding the item a record means.
+#[derive(Debug)]
+pub struct Names {
+    catalog: Arc<Catalog>,
+    by_id: HashMap<Game, HashMap<String, usize>>,
+    by_name: HashMap<Game, HashMap<String, Vec<usize>>>,
+}
+
+impl Names {
+    pub fn new(catalog: Arc<Catalog>) -> Self {
+        let mut by_id: HashMap<Game, HashMap<String, usize>> = HashMap::new();
+        let mut by_name: HashMap<Game, HashMap<String, Vec<usize>>> = HashMap::new();
+        for (at, item) in catalog.items.iter().enumerate() {
+            let Some(game) = Game::parse(&item.game) else {
+                continue;
+            };
+            by_id.entry(game).or_default().insert(item.id.clone(), at);
+            let names = by_name.entry(game).or_default();
+            for name in std::iter::once(&item.name).chain(&item.aliases) {
+                let found = names.entry(fold(name)).or_default();
+                if !found.contains(&at) {
+                    found.push(at);
+                }
+            }
+        }
+        Self {
+            catalog,
+            by_id,
+            by_name,
+        }
+    }
+
+    pub fn catalog(&self) -> &Arc<Catalog> {
+        &self.catalog
+    }
+
+    pub fn get(&self, game: Game, item_id: &str) -> Option<&CatalogItem> {
+        self.catalog
+            .items
+            .get(*self.by_id.get(&game)?.get(item_id)?)
+    }
+
+    /// Of several items that share a name, the one with the record's own rarity, else the first.
+    fn pick<'a>(
+        mut found: impl Iterator<Item = &'a CatalogItem> + Clone,
+        rank: u8,
+    ) -> Option<&'a CatalogItem> {
+        found
+            .clone()
+            .find(|item| item.rarity == rank)
+            .or_else(|| found.next())
+    }
+
+    fn by_name(&self, game: Game, name: &str, rank: u8) -> Option<&CatalogItem> {
+        let key = fold(name);
+        if key.is_empty() {
+            return None;
+        }
+        if let Some(found) = self.by_name.get(&game).and_then(|names| names.get(&key)) {
+            return Self::pick(
+                found.iter().filter_map(|at| self.catalog.items.get(*at)),
+                rank,
+            );
+        }
+        // Star Rail and Zenless send an item id with every record, so only Genshin needs its names translated.
+        if game != Game::Hk4e {
+            return None;
+        }
+        let ids = TRANSLATED.get(&key)?;
+        Self::pick(ids.iter().filter_map(|id| self.get(game, id)), rank)
+    }
+
+    /// The item a record means, or `None` when the catalog does not know it (yet).
+    pub fn find(&self, game: Game, item_id: &str, name: &str, rank: u8) -> Option<&CatalogItem> {
+        let item_id = item_id.trim();
+        if let Some(item) = self.get(game, item_id) {
+            return Some(item);
+        }
+        if !item_id.is_empty() {
+            if item_id.bytes().all(|b| b.is_ascii_digit()) {
+                return None; // an id newer than the catalog; its name must not pick another item
+            }
+            if game == Game::Hk4e {
+                let slug = item_id.to_ascii_lowercase();
+                if let Some(item) = self.catalog.item_by_paimon_key(&slug).or_else(|| {
+                    let (english, rarity, _) = paimon_items::lookup(&slug)?;
+                    self.by_name(game, english, rarity)
+                }) {
+                    return Some(item);
+                }
+            }
+        }
+        self.by_name(game, name, rank)
+    }
+
+    /// What to store for the item of a record. A record of the game's own history is right about its rarity; in a
+    /// file the catalog knows better.
+    pub fn describe(&self, game: Game, pull: &Pull, official: bool) -> Item {
+        match self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
+            Some(item) => Item {
+                item_id: item.id.clone(),
+                name: item.name.clone(),
+                kind: kind_word(&item.kind),
+                rank: if official && (3..=5).contains(&pull.rank_type) {
+                    pull.rank_type
+                } else {
+                    item.rarity
+                },
+                lang: "en-us".into(),
+            },
+            None => Item {
+                item_id: pull.item_id.trim().into(),
+                name: pull.name.trim().into(),
+                kind: kind_word(&pull.item_type),
+                rank: pull.rank_type,
+                lang: pull.lang.trim().into(),
+            },
+        }
+    }
+
+    /// The same for a stored item the catalog did not know when it was saved; `None` when it still does not.
+    pub fn identify(&self, game: Game, item: &Item) -> Option<Item> {
+        if self.get(game, &item.item_id).is_some() {
+            return None;
+        }
+        let found = self.find(game, &item.item_id, &item.name, item.rank)?;
+        Some(Item {
+            item_id: found.id.clone(),
+            name: found.name.clone(),
+            kind: kind_word(&found.kind),
+            rank: item.rank,
+            lang: "en-us".into(),
+        })
+    }
+}
+
+/// Whether two stored items are one item. Without an id on both sides the names decide.
+pub fn same_item(a: &Item, b: &Item) -> bool {
+    if !a.item_id.is_empty() && a.item_id == b.item_id {
+        return true;
+    }
+    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit());
+    if numeric(&a.item_id) && numeric(&b.item_id) {
+        return false;
+    }
+    let name = fold(&a.name);
+    !name.is_empty() && name == fold(&b.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> Names {
+        Names::new(Arc::new(Catalog::bundled()))
+    }
+
+    fn id(game: Game, item_id: &str, name: &str, rank: u8) -> Option<String> {
+        names()
+            .find(game, item_id, name, rank)
+            .map(|i| i.id.clone())
+    }
+
+    #[test]
+    fn ids_names_aliases_paimon_keys_and_translations_find_the_same_item() {
+        for (item_id, name) in [
+            ("10000016", ""),
+            ("", "Diluc"),
+            ("diluc", ""),
+            ("", "ディルック"),
+            ("", "迪卢克"),
+            ("", "Дилюк"),
+        ] {
+            assert_eq!(
+                id(Game::Hk4e, item_id, name, 5).as_deref(),
+                Some("10000016"),
+                "{item_id} {name}"
+            );
+        }
+        assert_eq!(id(Game::Hk4e, "", "Amos’ Bow", 5).as_deref(), Some("15502"));
+        assert_eq!(
+            id(Game::Hk4e, "10999999", "Diluc", 5),
+            None,
+            "an unknown id is not guessed from its name"
+        );
+        assert_eq!(id(Game::Hkrpg, "", "ディルック", 5), None);
+        assert_eq!(id(Game::Hk4e, "", "", 5), None);
+        assert_eq!(id(Game::Hk4e, "", "・", 5), None);
+    }
+
+    #[test]
+    fn a_translation_shared_by_two_items_is_settled_by_the_records_rarity() {
+        assert_eq!(id(Game::Hk4e, "", "懸黎千鈞", 4).as_deref(), Some("15435"));
+        assert_eq!(id(Game::Hk4e, "", "懸黎千鈞", 5).as_deref(), Some("15505"));
+    }
+
+    #[test]
+    fn every_translated_name_leads_to_its_own_item() {
+        let names = names();
+        let mut checked = 0;
+        for line in GENSHIN_NAMES.lines() {
+            let mut cells = line.split('\t');
+            let id = cells.next().unwrap();
+            let item = names
+                .get(Game::Hk4e, id)
+                .unwrap_or_else(|| panic!("{id} is not in the catalog"));
+            for name in cells {
+                let found = names.find(Game::Hk4e, "", name, item.rarity).unwrap();
+                assert_eq!(found.id, id, "{name}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 3000, "only {checked} names");
+    }
+}

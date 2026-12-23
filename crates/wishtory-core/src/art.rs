@@ -5,6 +5,7 @@
 //! kept and handed on when its first bytes say that it is a picture.
 
 use crate::{
+    app::APP_ID,
     fsutil::write_replaceable,
     logging::Level,
     net::{Backoff, Cause, Http, Limits, NetError, http},
@@ -19,6 +20,15 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::{sync::Semaphore, task::spawn_blocking};
+
+/// `%LOCALAPPDATA%\app.wishtory.desktop\pictures` on Windows, `~/.cache/app.wishtory.desktop/pictures` on Linux.
+/// Everything in it can be downloaded again.
+pub fn default_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(APP_ID)
+        .join("pictures")
+}
 
 /// The hosts pictures come from. The page's content security policy names the same two.
 const HOSTS: [&str; 2] = ["enka.network", "raw.githubusercontent.com"];

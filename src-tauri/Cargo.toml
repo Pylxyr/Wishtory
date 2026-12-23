@@ -1,7 +1,7 @@
 [package]
 name = "wishtory"
 version.workspace = true
-description = "Wishtory desktop app: the Tauri shell over wishtory-api"
+description = "Wishtory desktop app: the Tauri shell over wishtory-core"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -20,7 +20,6 @@ tauri-plugin-dialog.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-window-state.workspace = true
 tokio.workspace = true
-wishtory-api.workspace = true
 wishtory-core.workspace = true
 
 [dev-dependencies]

@@ -7,7 +7,7 @@ python scripts/bump_version.py --next patch   print the next version (patch, min
 python scripts/bump_version.py --current      print the current version
 
 Files: package.json, src-tauri/tauri.conf.json, the `[workspace.package]` version in Cargo.toml (every
-crate inherits it) and the `wishtory`, `wishtory-api` and `wishtory-core` entries of Cargo.lock. Text is edited in place, so formatting and line endings stay as they are. Standard
+crate inherits it) and the `wishtory` and `wishtory-core` entries of Cargo.lock. Text is edited in place, so formatting and line endings stay as they are. Standard
 library only.
 """
 
@@ -31,7 +31,7 @@ TARGETS = [
     (PACKAGE, "package.json", re.compile(r'(^\s*"version": ")([^"]*)(")', re.M), 1),
     (TAURI_CONF, "src-tauri/tauri.conf.json", re.compile(r'(^\s*"version": ")([^"]*)(")', re.M), 1),
     (CARGO_TOML, "Cargo.toml", re.compile(r'(\[workspace\.package\][^\[]*?^version = ")([^"]*)(")', re.M | re.S), 1),
-    (CARGO_LOCK, "Cargo.lock", re.compile(r'(^name = "wishtory(?:-core|-api)?"' + NL + r'version = ")([^"]*)(")', re.M), 3),
+    (CARGO_LOCK, "Cargo.lock", re.compile(r'(^name = "wishtory(?:-core)?"' + NL + r'version = ")([^"]*)(")', re.M), 2),
 ]
 
 

@@ -62,19 +62,22 @@ const AUTO_INTERVAL: i64 = 24 * 60 * 60;
 /// passphrase. Then the one before it is asked, up to this many.
 const MAX_CHECKED: usize = 3;
 
+/// `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again.
+/// `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is
+/// settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum CloudState {
     SignedOut,
     Ready,
-    /// Google ended the sign-in. The passphrase is still saved; signing in again continues.
     Expired,
-    /// The newest backup does not open with the saved passphrase. Nothing is uploaded until that is settled.
     PassphraseMismatch,
 }
 
-/// What the Settings page shows.
+/// `account` is the address of the Google account, or null when signed out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CloudStatus {
     /// False in builds made without a Google client ID.
     pub available: bool,
@@ -83,12 +86,13 @@ pub struct CloudStatus {
     pub auto_backup: bool,
     /// When everything was last known to be backed up, RFC 3339.
     pub last_backup: Option<String>,
-    /// Why the last automatic backup failed; `None` after a success.
+    /// Why the last automatic backup failed; null after a success.
     pub last_error: Option<String>,
 }
 
 /// One backup in Drive, as the interface shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CloudBackup {
     pub id: String,
     /// When Drive stored it, RFC 3339.
@@ -97,6 +101,7 @@ pub struct CloudBackup {
     /// The name of the PC that made it; empty for backups that do not say.
     pub device: String,
     pub this_device: bool,
+    /// Pulls inside; null when it does not say.
     pub pulls: Option<u64>,
 }
 

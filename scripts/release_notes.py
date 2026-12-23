@@ -62,15 +62,14 @@ _SEMVER_TAG = re.compile(r"^v\d+\.\d+\.\d+")
 
 # Which part of the project a file belongs to; the first matching pattern wins.
 AREAS: tuple[tuple[str, str], ...] = (
-    (r"(\.test\.(ts|mjs)$|(^|/)test_[^/]+\.py$|_tests?\.rs$|(^|/)tests?/)", "Tests"),
+    (r"(\.test\.(ts|mjs)$|(^|/)test_[^/]+\.py$|(^|/|_)tests?\.rs$|(^|/)tests?/)", "Tests"),
     (r"\.md$|^LICENSE", "Documentation"),
-    (r"^crates/wishtory-core/src/pity\.rs", "Pity and 50/50 rules"),
-    (r"^crates/wishtory-core/src/(uigf|paimon_items)\.rs", "Import and export"),
-    (r"^crates/wishtory-core/src/(fetch|authkey|discover|fsutil|wine)\.rs", "Reading wish history"),
+    (r"^crates/wishtory-core/src/(odds|banners|analysis|insights)\.rs", "Pity and 50/50 rules"),
+    (r"^crates/wishtory-core/src/(uigf/|(paimon_items|ops/files)\.rs)", "Import and export"),
+    (r"^crates/wishtory-core/src/(fetch|authkey|discover|fsutil|wine|ops/refresh)\.rs", "Reading wish history"),
     (r"^crates/wishtory-core/src/(catalog|update|about)\.rs|^catalog/", "Catalog, updates and About"),
-    (r"^crates/wishtory-core/src/db\.rs", "Wish database"),
+    (r"^crates/wishtory-core/src/(db/|identity)", "Wish database"),
     (r"^assets/icons/|/icons/", "Icons and artwork"),
-    (r"^crates/wishtory-api/", "API between the window and the core"),
     (r"^crates/", "Core"),
     (r"^src-tauri/", "Desktop app shell"),
     (r"^(src|public)/|^index\.html$", "User interface"),
@@ -163,8 +162,8 @@ def parse_numstat(text: str) -> dict[str, tuple[int, int]]:
 
 
 _RUST_ITEM = re.compile(r"^\s*pub(?:\([a-z]+\))?\s+(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait)\s+([A-Za-z]\w*)")
-# The Rust API the window calls: every `pub fn` in wishtory-api's core_api.rs is one function of it.
-_API_FILE = "crates/wishtory-api/src/api/core_api.rs"
+# What the window calls: every `pub fn` in the shell's commands.rs is one command.
+_API_FILE = "src-tauri/src/commands.rs"
 _API_FN = re.compile(r"^\s*pub\s+(?:async\s+)?fn\s+([a-z_]\w*)")
 # A screen is a Svelte file under src/pages (ImportExport.svelte is the "import export" screen).
 _SCREEN = re.compile(r"^src/pages/(\w+)\.svelte$")

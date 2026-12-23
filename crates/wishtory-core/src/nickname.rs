@@ -32,6 +32,41 @@ fn is_invisible(c: char) -> bool {
     )
 }
 
+/// Letters and marks of the scripts that are written with joiners: Arabic, the Indic scripts and their relatives.
+fn is_shaped_letter(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0600}'..='\u{0E7F}' // Arabic to Thai
+            | '\u{0E80}'..='\u{109F}' // Lao, Tibetan, Myanmar
+            | '\u{1780}'..='\u{1CFF}' // Khmer, Mongolian and the scripts of Indonesia and India
+            | '\u{A800}'..='\u{ABFF}' // more Indic scripts
+            | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}' // Arabic letter forms
+            | '\u{10A00}'..='\u{11FFF}' // historic and minority scripts
+    )
+}
+
+/// Pictures that combine into one: people, hearts, flags, signs and the marks that colour them.
+fn is_emoji_part(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2190}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{FE0F}' | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// Whether the character at `at` is a joiner where writing needs one: between two letters of a script that is shaped
+/// with it (Persian, Hindi), or between two emoji that make up one. Anywhere else it is only an invisible character.
+fn is_needed_joiner(name: &[char], at: usize) -> bool {
+    let (Some(before), Some(after)) = (at.checked_sub(1).map(|b| name[b]), name.get(at + 1)) else {
+        return false;
+    };
+    let letters = is_shaped_letter(before) && is_shaped_letter(*after);
+    match name[at] {
+        '\u{200C}' => letters,
+        '\u{200D}' => letters || (is_emoji_part(before) && is_emoji_part(*after)),
+        _ => false,
+    }
+}
+
 /// Returns the nickname as it will be stored: trimmed, and empty when the person cleared it.
 ///
 /// # Errors
@@ -50,7 +85,11 @@ pub fn clean_nickname(raw: &str) -> Result<String, AppError> {
     if name.chars().count() > MAX_NICKNAME_CHARS {
         return Err(too_long());
     }
-    if name.chars().any(|c| c.is_control() || is_invisible(c)) {
+    let chars: Vec<char> = name.chars().collect();
+    let refused = |(at, c): (usize, &char)| {
+        (c.is_control() || is_invisible(*c)) && !is_needed_joiner(&chars, at)
+    };
+    if chars.iter().enumerate().any(refused) {
         return Err(AppError::Message(
             "A nickname cannot contain control or invisible characters.".into(),
         ));
@@ -111,6 +150,29 @@ mod tests {
             "a\u{034F}b",
             "a\u{17B4}",
             "\u{2800}",
+        ] {
+            assert!(clean_nickname(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn joiners_are_kept_where_writing_needs_them_and_refused_elsewhere() {
+        for fine in [
+            "\u{645}\u{06CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}", // Persian "mikhaham"
+            "\u{915}\u{94D}\u{200D}\u{937}",                              // Hindi half letter
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",                // family
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525} Hu Tao",                   // heart on fire
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",                         // rainbow flag
+        ] {
+            assert_eq!(ok(fine), fine);
+        }
+        for bad in [
+            "a\u{200D}b",
+            "Lu\u{200C}mine",
+            "\u{200D}\u{1F525}",
+            "\u{1F525}\u{200D}",
+            "\u{1F525}\u{200C}\u{1F525}",
+            "\u{645}\u{200C}\u{200C}\u{645}",
         ] {
             assert!(clean_nickname(bad).is_err(), "{bad:?} must be refused");
         }

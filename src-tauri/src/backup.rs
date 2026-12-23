@@ -33,9 +33,9 @@ pub async fn keep_backed_up(app: AppHandle) {
     let (changed, shell) = (app.state::<Changed>(), app.state::<Shell>());
     loop {
         changed.settled().await;
-        if let Ok(core) = shell.core().await {
+        if let Ok(app) = shell.app().await {
             // Nobody is waiting for this. A failure is kept for the backup page.
-            let _ = core.cloud_backup_if_due().await;
+            let _ = app.cloud_backup_if_due().await;
         }
     }
 }

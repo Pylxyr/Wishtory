@@ -1,0 +1,359 @@
+//! Which banner a pull was made on, and whether its 5★ was the featured one.
+//!
+//! Banner times are written on the clock of the server a person plays on, like the times of their pulls, with one
+//! exception: a Star Rail version opens everywhere at the same instant, and the list gives that instant in UTC+8. On
+//! an American server it is still the evening before, so those times are moved to the account's own clock first.
+
+use crate::{
+    catalog::BannerEntry,
+    clock,
+    identity::fold,
+    models::{Game, Pool},
+    rules::{FeaturedWindow, GameRules},
+};
+use std::collections::{HashMap, HashSet};
+
+const DAY: i64 = 86_400;
+const HOUR: i64 = 3_600;
+
+/// A stretch of time on an account's server clock, both ends included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    start: i64,
+    end: i64,
+}
+
+impl Window {
+    pub fn holds(self, at: i64) -> bool {
+        self.start <= at && at <= self.end
+    }
+}
+
+/// How far a moment given in UTC+8 has to be moved to stand on the account's clock.
+fn from_utc8(zone: i32) -> i64 {
+    i64::from(zone - 8) * HOUR
+}
+
+fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
+    let (start, end) = (clock::parse(&entry.start)?, clock::parse(&entry.end)?);
+    let global = |of_day: &str, text: &str| entry.game == "hkrpg" && text.ends_with(of_day);
+    Some(Window {
+        start: if global("11:00:00", &entry.start) {
+            start + from_utc8(zone)
+        } else {
+            start
+        },
+        end: if global("10:59:59", &entry.end) {
+            end + from_utc8(zone)
+        } else {
+            end
+        },
+    })
+}
+
+/// The whole days of a featured window, stretched to when a version really opened on this server: 11:00 in UTC+8,
+/// which is the evening before in America.
+fn days_of(window: &FeaturedWindow, zone: i32) -> Option<Window> {
+    let from = clock::parse(&format!("{} 00:00:00", window.from))?;
+    let to = clock::parse(&format!("{} 00:00:00", window.to))?;
+    let opens = 11 * HOUR + from_utc8(zone);
+    Some(Window {
+        start: from.min(from + opens),
+        end: (to + DAY - 1).min(to + DAY + opens - 1),
+    })
+}
+
+/// Rerun channels sit in the banner list beside the live banners as ordinary `character` / `weapon` entries, because
+/// the list's shape is fixed for the apps already installed. Their ids end in `-rescreening` / `-reverberation`.
+pub fn pool_of(entry: &BannerEntry) -> Option<Pool> {
+    match (
+        entry.pool.as_str(),
+        entry.id.ends_with("-rescreening"),
+        entry.id.ends_with("-reverberation"),
+    ) {
+        ("character", true, _) => Some(Pool::Rescreening),
+        ("weapon", _, true) => Some(Pool::Reverberation),
+        (_, false, false) => Pool::parse(&entry.pool),
+        _ => None,
+    }
+}
+
+/// The banners of one pool, by start, with the latest end seen so far, so the ones that hold a time are found without
+/// looking at the rest of the list.
+#[derive(Default)]
+struct PoolRows<'a> {
+    rows: Vec<(Window, &'a BannerEntry)>,
+    latest_end: Vec<i64>,
+    /// First entry (in list order) that lists the `gacha_id`.
+    by_gacha_id: HashMap<&'a str, &'a BannerEntry>,
+}
+
+/// The banner list of one game on one server's clock.
+pub struct BannerIndex<'a> {
+    pools: HashMap<Pool, PoolRows<'a>>,
+}
+
+/// What a banner is looked up by.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment<'a> {
+    pub pool: Pool,
+    /// Server time; `None` when the record's time cannot be read, which no window then holds.
+    pub at: Option<i64>,
+    pub gacha_id: &'a str,
+    /// The 5★ or other item that was pulled.
+    pub item_id: &'a str,
+}
+
+impl Moment<'_> {
+    /// Zenless records carry `gacha_id` "0" and Genshin records none: neither identifies a banner.
+    fn has_gacha_id(&self) -> bool {
+        !self.gacha_id.is_empty() && self.gacha_id != "0"
+    }
+}
+
+impl<'a> BannerIndex<'a> {
+    pub fn new(banners: &'a [BannerEntry], game: Game, zone: i32) -> Self {
+        let mut pools: HashMap<Pool, PoolRows<'a>> = HashMap::new();
+        for entry in banners.iter().filter(|b| b.game == game.as_str()) {
+            let (Some(pool), Some(window)) = (pool_of(entry), window_of(entry, zone)) else {
+                continue;
+            };
+            let rows = pools.entry(pool).or_default();
+            rows.rows.push((window, entry));
+            for id in &entry.gacha_ids {
+                rows.by_gacha_id.entry(id.as_str()).or_insert(entry);
+            }
+        }
+        for rows in pools.values_mut() {
+            rows.rows.sort_by_key(|(window, _)| window.start);
+            let mut latest = i64::MIN;
+            rows.latest_end = rows
+                .rows
+                .iter()
+                .map(|(window, _)| {
+                    latest = latest.max(window.end);
+                    latest
+                })
+                .collect();
+        }
+        Self { pools }
+    }
+
+    /// When a pool that comes and goes is open. The two collaboration warps open together, and the list may name only
+    /// the one with the characters.
+    pub fn seasons(&self, pool: Pool) -> Vec<Window> {
+        let listed = |pool| {
+            let rows = self.pools.get(&pool);
+            rows.into_iter().flat_map(|p| &p.rows).map(|(w, _)| *w)
+        };
+        let partner = (pool == Pool::CollabWeapon).then_some(Pool::Collab);
+        listed(pool)
+            .chain(partner.into_iter().flat_map(listed))
+            .collect()
+    }
+
+    /// The banners of a pool that run at a moment, by start.
+    pub fn live(&self, pool: Pool, at: Option<i64>) -> Vec<&'a BannerEntry> {
+        let (Some(rows), Some(at)) = (self.pools.get(&pool), at) else {
+            return Vec::new();
+        };
+        let started = rows.rows.partition_point(|(window, _)| window.start <= at);
+        let mut live = Vec::new();
+        for i in (0..started).rev() {
+            if rows.latest_end[i] < at {
+                break; // nothing at or before this one is still running
+            }
+            if rows.rows[i].0.holds(at) {
+                live.push(rows.rows[i].1);
+            }
+        }
+        live.reverse();
+        live
+    }
+
+    /// The banner a pull was made on, or `None` when the list cannot say for sure. Star Rail and Zenless report a
+    /// `gacha_id`; otherwise the time picks it. Concurrent banners are told apart only by a pull of a featured 5★.
+    pub fn place(&self, pull: Moment<'_>) -> Option<&'a BannerEntry> {
+        if pull.has_gacha_id()
+            && let Some(found) = self.pools.get(&pull.pool)?.by_gacha_id.get(pull.gacha_id)
+        {
+            return Some(found);
+        }
+        match self.live(pull.pool, pull.at).as_slice() {
+            [] => None,
+            [only] => Some(only),
+            several => {
+                let mut featured = several.iter().filter(|b| features(b, pull.item_id));
+                let first = featured.next()?;
+                featured.next().is_none().then_some(*first)
+            }
+        }
+    }
+
+    /// The banner of every pull, in order. Every pull that carries a `gacha_id` shared with a placed pull joins that
+    /// banner, so 3★ and 4★ pulls of Star Rail's concurrent banners are placed as soon as any 5★ from the same one is
+    /// known. A `gacha_id` claimed by two different banners says nothing.
+    pub fn place_all<'p>(
+        &self,
+        pulls: impl Iterator<Item = Option<Moment<'p>>> + Clone,
+    ) -> Vec<Option<&'a BannerEntry>> {
+        let mut placed: Vec<Option<&'a BannerEntry>> = pulls
+            .clone()
+            .map(|pull| pull.and_then(|pull| self.place(pull)))
+            .collect();
+        let mut learned: HashMap<&'p str, Option<&'a BannerEntry>> = HashMap::new();
+        for (pull, found) in pulls.clone().zip(&placed) {
+            let (Some(pull), Some(found)) = (pull.filter(Moment::has_gacha_id), found) else {
+                continue;
+            };
+            learned
+                .entry(pull.gacha_id)
+                .and_modify(|known| {
+                    if known.is_some_and(|k| k.id != found.id) {
+                        *known = None;
+                    }
+                })
+                .or_insert(Some(found));
+        }
+        for (pull, slot) in pulls.zip(&mut placed) {
+            if slot.is_none()
+                && let Some(pull) = pull.filter(Moment::has_gacha_id)
+                && let Some(Some(banner)) = learned.get(pull.gacha_id)
+                && pool_of(banner) == Some(pull.pool)
+            {
+                *slot = Some(banner);
+            }
+        }
+        placed
+    }
+}
+
+fn features(banner: &BannerEntry, item_id: &str) -> bool {
+    !item_id.is_empty() && banner.featured_5.iter().any(|id| id == item_id)
+}
+
+/// The items a lost 50/50 can give in one kind of pool.
+struct LossPool {
+    ids: HashSet<String>,
+    names: HashSet<String>,
+}
+
+impl LossPool {
+    fn new(set: &crate::rules::ItemSet) -> Self {
+        Self {
+            ids: set.ids.iter().map(|id| id.to_ascii_lowercase()).collect(),
+            names: set.names.iter().map(|name| fold(name)).collect(),
+        }
+    }
+
+    fn holds(&self, item_id: &str, name: &str) -> bool {
+        self.ids.contains(&item_id.to_ascii_lowercase()) || self.names.contains(&fold(name))
+    }
+}
+
+/// Tells a lost 5★ from a featured one, for one game and server.
+pub struct Judge<'a> {
+    index: &'a BannerIndex<'a>,
+    characters: LossPool,
+    weapons: LossPool,
+    /// When an item of the loss pool was not in it: it was a rate-up item itself, or had not joined yet.
+    featured_windows: Vec<(String, String, Window)>,
+    /// From when limited Zenless agents and their W-Engines can be a loss too, and the agent of each W-Engine.
+    custom_search: Option<(i64, HashMap<&'a str, &'a str>)>,
+}
+
+impl<'a> Judge<'a> {
+    pub fn new(rules: &'a GameRules, index: &'a BannerIndex<'a>, zone: i32) -> Self {
+        // The rules give whole days. Where the banner list knows the same banner, its exact hours count: a loss on the
+        // evening after it closed is a loss.
+        let listed = |id: &str, window: Window| {
+            index
+                .pools
+                .values()
+                .flat_map(|rows| &rows.rows)
+                .any(|(exact, entry)| {
+                    features(entry, id)
+                        && (exact.start - window.start).abs() <= DAY
+                        && (exact.end - window.end).abs() <= DAY
+                })
+        };
+        let featured_windows = rules
+            .featured_windows
+            .iter()
+            .filter_map(|w| Some((w, days_of(w, zone)?)))
+            .filter(|(w, window)| !listed(&w.id, *window))
+            .map(|(w, window)| (w.id.clone(), fold(&w.name), window))
+            .collect();
+        Self {
+            index,
+            characters: LossPool::new(&rules.standard.character),
+            weapons: LossPool::new(&rules.standard.weapon),
+            featured_windows,
+            custom_search: rules.custom_search.as_ref().and_then(|search| {
+                let engines = search
+                    .engines
+                    .iter()
+                    .map(|e| (e.engine.as_str(), e.agent.as_str()))
+                    .collect();
+                Some((clock::parse(&search.from)?, engines))
+            }),
+        }
+    }
+
+    /// Whether this 5★ of a pool with a featured item was not the featured one. `banner` is where the pull was placed.
+    pub fn lost(&self, pull: Moment<'_>, name: &str, banner: Option<&BannerEntry>) -> bool {
+        let featured = match banner {
+            Some(banner) => features(banner, pull.item_id),
+            None => self
+                .index
+                .live(pull.pool, pull.at)
+                .iter()
+                .any(|b| features(b, pull.item_id)),
+        };
+        if featured {
+            return false;
+        }
+        let loss_pool = if pull.pool.gives_weapons() {
+            &self.weapons
+        } else {
+            &self.characters
+        };
+        if loss_pool.holds(pull.item_id, name) && !self.was_out_of_the_pool(pull, name) {
+            return true;
+        }
+        self.lost_to_custom_search(pull)
+    }
+
+    fn was_out_of_the_pool(&self, pull: Moment<'_>, name: &str) -> bool {
+        let Some(at) = pull.at else { return false };
+        let name = fold(name);
+        self.featured_windows.iter().any(|(id, known_as, window)| {
+            (id == pull.item_id || *known_as == name) && window.holds(at)
+        })
+    }
+
+    /// Zenless Custom Search lets players keep limited agents, and their W-Engines, among the results of a lost
+    /// search. An engine counts as featured while its agent has a live banner. Without a live agent banner in the list
+    /// nothing can be said.
+    fn lost_to_custom_search(&self, pull: Moment<'_>) -> bool {
+        let Some((from, engines)) = &self.custom_search else {
+            return false;
+        };
+        if pull.item_id.is_empty() || pull.at.is_none_or(|at| at < *from) {
+            return false;
+        }
+        let live = self.index.live(Pool::Character, pull.at);
+        let is_live = |agent: &str| live.iter().any(|b| features(b, agent));
+        !live.is_empty()
+            && match pull.pool {
+                Pool::Character => !is_live(pull.item_id),
+                Pool::Weapon => engines
+                    .get(pull.item_id)
+                    .is_some_and(|agent| !is_live(agent)),
+                _ => false,
+            }
+    }
+}
+
+#[cfg(test)]
+mod tests;

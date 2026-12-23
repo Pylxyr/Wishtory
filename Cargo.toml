@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/wishtory-core", "crates/wishtory-api", "src-tauri"]
+members = ["crates/wishtory-core", "src-tauri"]
 
 [workspace.package]
 # The app version. Every crate inherits it, and scripts/bump_version.py keeps it in step with
@@ -41,9 +41,9 @@ tauri-plugin-window-state = "2.5.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["time", "rt", "rt-multi-thread", "sync", "net", "io-util", "macros"] }
 tokio-util = "0.7.20"
+ts-rs = "12.0.1"
 url = "2.5.9"
 windows-sys = "0.101.0"
-wishtory-api = { path = "crates/wishtory-api" }
 wishtory-core = { path = "crates/wishtory-core" }
 zeroize = "1.9.2"
 

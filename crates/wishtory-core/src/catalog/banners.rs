@@ -19,7 +19,7 @@ pub type BannerStore = FeedStore<BannerSet>;
 pub struct BannerEntry {
     pub id: String,
     pub game: String,
-    /// Banner key, matching `pity::banner_key` ("character", "weapon", "collab", ...).
+    /// Banner key, as in `models::Pool` ("character", "weapon", "collab", ...).
     pub pool: String,
     pub name: String,
     /// `gacha_id` values the game reports for this banner (Star Rail and Zenless only).

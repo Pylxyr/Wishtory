@@ -1,0 +1,582 @@
+//! The one handle a front end holds: it opens the data folder once and answers every call of the interface. Nothing
+//! here knows about windows or toolkits; the Tauri shell in `src-tauri` forwards to it.
+
+mod analyses;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    about,
+    analysis::GameData,
+    catalog::{BannerStore, CatalogStore, ReleaseStore},
+    clock,
+    cloud::{Cloud, CloudBackup, CloudStatus},
+    contract::{BannerList, CatalogHistoryEntry, GameCatalog},
+    db::{Db, SafetyCopy, UpgradeNotice},
+    discover,
+    error::{ApiError, AppError},
+    fetch::RefreshProgress,
+    impact::AffectedPull,
+    insights::{Highlight, HistoryTable, Insights, PoolPity, PoolStars, PullPlan},
+    logging::Level,
+    models::{Account, Game, GameInstall, GameLocations, Pool},
+    ops::{
+        self,
+        refresh::{Refresh, Refreshed},
+        releases::{self, ApplyResult, CatalogCheck, CatalogCtx, CatalogReview, CatalogStatus},
+    },
+    rules::RulesStore,
+    settings::SettingsStore,
+    uigf::{ExportFormat, ImportSummary},
+};
+use analyses::Analyses;
+use serde::Serialize;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+use tokio_util::sync::CancellationToken;
+
+/// The identifier of Wishtory's data folder. It has not changed since the first release, so a person's
+/// saved history, cached catalog and settings are found again after every update.
+pub const APP_ID: &str = "app.wishtory.desktop";
+
+/// `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux.
+pub fn default_data_dir() -> Result<PathBuf, AppError> {
+    dirs::data_dir()
+        .map(|d| d.join(APP_ID))
+        .ok_or_else(|| AppError::Io("Could not find a place to keep Wishtory's data.".into()))
+}
+
+/// What a finished refresh did.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FetchSummary {
+    pub game: Game,
+    pub uid: String,
+    pub fetched: usize,
+    pub added: usize,
+    /// Present when something is missing; the saved part is still usable.
+    pub warning: Option<String>,
+    /// The 5★ among the added pulls, oldest first.
+    pub highlights: Vec<Highlight>,
+}
+
+/// What a refresh reports while it runs. The last event is always `Finished`, `Failed` or `Cancelled`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum RefreshEvent {
+    /// `message` is a short status line without a link in it.
+    Progress {
+        message: String,
+        progress: Option<RefreshProgress>,
+    },
+    Finished {
+        summary: FetchSummary,
+    },
+    Failed {
+        error: ApiError,
+    },
+    Cancelled,
+}
+
+/// Where a refresh sends its events.
+pub type Emit = Arc<dyn Fn(RefreshEvent) + Send + Sync>;
+
+/// Everything the app needs, opened once at start-up.
+pub struct App {
+    pub db: Db,
+    /// The release in use, a staged one and the catalog history.
+    release: Arc<ReleaseStore>,
+    catalog: Arc<CatalogStore>,
+    banners: Arc<BannerStore>,
+    rules: Arc<RulesStore>,
+    settings: SettingsStore,
+    cloud: Cloud,
+    analyses: Arc<Analyses>,
+    /// Stops whatever refresh is running.
+    running: Mutex<CancellationToken>,
+    /// Held for as long as this copy of Wishtory runs: a second copy on the same data folder would race
+    /// on the settings file and on cloud backups. The system releases it when the process ends, however.
+    _instance_lock: std::fs::File,
+}
+
+/// Takes the exclusive lock on the data folder, or says that another copy of Wishtory has it. A file
+/// system that cannot lock (some network shares) is not a reason to refuse to start.
+fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("wishtory.lock"))?;
+    match file.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => Err(AppError::Message(
+            "Wishtory is already open. Close the other window first: two copies must not use the same data."
+                .into(),
+        )),
+        Ok(()) | Err(std::fs::TryLockError::Error(_)) => Ok(file),
+    }
+}
+
+impl App {
+    /// Opens Wishtory's data in `dir`, creating it when there is none.
+    pub fn open(dir: &Path) -> Result<Self, AppError> {
+        std::fs::create_dir_all(dir)?;
+        let instance_lock = lock_data_dir(dir)?;
+        let feeds = ReleaseStore::open(dir);
+        let db = Db::open_with(&dir.join("wishtory.db"), feeds.catalog.current())?;
+        Ok(Self {
+            db,
+            release: Arc::new(feeds.release),
+            catalog: Arc::new(feeds.catalog),
+            banners: Arc::new(feeds.banners),
+            rules: Arc::new(feeds.rules),
+            settings: SettingsStore::open(dir),
+            cloud: Cloud::new(),
+            analyses: Arc::default(),
+            running: Mutex::default(),
+            _instance_lock: instance_lock,
+        })
+    }
+
+    // ---- Games on this PC ----
+
+    pub async fn discover_games(&self) -> Result<Vec<GameInstall>, AppError> {
+        self.db.run(|_| Ok(discover::discover_all())).await
+    }
+
+    /// Where games are searched for: the extra folders the person added and, on Linux, the Wine and
+    /// Proton prefixes found automatically. `supported` is false on Windows.
+    pub async fn game_locations(&self) -> Result<GameLocations, AppError> {
+        let locations = self.settings.game_locations();
+        self.db
+            .run(|_| {
+                Ok(GameLocations {
+                    supported: cfg!(unix),
+                    locations,
+                    detected: discover::detect_prefixes(),
+                })
+            })
+            .await
+    }
+
+    pub async fn set_game_locations(
+        &self,
+        locations: Vec<String>,
+    ) -> Result<GameLocations, AppError> {
+        self.settings.set_game_locations(locations)?;
+        self.game_locations().await
+    }
+
+    // ---- Refresh ----
+
+    /// Read-only: finds the history link the game already cached, then downloads. `full` downloads everything the
+    /// server still keeps instead of stopping where the saved history is complete.
+    pub async fn refresh_from_game(&self, game: Game, full: bool, emit: Emit) {
+        self.refresh(full, emit, async |refresh| refresh.from_game(game).await)
+            .await;
+    }
+
+    /// The same with a link the person pasted.
+    pub async fn fetch_history(&self, game: Game, url: &str, full: bool, emit: Emit) {
+        self.refresh(full, emit, async |refresh| {
+            refresh.from_link(game, url).await
+        })
+        .await;
+    }
+
+    /// Stops a refresh that is still downloading. Nothing of it is saved. Pulls that are being saved are saved.
+    pub fn cancel_refresh(&self) {
+        let running =
+            std::mem::take(&mut *self.running.lock().unwrap_or_else(PoisonError::into_inner));
+        running.cancel();
+    }
+
+    async fn refresh(
+        &self,
+        full: bool,
+        emit: Emit,
+        work: impl AsyncFnOnce(Refresh<'_>) -> Result<Refreshed, AppError>,
+    ) {
+        let cancel = self
+            .running
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let report = |message: String, progress| emit(RefreshEvent::Progress { message, progress });
+        let result = work(Refresh {
+            db: &self.db,
+            full,
+            report: &report,
+            cancel: &cancel,
+        })
+        .await;
+        emit(match result {
+            Ok(done) => RefreshEvent::Finished {
+                summary: self.summary(done).await,
+            },
+            Err(AppError::Cancelled) => RefreshEvent::Cancelled,
+            Err(e) => RefreshEvent::Failed { error: e.into() },
+        });
+    }
+
+    /// New pulls are worth a cloud backup before tomorrow.
+    fn note_saved(&self, added: usize) {
+        if added > 0 {
+            self.cloud.history_changed(&self.settings);
+        }
+    }
+
+    async fn summary(&self, done: Refreshed) -> FetchSummary {
+        let added = done.added.len();
+        self.note_saved(added);
+        // The pulls are saved whatever happens here, so a problem only costs the list of new 5★.
+        let highlights = if added == 0 {
+            Vec::new()
+        } else {
+            let new = done.added;
+            self.analysed(done.game, done.uid.clone(), move |analysis| {
+                Ok(analysis.highlights(&new.iter().map(String::as_str).collect()))
+            })
+            .await
+            .inspect_err(|e| wlog!(Level::Warn, "the new 5★ could not be listed: {e}"))
+            .unwrap_or_default()
+        };
+        FetchSummary {
+            game: done.game,
+            uid: done.uid,
+            fetched: done.fetched,
+            added,
+            warning: done.warning,
+            highlights,
+        }
+    }
+
+    // ---- Accounts ----
+
+    pub async fn list_accounts(&self) -> Result<Vec<Account>, AppError> {
+        self.db.run(Db::list_accounts).await
+    }
+
+    /// Deletes an account and its pulls, after making a safety copy.
+    pub async fn delete_account(&self, game: Game, uid: String) -> Result<(), AppError> {
+        self.db
+            .run(move |db| {
+                db.delete_account(game, &uid)?;
+                wlog!(
+                    Level::Info,
+                    "{}: removed UID {uid} from Wishtory",
+                    game.as_str()
+                );
+                Ok(())
+            })
+            .await
+    }
+
+    /// Names an account; an empty `nickname` clears it. See [`crate::nickname::clean_nickname`] for what is refused.
+    pub async fn set_account_nickname(
+        &self,
+        game: Game,
+        uid: String,
+        nickname: String,
+    ) -> Result<(), AppError> {
+        self.db
+            .run(move |db| {
+                db.set_nickname(game, &uid, &nickname)?;
+                // The nickname itself stays out of the log: it is the person's own words.
+                let what = if nickname.trim().is_empty() {
+                    "cleared"
+                } else {
+                    "changed"
+                };
+                wlog!(
+                    Level::Info,
+                    "{}: nickname {what} for UID {uid}",
+                    game.as_str()
+                );
+                Ok(())
+            })
+            .await
+    }
+
+    /// Removes everything saved, after making a safety copy. Returns how many pulls there were.
+    pub async fn clear_all_history(&self) -> Result<usize, AppError> {
+        self.db
+            .run(|db| {
+                db.clear_all_history()
+                    .inspect(|n| wlog!(Level::Info, "cleared all saved history ({n} pulls)"))
+            })
+            .await
+    }
+
+    /// Newest first.
+    pub async fn list_safety_copies(&self) -> Result<Vec<SafetyCopy>, AppError> {
+        self.db.run(|db| Ok(db.list_safety_copies())).await
+    }
+
+    /// Replaces the saved history with a safety copy. The history as it is now becomes a safety copy itself.
+    pub async fn restore_safety_copy(&self, id: String) -> Result<(), AppError> {
+        self.db
+            .run(move |db| {
+                db.restore_safety_copy(&id)
+                    .inspect(|()| wlog!(Level::Info, "brought back the safety copy {id}"))
+                    .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
+            })
+            .await
+    }
+
+    /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
+    pub async fn open_safety_folder(&self) -> Result<(), AppError> {
+        self.db
+            .run(|db| {
+                let folder = db.safety_folder().ok_or_else(|| {
+                    AppError::Message(
+                        "There are no safety copies yet. Wishtory makes one before it deletes or converts anything."
+                            .into(),
+                    )
+                })?;
+                folder
+                    .to_str()
+                    .and_then(|path| about::open_in_browser(path).ok())
+                    .ok_or_else(|| {
+                        AppError::Message(format!(
+                            "Wishtory could not open the folder. Your safety copies are in {}.",
+                            folder.display()
+                        ))
+                    })
+            })
+            .await
+    }
+
+    /// What an upgrade did that the person has not dismissed yet.
+    pub async fn upgrade_notice(&self) -> Result<Option<UpgradeNotice>, AppError> {
+        self.db.run(Db::upgrade_notice).await
+    }
+
+    pub async fn dismiss_upgrade_notice(&self) -> Result<(), AppError> {
+        self.db.run(Db::dismiss_upgrade_notice).await
+    }
+
+    // ---- What the saved pulls say ----
+
+    /// Runs `view` on the analysis of an account, which is kept until its pulls or the game data change.
+    async fn analysed<T: Send + 'static>(
+        &self,
+        game: Game,
+        uid: String,
+        view: impl FnOnce(&crate::analysis::Analysis) -> Result<T, AppError> + Send + 'static,
+    ) -> Result<T, AppError> {
+        let analyses = self.analyses.clone();
+        let (banners, rules) = (self.banners.current(), self.rules.current());
+        self.db
+            .run(move |db| {
+                let names = db.names();
+                let data = GameData {
+                    names: &names,
+                    banners: &banners,
+                    rules: &rules,
+                };
+                view(&*analyses.get(db, game, &uid, data)?)
+            })
+            .await
+    }
+
+    pub async fn pity(&self, game: Game, uid: String) -> Result<Vec<PoolPity>, AppError> {
+        self.analysed(game, uid, |a| Ok(a.pity(clock::utc_now())))
+            .await
+    }
+
+    /// Every 5★ (`rank` 5) or 4★ (`rank` 4) of one pool, oldest first. [`App::pity`] only carries the newest ones.
+    pub async fn pool_stars(
+        &self,
+        game: Game,
+        uid: String,
+        pool: Pool,
+        rank: u8,
+    ) -> Result<PoolStars, AppError> {
+        self.analysed(game, uid, move |a| a.stars(pool, rank)).await
+    }
+
+    pub async fn history(&self, game: Game, uid: String) -> Result<HistoryTable, AppError> {
+        self.analysed(game, uid, |a| Ok(a.history())).await
+    }
+
+    pub async fn insights(&self, game: Game, uid: String) -> Result<Insights, AppError> {
+        self.analysed(game, uid, |a| Ok(a.insights(clock::utc_now())))
+            .await
+    }
+
+    pub async fn plan_pulls(
+        &self,
+        game: Game,
+        uid: String,
+        pool: Pool,
+        copies: u32,
+    ) -> Result<PullPlan, AppError> {
+        self.analysed(game, uid, move |a| a.plan(pool, copies))
+            .await
+    }
+
+    // ---- Game catalog: one version, checked, reviewed and applied as a whole ----
+
+    pub fn catalog(&self) -> GameCatalog {
+        GameCatalog::from(&*self.catalog.current())
+    }
+
+    pub fn banners(&self) -> BannerList {
+        BannerList::from(&*self.banners.current())
+    }
+
+    fn releases(&self) -> CatalogCtx {
+        CatalogCtx {
+            db: self.db.clone(),
+            release: self.release.clone(),
+            catalog: self.catalog.clone(),
+            banners: self.banners.clone(),
+            rules: self.rules.clone(),
+            auto_apply: self.settings.catalog().auto_apply,
+        }
+    }
+
+    pub async fn catalog_status(&self) -> Result<CatalogStatus, AppError> {
+        releases::status(&self.releases()).await
+    }
+
+    /// Asks for a newer release. One that changes no saved pull is applied by itself (when the
+    /// setting allows); any other waits for [`App::apply_catalog`]. `force` skips the once-a-day gate.
+    pub async fn check_catalog(&self, force: bool) -> Result<CatalogCheck, AppError> {
+        releases::check(&self.releases(), force).await
+    }
+
+    pub async fn catalog_review(&self) -> Result<Option<CatalogReview>, AppError> {
+        releases::review(&self.releases()).await
+    }
+
+    /// A page of the saved pulls of one account that the waiting release would read differently.
+    pub async fn impact_page(
+        &self,
+        game: Game,
+        uid: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<AffectedPull>, AppError> {
+        releases::impact_page(&self.releases(), game, uid, offset, limit).await
+    }
+
+    /// Applies the waiting release. `version` and `fingerprint` come from the review the person
+    /// saw; if the saved pulls changed since, nothing is applied and `stale` is set.
+    pub async fn apply_catalog(
+        &self,
+        version: u64,
+        fingerprint: &str,
+    ) -> Result<ApplyResult, AppError> {
+        releases::apply(&self.releases(), version, fingerprint).await
+    }
+
+    /// "Not now": keeps the release waiting but stops the start-up notice for it.
+    pub fn dismiss_catalog(&self) {
+        releases::dismiss(&self.releases());
+    }
+
+    pub fn catalog_history(&self) -> Vec<CatalogHistoryEntry> {
+        releases::history(&self.releases())
+    }
+
+    pub fn set_catalog_auto_apply(&self, enabled: bool) -> Result<bool, AppError> {
+        Ok(self.settings.set_catalog_auto_apply(enabled)?.auto_apply)
+    }
+
+    // ---- Import and export ----
+
+    pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
+        let summary = ops::import_file(&self.db, path).await?;
+        self.note_saved(summary.added);
+        Ok(summary)
+    }
+
+    /// `game` and `uid` select one account, or both `None` for everything.
+    pub async fn export_file(
+        &self,
+        path: String,
+        format: ExportFormat,
+        game: Option<Game>,
+        uid: Option<String>,
+    ) -> Result<(), AppError> {
+        ops::export_file(&self.db, path, format, game, uid).await
+    }
+
+    // ---- Cloud backup: the person's own Google Drive, encrypted on this PC ----
+
+    pub fn cloud_status(&self) -> CloudStatus {
+        self.cloud.status(&self.settings)
+    }
+
+    /// See [`Cloud::sign_in`].
+    pub async fn cloud_sign_in(&self, passphrase: String) -> Result<CloudStatus, AppError> {
+        self.cloud.sign_in(&self.settings, passphrase).await
+    }
+
+    /// Gives up a sign-in that is waiting for the browser.
+    pub fn cloud_cancel_sign_in(&self) {
+        self.cloud.cancel_sign_in();
+    }
+
+    /// See [`Cloud::set_passphrase`].
+    pub async fn cloud_set_passphrase(
+        &self,
+        passphrase: String,
+        start_over: bool,
+    ) -> Result<CloudStatus, AppError> {
+        self.cloud
+            .set_passphrase(&self.settings, passphrase, start_over)
+            .await
+    }
+
+    /// Disconnects from Google. `delete_backups` also deletes the backup files from Drive first.
+    pub async fn cloud_sign_out(&self, delete_backups: bool) -> Result<CloudStatus, AppError> {
+        self.cloud.sign_out(&self.settings, delete_backups).await
+    }
+
+    pub fn cloud_set_auto_backup(&self, enabled: bool) -> Result<CloudStatus, AppError> {
+        self.cloud.set_auto_backup(&self.settings, enabled)
+    }
+
+    /// Returns the newest backup of this PC when it already holds exactly what is saved.
+    pub async fn cloud_backup_now(&self) -> Result<CloudBackup, AppError> {
+        self.cloud
+            .backup_now(&self.db, &self.catalog, &self.settings)
+            .await
+    }
+
+    /// The automatic backup. See [`Cloud::backup_if_due`].
+    pub async fn cloud_backup_if_due(&self) -> Result<Option<CloudBackup>, AppError> {
+        self.cloud
+            .backup_if_due(&self.db, &self.catalog, &self.settings)
+            .await
+    }
+
+    /// Newest first.
+    pub async fn cloud_list_backups(&self) -> Result<Vec<CloudBackup>, AppError> {
+        self.cloud.list_backups(&self.settings).await
+    }
+
+    /// Merges a backup into the saved history. `passphrase` is only for a backup made under a
+    /// different passphrase than the one saved on this PC.
+    pub async fn cloud_restore(
+        &self,
+        id: String,
+        passphrase: Option<String>,
+    ) -> Result<ImportSummary, AppError> {
+        self.cloud
+            .restore(
+                &self.db,
+                &self.catalog,
+                &self.banners,
+                &self.settings,
+                id,
+                passphrase,
+            )
+            .await
+    }
+}
