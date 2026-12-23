@@ -73,7 +73,7 @@
   <Panel title="Saved data">
     <p data-account={session.account?.uid}>{session.info.name}, {session.account?.uid ?? 'no account'}</p>
     {#if library.pity}
-      <ul data-pity>{#each library.pity as pool (pool.pool)}<li class="digits">{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
+      <ul data-pity>{#each library.pity as pool (pool.pool)}<li>{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
     {:else if session.account}<Skeleton height={90} />{/if}
     {#each catalog.running as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
   </Panel>
