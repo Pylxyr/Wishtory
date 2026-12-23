@@ -2,17 +2,19 @@
 
 ## For users
 
-Back up your history to **your own Google Drive**: sign in once in **Settings, then Cloud backup**, then press **Back up now** or let it run once a day. Restore on any PC with the same Google account and passphrase. It is off until you set it up.
+Back up your history to **your own Google Drive**: sign in once in **Settings, then Cloud backup**, then press **Back up now** or let it run by itself. Restore on any PC with the same Google account and passphrase. It is off until you set it up.
 
-- **Encrypted on your PC first.** You choose a passphrase, and Google only ever stores a file it cannot read. **If you forget the passphrase, the backups cannot be opened**, and nobody can recover them.
+- **Encrypted on your PC first.** You choose a passphrase, and Google only ever stores a file it cannot read. **If you forget the passphrase, the backups cannot be opened**, and nobody can recover them. You can start over with a new one; the old backups stay where they are.
 - **Wishtory sees nothing else in your Drive.** It asks Google for a single permission: access to its own hidden app folder.
 - **Your Google password never reaches Wishtory**, and the sign-in and passphrase are kept in Windows Credential Manager or the Linux Secret Service, never in a file.
+- **Use the same passphrase on every PC.** Wishtory checks it against your newest backup before it uploads anything, so a typing mistake is noticed at once.
+- **Old backups are tidied.** Each PC keeps its latest 5, one for each of the last 4 weeks and one for each of the last 6 months. It never deletes a backup of another PC, and the one with the most pulls always stays.
 - **Restoring only adds.** It never removes a pull. **Disconnect** revokes access and can delete your backups from Drive.
 
 Cloud backup needs a build that includes a Google client ID. If your copy has none, Settings says so and nothing is sent. The rest of this page is for developers.
 
 Optional backup of the wish history to the person's own Google Drive. The code is in
-`crates/wishtory-core/src/cloud/`; the Settings panel is the *Cloud backup* section of `src/pages/Settings.svelte`.
+`crates/wishtory-core/src/cloud/`, and `src-tauri/src/backup.rs` wakes the automatic backup.
 For what users are told, see the "For users" section above.
 
 ## How it works
@@ -21,12 +23,25 @@ For what users are told, see the "For users" section above.
    (OAuth 2.0 authorization code flow with PKCE and a loopback redirect, RFC 8252) and waits for the redirect
    on a one-shot listener on `127.0.0.1`. The only permission requested is
    `https://www.googleapis.com/auth/drive.appdata`: Drive's hidden app-data folder.
-2. **Back up.** The history is exported as UIGF v4 (the same file as Export, plus a small `wishtory` section with your account nicknames, which UIGF has no place for), encrypted with the passphrase
-   and uploaded as `wishtory-backup-<UTC time>.wshb`. The newest 5 are kept.
-3. **Restore.** The chosen file is downloaded, decrypted and merged with the existing import code, which skips
+2. **Check the passphrase.** If there are backups, the newest one has to open with it. If it does not, the state is
+   `passphrase_mismatch`, and nothing is uploaded until the right passphrase is given (`cloud_set_passphrase`) or
+   the person starts over with a new one. The same check runs before every upload when another PC has uploaded since.
+3. **Back up.** The history is exported as UIGF v4 (the same file as Export, plus a small `wishtory` section with your
+   account nicknames, which UIGF has no place for), encrypted with the passphrase and uploaded as
+   `wishtory-backup-<UTC time>.wshb`. If nothing changed since a backup that is still there, nothing is uploaded.
+4. **Tidy up.** `cloud/retention.rs` decides which backups this PC may delete: only its own, only of the passphrase in
+   use, never the one with the most pulls, and never one made by a release that did not say which PC it came from.
+5. **Restore.** The chosen file is downloaded, decrypted and merged with the existing import code, which skips
    what is already stored. A restore never deletes a pull.
-4. **Automatic backup** is opt-in. `Core::cloud_backup_if_due` runs when the app starts and after a refresh,
-   and backs up if the last backup is over 24 hours old. Nothing runs in the background while the app is closed.
+6. **Automatic backup** is opt-in. It runs less than a minute after new pulls were saved, when the app starts, and
+   otherwise looks once an hour whether the last one is over 24 hours old. A failure is kept and shown until a backup
+   works. Nothing runs in the background while the app is closed.
+
+What a file says about itself is not encrypted (Drive's `appProperties`): a random id and the name of the PC, the
+number of the passphrase set, the number of pulls and a SHA-256 of the contents.
+
+**Sets.** Backups that share a passphrase form a set, numbered from 0. Starting over begins the next number and leaves
+the older sets alone. Every PC works with the highest number, so it notices by itself that the passphrase changed.
 
 ## Security design
 
@@ -39,9 +54,9 @@ For what users are told, see the "For users" section above.
 | Access beyond Wishtory's files | The `drive.appdata` scope cannot see any other Drive file. |
 | Forged sign-in callback | The listener checks the `Host` header, the path and a random `state` (single use, 256 bits), ignores anything else, and gives up after 5 minutes. PKCE protects the code exchange. |
 | Open redirect / phishing link | The sign-in URL is built in Rust and must be `https://accounts.google.com/...` before it is opened. It does not go through the window's link allow-list. |
-| Leaking secrets in logs and errors | Nothing secret is logged. Google's error bodies are not shown; HTTP errors become fixed, friendly messages. |
-| Leaving a sign-in behind | Disconnect revokes the refresh token with Google and removes both secrets. If Google reports the token as revoked or expired, the local state is cleared too, so the page offers to sign in again. |
-| Unwanted uploads | Cloud backup does nothing until the person signs in, and the daily backup is a separate switch. A build without a client ID has the feature disabled. |
+| Leaking secrets in logs and errors | Nothing secret is logged. Google's error bodies are not shown; HTTP errors become fixed, friendly messages without addresses. |
+| Leaving a sign-in behind | Disconnect revokes the refresh token with Google and removes both secrets. If Google reports the sign-in as revoked or expired, the refresh token is removed but the passphrase is kept, because it may be the only copy; signing in again continues with it. |
+| Unwanted uploads | Cloud backup does nothing until the person signs in, and the automatic backup is a separate switch. A build without a client ID has the feature disabled. |
 
 Not covered: someone with the passphrase and access to the Google account (they can read the backups, which is the
 point), and malware running as the same user (it can read what the user can).
@@ -94,4 +109,5 @@ new `version` byte; older files stay readable.
 `cargo test -p wishtory-core cloud` covers the container (round trip, wrong passphrase, tampering, hostile cost
 parameters), the PKCE example from RFC 7636, the loopback listener (strays, forged state, wrong host, timeout), the
 token exchange, and the whole backup / restore / prune / sign-out flow against a fake Google server that runs in the
-test. Nothing in the tests talks to Google or to a real credential store.
+test. It also covers two PCs with different passphrases, an expired sign-in, a slow credential store and which backups
+are deleted. Nothing in the tests talks to Google or to a real credential store.

@@ -20,11 +20,13 @@ That is the whole routine. The game only keeps about six months of history, so r
 
 **Nicknames.** Name an account on the Accounts page: up to 40 characters, with no control or invisible characters (anything refused says why, and the field goes back to what is saved). The nickname is saved in Wishtory's database on this PC, so clearing the app's web data does not lose it, and cloud backups carry it; the standard export formats have no place for it. Nicknames kept by older versions in the window's settings move into the database the first time this version starts.
 
-**Live banners.** The banners running now sit at the top of the Overview on the artwork of what they feature, with the time left and your pity on them; click one to open its statistics below. Pictures are loaded from the hosts named in the [Privacy Policy](../PRIVACY.md) when they are needed, and kept by the app's web view the way a browser keeps them.
+**Live banners.** The banners running now sit at the top of the Overview on the artwork of what they feature, with the time left and your pity on them; click one to open its statistics below. Pictures are loaded from the hosts named in the [Privacy Policy](../PRIVACY.md) the first time they are needed, and are then kept on your PC.
 
 **Colors.** Settings has color themes; Graphite is the original look. A theme tints the surfaces and sets the accent, and the gold of 5-star and purple of 4-star never change.
 
 Your history and catalog live in one folder: `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux. Preferences are kept next to the app's other user data (see [PRIVACY.md](../PRIVACY.md)).
+
+**Zoom.** `Ctrl` + `+` and `Ctrl` + `-` make everything larger or smaller, `Ctrl` + `0` goes back.
 
 **Import and export.** Wishtory reads and writes the [UIGF](https://uigf.org) standard (v4.x, recommended for moving between trackers, plus older v2 and v3 for Genshin), SRGF v1.0 for Star Rail, and Paimon.moe backups for Genshin. Rows without a rarity are skipped, and the import summary tells you how many.
 
