@@ -107,23 +107,16 @@ jobs:
 
       - uses: ./.github/actions/toolchains
 
-      # The app bundles catalog/*.json and prefers a cached update whose version is not lower, so the
-      # bundled copies must carry the versions CI publishes (a file that kept an old number would lose
-      # to older cached content after an upgrade). A repository without a catalog release yet is fine.
+      # The app bundles catalog/*.json and prefers a downloaded update whose version is not lower, so the
+      # bundled copies must carry the versions CI publishes, and data older than what is published (a re-run,
+      # an older commit) must be numbered below it. A repository without a catalog release yet is fine.
       - name: Stamp bundled feed versions
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           bash scripts/fetch-published.sh published
-          for name in catalog banners rules; do
-            if [ -f "published/$name.envelope.json" ]; then
-              node scripts/prepare-catalog.mjs "catalog/$name.json" "catalog/$name.json" "published/$name.envelope.json" --stamp
-            fi
-          done
-          # The bundled manifest names the bundled component versions and carries the version the
-          # release workflow publishes (the app starts from it and asks for newer ones).
-          node scripts/changelog.mjs --new catalog --published published --out catalog/manifest.json --stamp
+          node scripts/stamp-catalog.mjs catalog --published published
 
       - name: Check versions
         id: ver

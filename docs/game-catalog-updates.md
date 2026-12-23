@@ -38,7 +38,7 @@ After merge, **Publish signed game catalog** runs the catalog check, the catalog
 Two details keep the version numbers trustworthy:
 
 - The workflow reads what is published through `scripts/fetch-published.sh`. Only "the release does not exist yet" counts as a first publish; any other failure (network, rate limit), and a release that lacks one of the four envelopes, stops the run, because publishing from a wrong baseline could produce a version lower than the live one, which every app ignores.
-- The app prefers a cached feed over the copy bundled in its installer when the cache's version is not lower. The **Release** workflow therefore stamps the published versions into the bundled `catalog/*.json` before building (`prepare-catalog.mjs --stamp`), so a fresh install is never outranked by older cached content after an upgrade. Linux builds from source do the same with `scripts/stamp-catalog.mjs` (the installer and both PKGBUILDs). It believes only signed published files, and leaves data that is older than what is published at its own number, so that the app downloads the newer one.
+- The app prefers a cached feed over the copy bundled in its installer when the cache's version is not lower. The **Release** workflow and Linux builds from source (the installer and both PKGBUILDs) therefore stamp the published versions into the bundled `catalog/*.json` before building (`scripts/stamp-catalog.mjs`), so a fresh install is never outranked by older cached content after an upgrade. It believes only signed published files. Data that differs from what is published counts as newer only if its `generated_at` is later; otherwise it is numbered below the published one, so that the app downloads the published data.
 
 ### When an upload failed
 

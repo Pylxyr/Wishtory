@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { openEnvelope, stamp } from './stamp-catalog.mjs';
 
 const at = (day) => `2026-12-${day}T00:00:00Z`;
@@ -35,6 +40,57 @@ test('older data is left alone, and the manifest keeps its own number', () => {
   assert.equal(out.catalog.catalog_version, 2);
   assert.equal(out.manifest.manifest_version, 2);
   assert.deepEqual(out.manifest.components, { catalog: 2, banners: 9, rules: 9 });
+});
+
+test('older data never keeps a number that belongs to other published content', () => {
+  const item = { game: 'nap', id: '1', name: 'Old', rarity: 5, kind: 'weapon' };
+  for (const version of [9, 12]) {
+    const out = stamp(feeds(version, '01', [item]), feeds(9, '10'));
+    assert.equal(out.catalog.catalog_version, 8, `own number ${version}`);
+    assert.equal(out.manifest.components.catalog, 8);
+    assert.equal(out.manifest.manifest_version, 8);
+  }
+  assert.equal(stamp(feeds(1, '01', [item]), feeds(1, '10')).catalog.catalog_version, 1);
+});
+
+test('the release build reads the downloaded files, and believes only signed ones', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'stamp-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const [catalogDir, publishedDir] = [join(root, 'catalog'), join(root, 'published')];
+  await mkdir(catalogDir);
+  await mkdir(publishedDir);
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  await writeFile(join(catalogDir, 'catalog-public-key.txt'), publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64'));
+  const item = { game: 'nap', id: '1', name: 'Old', rarity: 5, kind: 'weapon' };
+  // A release from an older commit, after a catalog update was published.
+  const local = feeds(9, '01', [item]);
+  const envelope = (doc) => {
+    const payload = Buffer.from(JSON.stringify(doc));
+    return JSON.stringify({ payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') });
+  };
+  for (const [name, doc] of Object.entries(feeds(9, '10'))) {
+    await writeFile(join(catalogDir, `${name}.json`), JSON.stringify(local[name]));
+    await writeFile(join(publishedDir, `${name}.envelope.json`), envelope(doc));
+  }
+  const script = fileURLToPath(new URL('./stamp-catalog.mjs', import.meta.url));
+  const run = () => spawnSync(process.execPath, [script, catalogDir, '--published', publishedDir], { encoding: 'utf8' });
+  const written = async () => JSON.parse(await readFile(join(catalogDir, 'catalog.json'), 'utf8'));
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal((await written()).catalog_version, 8);
+
+  await writeFile(join(publishedDir, 'rules.envelope.json'), JSON.stringify({ payload: Buffer.from('{}').toString('base64'), signature: 'AAAA' }));
+  await writeFile(join(catalogDir, 'catalog.json'), JSON.stringify(local.catalog));
+  const forged = run();
+  assert.notEqual(forged.status, 0);
+  assert.match(forged.stderr, /signature/);
+  assert.equal((await written()).catalog_version, 9, 'nothing is written');
+});
+
+test('release.yml stamps with this script, from what fetch-published.sh downloaded', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /bash scripts\/fetch-published\.sh published\n\s+node scripts\/stamp-catalog\.mjs catalog --published published\n/);
+  assert.doesNotMatch(workflow, /prepare-catalog\.mjs/);
 });
 
 test('nothing published leaves everything as it is', () => {
