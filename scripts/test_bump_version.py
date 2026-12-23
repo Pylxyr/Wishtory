@@ -87,6 +87,15 @@ class Bump(Repo):
         self.assertIn('"version": "0.3.0-rc1"', self.text("tauri.conf.json"))
         self.assertEqual(bv.check("v0.3.0-rc1"), 0)
 
+    def test_a_pre_release_leaves_the_arch_package_alone(self):
+        self.assertEqual(bv.bump("0.3.0-rc1"), 0)
+        self.assertIn("_tag=0.2.1", self.text("PKGBUILD"))
+        self.assertIn('"version": "0.3.0-rc1"', self.text("package.json"))
+        self.assertEqual(bv.check("v0.3.0-rc1"), 0)
+        self.assertEqual(len(set(bv.read_versions().values())), 1)
+        self.assertEqual(bv.bump("0.3.0"), 0)
+        self.assertIn("_tag=0.3.0", self.text("PKGBUILD"))
+
     def test_a_bad_version_changes_nothing(self):
         self.assertEqual(bv.bump("three"), 1)
         self.assertEqual(bv.check("v0.2.1"), 0)

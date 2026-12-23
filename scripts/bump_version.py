@@ -8,7 +8,8 @@ python scripts/bump_version.py --current      print the current version
 
 Files: package.json, src-tauri/tauri.conf.json, the `[workspace.package]` version in Cargo.toml (every
 crate inherits it), the `wishtory`, `wishtory-api` and `wishtory-core` entries of Cargo.lock (those that exist)
-and `_tag` in packaging/arch/wishtory/PKGBUILD. Text is edited in place, so formatting and line endings stay
+and `_tag` in packaging/arch/wishtory/PKGBUILD (which a pre-release such as 0.3.0-rc1 leaves at the last release:
+the package builds releases only). Text is edited in place, so formatting and line endings stay
 as they are. Standard library only.
 """
 
@@ -28,13 +29,14 @@ PKGBUILD = ROOT / "packaging" / "arch" / "wishtory" / "PKGBUILD"
 # \Z, not $: `$` also matches just before a trailing newline, and a newline must never reach the version files.
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\Z")
 NL = r"\r?\n"
+PKGBUILD_LABEL = "packaging/arch/wishtory/PKGBUILD"
 # (path, label, pattern with three groups: before, version, after, accepted numbers of matches)
 TARGETS = [
     (PACKAGE, "package.json", re.compile(r'(^\s*"version": ")([^"]*)(")', re.M), (1,)),
     (TAURI_CONF, "src-tauri/tauri.conf.json", re.compile(r'(^\s*"version": ")([^"]*)(")', re.M), (1,)),
     (CARGO_TOML, "Cargo.toml", re.compile(r'(\[workspace\.package\][^\[]*?^version = ")([^"]*)(")', re.M | re.S), (1,)),
     (CARGO_LOCK, "Cargo.lock", re.compile(r'(^name = "wishtory(?:-core|-api)?"' + NL + r'version = ")([^"]*)(")', re.M), (2, 3)),
-    (PKGBUILD, "packaging/arch/wishtory/PKGBUILD", re.compile(r"(^_tag=)([^\r\n]*)()", re.M), (1,)),
+    (PKGBUILD, PKGBUILD_LABEL, re.compile(r"(^_tag=)([^\r\n]*)()", re.M), (1,)),
 ]
 
 
@@ -49,10 +51,20 @@ def _write(path: Path, text: str) -> None:
         handle.write(text)
 
 
-def read_versions() -> dict[str, str | None]:
-    """{label: version} for every place that carries the version."""
+def targets_for(version: str | None):
+    """The places that carry `version`: all of them, except the Arch package for a pre-release."""
+    pre_release = version is not None and "-" in version
+    return [target for target in TARGETS if not (pre_release and target[1] == PKGBUILD_LABEL)]
+
+
+def read_versions(version: str | None = None) -> dict[str, str | None]:
+    """{label: version} for every place that should carry `version` (by default, the one in package.json)."""
+    if version is None:
+        path, _, pattern, _ = TARGETS[0]
+        match = pattern.search(_read(path))
+        version = match.group(2) if match else None
     found: dict[str, str | None] = {}
-    for path, label, pattern, expected in TARGETS:
+    for path, label, pattern, expected in targets_for(version):
         matches = pattern.findall(_read(path))
         if len(matches) not in expected:
             found[label] = None
@@ -89,7 +101,7 @@ def check(tag: str) -> int:
     if not SEMVER.match(expected):
         print(f"'{tag}' is not a vMAJOR.MINOR.PATCH[-suffix] tag.", file=sys.stderr)
         return 1
-    versions = read_versions()
+    versions = read_versions(expected)
     for label, found in versions.items():
         print(f"{'ok  ' if found == expected else 'FAIL'} {label}: {found}")
     if any(found != expected for found in versions.values()):
@@ -106,7 +118,7 @@ def bump(version: str) -> int:
         print(f"'{version}' is not MAJOR.MINOR.PATCH (optionally -rc1 etc.).", file=sys.stderr)
         return 1
     edits = []
-    for path, label, pattern, expected in TARGETS:
+    for path, label, pattern, expected in targets_for(version):
         text, count = pattern.subn(lambda m: f"{m.group(1)}{version}{m.group(3)}", _read(path))
         if count not in expected:
             print(f"{label}: expected {' or '.join(map(str, expected))} version entries, found {count}. Nothing was changed.", file=sys.stderr)
@@ -114,7 +126,7 @@ def bump(version: str) -> int:
         edits.append((path, text))
     for path, text in edits:
         _write(path, text)
-    print(f"Version set to {version} in {', '.join(label for _, label, _, _ in TARGETS)}.")
+    print(f"Version set to {version} in {', '.join(label for _, label, _, _ in targets_for(version))}.")
     return 0
 
 

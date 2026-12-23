@@ -14,7 +14,7 @@ Open **Actions -> Cut release -> Run workflow** on `main`, pick patch, minor or 
 
 The Rust version is the one in `rust-toolchain.toml` and the Node.js version the one in `.node-version`; crates and npm packages come from their lock files (`--locked`, `npm ci`). The Windows installer is not code-signed, so SmartScreen may warn on first run.
 
-After a release, refresh the checksum of the Arch package: run `updpkgsums` in `packaging/arch/wishtory` and commit the `PKGBUILD`. The checksum is of the tag's archive, so the release itself cannot write it, and `makepkg` refuses the new tag until it is refreshed.
+A pre-release (a version with `-`) leaves `_tag` at the last release. After a release, refresh the checksum of the Arch package: run `updpkgsums` in `packaging/arch/wishtory` and commit the `PKGBUILD`. The checksum is of the tag's archive, so the release itself cannot write it, and `makepkg` refuses the new tag until it is refreshed.
 
 ## Release notes
 
