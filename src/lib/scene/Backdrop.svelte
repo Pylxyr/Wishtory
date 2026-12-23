@@ -38,7 +38,6 @@
   let arrived = $state(false);
   /** The scene has faded in completely. Until then the still picture lies under it, so nothing empty ever shows. */
   const covered = $derived(live && (arrived || !moves));
-  let box = $state<HTMLElement>();
   let canvas = $state<HTMLCanvasElement>();
   let host: Host | null = null;
 
@@ -89,12 +88,12 @@
   }
 
   /** The size in real pixels, and how many of them make a sixteenth of the root font size, by which the whole interface grows. */
-  function room(exact?: ResizeObserverSize): [number, number, number] {
+  function room(at: HTMLElement, exact?: ResizeObserverSize): [number, number, number] {
     const dpr = devicePixelRatio || 1,
       rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     // The exact size saves the browser from scaling the canvas by a pixel. Some views report it in CSS pixels; then it is no use.
     const pick = (css: number, device?: number) => (device && Math.abs(device - css * dpr) < 2 ? device : Math.round(css * dpr));
-    return [pick(box!.clientWidth, exact?.inlineSize), pick(box!.clientHeight, exact?.blockSize), (dpr * rem) / 16];
+    return [pick(at.clientWidth, exact?.inlineSize), pick(at.clientHeight, exact?.blockSize), (dpr * rem) / 16];
   }
 
   /** The still picture, redrawn when the window changes. */
@@ -103,7 +102,7 @@
       let raf = 0;
       const paint = () => {
         raf = 0;
-        paintStill(at, look, ...room());
+        paintStill(at, look, ...room(at));
       };
       paint();
       const later = () => (raf ||= requestAnimationFrame(paint));
@@ -132,6 +131,7 @@
     let gone = false,
       sizes: ResizeObserver | undefined,
       density: MediaQueryList | undefined;
+    let stop = () => {};
     void openScene(at, untrack(remembered), hear, () => gone).then((h) => {
       if (gone) return h?.destroy();
       if (!h) return;
@@ -139,7 +139,7 @@
       h.call('look', look);
       h.call('shown', document.visibilityState !== 'hidden');
       h.call('focus', document.hasFocus());
-      const measure = (exact?: ResizeObserverSize) => h.call('size', ...room(exact));
+      const measure = (exact?: ResizeObserverSize) => h.call('size', ...room(at, exact));
       sizes = new ResizeObserver(([e]) => measure(e.devicePixelContentBoxSize?.[0]));
       try {
         sizes.observe(at, { box: 'device-pixel-content-box' });
@@ -156,7 +156,6 @@
       watch();
       stop = () => density?.removeEventListener('change', watch);
     });
-    let stop = () => {};
     return () => {
       gone = true;
       stop();
@@ -189,7 +188,8 @@
   });
 </script>
 
-<div class="backdrop" aria-hidden="true" bind:this={box}>
+<!-- The base colour lies under everything: a browser empties a lost canvas one picture before it says so. -->
+<div class="backdrop" aria-hidden="true" style:background-color={bg}>
   {#if !covered}
     {#key look}
       <canvas {@attach still(look)} in:fade={{ duration: moves ? FADE : 0 }} out:stay={{ duration: moves ? FADE : 0 }}></canvas>
