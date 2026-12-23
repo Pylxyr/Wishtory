@@ -60,9 +60,11 @@ ${DISC}
   // Quieter on the left, which holds most of the text, and a little of the night mixed into every arm.
   c += mix(tint, uBg * 3., .16) * arm * mix(.26, .56, smoothstep(.08, .66, uv.x));
   c += (uA * halo * (.10 + .34 * wave * a.y) + mix(uA, uAccent, .45) * core * .62) * (1. + 1.3 * uPulse);
-  // Pity turns the heart to gold and lets the gold run out along the inner arms.
-  float warm = max(0., uHeat - .25) * 1.33, reach = exp(-r * mix(8., 3., uHeat));
-  c = mix(c, uGold * (.30 + .45 * wave * a.y + .3 * core), clamp(warm * warm * (reach * (.35 + 1.1 * wave * a.y) + core), 0., .95));
+  // Pity turns the heart to gold, embers further out, and lets the gold run along the inner arms. Its strength falls off from one
+  // bright point: at the brightness limit all over it would be a flat disc.
+  float warm = smoothstep(.15, 1., uHeat), spot = exp(-r * 9.), reach = exp(-r * mix(7., 3., uHeat));
+  vec3 ember = uGold * mix(vec3(.95, .46, .26), vec3(1.), smoothstep(.10, .75, spot));
+  c = mix(c, ember * (.10 + .46 * spot + .42 * wave * a.y * reach), clamp(warm * (reach * (.30 + 1.2 * wave * a.y) + spot * 1.15), 0., .95));
   c += uGold * burstLight(uv) * .55;
 #endif
   o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);
