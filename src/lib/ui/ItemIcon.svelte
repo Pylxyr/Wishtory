@@ -40,8 +40,8 @@
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
     border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: 1px solid transparent;
   }
-  .five { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 22%, transparent); }
-  .four { border-color: var(--purple); background: color-mix(in srgb, var(--purple) 22%, transparent); }
+  .five { border-color: var(--gold); background: var(--gold-wash); }
+  .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
   img.visible { opacity: 1; }

@@ -12,6 +12,9 @@
   --hover: color-mix(in srgb, var(--text) 9%, transparent);
   --track: color-mix(in srgb, var(--text) 18%, transparent);
 
+  /* What lies behind a 5★ and a 4★. In light looks `--gold` is dark enough to read, and a wash of it would be brown. */
+  --gold-wash: color-mix(in srgb, #f2bd4b 22%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 22%, transparent);
+
   /* Type. Three sizes for text: what a page says is 16 or 14, never 12, which is for times, notes and keys. Titles grow from
      16 in steps of 1.2. Three weights: 400 for text, 500 for what can be chosen, 600 for labels and what is chosen.
      `games.css` gives each game its display face, for names and big numbers, never for running text.
@@ -43,7 +46,10 @@
   --instant: 100ms; --quick: 150ms; --calm: 200ms; --slow: 300ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
 }
-:root[data-mode='light'] { --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07); }
+:root[data-mode='light'] {
+  --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07);
+  --gold-wash: color-mix(in srgb, #f2bd4b 50%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 38%, transparent);
+}
 
 /* The frame has three widths: wide from 1280, medium, and narrow below 900. The smallest window is 640 by 480; below that it
    is a window that was zoomed in. Pixels are right here: a rem in a media query is always 16 px, and so is a real one in
