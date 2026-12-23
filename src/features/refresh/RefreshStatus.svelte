@@ -28,6 +28,6 @@
 {:else if now.phase === 'failed'}
   <Notice kind="error" title="{INFO[now.game].short} could not be refreshed" onclose={() => refresh.dismiss()}>
     {now.error.message}{#if help}<div class="muted">{help}</div>{/if}
-    {#snippet actions()}<Button small icon="link" onclick={() => { refresh.linkOpen = true; }}>Use a history link</Button>{/snippet}
+    {#snippet actions()}<Button small icon="link" onclick={() => refresh.openLink(now.game)}>Use a history link</Button>{/snippet}
   </Notice>
 {/if}

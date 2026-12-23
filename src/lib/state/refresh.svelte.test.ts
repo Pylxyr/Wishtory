@@ -3,6 +3,7 @@ import type { TestHooks } from '../backend/mock';
 import type { RefreshEvent } from '../backend/types.gen';
 import { refreshHelp } from '../domain/refresh-help';
 import { accounts } from './accounts.svelte';
+import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
 import { refresh } from './refresh.svelte';
 import { session } from './session.svelte';
@@ -69,6 +70,33 @@ describe('refresh', () => {
     hooks.__wishtoryMock = { refresh_from_game: () => { throw { code: 'other', message: 'Another refresh is still running.' }; } };
     await refresh.start();
     expect(refresh.state).toMatchObject({ phase: 'failed', error: { code: 'other' } });
+  });
+
+  it('reads a link for the game it was asked for, whichever is open', async () => {
+    refresh.openLink('genshin');
+    await session.openGame('star_rail');
+    expect(refresh.linkGame).toBe('genshin');
+    void refresh.start({ game: refresh.linkGame!, link: 'https://example.com/log?authkey=1' });
+    await vi.waitFor(() => expect(hooks.__wishtoryCalls!.find((c) => c.cmd === 'fetch_history')).toMatchObject({ args: { game: 'genshin' } }));
+    await ended();
+    refresh.closeLink();
+    refresh.openLink();
+    expect(refresh.linkGame).toBe('star_rail');
+    refresh.closeLink();
+    expect(refresh.linkGame).toBeNull();
+  });
+
+  it('does not hide that the figures are old when the accounts cannot be read after it', async () => {
+    let broken = false;
+    hooks.__wishtoryMock = { list_accounts: async (_, real) => { if (broken) throw { code: 'database', message: 'No list.' }; return real(); } };
+    void refresh.start();
+    await vi.waitFor(() => expect(refresh.state).toMatchObject({ progress: { pool_index: 0 } }), { interval: 5 });
+    broken = true;
+    await ended();
+    expect([refresh.state.phase, library.outdated, library.error?.message]).toEqual(['done', true, 'No list.']);
+    broken = false;
+    await library.reload();
+    expect(library.outdated).toBe(false);
   });
 
   it('keeps a pasted link out of its state', async () => {

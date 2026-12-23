@@ -79,7 +79,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | `library`: what is saved about the open account | `library.pity`, `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
 | `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status` |
 | `clock`: the time to count from | `duration(banner.end - clock.now)` moves by itself; never use `Date.now()` in a template |
-| `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.state.phase`, `refresh.highlights` |
+| `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.openLink()`, `refresh.state.phase`, `refresh.highlights` |
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
 | `toasts`: short messages | `toasts.ok('Nickname saved.')`, `catch (e) { toasts.error(e); }` |
 | `theme`: the colours in use, where CSS cannot reach | `theme.colours.accent`, `theme.dark` |
@@ -96,9 +96,9 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 {/if}
 ```
 
-When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that.
+When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that. Older figures stay in their place, and the shell says that they are old.
 
-After a command that changes what is saved, call `await library.reload()`; after a catalog update, `await catalog.reload()`. Nothing else has to be told. After deleting an account also call `forgetAccounts([accountKey(account)])`.
+After a command that changes what is saved, call `await library.reload()`; after a catalog update, `await catalog.reload()`. It never fails: what could not be read is told by the shell. Nothing else has to be told. After deleting an account also call `forgetAccounts([accountKey(account)])`.
 
 What the backend sends is held raw: replace it, never change it in place.
 
@@ -141,7 +141,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
 
 - **Fields.** `check` is asked when the person leaves the field and answers what is wrong and how to put it right, or `null`. The message goes away as soon as they type. Keep the send button enabled: when it is pressed, set `error` and call `field.focus()` (`bind:this={field}`) on the first field that is wrong. `hideLabel` is only for a field that takes the place of the text it changes, as when renaming in a list.
-- **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done.
+- **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done. `onclose` runs once each time it closes, also when a button only set `open` to false: forget there what was typed.
 - **Errors.** `toasts.error(e)` stays until it is closed, and offers "Copy error details" when the cause is not one the person can put right. For a button of your own there is `copyErrorDetails(problem)` in `lib/state`; it leaves out links and account numbers. Other toasts go after ten seconds, so nothing that must be read belongs in one.
 - **Waiting.** `Skeleton` and the `busy` button show themselves only after 100 ms. Use a `Skeleton` as large as what will stand there, never a spinner for a page.
 

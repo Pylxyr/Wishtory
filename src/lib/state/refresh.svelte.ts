@@ -20,16 +20,15 @@ class Refresh {
   /** The 5★ the last refresh added, oldest first, until `clearHighlights()`. The new history is loaded before they appear. */
   highlights = $state.raw<readonly Highlight[]>([]);
   running = $derived(this.state.phase === 'running');
-  /** Whether the box for pasting a history link is open. */
-  linkOpen = $state(false);
+  /** The game a history link is being asked for, or null while the box for it is closed. */
+  linkGame = $state<GameId | null>(null);
 
   /**
-   * Refreshes the open game. `full` downloads the whole history again; `link` is a history link the person pasted. It
-   * carries a login key, so it is passed on and never kept.
+   * Refreshes a game, the open one unless another is named. `full` downloads the whole history again; `link` is a history
+   * link the person pasted. It carries a login key, so it is passed on and never kept.
    */
-  async start({ full = false, link }: { full?: boolean; link?: string } = {}): Promise<void> {
+  async start({ game = session.game, full = false, link }: { game?: GameId; full?: boolean; link?: string } = {}): Promise<void> {
     if (this.running) return;
-    const game = session.game;
     this.highlights = [];
     this.state = { phase: 'running', game, message: 'Looking for the history page you opened in the game…', progress: null, cancelling: false };
     const onEvent = (event: RefreshEvent) => this.#take(game, event);
@@ -51,6 +50,10 @@ class Refresh {
     }
   }
 
+  /** Asks for a history link of a game, the open one unless another is named. */
+  openLink(game: GameId = session.game): void { this.linkGame = game; }
+  closeLink(): void { this.linkGame = null; }
+
   /** Puts the result away. */
   dismiss(): void { if (!this.running) this.state = { phase: 'idle' }; }
   clearHighlights(): void { this.highlights = []; }
@@ -67,11 +70,9 @@ class Refresh {
 
   async #finish(game: GameId, summary: FetchSummary) {
     prefs.lastRefresh[accountKey(summary)] = Date.now();
-    try {
-      await accounts.load(); // the account may be new, and only one that is listed can be picked
-      prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
-      await library.reload();
-    } catch (e) { toasts.error(e); }
+    await accounts.load().catch(() => {}); // the account may be new, and only one that is listed can be picked
+    prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
+    await library.reload(); // and says itself when the new figures cannot be read
     this.state = { phase: 'done', game, summary };
     this.highlights = summary.highlights;
   }

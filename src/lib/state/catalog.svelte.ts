@@ -4,6 +4,7 @@ import { edges, runningAt, schedule, upcomingAt } from '../domain/banners';
 import { INFO } from '../domain/games';
 import { clock } from './clock.svelte';
 import { library } from './library.svelte';
+import { newest } from './newest';
 import { session } from './session.svelte';
 
 /** Lower case with a straight apostrophe, so "Amos’ Bow" and "Amos' Bow" are the same item. */
@@ -43,13 +44,13 @@ class Catalog {
   itemById(id: string, game: GameId = session.game): CatalogItem | undefined { return this.#index.byId.get(`${INFO[game].key}|${id}`); }
   itemByName(name: string, game: GameId = session.game): CatalogItem | undefined { return this.#index.byName.get(nameKey(INFO[game].key, name)); }
 
-  async load(): Promise<void> {
-    const [meta, catalog, banners, status] = await Promise.all([backend.gameMeta(), backend.getCatalog(), backend.getBanners(), backend.getCatalogStatus()]);
-    this.#meta = meta; this.items = catalog.items; this.banners = banners.banners; this.status = status;
-  }
+  #loadItems = newest(() => Promise.all([backend.gameMeta(), backend.getCatalog()]), ([meta, { items }]) => { this.#meta = meta; this.items = items; });
+  #loadBanners = newest(backend.getBanners, ({ banners }) => { this.banners = banners; });
+  /** Only the status: after a check, or a change of its settings. */
+  reloadStatus = newest(backend.getCatalogStatus, (status) => { this.status = status; });
+
+  async load(): Promise<void> { await Promise.all([this.#loadItems(), this.#loadBanners(), this.reloadStatus()]); }
   /** After a catalog update was applied: outcomes can read differently, so what is saved about accounts is read again too. */
   async reload(): Promise<void> { await Promise.all([this.load(), library.reload()]); }
-  /** Only the status: after a check, or a change of its settings. */
-  async reloadStatus(): Promise<void> { this.status = await backend.getCatalogStatus(); }
 }
 export const catalog = new Catalog();

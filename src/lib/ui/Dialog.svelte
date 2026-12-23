@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { onDestroy, untrack, type Snippet } from 'svelte';
   import IconButton from './IconButton.svelte';
 
   interface Props {
@@ -9,7 +9,7 @@
     children: Snippet;
     /** The buttons at the bottom, the safe one first and the main one last. */
     actions?: Snippet;
-    /** Runs whenever it closes, however that happened. */
+    /** Runs once each time it closes, however that happened. The place to forget what was typed. */
     onclose?: () => void;
     /**
      * For a question before something is lost or overwritten. Focus starts on the first button, the safe one, and a
@@ -35,11 +35,16 @@
       if (before instanceof HTMLElement && before.isConnected) before.focus();
     };
   }
-  function close() {
-    if (!open) return;
-    open = false;
+  const close = () => { open = false; };
+  // `onclose` follows `open` itself, so it also runs when a button sets that to false, or when the whole page goes.
+  let shown = false;
+  function told() {
+    if (!shown) return;
+    shown = false;
     onclose?.();
   }
+  $effect(() => { if (open) shown = true; else untrack(told); });
+  onDestroy(told);
   /**
    * The browser closed it by itself, as it does on a second Escape even when the first was refused. This arrives late:
    * one from a dialog that is already gone must not close the one opened since.

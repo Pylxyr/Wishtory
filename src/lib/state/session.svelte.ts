@@ -31,8 +31,11 @@ class Session {
    * between has to be compared with the first one's goal, not with what is still on screen.
    */
   #goal = { game: this.#game, page: this.#page };
+  /** The same for accounts: the one just picked in a game, until it is shown. */
+  #picked: Partial<Record<GameId, string>> = {};
   /** Where the games were left, so that their buttons lead back there. */
   #lastGamePage: GamePage = isGamePage(this.#page) ? this.#page : 'overview';
+  #visit = $state(0);
   #historyFilters = $state<Record<GameId, HistoryFilter>>({
     genshin: { pool: null, query: '' }, star_rail: { pool: null, query: '' }, zenless: { pool: null, query: '' }
   });
@@ -56,6 +59,9 @@ class Session {
    */
   view = $derived(isGamePage(this.#page) ? `${this.#page}|${this.#game}|${this.account?.uid ?? ''}` : this.#page);
 
+  /** Counts up whenever another page, game or account is opened, so coming back to a page is not the same visit. */
+  get visit(): number { return this.#visit; }
+
   /** History's filters for the open game. Assign its fields directly; they last until the window closes. */
   get historyFilter(): HistoryFilter { return this.#historyFilters[this.#game]; }
 
@@ -65,10 +71,15 @@ class Session {
   /** Opens a page of the open game or of the app. Resolves when it is shown. */
   openPage(page: PageId): Promise<void> { return this.#go(isForward(this.#goal.page, page) ? 'forward' : 'back', this.#goal.game, page); }
 
-  /** Switches the open game to another of its accounts, and remembers it for the next start. */
+  /** Switches the game on screen to another of its accounts, and remembers it for the next start. */
   pickAccount(uid: string): Promise<void> {
-    if (uid === this.account?.uid) return Promise.resolve();
-    return navigate(() => { prefs.accountOf[this.#game] = uid; });
+    const game = this.#game; // whose accounts were offered; another one may already be on its way
+    if (uid === (this.#picked[game] ?? this.account?.uid)) return Promise.resolve();
+    this.#picked[game] = uid;
+    return navigate(() => {
+      prefs.accountOf[game] = uid; this.#visit++;
+      if (this.#picked[game] === uid) delete this.#picked[game];
+    });
   }
 
   async #go(move: Move, game: GameId, page: PageId): Promise<void> {
@@ -77,7 +88,7 @@ class Session {
     if (isGamePage(page)) this.#lastGamePage = page;
     writeStored(GAME_KEY, game);
     writeStored(PAGE_KEY, page);
-    await navigate(() => { this.#game = game; this.#page = page; }, move);
+    await navigate(() => { this.#game = game; this.#page = page; this.#visit++; }, move);
   }
 }
 export const session = new Session();

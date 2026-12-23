@@ -9,7 +9,7 @@
     Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
-  let dialog = $state(false), long = $state(false), locked = $state(false);
+  let dialog = $state(false), closed = $state(0), long = $state(false), locked = $state(false);
   let nickname = $state('Lumine'), wrong = $state('http://example.com'), search = $state('');
   let problem = $state<string | null>('Paste the whole address, starting with https://.');
   let tab = $state<'one' | 'two' | 'three'>('one');
@@ -43,6 +43,7 @@
       </Menu>
       <Button onclick={() => { dialog = true; }} id="dialog-button">Open a dialog</Button>
       <Button onclick={() => { long = true; }}>Open a long dialog</Button>
+      <span class="note" data-closed={closed}>Dialog closed {closed} times</span>
     </div>
     <div class="row">
       <Button small onclick={() => toasts.ok('Nickname saved.')}>Show a success</Button>
@@ -109,7 +110,7 @@
   </Panel>
 </div>
 
-<Dialog bind:open={dialog} confirm {locked} title="Delete Lumine’s 1,200 pulls?">
+<Dialog bind:open={dialog} onclose={() => { closed++; }} confirm {locked} title="Delete Lumine’s 1,200 pulls?">
   <p>A safety copy is kept on this PC, so you can bring them back from Accounts.</p>
   <Switch label="Cannot be closed right now" bind:checked={locked} />
   {#snippet actions()}

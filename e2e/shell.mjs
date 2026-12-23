@@ -97,6 +97,29 @@ await check('two clicks in one moment end where the last one pointed', {}, async
   assert.equal(await page.evaluate(() => document.documentElement.dataset.move), undefined);
 });
 
+await check('quick picks end on the account that was picked last, in the game it belongs to', {}, async (page) => {
+  const pick = (picks) => page.evaluate(async (picks) => {
+    const { session, prefs } = await import('/src/lib/state/index.ts');
+    await Promise.all(picks.map((p) => (p.startsWith('game:') ? session.openGame(p.slice(5)) : session.pickAccount(p))));
+    return [session.game, session.account.uid, { ...prefs.accountOf }];
+  }, picks);
+  assert.deepEqual(await pick(['700246813', '812345678']), ['genshin', '812345678', { genshin: '812345678' }]);
+  assert.deepEqual(await pick(['700246813', '812345678', '700246813']), ['genshin', '700246813', { genshin: '700246813' }]);
+  // Picked while the next game is already on its way: it belongs to the game whose accounts were on offer.
+  assert.deepEqual(await pick(['game:star_rail', '812345678']), ['star_rail', '702468135', { genshin: '812345678' }]);
+});
+
+await check('nobody is told that there is no account while the accounts are still loading', { query: '?slow=1', init: () => {
+  window.__said = new Set();
+  const look = () => { window.__said.add(document.querySelector('header')?.innerText.replace(/\s+/g, ' ')); requestAnimationFrame(look); };
+  look();
+} }, async (page) => {
+  await page.getByRole('button', { name: /^Account:/ }).waitFor();
+  const said = await page.evaluate(() => [...window.__said].filter(Boolean));
+  assert.ok(said.length > 1 && said.some((text) => text.includes('Lumine')), said.join(' | '));
+  assert.deepEqual(said.filter((text) => text.includes('No account')), []);
+});
+
 await check('tabs work with the keyboard', {}, async (page) => {
   await tab(page, 'Overview').focus();
   await page.keyboard.press('ArrowRight');
@@ -180,6 +203,8 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   await open();
   await dialog.getByRole('button', { name: 'Delete 1,200 pulls' }).click();
   await closed();
+  // `onclose` ran once each time: after Escape, the cross, a click outside and a button that only set `open` to false.
+  await becomes(() => page.locator('[data-closed]').getAttribute('data-closed'), '4');
 
   await open(); // what was typed is not lost by a click beside the dialog
   await dialog.getByRole('switch').press('Space');
@@ -399,6 +424,13 @@ await check('a failed refresh says what to do next', {
 }, async (page) => {
   await page.keyboard.press('Control+r');
   await page.getByRole('alert').getByText('In Genshin, open Wish, then History, let the list load, then refresh again.').waitFor();
+  await page.keyboard.press('Control+2'); // the way out is for the game that failed, not for the one that is open now
+  await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
+  await page.getByRole('button', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').getByText(/Genshin/).first().waitFor();
+  await page.getByRole('dialog').getByRole('textbox').fill('https://example.com/log?authkey=1');
+  await page.keyboard.press('Enter');
+  await becomes(() => page.evaluate(() => window.__wishtoryCalls.find((c) => c.cmd === 'fetch_history')?.args.game), 'genshin');
 });
 
 await check('the link a person pastes does not stay in the window', { query: '?slow=1' }, async (page) => {
@@ -528,6 +560,14 @@ await check('a history that cannot be read says so, and can be tried again', {
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.locator('[data-pity]').waitFor();
   assert.equal(await page.getByText('The history file is damaged.').count(), 0);
+  // New pulls were saved but cannot be read: the old figures stay, and say that they are old.
+  await page.evaluate(() => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is busy.' }; } }; });
+  await page.keyboard.press('Control+r');
+  await page.getByRole('alert').getByText('What you see is from before the last change').waitFor();
+  assert.equal(await page.locator('[data-pity]').count() > 0, true);
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await becomes(() => page.getByText('What you see is from before the last change').count(), 0);
 });
 
 await check('the look follows the choice and the system', { scheme: 'light' }, async (page) => {

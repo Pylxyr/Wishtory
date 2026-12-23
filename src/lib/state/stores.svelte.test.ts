@@ -66,6 +66,51 @@ describe('toasts', () => {
   });
 });
 
+describe('answers that overtake each other', () => {
+  /** Answers when it is told to, in any order. */
+  function held<T>() {
+    const waiting: ((answer: T | Error) => void)[] = [];
+    return { waiting, ask: () => new Promise<T>((done, fail) => waiting.push((a) => (a instanceof Error ? fail(a) : done(a)))) };
+  }
+  const account = (nickname: string) => [{ game: 'genshin', uid: '1', nickname, timezone: 8, pull_count: 1 }] as never;
+
+  it('keeps the newest list of accounts, whichever arrives last', async () => {
+    const { waiting, ask } = held<never>();
+    hooks.__wishtoryMock = { list_accounts: ask };
+    const loads = [accounts.load(), accounts.load()];
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1](account('New'));
+    await loads[1];
+    waiting[0](account('Old'));
+    await loads[0];
+    expect(accounts.list[0].nickname).toBe('New');
+  });
+
+  it('lets an overtaken question end with the newest answer, not with its own failure', async () => {
+    const { waiting, ask } = held<never>();
+    hooks.__wishtoryMock = { list_accounts: ask };
+    const older = accounts.load(), newer = accounts.load();
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[0](new Error('too late'));
+    waiting[1](account('New'));
+    await Promise.all([older, newer]);
+    expect(accounts.list[0].nickname).toBe('New');
+  });
+
+  it('keeps the newest state of the catalog', async () => {
+    await catalog.load();
+    const { waiting, ask } = held<never>();
+    hooks.__wishtoryMock = { get_catalog_status: ask };
+    const status = (version: number) => ({ ...catalog.status!, version }) as never;
+    const load = catalog.load(), check = catalog.reloadStatus();
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1](status(9));
+    waiting[0](status(8));
+    await Promise.all([load, check]);
+    expect(catalog.status!.version).toBe(9);
+  });
+});
+
 describe('catalog', () => {
   beforeEach(async () => { prefs.accountOf = {}; await accounts.load(); await catalog.load(); await session.openGame('genshin'); });
 
