@@ -36,7 +36,7 @@ const draw = (soft = true) => renderer.draw(director.frame(renderer.aspect, rend
 /** Lets time pass; rare events are decided while pictures are made, so it makes them too. */
 const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds - 1e-6; t += dt) { director.step(dt); director.frame(renderer.aspect, renderer.heightCss); } };
 
-/** Reads the whole picture. `per` true gives every pixel's luminance histogram extremes and the mean. */
+/** The pixels of the whole picture, bottom row first. */
 function read() {
   const w = canvas.width, h = canvas.height, px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);

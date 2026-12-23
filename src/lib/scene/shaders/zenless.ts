@@ -39,8 +39,12 @@ void main() {
   float burst = burstLight(uv);
   ink = sqrt(mix(ink, uInkD * uInkD, clamp(burst * 1.4, 0., 1.)));
   float much = min(sum * 1.15, 1.) * .56 + burst * .4;             // dots touch at most; they never close into a flat area
-  // Changing the channel: the ink breaks into wide cells for a moment.
-  if (uPulse > 0.) much = mix(much, .10 + .42 * vn(floor(uv * vec2(26., 15.)) + floor(uPulseAge * 7.)), uPulse * .75);
+  // Changing the channel: the ink breaks into wide cells for a moment. Each cell changes only once, at its own time, since cells
+  // that flicker together would be a flash.
+  if (uPulse > 0.) {
+    vec2 cell = floor(uv * vec2(26., 15.));
+    much = mix(much, .10 + .42 * vn(cell + 40. * step(.18 + .4 * vn(cell + 7.), uPulseAge)), uPulse * .75);
+  }
   much *= 1. - uDim * .62;
   o = vec4(ink, sqrt(clamp(much, 0., .56)));               // as the dots' radius, so that no pixel needs a root
 }`;
