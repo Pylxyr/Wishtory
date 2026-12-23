@@ -301,6 +301,16 @@ await check('the first start and a start that fails', { query: '?accounts=0' }, 
   await page.getByText('The data folder cannot be opened.').waitFor();
 });
 
+await check('a history that cannot be read says so, and can be tried again', {
+  query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
+}, async (page) => {
+  await page.getByRole('alert').getByText('The history file is damaged.').waitFor();
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.locator('[data-pity]').waitFor();
+  assert.equal(await page.getByText('The history file is damaged.').count(), 0);
+});
+
 await check('the look follows the choice and the system', { scheme: 'light' }, async (page) => {
   const look = () => page.evaluate(() => ({ ...document.documentElement.dataset }));
   await becomes(look, { game: 'genshin', mode: 'light', motion: 'on' });

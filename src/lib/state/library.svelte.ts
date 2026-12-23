@@ -11,7 +11,7 @@ interface Entry { value: unknown; error: ApiError | null; era: number }
 /**
  * What is saved about the open account. Reading a field asks for it the first time and answers null until it is there:
  *
- *     {#if library.pity} … {:else if library.error} … {:else} <Skeleton /> {/if}
+ *     {#if library.pity} … {:else} <Skeleton /> {/if}
  *
  * Every answer is kept under the account it belongs to and looked up by the account that is open, so another account's
  * numbers cannot be shown, however late or out of order the answers arrive.
@@ -38,7 +38,7 @@ class Library {
     return this.#read(`plan|${pool}|${copies}`, (a) => backend.planPulls(a.game, a.uid, pool, copies));
   }
 
-  /** Why something about the open account could not be loaded, or null. `reload()` tries again. */
+  /** Why something about the open account could not be loaded, or null. The shell shows it; `reload()` tries again. */
   error = $derived.by((): ApiError | null => {
     if (!session.account) return null;
     const mine = `${accountKey(session.account)}|`;
