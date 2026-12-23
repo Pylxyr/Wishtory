@@ -1,0 +1,128 @@
+import { BURST, CAP, DITHER, HEAD, NOISE } from './common';
+
+/** The galaxy's heart, its tilt and how flat its disc looks. Orbits lie in the same plane. */
+export const HEART = { x: 0.62, y: 0.55, tilt: -0.3, flat: 2.7 };
+/** The planet: centre in window shares, radius in window heights. */
+export const PLANET = { x: 1.0, y: -0.46, r: 0.78 };
+/** Half the long side of each orbit in window heights, how fast its light runs (turns per loop) and where it starts. */
+export const ORBITS = [
+  { r: 0.36, turns: 13, from: 0 },
+  { r: 0.62, turns: -8, from: 2 },
+  { r: 0.93, turns: 5, from: 4 },
+  { r: 1.3, turns: -3, from: 1 }
+];
+const f = (n: number) => n.toFixed(4);
+
+export const PLACE = `
+const vec2 HEART = vec2(${f(HEART.x)}, ${f(HEART.y)});
+const vec3 PLANET = vec3(${f(PLANET.x)}, ${f(PLANET.y)}, ${f(PLANET.r)});
+const float FLAT = ${f(HEART.flat)};
+const vec2 TILT = vec2(${f(Math.cos(HEART.tilt))}, ${f(Math.sin(HEART.tilt))});
+`;
+
+export const starRailField = (day: boolean) => HEAD(day) + NOISE + CAP + BURST + PLACE + `
+void main() {
+  float t = uTime * .02;
+  vec2 q = (uv - HEART) * vec2(uAspect, 1.) + uPtr * .02;
+  vec2 p = vec2(TILT.x * q.x + TILT.y * q.y, -TILT.y * q.x + TILT.x * q.y);
+  p.y *= FLAT * .62;                                  // the disc is thick, so it looks less flat than the orbits
+  float r = length(p), th = atan(p.y, p.x);
+  float turn = th + 1.9 * log(r + .16) - t * 1.7;
+  vec2 s = vec2(cos(turn), sin(turn));
+  vec4 a = fbm(s * (r * 1.5 + .45) * 1.4 + vec2(t * .5, 3.));
+  vec4 b = fbm(s * (r * 1.7 + .3) * 2.6 + 11. - t * .4);
+  float wave = .5 + .5 * cos(2. * turn + (a.x - .5) * 4.2);
+  float arm = wave * wave * (.35 + 1.3 * smoothstep(.28, .75, a.y)) * smoothstep(1.35, .1, r) * smoothstep(.0, .26, r);
+  arm *= .30 + .95 * smoothstep(.34, .66, b.x);
+  float core = exp(-r * r * 34.), halo = exp(-r * 4.6);
+  // One colour lives near the heart, the other in the outer arms. They meet once instead of alternating.
+  float outer = smoothstep(.16, .74, r + (a.w - .5) * .5);
+  vec3 tint = mix(uA, uB, outer);
+#if DAY
+  vec3 pearl = mix(uBg, vec3(1.), .62);
+  vec3 c = mix(uBg, pearl, smoothstep(.0, .95, uv.y * .55 + (1. - uv.x) * .55));
+  c = mix(c, tint, clamp(arm * 1.15 + halo * .12, 0., .82));
+  c = mix(c, vec3(1.), clamp(core * .9 + halo * .30 + uPulse * halo * .5, 0., 1.));
+  c = mix(c, mix(uGold, vec3(1., .96, .85), .45), clamp(uHeat * (halo * .85 + core * .3), 0., .8));
+  c = mix(c, mix(uGold, vec3(1., .95, .80), .5), clamp(burstLight(uv), 0., .9));
+#else
+  vec3 c = uBg * mix(1.15, .62, smoothstep(0., 1., uv.y * .6 + uv.x * .4));
+  c += mix(uA, uB, smoothstep(.35, .65, a.w)) * .10 * smoothstep(.42, .75, b.z) * smoothstep(.2, .9, r);   // faint gas between the arms
+  c += tint * arm * mix(.34, .60, smoothstep(.10, .62, uv.x));                                    // quieter on the side that holds most text
+  c += (mix(uA, uAccent, .3) * core * .80 + uA * halo * .30) * (1. + .9 * uPulse);
+  // Pity turns the heart to gold and lets the gold run out along the inner arms.
+  float warm = uHeat * (exp(-r * mix(9., 3.2, uHeat)) * (.55 + .8 * wave * a.y) + core * uHeat);
+  c = mix(c, uGold * .62, clamp(warm * 1.1, 0., .92));
+  c += uGold * burstLight(uv) * .55;
+#endif
+  o = vec4(cap(mix(c, uBg, uDim * .62)), 1.);
+}`;
+
+/** The planet's edge, at full size. */
+export const starRailComp = (day: boolean) => HEAD(day) + DITHER + PLACE + `
+uniform sampler2D uField;
+uniform vec3 uRim, uShade;
+void main() {
+  vec3 c = texture(uField, uv).rgb;
+  vec2 v = (uv - PLANET.xy) * vec2(uAspect, 1.) + uPtr * .008;
+  float d = length(v) - PLANET.z;
+  if (d < .34) {
+    float px = 1.5 / uRes.y, calm = 1. - .55 * uDim;
+    // Light comes from the galaxy's heart, so the edge is bright on that side and dies away along the limb.
+    float face = smoothstep(-.15, 1., dot(v / (d + PLANET.z), vec2(-.52, .854)));
+    float in_ = smoothstep(px, -px, d);
+#if DAY
+    // A day moon: paler than the sky, its far side melting into it.
+    vec3 body = mix(vec3(1.), uShade, smoothstep(.0, .62, -d + (1. - face) * .30));
+    c = mix(c, vec3(1.), exp(-max(d, 0.) * 13.) * .60 * face * calm * (1. - in_));
+    c = mix(c, body, in_ * (.45 + .5 * face) * calm);
+    c = mix(c, uRim, smoothstep(px * 1.3, 0., abs(d)) * .55 * face * calm);
+#else
+    vec3 body = uBg * (.42 + .25 * face);
+    c = mix(c, body, in_ * .96);
+    float air = d > 0. ? exp(-d * 17.) * .62 : exp(d * 26.) * .80;
+    c = mix(c, uRim, air * face * face * calm);
+    c = mix(c, uRim, smoothstep(px * 1.2, 0., abs(d)) * face * calm);
+#endif
+  }
+  o = vec4(c + grain(gl_FragCoord.xy) / 255., 1.);
+}`;
+
+/** Orbits as thin ribbons: one strip per orbit, bent into an ellipse here. Costs only the pixels it covers. */
+export const ORBIT_STEPS = 160;
+export const ORBIT_VS = `#version 300 es
+precision highp float;
+uniform vec2 uRes, uPtr;
+uniform float uAspect, uDpr;
+uniform vec4 uOrbit;                                  // half length, light's angle, light's direction, strength
+out float side, light;
+out vec2 at;
+${PLACE}
+void main() {
+  float a = float(gl_VertexID >> 1) / ${ORBIT_STEPS}. * 6.2831853, s = float(gl_VertexID & 1) * 2. - 1.;
+  vec2 e = vec2(uOrbit.x, uOrbit.x / FLAT), p = vec2(cos(a), sin(a)) * e;
+  vec2 n = normalize(vec2(cos(a) * e.y, sin(a) * e.x));
+  float w = (.55 * uDpr + 1.) / uRes.y;
+  p += n * s * w;
+  p = vec2(TILT.x * p.x - TILT.y * p.y, TILT.y * p.x + TILT.x * p.y);
+  at = HEART + (p - uPtr * .028) / vec2(uAspect, 1.);
+  side = s * (.55 * uDpr + 1.);
+  float behind = mod(uOrbit.z * (uOrbit.y - a), 6.2831853) / 6.2831853;
+  light = uOrbit.w * (.16 + .84 * exp(-behind * 5.5) * smoothstep(1., .985, behind));
+  gl_Position = vec4(at * 2. - 1., 0., 1.);
+}`;
+export const ORBIT_FS = `#version 300 es
+precision highp float;
+in float side, light;
+in vec2 at;
+uniform float uDpr, uAspect;
+uniform vec2 uPtr;
+uniform vec3 uInk;
+out vec4 o;
+${PLACE}
+void main() {
+  float a = clamp(.55 * uDpr + .5 - abs(side), 0., 1.) * light;
+  float d = length((at - PLANET.xy) * vec2(uAspect, 1.) + uPtr * .008) - PLANET.z;
+  a *= smoothstep(-.012, .006, d);
+  o = vec4(uInk * a, a);
+}`;

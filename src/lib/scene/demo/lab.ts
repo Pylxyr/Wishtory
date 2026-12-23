@@ -1,0 +1,74 @@
+// Draws single, repeatable pictures and measures them: contrast against the text colours, light over time, cost per picture.
+import { DEFAULT_INK, contrast, hex, luminance } from '../color';
+import { Director } from '../director';
+import { LADDER } from '../governor';
+import { Renderer } from '../renderer';
+import type { Look, RGB, SceneGame } from '../types';
+
+const BASE: Record<SceneGame, { bg: [string, string]; accent: [string, string] }> = {
+  genshin: { bg: ['#0C1020', '#DFE8F4'], accent: ['#E3CF9C', '#38568C'] },
+  star_rail: { bg: ['#0A0918', '#E4E5F3'], accent: ['#8AD7FF', '#4048C4'] },
+  zenless: { bg: ['#121310', '#E9EBE0'], accent: ['#D6F633', '#4D6A00'] }
+};
+export interface Shot { game: SceneGame; day: boolean; hues?: RGB[] | null; heat?: number; dim?: number; w?: number; h?: number; dpr?: number; level?: number; bg?: string; accent?: string }
+
+const canvas = document.querySelector('canvas')!;
+const renderer = new Renderer(canvas);
+const { gl } = renderer;
+let director = new Director();
+let level = 0;
+
+function open(s: Shot, time = 40, seed = 1) {
+  const i = s.day ? 1 : 0;
+  let n = seed * 7919;
+  director = new Director(() => (n = (n * 16807) % 2147483647) / 2147483647);
+  director.time = time;
+  const look: Look = { game: s.game, day: s.day, bg: hex(s.bg ?? BASE[s.game].bg[i])!, accent: hex(s.accent ?? BASE[s.game].accent[i])!, hues: s.hues ?? null, ink: hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!, heat: s.heat ?? 0.4, dim: s.dim ?? 0, motion: true };
+  director.kind = { game: s.game, day: s.day };
+  director.setLook(look, true);
+  const w = s.w ?? 1360, h = s.h ?? 900, dpr = s.dpr ?? 1;
+  renderer.size(w * dpr, h * dpr, dpr);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  level = s.level ?? 0;
+}
+const draw = () => renderer.draw(director.frame(renderer.aspect, renderer.heightCss), LADDER[level], null);
+const run = (seconds: number, dt = 1 / 30) => { for (let t = 0; t < seconds; t += dt) director.step(dt); };
+
+/** Reads the whole picture. `per` true gives every pixel's luminance histogram extremes and the mean. */
+function read() {
+  const w = canvas.width, h = canvas.height, px = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return { w, h, px };
+}
+const LIN = Float64Array.from({ length: 256 }, (_, i) => luminance([i / 255, i / 255, i / 255]));
+
+/** The lowest contrast of the text colours against any pixel, and the mean luminance. */
+function measure(s: Shot) {
+  const { px } = read(), muted = luminance(hex(DEFAULT_INK[s.day ? 'day' : 'night'][s.game])!);
+  let worst = Infinity, at = 0, sum = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const y = 0.2126 * LIN[px[i]] + 0.7152 * LIN[px[i + 1]] + 0.0722 * LIN[px[i + 2]];
+    const c = (Math.max(y, muted) + 0.05) / (Math.min(y, muted) + 0.05);
+    if (c < worst) { worst = c; at = i; }
+    sum += y;
+  }
+  return { worst, rgb: [px[at], px[at + 1], px[at + 2]], mean: sum / (px.length / 4) };
+}
+
+/** Milliseconds per picture, with the queue emptied after each one. */
+function cost(n = 40) {
+  const one = new Uint8Array(4), out: number[] = [], wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+  for (let i = 0; i < 5; i++) { draw(); wait(); }
+  for (let i = 0; i < n; i++) {
+    director.step(1 / 60);
+    const t = performance.now();
+    draw();
+    wait();
+    out.push(performance.now() - t);
+  }
+  out.sort((a, b) => a - b);
+  return { min: out[0], median: out[n >> 1], p90: out[Math.floor(n * 0.9)] };
+}
+
+Object.assign(window, { lab: { open, draw, run, read, measure, cost, contrast, get director() { return director; }, renderer } });
