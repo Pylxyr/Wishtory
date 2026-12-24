@@ -4,13 +4,18 @@
 //!   never evaluated and nothing is stored.
 //! * Entries live only in a bounded ring buffer. The one thing written to the disk is the last crash (see
 //!   [`record_crashes`]), because nothing in memory survives one.
-//! * Never log history links or authkeys. Messages are also scrubbed defensively in `push`: secrets are cut out, and
-//!   account numbers are shortened to their last three digits, so a copied log can be posted in public.
+//! * Never log history links or authkeys. Messages are also scrubbed defensively in `push`: links, secrets, email
+//!   addresses and the name of the home folder are cut out, and account numbers are shortened to their last three
+//!   digits, so a copied log can be posted in public.
 
 use crate::fsutil;
+use regex::Regex;
 use serde::Serialize;
 use std::{
+    backtrace::{Backtrace, BacktraceStatus},
+    borrow::Cow,
     collections::VecDeque,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex, MutexGuard, OnceLock, PoisonError,
@@ -65,23 +70,64 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Parameters whose values are never kept: the game's authkey, and the OAuth values of cloud backup
-/// (`token=` also covers `access_token=` and `refresh_token=`).
-const SECRET_PARAMS: [&str; 6] = [
-    "authkey=",
-    "token=",
-    "code=",
-    "code_verifier=",
-    "client_secret=",
-    "passphrase=",
-];
+/// What a message must not hold, each with what is written in its place. Nothing in the app logs any of it on purpose;
+/// an error text from the system or a library may.
+static CUTS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    // `name=value`, also inside a link that was encoded once more, `"name":"value"` and `name: "value"`.
+    const SEPARATOR: &str = r#"\\?["']?\s*(?::|=|%3D)\s*"#;
+    const QUOTED: &str = r#"(?:\\"[^"]*"?|"(?:[^"\\]|\\.)*"?)"#;
+    const PLAIN: &str = r#"(?:[^\s&"',;%<]|%[^2]|%2[^6])+"#;
+    // The game's login key, and what Google's sign-in uses.
+    const NAME: &str = "(?:^|[^a-z])(?:[a-z_]*(?:authkey|client_secret|verifier|token)|code)";
+    let cut = |pattern: &str, instead: &'static str| {
+        let regex = Regex::new(&format!("(?i){pattern}")).expect("the pattern is valid");
+        (regex, instead)
+    };
+    let mut cuts = vec![
+        // A link as a whole: the login key is one part of it, and the others name the person's account.
+        cut(
+            r#"[a-z][a-z0-9+.-]*(?:://|%3A%2F%2F)[^\s"'<>()`]+"#,
+            "<link>",
+        ),
+        // Without quotes nobody can tell where a passphrase ends, so the rest of the line goes.
+        cut(
+            &format!(r"(passphrase{SEPARATOR}(?:Some\()?)(?:{QUOTED}|[^<\n][^\n]*)"),
+            "$1<removed>",
+        ),
+        cut(
+            &format!(r"({NAME}{SEPARATOR}(?:Some\()?){QUOTED}"),
+            "$1<removed>",
+        ),
+        cut(
+            &format!(r#"({NAME}\\?["']?\s*(?:=|%3D)\s*){PLAIN}"#),
+            "$1<removed>",
+        ),
+        cut(r#"(bearer\s+)[^\s"'<]+"#, "$1<removed>"),
+        cut(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+", "<email>"),
+        // Folders carry the name of the person on both systems, and so does a drive that Linux connected.
+        cut(
+            r#"([\\/](?:users|home|media)[\\/]+)[^\\/\n"':;,()<>]+"#,
+            "$1<name>",
+        ),
+    ];
+    // The home folder can also be somewhere else. Either slash, and any number of them, stands for its own.
+    if let Some(home) = dirs::home_dir().filter(|home| home.components().count() > 1) {
+        let home = regex::escape(&home.to_string_lossy()).replace(r"\\", r"[\\/]+");
+        cuts.insert(0, cut(&home, "~"));
+    }
+    cuts
+});
 
-/// Replaces the value of any secret parameter, in case a message ever carries a link or a form body, and shortens
-/// account numbers.
+/// The message without links, secrets, email addresses and names of people, and with account numbers shortened.
 fn scrub(message: &str) -> String {
-    let text = SECRET_PARAMS
+    let text = CUTS
         .iter()
-        .fold(message.to_string(), |text, key| scrub_param(&text, key));
+        .fold(message.to_string(), |text, (cut, instead)| {
+            match cut.replace_all(&text, *instead) {
+                Cow::Borrowed(_) => text,
+                Cow::Owned(changed) => changed,
+            }
+        });
     shorten_uids(&text)
 }
 
@@ -105,24 +151,6 @@ fn shorten_uids(text: &str) -> String {
         rest = after;
     }
     out + rest
-}
-
-fn scrub_param(message: &str, key: &str) -> String {
-    let lower = message.to_ascii_lowercase(); // same byte offsets as `message`
-    let mut out = String::with_capacity(message.len());
-    let mut at = 0;
-    while let Some(found) = lower[at..].find(key) {
-        let value_start = at + found + key.len();
-        out.push_str(&message[at..value_start]);
-        out.push_str("<redacted>");
-        let rest = &message[value_start..];
-        at = value_start
-            + rest
-                .find(|c: char| c == '&' || c.is_whitespace() || c == '"' || c == '\'')
-                .unwrap_or(rest.len());
-    }
-    out.push_str(&message[at..]);
-    out
 }
 
 fn cleaned(message: &str) -> String {
@@ -194,7 +222,6 @@ pub fn record_crashes(dir: &Path) {
     if CRASH_FILE.set(path.clone()).is_err() {
         return; // already installed
     }
-    let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let place = info
             .location()
@@ -210,7 +237,14 @@ pub fn record_crashes(dir: &Path) {
         );
         let _ = fsutil::write_atomic(&path, line.as_bytes());
         wlog!(Level::Error, "{text}");
-        before(info);
+        // In the place of Rust's own message, which would hold everything that was cut out here. Many Linux desktops
+        // keep what an app writes to its error output.
+        let trace = Backtrace::capture(); // empty unless RUST_BACKTRACE is set
+        let trace = match trace.status() {
+            BacktraceStatus::Captured => format!("stack backtrace:\n{trace}"),
+            _ => String::new(),
+        };
+        let _ = io::stderr().write_all(format!("{line}{trace}").as_bytes());
     }));
 }
 
@@ -224,23 +258,114 @@ fn last_crash(path: &Path) -> Option<String> {
 mod tests {
     use super::{last_crash, record_crashes, scrub};
     use crate::fsutil::testkit::Scratch;
+    use std::{env, path::Path, process::Command};
 
     #[test]
-    fn game_and_cloud_secrets_are_redacted() {
-        let line = "GET https://x.example/h?authkey=AAA%2B&game_biz=hk4e&code=4/0Abc&state=S \
-                    refresh_token=1//RT access_token=ya29.AT client_secret=GOCSPX-x passphrase=hunter2 done";
-        let out = scrub(line);
-        for secret in ["AAA", "4/0Abc", "1//RT", "ya29.AT", "GOCSPX-x", "hunter2"] {
-            assert!(!out.contains(secret), "{secret} leaked: {out}");
+    fn a_link_goes_as_a_whole() {
+        for link in [
+            "https://x.example/log?authkey=AAA%2B&game_biz=hk4e#/log",
+            "HTTPS://x.example/log?authkey=AAA",
+            "http://127.0.0.1:4711/?code=AAA&state=S",
+            "https%3A%2F%2Fx.example%2Flog%3Fauthkey%3DAAA%26a%3Db",
+            "file:///C:/Users/Jane/AAA.json",
+        ] {
+            assert_eq!(
+                scrub(&format!("no answer from {link} yet")),
+                "no answer from <link> yet"
+            );
+            assert_eq!(
+                scrub(&format!("({link}): \"{link}\"")),
+                "(<link>): \"<link>\""
+            );
         }
-        // Everything around the secrets survives.
-        assert!(out.contains("game_biz=hk4e") && out.contains("state=S") && out.ends_with("done"));
+    }
+
+    #[test]
+    fn secrets_are_cut_out_however_they_are_written() {
+        for (line, cleaned) in [
+            ("a=1&authkey=AAA%2B&b=2", "a=1&authkey=<removed>&b=2"),
+            (
+                "a%3D1%26authkey%3DAAA%26b%3D2",
+                "a%3D1%26authkey%3D<removed>%26b%3D2",
+            ),
+            (
+                r#"{"authkey":"AAA","a":1}"#,
+                r#"{"authkey":<removed>,"a":1}"#,
+            ),
+            (
+                r#"{\"authkey\":\"AAA\",\"a\":1}"#,
+                r#"{\"authkey\":<removed>,\"a\":1}"#,
+            ),
+            (
+                "code=4/0Abc&state=S refresh_token=1//RT access_token=ya29.AT client_secret=GOCSPX-x",
+                "code=<removed>&state=S refresh_token=<removed> access_token=<removed> client_secret=<removed>",
+            ),
+            (
+                r#"Token { access_token: "ya29.AT", expires: 3 }"#,
+                "Token { access_token: <removed>, expires: 3 }",
+            ),
+            (
+                "Authorization: Bearer ya29.AT done",
+                "Authorization: Bearer <removed> done",
+            ),
+            // Passphrases have spaces, quotes and anything else in them.
+            (
+                r#"passphrase: "horse battery \" staple", b"#,
+                "passphrase: <removed>, b",
+            ),
+            (
+                r#"passphrase: Some("horse battery"), b"#,
+                "passphrase: Some(<removed>), b",
+            ),
+            (
+                "passphrase=horse battery & staple\nnext",
+                "passphrase=<removed>\nnext",
+            ),
+        ] {
+            assert_eq!(scrub(line), cleaned, "{line}");
+        }
+    }
+
+    #[test]
+    fn email_addresses_and_the_name_in_a_path_are_cut_out() {
+        for (line, cleaned) in [
+            (
+                "signed in as jane.doe+x@mail.example.com.",
+                "signed in as <email>.",
+            ),
+            (
+                r"C:\Users\Jane Doe\AppData\Roaming\a.json: denied",
+                r"C:\Users\<name>\AppData\Roaming\a.json: denied",
+            ),
+            (
+                r#""C:\\Users\\Jane Doe\\AppData" and D:/users/jane/x"#,
+                r#""C:\\Users\\<name>\\AppData" and D:/users/<name>/x"#,
+            ),
+            (
+                "/home/jane/.local/share/a.db: denied",
+                "/home/<name>/.local/share/a.db: denied",
+            ),
+            ("/var/home/jane: denied", "/var/home/<name>: denied"),
+            ("/run/media/jane/Games/a", "/run/media/<name>/Games/a"),
+        ] {
+            assert_eq!(scrub(line), cleaned, "{line}");
+        }
+        // A home folder in an unusual place.
+        let home = dirs::home_dir().unwrap().join("x");
+        assert!(
+            !scrub(&home.display().to_string()).contains(home.parent().unwrap().to_str().unwrap())
+        );
     }
 
     #[test]
     fn text_without_secrets_is_unchanged() {
-        let line = "cloud: backup uploaded (51234 bytes), status 200 OK";
-        assert_eq!(scrub(line), line);
+        for line in [
+            "cloud: backup uploaded (51234 bytes), status 200 OK",
+            "retcode=-101, code: 5, no passphrase is saved, the authkey is too old",
+            "settings: /usr/share/a.json at crates/wishtory-core/src/logging.rs:12",
+        ] {
+            assert_eq!(scrub(line), line);
+        }
     }
 
     #[test]
@@ -252,21 +377,46 @@ mod tests {
         assert_eq!(scrub("812345678"), "…678");
     }
 
+    /// Where [`crash`] writes its note.
+    const CRASH_DIR: &str = "WISHTORY_TEST_CRASH_DIR";
+
     #[test]
     fn a_crash_is_written_down_without_what_it_must_not_hold() {
+        // In a process of its own, because the error output counts too: many Linux desktops keep it.
         let dir = Scratch::new("crash");
-        record_crashes(&dir);
+        let ended = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "logging::tests::crash",
+            ])
+            .env(CRASH_DIR, &*dir)
+            .env("RUST_BACKTRACE", "1")
+            .output()
+            .unwrap();
+        let note = last_crash(&dir.join("last-crash.txt")).unwrap();
+        let errors = String::from_utf8_lossy(&ended.stderr);
+        for text in [note.as_str(), &errors] {
+            assert!(text.contains("logging.rs:"), "{text}");
+            assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+            assert!(text.contains("no page for …678 at <link>"), "{text}");
+            assert!(!text.contains("SECRET"), "{text}");
+        }
+        assert!(
+            errors.contains("backtrace"),
+            "asked for with RUST_BACKTRACE: {errors}"
+        );
+    }
+
+    #[test]
+    #[ignore = "started by the test above, in a process of its own"]
+    fn crash() {
+        record_crashes(Path::new(&env::var_os(CRASH_DIR).unwrap()));
         let crashed = std::thread::spawn(|| {
             panic!("no page for 812345678 at https://x.example/log?authkey=SECRET&page=1")
         })
         .join();
         assert!(crashed.is_err());
-        let text = last_crash(&dir.join("last-crash.txt")).unwrap();
-        assert!(text.contains("logging.rs:"), "{text}");
-        assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
-        assert!(
-            !text.contains("SECRET") && !text.contains("812345678"),
-            "{text}"
-        );
     }
 }

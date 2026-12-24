@@ -5,6 +5,8 @@
 
 use crate::error::AppError;
 use serde::Serialize;
+#[cfg(any(windows, test))]
+use std::ffi::OsString;
 #[cfg(not(windows))]
 use std::process::Stdio;
 use std::{ffi::OsStr, io, path::Path, process::Command};
@@ -255,11 +257,24 @@ pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
 pub(crate) fn open_folder(folder: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         // Explorer reports failure even when it worked, so only its start counts.
-        Command::new("explorer").arg(folder).spawn().map(drop)
+        Command::new("explorer")
+            .raw_arg(quoted(folder))
+            .spawn()
+            .map(drop)
     }
     #[cfg(not(windows))]
     open(folder.as_os_str())
+}
+
+/// Explorer splits what it is given at commas as well, unless it is in quotes. A path on Windows cannot hold any.
+#[cfg(any(windows, test))]
+fn quoted(folder: &Path) -> OsString {
+    let mut quoted = OsString::from("\"");
+    quoted.push(folder);
+    quoted.push("\"");
+    quoted
 }
 
 #[cfg(windows)]
@@ -301,6 +316,14 @@ fn open(target: &OsStr) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comma_in_a_folder_does_not_end_it_for_explorer() {
+        assert_eq!(
+            quoted(Path::new(r"C:\Users\Jane, Doe\backups")),
+            r#""C:\Users\Jane, Doe\backups""#
+        );
+    }
 
     #[test]
     fn the_description_is_written_for_players() {

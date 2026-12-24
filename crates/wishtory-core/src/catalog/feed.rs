@@ -1,5 +1,6 @@
 //! Signed documents: which key they must be signed with, and how they are read.
 
+use crate::nickname::visible;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{
@@ -81,9 +82,9 @@ pub(crate) fn read_document<F: Feed, D: DeserializeOwned>(bytes: &[u8]) -> Resul
     serde_json::from_slice(bytes).map_err(|e| format!("the {label} is not valid: {e}"))
 }
 
-/// Text that can be shown: something in it, not longer than `max` bytes, and no control characters.
+/// Text that can be shown: something in it, not longer than `max` bytes, and no control or invisible characters.
 pub(super) fn is_text(text: &str, max: usize) -> bool {
-    !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+    !text.trim().is_empty() && text.len() <= max && visible(text) == text
 }
 
 /// A part of a document that this version may not be able to read.
@@ -309,6 +310,30 @@ mod tests {
         }
         assert!(Catalog::parse_and_validate(b"").is_err());
         assert!(Catalog::parse_and_validate(&vec![b' '; Catalog::MAX_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn text_that_does_not_show_what_it_is_is_refused() {
+        for good in [
+            "Kamisato Ayaka",
+            "Mavuika: \"Ode\"",
+            "ジン",
+            "می\u{200C}خواهم",
+        ] {
+            assert!(is_text(good, 80), "{good}");
+        }
+        for bad in [
+            "",
+            "  ",
+            "\u{200B}",
+            "a\nb",
+            "Aya\u{200B}ka",
+            "\u{202E}akayA",
+            "\u{2066}Ayaka\u{2069}",
+            &"x".repeat(81),
+        ] {
+            assert!(!is_text(bad, 80), "{}", bad.escape_unicode());
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! What a backup says about the PC it was made on: a random id, so each PC only ever tidies its own backups, and
 //! the name the system shows for this PC, so a person can tell the backups apart.
 
+use crate::nickname::visible;
 use ring::digest;
 use std::fmt::Write as _;
 
@@ -56,12 +57,7 @@ pub fn sign(device: &str, machine: &str) -> String {
 /// One short line of visible text. Also applied to what comes back from Drive, because it is shown.
 pub fn clean_name(raw: &str) -> String {
     let mut name = String::new();
-    for c in raw
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME_CHARS)
-    {
+    for c in visible(raw).trim().chars().take(MAX_NAME_CHARS) {
         if name.len() + c.len_utf8() > MAX_NAME_BYTES {
             break;
         }
@@ -81,6 +77,17 @@ mod tests {
         assert_eq!(clean_name(&"x".repeat(200)).len(), MAX_NAME_CHARS);
         assert!(clean_name(&"電".repeat(200)).len() <= MAX_NAME_BYTES);
         assert!(!name().contains('\n'));
+        // A backup in the person's Drive could call itself anything. This one would read "furina-pc" backwards.
+        assert_eq!(clean_name("\u{202E}cp-aniruf\u{202C}"), "cp-aniruf");
+        assert_eq!(
+            clean_name("\u{200B} furina\u{200B}-pc \u{FEFF}"),
+            "furina-pc"
+        );
+        assert_eq!(
+            clean_name("می\u{200C}خواهم"),
+            "می\u{200C}خواهم",
+            "needed in Persian"
+        );
     }
 
     #[test]

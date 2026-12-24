@@ -67,6 +67,17 @@ fn is_needed_joiner(name: &[char], at: usize) -> bool {
     }
 }
 
+/// `text` without control characters and without invisible ones nobody needs where they are. For names from outside
+/// that are shown as they are.
+pub(crate) fn visible(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let shown = |(at, c): (usize, &char)| {
+        let hidden = (c.is_control() || is_invisible(*c)) && !is_needed_joiner(&chars, at);
+        (!hidden).then_some(*c)
+    };
+    chars.iter().enumerate().filter_map(shown).collect()
+}
+
 /// Returns the nickname as it will be stored: trimmed, and empty when the person cleared it.
 ///
 /// # Errors
@@ -85,11 +96,7 @@ pub fn clean_nickname(raw: &str) -> Result<String, AppError> {
     if name.chars().count() > MAX_NICKNAME_CHARS {
         return Err(too_long());
     }
-    let chars: Vec<char> = name.chars().collect();
-    let refused = |(at, c): (usize, &char)| {
-        (c.is_control() || is_invisible(*c)) && !is_needed_joiner(&chars, at)
-    };
-    if chars.iter().enumerate().any(refused) {
+    if visible(name) != name {
         return Err(AppError::Message(
             "A nickname cannot contain control or invisible characters.".into(),
         ));

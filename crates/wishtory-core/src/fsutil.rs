@@ -35,8 +35,9 @@ pub fn read_shared_head(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// Writes a file in one step: a temporary file next to it, flushed to the disk, then a rename. Only its owner can read
-/// it: an export or the settings hold account numbers, and sharing them is up to the owner. Whatever interrupts it (a crash, a power cut, a full disk), the file is either the old or the new one.
+/// Writes a file in one step: a temporary file next to it, flushed to the disk, then a rename. Whatever interrupts it
+/// (a crash, a power cut, a full disk), the file is either the old or the new one. Only its owner can read it: an
+/// export or the settings hold account numbers, and sharing them is up to the owner.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     replace(path, bytes, true)
 }
