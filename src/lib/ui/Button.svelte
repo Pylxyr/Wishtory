@@ -41,6 +41,7 @@
     content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; pointer-events: none;
     transition: opacity var(--quick);
   }
+  .primary::after { background: var(--text); } /* away from the colour of its words, which stay as clear as before */
   @media (hover: hover) and (pointer: fine) { .button:hover:not(:disabled, .busy)::after { opacity: 0.1; } }
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
   /* A flat grey face without a line: a paler button would still look like one to press. */

@@ -9,7 +9,7 @@
   --accent: #e3cf9c; --accent-ink: #0c1020;
   --gold: #f2bd4b; --purple: #b48cf2; --ok: #55d39b; --err: #ff8585;
   /* Faint layers of the text colour: under the pointer, and the unlit part of a dial or a bar. */
-  --hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --hover: color-mix(in srgb, var(--text) 8%, transparent);
   --track: color-mix(in srgb, var(--text) 18%, transparent);
   /* The words of what cannot be used now. */
   --off: color-mix(in srgb, var(--text) 50%, transparent);
