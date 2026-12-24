@@ -520,6 +520,118 @@ fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
     assert_eq!(names(&db, UID).len(), 2);
 }
 
+/// The bundled catalog and a new hero with all the names the tests below call it by.
+fn that_knows_the_hero() -> Arc<Catalog> {
+    let mut catalog = Catalog::bundled();
+    let jean = catalog.items.iter().find(|i| i.id == "10000003").unwrap();
+    let mut hero = jean.clone();
+    (hero.id, hero.name) = ("10009998".into(), "Brand New Hero".into());
+    hero.aliases = vec!["新しい英雄".into(), "새로운 영웅".into()];
+    hero.paimon_key = Some("brand_new_hero".into());
+    catalog.items.push(hero);
+    Arc::new(catalog)
+}
+
+#[test]
+fn a_ten_pull_keeps_two_of_a_new_item_in_their_places_whatever_every_source_calls_it() {
+    let hero = |id: &str, item_id: &str, name: &str| {
+        let mut row = row(id, name, 5, SECOND);
+        row["item_id"] = item_id.into();
+        row
+    };
+    let bow = |id: &str| row(id, "Raven Bow", 3, SECOND);
+    let ten = |ids: [&str; 3], item_id: &str, name: &str| {
+        let rows = json!([
+            hero(ids[0], item_id, name),
+            bow(ids[1]),
+            hero(ids[2], item_id, name)
+        ]);
+        file_of("other", UID, &rows)
+    };
+    let (none, number) = (["", "", ""], "10009998");
+    let real = [
+        "1704394800000000101",
+        "1704394800000000102",
+        "1704394800000000103",
+    ];
+    let key = paimon(&["brand_new_hero", "raven_bow", "brand_new_hero"]);
+    let english = ten(none, number, "Brand New Hero");
+    let japanese = ten(none, number, "新しい英雄");
+    let without_a_number = ten(none, "", "新しい英雄");
+    let from_the_game = ten(real, "", "새로운 영웅");
+    for (case, files) in [
+        (
+            "a key, a number, and a file with both names",
+            vec![&key, &japanese, &english],
+        ),
+        (
+            "two names, and a file that has one and the number",
+            vec![&english, &without_a_number, &japanese],
+        ),
+        (
+            "the ids of the game last",
+            vec![&key, &japanese, &from_the_game],
+        ),
+        (
+            "the ids of the game first",
+            vec![&from_the_game, &english, &without_a_number, &japanese],
+        ),
+    ] {
+        let db = temp_db("ten-of-a-new-item");
+        for file in &files {
+            import(&db, file).unwrap();
+        }
+        db.use_catalog(that_knows_the_hero()).unwrap();
+        let expected = ["Brand New Hero", "Raven Bow", "Brand New Hero"];
+        assert_eq!(names(&db, UID), expected, "{case}");
+        for file in files {
+            assert_eq!(import(&db, file).unwrap().added, 0, "{case}");
+        }
+        assert_eq!(names(&db, UID), expected, "{case}");
+    }
+}
+
+#[test]
+fn two_pulls_two_sources_have_one_of_each_stay_two_when_a_file_has_both() {
+    // The first source has a hero by its key, the second one by its number in Japanese. A third has two of them in that
+    // second, so these were not the same pull under two names.
+    let db = temp_db("one-of-each");
+    let hero = |name: &str| {
+        let mut row = row("", name, 5, SECOND);
+        row["item_id"] = "10009998".into();
+        row
+    };
+    import(&db, &paimon(&["brand_new_hero"])).unwrap();
+    import(&db, &file_of("other", UID, &json!([hero("新しい英雄")]))).unwrap();
+    let both = json!([hero("Brand New Hero"), hero("Brand New Hero")]);
+    import(&db, &file_of("other", UID, &both)).unwrap();
+    db.use_catalog(that_knows_the_hero()).unwrap();
+    assert_eq!(names(&db, UID), ["Brand New Hero"; 2]);
+}
+
+#[test]
+fn a_file_with_two_names_for_one_saved_pull_adds_nothing() {
+    // Our own file, from before anybody could tell that these are one pull.
+    let db = temp_db("two-names-for-one");
+    let row_with = |id: &str, item_id: &str, name: &str| {
+        let mut row = row(id, name, 5, SECOND);
+        row["item_id"] = item_id.into();
+        row
+    };
+    let real = "1704394800000000101";
+    let of_the_game = row_with(real, "", "Brand New Hero");
+    let of_a_tool = row_with("", "10009998", "新しい英雄");
+    import(&db, &file_of("one", UID, &json!([of_the_game]))).unwrap();
+    import(&db, &file_of("two", UID, &json!([of_a_tool]))).unwrap();
+    let (ours, _) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+    assert_eq!(names(&db, UID).len(), 2, "nobody can tell yet");
+    let with_both = row_with(real, "10009998", "Brand New Hero");
+    import(&db, &file_of("three", UID, &json!([with_both]))).unwrap();
+    assert_eq!(names(&db, UID).len(), 1);
+    assert_eq!(import(&db, &ours).unwrap().added, 0);
+    assert_eq!(names(&db, UID).len(), 1);
+}
+
 #[test]
 fn a_pull_our_own_file_has_under_two_names_is_saved_once() {
     // Saved while nobody knew the item: once as another tool calls it, and once as the game does.

@@ -121,6 +121,26 @@ fn copy_file(folder: &Folder, copy: &SafetyCopy) -> PathBuf {
 }
 
 #[test]
+fn a_copy_is_brought_back_whole_in_one_step() {
+    // The app may be closed right after it, so nothing may be left to do for the next step.
+    let folder = Folder::new("one-step");
+    let db = folder.open();
+    db.merge("hk4e", "1", 8, &[pull("10", "Brand New")])
+        .unwrap();
+    db.clear_all_history().unwrap();
+    let copy = db.list_safety_copies().remove(0).id;
+    let names = Names::new(with_a_new_hero(&["Brand New"]));
+    let mut conn = db.conn();
+    safety::restore(&mut conn, &safety::folder(&folder.file()), &copy, &names).unwrap();
+    drop(conn);
+    assert_eq!(db.pulls_for("hk4e", "1").unwrap()[0].item_id, "10009999");
+    // Known as the copy, so looking at the next one does not make another copy of it.
+    let before = db.list_safety_copies().len();
+    db.restore_safety_copy(&copy).unwrap();
+    assert_eq!(db.list_safety_copies().len(), before);
+}
+
+#[test]
 fn a_damaged_copy_is_refused_and_nothing_changes() {
     let folder = Folder::new("bad-copy");
     let db = folder.open();

@@ -1,8 +1,9 @@
 //! For which stretches of time the saved pulls of a wish are complete.
 //!
 //! Every source adds the stretch it covers. A file is taken to have everything between its oldest and its newest
-//! pull, and with pulls of two wishes in it, all the wishes every tool knows: one without a pull had none. The game's list, read to its end, has everything from the day it reaches back to until now. Between two
-//! stretches pulls may be missing, and a counter that runs across such a place proves nothing.
+//! pull, and with pulls of two wishes in it, all the wishes every tool knows: one without a pull had none. The game's
+//! list, read to its end, has everything from the day it reaches back to until now. Between two stretches pulls may be
+//! missing, and a counter that runs across such a place proves nothing.
 //!
 //! Times are seconds on the account's server clock, like the times of its pulls.
 

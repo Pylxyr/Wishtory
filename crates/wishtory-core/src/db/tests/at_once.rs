@@ -12,7 +12,8 @@ fn text_of(db: &Db) -> String {
 fn a_download_is_not_saved_when_its_history_was_taken_away_meanwhile() {
     // It read back to the newest saved pull and no further. Without that pull it would leave a gap, and its mark would
     // tell every later refresh that nothing is missing.
-    let removals: [(&str, bool, fn(&Db)); 4] = [
+    type Removal = fn(&Db);
+    let removals: [(&str, bool, Removal); 4] = [
         ("cleared", false, |db| {
             db.clear_all_history().unwrap();
         }),
@@ -120,27 +121,38 @@ fn a_history_read_while_a_copy_is_brought_back_is_not_taken_for_the_new_one() {
 }
 
 #[test]
-fn a_pull_that_is_saved_while_the_catalog_changes_is_known_afterwards() {
-    for round in 0..8 {
+fn a_pull_that_comes_in_while_the_catalog_changes_is_known_afterwards() {
+    let new = [pull("11", "Brand New")];
+    let refresh = |db: &Db| {
+        db.merge("hk4e", "1", 8, &new).unwrap();
+    };
+    let import = |db: &Db| {
+        db.merge_many(&file("1", 8, new.to_vec())).unwrap();
+    };
+    let restore = |db: &Db| {
+        let copy = db.list_safety_copies().remove(0);
+        db.restore_safety_copy(&copy.id).unwrap();
+    };
+    let ways: [&(dyn Fn(&Db) + Sync); 3] = [&refresh, &import, &restore];
+    for round in 0..12 {
         let folder = Folder::new("catalog-meanwhile");
         let db = folder.open();
-        db.merge("hk4e", "1", 8, &[pull("10", "Jean")]).unwrap();
+        refresh(&db);
+        db.clear_all_history().unwrap();
         // Both wait for the end of another write, and either may be the first after it.
         let writer = db.conn();
         thread::scope(|scope| {
-            let save = || db.clone().merge("hk4e", "1", 8, &[pull("11", "Brand New")]);
+            let save = || ways[round % 3](&db);
             let learn = || {
-                db.clone()
-                    .use_catalog(with_a_new_hero(&["Brand New"]))
-                    .unwrap();
+                db.use_catalog(with_a_new_hero(&["Brand New"])).unwrap();
             };
             let pause = || thread::sleep(std::time::Duration::from_millis(20));
             if round % 2 == 0 {
                 scope.spawn(learn);
                 pause();
-                scope.spawn(move || save().unwrap());
+                scope.spawn(save);
             } else {
-                scope.spawn(move || save().unwrap());
+                scope.spawn(save);
                 pause();
                 scope.spawn(learn);
             }
@@ -148,6 +160,45 @@ fn a_pull_that_is_saved_while_the_catalog_changes_is_known_afterwards() {
             drop(writer);
         });
         let saved = db.pulls_for("hk4e", "1").unwrap();
-        assert_eq!(saved[1].item_id, "10009999", "round {round}");
+        assert_eq!(saved[0].item_id, "10009999", "round {round}");
     }
+}
+
+#[test]
+fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
+    // The file was read when the account was on Asia's clock or not saved at all, and is saved after a refresh.
+    let folder = Folder::new("clock-meanwhile");
+    let db = folder.open();
+    let on_the_servers = "2024-01-01 00:00:00";
+    let read_before = FileAccount {
+        account: AccountPulls {
+            game: Game::Hk4e,
+            uid: "1".into(),
+            tz: 8,
+            pulls: vec![
+                stamped("", "Jean", "2024-01-01 13:00:00"),
+                stamped("", "Diluc", "2024-01-01 14:00:00"),
+            ],
+        },
+        coverage: vec![Stretch {
+            wish_type: "301".into(),
+            from: clock::parse("2024-01-01 13:00:00").unwrap(),
+            to: clock::parse("2024-01-01 15:00:00").unwrap(),
+        }],
+    };
+    db.merge("hk4e", "1", -5, &[stamped("10", "Jean", on_the_servers)])
+        .unwrap();
+    for added in [1, 0] {
+        let saved = db.save_file(std::slice::from_ref(&read_before)).unwrap();
+        assert_eq!(saved[0].added.len(), added);
+    }
+    let times: Vec<String> = db
+        .pulls_for("hk4e", "1")
+        .unwrap()
+        .into_iter()
+        .map(|p| p.time)
+        .collect();
+    assert_eq!(times, [on_the_servers, "2024-01-01 01:00:00"]);
+    let covered = db.coverage(Game::Hk4e, "1").unwrap();
+    assert_eq!(covered[0].from, clock::parse(on_the_servers).unwrap());
 }

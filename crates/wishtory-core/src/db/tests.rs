@@ -1328,4 +1328,5 @@ mod at_once;
 mod gaps;
 mod random;
 mod safety_copies;
+mod speed;
 mod upgrade;

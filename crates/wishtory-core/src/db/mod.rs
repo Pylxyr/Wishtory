@@ -22,7 +22,6 @@ use crate::{
     clock,
     error::AppError,
     identity::{Item, Names},
-    logging::Level,
     models::{Account, Game, Kind, Pull},
     nickname::clean_nickname,
 };
@@ -44,7 +43,8 @@ const READERS: usize = 2;
 pub struct AccountPulls {
     pub game: Game,
     pub uid: String,
-    /// The server's clock, in hours from UTC. A file only gets to say it for an account that is new.
+    /// The clock the times of the pulls are on, in hours from UTC. The game's list has the server's; a file only gets
+    /// to say it for an account that is new.
     pub tz: i32,
     pub pulls: Vec<Pull>,
 }
@@ -55,6 +55,25 @@ pub struct FileAccount {
     pub account: AccountPulls,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
+}
+
+impl FileAccount {
+    /// The same on another clock.
+    fn moved_to(&self, zone: i32) -> Self {
+        let mut moved = self.clone();
+        let by = i64::from(zone - self.account.tz) * 3_600;
+        moved.account.tz = zone;
+        for pull in &mut moved.account.pulls {
+            if let Some(at) = clock::parse(&pull.time) {
+                pull.time = clock::format(at + by);
+            }
+        }
+        for stretch in &mut moved.coverage {
+            stretch.from += by;
+            stretch.to += by;
+        }
+        moved
+    }
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -694,17 +713,12 @@ impl Db {
 
     /// Replaces the whole history with a safety copy. The present one is copied first, so this can be undone too.
     pub fn restore_safety_copy(&self, id: &str) -> Result<(), AppError> {
-        let names = self.names();
         let mut conn = self.conn();
+        let names = self.names();
         let restored = safety::restore(&mut conn, &safety::folder(&self.path), id, &names);
         self.generation.fetch_add(1, Ordering::AcqRel);
         restored?;
         self.removed().push(None);
-        items::identify(&mut conn, &names)?;
-        // Without the note the next restore only makes one copy more than needed.
-        if let Err(e) = safety::note_restored(&conn, id) {
-            wlog!(Level::Warn, "the restored copy was not written down: {e}");
-        }
         Ok(())
     }
 }

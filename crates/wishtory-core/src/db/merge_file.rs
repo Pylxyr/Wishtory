@@ -60,10 +60,10 @@ struct FileMerge<'a> {
     /// Seconds in which the file has the ids of the game. One in a hundred of those looks like a rounded number, which
     /// proves nothing alone.
     with_real_ids: HashSet<Second<'a>>,
-    /// Whether a row of the file was found to be this saved pull.
-    taken: Vec<bool>,
-    /// Saved pulls that turned out to be another one under another name.
-    copies: Vec<usize>,
+    /// The rows of the file that are each saved pull. There are several when the file has it under several names.
+    rows_of: Vec<Vec<usize>>,
+    /// Saved pulls that turned out to be another one under another name, and which one.
+    copies: HashMap<usize, usize>,
     done: Saved,
 }
 
@@ -78,6 +78,10 @@ pub fn save_file(
         return Ok(Saved::default()); // nothing to remember an account for
     }
     let (account, zone) = match merge::account_of(tx, file.game, &file.uid)? {
+        // The file was read before a refresh found out which clock the account is on.
+        Some((_, zone)) if zone != file.tz => {
+            return save_file(tx, names, &from.moved_to(zone));
+        }
         Some(known) => known,
         None => (merge::add_account(tx, file)?, file.tz),
     };
@@ -94,7 +98,6 @@ pub fn save_file(
     let unclear = merge.find_by_id(unclear);
     merge.forget_the_ids_of(&unclear);
     merge.find_by_content();
-    merge.join_rows_the_file_shows_to_be_one();
     merge.refuse_what_the_game_rules_out();
     let changed = merge.write(tx, account)?;
     let done = merge.done;
@@ -141,8 +144,8 @@ impl<'a> FileMerge<'a> {
             owner,
             rows,
             with_real_ids,
-            taken: vec![false; saved.len()],
-            copies: Vec::new(),
+            rows_of: vec![Vec::new(); saved.len()],
+            copies: HashMap::new(),
             saved,
             seconds,
             done: Saved::default(),
@@ -283,7 +286,7 @@ impl<'a> FileMerge<'a> {
                 } else {
                     Fate::Known(known)
                 };
-                self.taken[known] = true;
+                self.rows_of[known].push(at);
             } else {
                 unclear.insert(row.second);
                 self.rows[at].id = "";
@@ -303,65 +306,78 @@ impl<'a> FileMerge<'a> {
         }
     }
 
-    /// Finds the saved pull of a row whose id is not saved: the first one of its second and pool that is the same
-    /// item and that no other row is. Two different ids of the game are two pulls.
+    /// Finds the saved pull of every row whose id is not saved: the first one of its second and pool that is the same
+    /// item and that no other row with this item is. Two different ids of the game are two pulls.
     fn find_by_content(&mut self) {
         for at in 0..self.rows.len() {
             let row = &self.rows[at];
-            if row.fate != Fate::Open {
-                continue;
-            }
-            let real = self.is_the_games(row);
-            let found = self.seconds.get(&row.second).and_then(|rows| {
-                rows.iter().copied().find(|known| {
-                    let saved = &self.saved[*known];
-                    !self.taken[*known]
-                        && is_one_item(&row.item, &saved.item)
-                        && !(real && self.has_the_games_id(saved))
-                })
-            });
-            if let Some(known) = found {
-                self.rows[at].fate = Fate::Known(known);
-                self.taken[known] = true;
-            }
+            let known = match row.fate {
+                Fate::Dropped => continue,
+                Fate::Known(known) => known,
+                Fate::Open => {
+                    let real = self.is_the_games(row);
+                    let of_second = self.seconds.get(&row.second);
+                    let found = of_second.into_iter().flatten().copied().find(|known| {
+                        self.is_free_for(*known, at)
+                            && !(real && self.has_the_games_id(&self.saved[*known]))
+                    });
+                    let Some(known) = found else { continue };
+                    self.rows[at].fate = Fate::Known(known);
+                    self.rows_of[known].push(at);
+                    known
+                }
+            };
+            self.join_what_a_row_shows_to_be_one(at, known);
         }
     }
 
-    /// Sources with different names for an item nobody knows have each saved a pull. A file that knows it by several
-    /// of them says so: its row is every one of these.
-    fn join_rows_the_file_shows_to_be_one(&mut self) {
-        let trust = |row: &Stored| {
+    /// Whether a saved pull can be a row of the file: it is the same item, and no other row with this item is it.
+    fn is_free_for(&self, known: usize, at: usize) -> bool {
+        let item = &self.rows[at].item;
+        !self.copies.contains_key(&known)
+            && is_one_item(item, &self.saved[known].item)
+            && !self.rows_of[known]
+                .iter()
+                .any(|other| is_one_item(item, &self.rows[*other].item))
+    }
+
+    /// Sources with different names for an item nobody knows have each saved a pull. A row that knows it by several of
+    /// them shows it: it is every one of these, and the best one stays.
+    fn join_what_a_row_shows_to_be_one(&mut self, at: usize, known: usize) {
+        let trust = |known: usize| {
+            let row = &self.saved[known];
             if row.source.is_official() {
                 Trust::Official
             } else {
                 Trust::of(&row.id, &row.wish_type, &row.time, self.owner)
             }
         };
-        for row in &mut self.rows {
-            let Fate::Known(mut best) = row.fate else {
+        let mut best = known;
+        let mut names = vec![&self.saved[known].item];
+        let of_second = self.seconds.get(&self.rows[at].second);
+        for other in of_second.into_iter().flatten().copied() {
+            let item = &self.saved[other].item;
+            // Under one name they were two pulls from the beginning.
+            if !self.is_free_for(other, at) || names.iter().any(|name| is_one_item(name, item)) {
                 continue;
-            };
-            // The items the row stands for: one copy under each name.
-            let mut names = vec![&self.saved[best].item];
-            for other in self.seconds.get(&row.second).into_iter().flatten().copied() {
-                let item = &self.saved[other].item;
-                let is_another_name = !self.taken[other]
-                    && is_one_item(&row.item, item)
-                    && !names.iter().any(|name| is_one_item(name, item));
-                let (copy, better) = if trust(&self.saved[other]) < trust(&self.saved[best]) {
-                    (best, other)
-                } else {
-                    (other, best)
-                };
-                // Two records or two ids of the game are two pulls.
-                if is_another_name && trust(&self.saved[copy]) > Trust::OfTheGame {
-                    names.push(item);
-                    self.taken[other] = true;
-                    self.copies.push(copy);
-                    best = better;
-                }
             }
-            row.fate = Fate::Known(best);
+            let (copy, better) = if trust(other) < trust(best) {
+                (best, other)
+            } else {
+                (other, best)
+            };
+            // So are two records and two ids of the game.
+            if trust(copy) <= Trust::OfTheGame {
+                continue;
+            }
+            names.push(item);
+            let rows = std::mem::take(&mut self.rows_of[copy]);
+            for row in &rows {
+                self.rows[*row].fate = Fate::Known(better);
+            }
+            self.rows_of[better].extend(rows);
+            self.copies.insert(copy, better);
+            best = better;
         }
     }
 
@@ -386,15 +402,16 @@ impl<'a> FileMerge<'a> {
         // The saved pulls that change, as they are afterwards.
         let mut after: HashMap<usize, Stored> = HashMap::new();
         for row in &self.rows {
-            if let Fate::Known(at) = row.fate
-                && let Some(better) = self.with_gaps_filled(tx, &mut items, &self.saved[at], row)?
-            {
-                after.insert(at, better);
+            if let Fate::Known(at) = row.fate {
+                let saved = after.get(&at).unwrap_or(&self.saved[at]);
+                if let Some(better) = self.with_gaps_filled(tx, &mut items, saved, row)? {
+                    after.insert(at, better);
+                }
             }
         }
         let own_ids = self.number_the_rows_without_an_id(&mut after);
         // All that change are out of the way before anything takes one of their ids.
-        for at in after.keys().chain(&self.copies) {
+        for at in after.keys().chain(self.copies.keys()) {
             merge::delete(tx, account, &self.saved[*at].id)?;
         }
         for row in after.values() {
@@ -437,11 +454,17 @@ impl<'a> FileMerge<'a> {
     ) -> Result<Option<Stored>, AppError> {
         let game = self.file.game;
         let in_catalog = |item: &Item| self.names.get(game, &item.item_id).is_some();
+        // The game's number of an item says more than another tool's key, and that more than nothing.
+        let says = |item: &Item| {
+            let id = &item.item_id;
+            (
+                !id.is_empty(),
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()),
+            )
+        };
         let names_it = !in_catalog(&saved.item)
             && (in_catalog(&row.item)
-                || (saved.item.item_id.is_empty()
-                    && !row.item.item_id.is_empty()
-                    && same_item(&saved.item, &row.item)));
+                || (says(&row.item) > says(&saved.item) && same_item(&saved.item, &row.item)));
         let better_channel = is_rerun_gacha_type(game.as_str(), &row.pull.gacha_type)
             && row.pull.gacha_type != saved.wish_type
             && row.second.1 == shared_wish_type(game.as_str(), &saved.wish_type);
@@ -518,7 +541,7 @@ impl<'a> FileMerge<'a> {
                 .get(&second)
                 .into_iter()
                 .flatten()
-                .filter(|at| !self.copies.contains(at))
+                .filter(|at| !self.copies.contains_key(at))
                 .filter(|at| self.is_own(after.get(at).unwrap_or(&self.saved[**at])))
                 .map(|at| Numbered::Saved(*at))
                 .collect();

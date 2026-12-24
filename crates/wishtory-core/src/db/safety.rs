@@ -10,7 +10,7 @@
 //! * and every copy that holds more pulls than each newer one, whatever its age: it may be the only one with
 //!   everything in it.
 
-use super::schema;
+use super::{items, schema};
 use crate::{clock, error::AppError, identity::Names, logging::Level};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension,
@@ -334,7 +334,8 @@ pub fn is_damage(e: &rusqlite::Error) -> bool {
     )
 }
 
-/// Puts a copy in the place of everything behind `conn`, in one step. The history as it is now is copied first.
+/// Puts a copy in the place of everything behind `conn`, in one step: whatever fails, or wherever the app is closed, the
+/// history is either the one from before or the whole one of the copy. The one from before is copied first.
 pub fn restore(
     conn: &mut Connection,
     folder: &Path,
@@ -372,6 +373,7 @@ fn bring_back(
     }
     schema::check_not_newer(&copy)?;
     schema::upgrade(&mut copy, names, None)?;
+    items::identify(&mut copy, names)?;
     keep_present(conn, folder, id)?;
     // Pulls that were there twice are settled again by the upgrade. The person was told when it happened first, so
     // the notice stays as it is: still there, or dismissed.
@@ -390,6 +392,7 @@ fn bring_back(
             params![twice, copy_id],
         )?;
     }
+    note_restored(&copy, id)?;
     // Page by page in one transaction, so it does not matter in which state the present file is.
     match Backup::new(&copy, conn)?.step(-1)? {
         StepResult::Done => Ok(()),
@@ -451,8 +454,8 @@ fn state(conn: &Connection) -> rusqlite::Result<String> {
     )
 }
 
-/// Writes down that the history is now the one of a copy.
-pub fn note_restored(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+/// Writes down that a history is the one of a copy.
+fn note_restored(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM restored", [])?;
     conn.execute(
         "INSERT INTO restored (id, safety_copy_id, state) VALUES (1, ?1, ?2)",
