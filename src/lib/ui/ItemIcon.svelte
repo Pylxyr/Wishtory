@@ -2,6 +2,7 @@
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
   import { iconUrls } from '../domain/art';
+  import { isRound } from '../domain/art-shape';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { tip } from './tip.svelte';
@@ -30,7 +31,7 @@
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible }}
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, round: isRound(url) }}
       onload={() => { pictures.loaded(url); arrived = url; }} onerror={() => pictures.failed(url)} />
   {/if}
 </span>
@@ -45,4 +46,5 @@
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
   img.visible { opacity: 1; }
+  img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
 </style>

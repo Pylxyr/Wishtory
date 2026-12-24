@@ -18,9 +18,22 @@ describe('every theme is readable', () => {
       // The live backdrop leaves room for the faintest text that stands straight on it, which is muted.
       expect(contrast(c.gold, c.bg), 'gold on the bare backdrop, beside muted').toBeGreaterThanOrEqual(contrast(c.muted, c.bg));
       expect(contrast(c.accentInk, c.accent), 'the label of a filled button').toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.accentInk, blend(c.accent, c.text, 0.1)), 'and under the pointer').toBeGreaterThanOrEqual(4.5);
+      expect(contrast(c.accent, blend(over(c.panel, c.bg), c.text, 0.08)), 'a link in a row under the pointer').toBeGreaterThanOrEqual(4.5);
       expect(contrast(c.control, over(c.panel, c.bg)), 'the outline of a field').toBeGreaterThanOrEqual(3);
     });
   }
+});
+
+/** Where a colour lies on the wheel, in degrees. */
+function hue(colour: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16)), most = Math.max(r, g, b), range = most - Math.min(r, g, b);
+  return range && 60 * (most === r ? ((g - b) / range + 6) % 6 : most === g ? (b - r) / range + 2 : (r - g) / range + 4);
+}
+
+test('an accent is purple only where the owner chose it, in the themes of 0.8', () => {
+  const purple = THEMES.flatMap((t) => [t.dark.accent, t.light.accent].filter((c) => hue(c) >= 235 && hue(c) <= 300).map((c) => `${t.name} ${c}`));
+  expect(purple).toEqual(['Astral #4a4fd1', 'Violet #a990ff', 'Violet #5a35c8']);
 });
 
 test('"Follow the game" is that game\'s own theme', () => {

@@ -50,9 +50,7 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
   .genshin svg { stroke-linecap: round; }
   path { stroke: var(--track); }
-  /* As on the large dial: soft pity must be seen coming. */
-  .soft { stroke: color-mix(in srgb, #f2bd4b 46%, transparent); }
-  :global([data-mode='light']) .soft { stroke: #ad7000; }
+  .soft { stroke: var(--gold-soft); }
   .lit { stroke: var(--accent); }
   .lit.soft { stroke: var(--gold); }
   .count {

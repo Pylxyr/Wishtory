@@ -57,12 +57,84 @@ describe('toasts', () => {
     expect(toasts.list).toHaveLength(0);
   });
 
-  it('does not repeat itself and never piles up', () => {
-    toasts.error('Same');
-    toasts.error('Same');
+  it('stays as well when it comes while the others are being read', () => {
+    vi.useFakeTimers();
+    toasts.info('One');
+    toasts.hold();
+    toasts.info('Two');
+    vi.advanceTimersByTime(60_000);
+    expect(toasts.list.map((t) => t.text)).toEqual(['One', 'Two']);
+    toasts.release();
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list).toHaveLength(0);
+  });
+
+  it('lets the next one go after the last was closed under the pointer, which never left it', () => {
+    vi.useFakeTimers();
+    toasts.info('One');
+    toasts.hold();
+    toasts.close(toasts.list[0].id);
+    toasts.info('Two');
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list).toHaveLength(0);
+  });
+
+  it('comes to the dialog that is in front, and goes on where that one stood', () => {
+    const [one, two] = [{}, {}], where = () => toasts.list.map((t) => [t.text, t.place === one ? 'one' : t.place === two ? 'two' : 'corner']);
+    toasts.error('Before');
+    const leaveOne = toasts.enter(one), leaveTwo = toasts.enter(two);
+    toasts.error('Inside');
+    expect(where()).toEqual([['Before', 'corner'], ['Inside', 'two']]);
+    leaveTwo();
+    expect(where()).toEqual([['Before', 'corner'], ['Inside', 'one']]);
+    toasts.error('Before');
+    expect(where(), 'said again, it comes to where it can be reached').toEqual([['Inside', 'one'], ['Before', 'one']]);
+    leaveOne();
+    expect(where()).toEqual([['Inside', 'corner'], ['Before', 'corner']]);
+  });
+
+  it('stands in a dialog one at a time, and its time runs only while it does', () => {
+    vi.useFakeTimers();
+    const dialog = {}, stands = () => toasts.inDialog(dialog)?.text, leave = toasts.enter(dialog);
+    toasts.info('First');
+    toasts.error('A problem');
+    toasts.ok('Saved');
+    expect(stands()).toBe('Saved');
+    vi.advanceTimersByTime(10_000);
+    expect([stands(), toasts.list.length], 'the first could not be read yet').toEqual(['A problem', 2]);
+    vi.advanceTimersByTime(60_000);
+    toasts.close(toasts.inDialog(dialog)!.id);
+    expect(stands()).toBe('First');
+    vi.advanceTimersByTime(9_000);
+    expect(stands()).toBe('First');
+    toasts.error('Another problem');
+    toasts.info('First');
+    expect([stands(), toasts.list.length], 'said again, it comes to the front').toEqual(['First', 2]);
+    toasts.error('The last one');
+    leave();
+    expect([stands(), toasts.list.map((t) => t.text)]).toEqual([undefined, ['Another problem', 'First', 'The last one']]);
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list.map((t) => t.text), 'in the corner all can be read').toEqual(['Another problem', 'The last one']);
+  });
+
+  it('does not repeat itself, and lets the oldest go when there are many', () => {
+    toasts.ok('Same');
+    toasts.ok('Same');
     expect(toasts.list).toHaveLength(1);
-    for (let i = 0; i < 9; i++) toasts.error(`Number ${i}`);
+    for (let i = 0; i < 9; i++) toasts.info(`Number ${i}`);
     expect(toasts.list.map((t) => t.text)).toEqual(['Number 5', 'Number 6', 'Number 7', 'Number 8']);
+  });
+
+  it('never pushes out an error, however much comes after it', () => {
+    toasts.info('Older');
+    toasts.error('Not read yet');
+    for (let i = 0; i < 5; i++) toasts.ok(`Number ${i}`);
+    expect(toasts.list.map((t) => t.text)).toEqual(['Not read yet', 'Number 2', 'Number 3', 'Number 4']);
+    for (let i = 0; i < 6; i++) toasts.error(`Problem ${i}`);
+    expect(toasts.list.filter((t) => t.kind === 'error')).toHaveLength(7);
+    toasts.ok('Saved.');
+    expect(toasts.list.at(-1)!.text, 'what somebody just did is always answered').toBe('Saved.');
+    expect(toasts.list.filter((t) => t.kind !== 'error')).toHaveLength(1);
   });
 });
 
@@ -162,12 +234,18 @@ describe('catalog', () => {
     const broken = () => { throw { code: 'other', message: 'Not there.' }; };
     hooks.__wishtoryMock = { get_catalog_status: broken };
     await catalog.load();
-    expect(catalog.error?.message).toBe('Not there.');
+    expect([catalog.statusError?.message, catalog.error], 'items and banners are there').toEqual(['Not there.', null]);
+    hooks.__wishtoryMock = {};
+    await catalog.reloadStatus();
+    expect(catalog.statusError).toBeNull();
     hooks.__wishtoryMock = { get_catalog: broken };
     await expect(catalog.load()).rejects.toMatchObject({ message: 'Not there.' });
     hooks.__wishtoryMock = {};
     await catalog.reload();
     expect(catalog.error).toBeNull();
+    hooks.__wishtoryMock = { get_catalog: broken };
+    await catalog.reload();
+    expect(catalog.trouble).toMatchObject({ what: 'items', error: { message: 'Not there.' } });
   });
 });
 
@@ -214,6 +292,32 @@ describe('startup', () => {
     prefs.appUpdate = { ...prefs.appUpdate!, current: '0.8.0' };
     await startup.run();
     expect(asked()).toBe(2);
+  });
+
+  it('forgets what it knew about the version before, also while nobody can be asked', async () => {
+    const known = { current: '0.8.0', latest: '0.8.1', available: true, url: 'https://example.com', prerelease: false, published_at: '2026-12-01T00:00:00Z' };
+    prefs.appUpdate = known;
+    prefs.appUpdateCheckedAt = Date.now();
+    let seen: unknown = 'not opened';
+    hooks.__wishtoryMock = { check_app_update: () => { throw { code: 'network', message: 'Offline.' }; } };
+    const stop = $effect.root(() => { $effect(() => { if (startup.phase === 'ready' && seen === 'not opened') seen = $state.snapshot(prefs.appUpdate); }); });
+    startup.phase = 'loading';
+    flushSync();
+    await startup.run();
+    stop();
+    expect(seen, 'gone before the first page is there').toBeNull();
+    expect(prefs.appUpdate).toBeNull();
+    hooks.__wishtoryMock = {};
+    await startup.run();
+    expect(prefs.appUpdate, 'and asked about at the next start').toMatchObject({ current: '0.8.1', latest: '0.9.0' });
+  });
+
+  it('asks again when the last time it asked lies in the future', async () => {
+    prefs.appUpdateCheckedAt = Date.now() + 90 * 86_400_000;
+    hooks.__wishtoryCalls = [];
+    await startup.run();
+    expect(hooks.__wishtoryCalls!.some((c) => c.cmd === 'check_app_update')).toBe(true);
+    expect(prefs.appUpdateCheckedAt).toBeLessThanOrEqual(Date.now());
   });
 
   it('tells about a waiting catalog update once', async () => {

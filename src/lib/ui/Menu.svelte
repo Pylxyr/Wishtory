@@ -4,6 +4,8 @@
 
   export interface MenuItem {
     label: string;
+    /** A short figure at the right edge, level with the label: "1,200 pulls". */
+    value?: string;
     /** A second, quieter line. A disabled item says here why it is. */
     detail?: string;
     icon?: IconName;
@@ -23,8 +25,9 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { createAttachmentKey } from 'svelte/attachments';
+  import { session } from '../state/session.svelte';
   import Icon from './Icon.svelte';
   import { place } from './place';
 
@@ -69,8 +72,10 @@
   function close(returnFocus = true) {
     if (!open) return;
     open = false;
-    if (returnFocus) opener.focus();
+    if (returnFocus) opener.focus({ preventScroll: true });
   }
+  // It belongs to the page it was opened on, and to the place its button had then. Another box may scroll meanwhile.
+  $effect(() => { void session.view; untrack(close); });
   function choose(item: MenuItem) {
     close(); // first, so that a dialog this opens hands focus back to the button when it closes
     item.onselect();
@@ -94,8 +99,8 @@
   const outside = (target: EventTarget | null) => target instanceof Node && !menu?.contains(target) && !opener.contains(target);
 </script>
 
-<svelte:window onblur={() => close(false)} onresize={() => close(false)} />
-<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} />
+<svelte:window onblur={() => close()} onresize={() => close()} />
+<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} onscrollcapture={(e) => { if (open && (e.target as Node).contains(opener)) close(); }} />
 
 {@render trigger(triggerProps)}
 {#if open}
@@ -105,7 +110,9 @@
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
         onclick={() => choose(item)} onpointermove={(e) => e.currentTarget.focus()}>
         <span class="mark">{#if item.checked}<Icon name="check" size={1} />{:else if item.icon}<Icon name={item.icon} size={1} />{/if}</span>
-        <span class="words">{item.label}{#if item.detail}<span class="muted small">{item.detail}</span>{/if}</span>
+        <span class="label">{item.label}</span>
+        {#if item.value}<span class="muted small">{item.value}</span>{/if}
+        {#if item.detail}<span class="detail muted small">{item.detail}</span>{/if}
       </button>
     {/each}
   </div>
@@ -118,14 +125,16 @@
     box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
   @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
+  .menu:has(:focus-visible) { animation: none; } /* opened by a key, it is simply there */
   button {
-    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+    display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-control) - var(--space-1)); text-align: left;
   }
   button:focus { outline: none; background: var(--accent); color: var(--accent-ink); }
   button:focus .muted { color: inherit; }
   button:disabled { cursor: default; color: var(--muted); }
-  .mark { width: 1rem; flex: none; }
-  .words { display: grid; overflow-wrap: anywhere; }
+  .mark { display: grid; place-items: center; align-self: start; height: 1lh; } /* on the first line of the words */
+  .label, .detail { overflow-wrap: anywhere; }
+  .detail { grid-column: 2 / -1; }
   hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-1) 0; }
 </style>

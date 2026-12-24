@@ -37,9 +37,12 @@
   .game { font: var(--display-weight) var(--size-body) / 1 var(--font-display); }
   .game span { position: relative; top: var(--display-shift); }
   .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; transition: opacity var(--quick); }
-  .tile:hover::after { opacity: 0.1; }
-  .tile:not(.game, .on):hover { color: var(--text); }
+  @media (hover: hover) and (pointer: fine) {
+    .tile:hover::after { opacity: 0.1; }
+    .tile:not(.game, .on):hover { color: var(--text); }
+  }
   .tile:active { transform: scale(0.97); }
+  .tile[aria-current] { forced-color-adjust: none; } /* its own two colours belong together, also in a contrast theme */
   .on { --surface: var(--accent); color: var(--accent-ink); }
   .dot { position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
   .on .dot { background: var(--accent-ink); }

@@ -17,7 +17,7 @@ const theme = (id: string, name: string, dark: [string, string, string, string],
 /** The three games' own looks first, then the colour themes. Each row: base, accent, text, quiet text. */
 export const THEMES: readonly Theme[] = [
   theme('teyvat', 'Teyvat', ['#0c1020', '#e3cf9c', '#f1eee6', '#aeb2c4'], ['#dfe8f4', '#38568c', '#1a1c26', '#4d5162']),
-  theme('astral', 'Astral', ['#0a0918', '#8ad7ff', '#eef1fa', '#a6aac6'], ['#e4e5f3', '#4048c4', '#1a1c26', '#4d5162']),
+  theme('astral', 'Astral', ['#0a0918', '#8ad7ff', '#eef1fa', '#a6aac6'], ['#e4e5f3', '#4a4fd1', '#1a1c26', '#4d5162']),
   theme('eridu', 'New Eridu', ['#121310', '#d6f633', '#f4f5ee', '#adb0a2'], ['#e9ebe0', '#4d6a00', '#1c1e17', '#50544a']),
   theme('default', 'Graphite', ['#0d1015', '#5aa2ff', '#e9edf2', '#a3acba'], ['#e6eaf0', '#1f5fd0', '#161b22', '#4a5462']),
   theme('ocean', 'Ocean', ['#091418', '#3dc6e8', '#e8f1f4', '#9fb1b8'], ['#dfecf1', '#0a6581', '#121e23', '#445962']),

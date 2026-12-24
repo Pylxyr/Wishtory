@@ -2,7 +2,7 @@ import { asError, backend } from '../backend/client';
 import type { Account, ApiError, HistoryTable, Insights, PoolKey, PoolPity, PoolStars, PullPlan } from '../backend/types.gen';
 import { accounts } from './accounts.svelte';
 import { Answers, type Trouble } from './answers.svelte';
-import { accountKey } from './prefs.svelte';
+import { accountKey, prefs } from './prefs.svelte';
 import { session } from './session.svelte';
 
 /**
@@ -15,13 +15,18 @@ import { session } from './session.svelte';
  */
 class Library {
   #answers = new Answers();
-  /** Why the list of accounts could not be read the last time. */
-  #listError = $state.raw<ApiError | null>(null);
+  /** Why the list of accounts could not be read the last time, so that it is from before the last change. */
+  accountsError = $state.raw<ApiError | null>(null);
 
   get accounts(): readonly Account[] { return accounts.list; }
 
   /** Every pool of the game, in the game's order. */
   pity = $derived(this.#read('pity', (a): Promise<PoolPity[]> => backend.getPity(a.game, a.uid)));
+  /** The pool that is looked at in this game: the one last chosen, or the characters' where there is no such choice. */
+  pool = $derived.by((): PoolPity | null => {
+    const of = (key: PoolKey | undefined) => this.pity?.find((p) => p.pool === key);
+    return of(prefs.poolOf[session.game]) ?? of('character') ?? null;
+  });
   /** Every pull, as columns, newest first. Up to 50,000 rows: filter it in one `$derived` and show it in a `VirtualList`. */
   history = $derived(this.#read('history', (a): Promise<HistoryTable> => backend.getHistory(a.game, a.uid)));
   insights = $derived(this.#read('insights', (a): Promise<Insights> => backend.getInsights(a.game, a.uid)));
@@ -37,7 +42,7 @@ class Library {
 
   /** What this page asked for and did not get: whether older figures stand in its place, and why. */
   #trouble = $derived.by((): Trouble | null => {
-    if (this.#listError) return { error: this.#listError, outdated: true };
+    if (this.accountsError) return { error: this.accountsError, outdated: true };
     if (!session.account) return null;
     const mine = `${accountKey(session.account)}|`;
     return this.#answers.trouble((key) => key.startsWith(mine));
@@ -56,7 +61,7 @@ class Library {
     let listError: ApiError | null = null;
     try { await accounts.load(); } catch (e) { listError = asError(e); }
     const saved = accounts.list.map((a) => `${accountKey(a)}|`);
-    if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.#listError = listError;
+    if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.accountsError = listError;
   }
 
   #read<T>(what: string, get: (account: Account) => Promise<T>): T | null {

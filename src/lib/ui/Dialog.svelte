@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { toasts } from '../state/toasts.svelte';
+  import { fieldOf, giveBack } from './hand-on';
   import IconButton from './IconButton.svelte';
+  import ToastList from './ToastList.svelte';
 
   interface Props {
     open: boolean;
@@ -23,16 +26,63 @@
   }
   let { open = $bindable(), title, children, actions, onclose, confirm = false, locked = false, width = 30 }: Props = $props();
   const id = $props.id();
+  /** Stands for this dialog among the places a short message can come to. */
+  const place = {};
+  const said = $derived(toasts.inDialog(place));
+
+  /**
+   * The field somebody is in stays in view, with its name above it and the words below: also when a message takes room from
+   * the body, and when the words that say what is wrong only come now.
+   */
+  function keepInView(body: HTMLElement) {
+    let field: HTMLElement | undefined, whole: Element | null | undefined, room = { width: Infinity, height: Infinity }; // a message can come before the first size is known
+    const show = () => {
+      if (!field || field !== document.activeElement) return;
+      whole?.scrollIntoView({ block: 'nearest' });
+      field.scrollIntoView({ block: 'nearest' }); // the field itself, where there is no room for all of it
+    };
+    const words = new MutationObserver(show);
+    const size = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (width < room.width || height < room.height) show();
+      room = { width, height };
+    });
+    const came = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement) || !target.matches('input, select, textarea')) return;
+      field = target;
+      fieldOf.set(body.closest('dialog')!, field);
+      whole = field.closest('.field, fieldset') ?? field.closest('label');
+      words.disconnect();
+      if (whole) words.observe(whole, { childList: true, characterData: true, subtree: true });
+      show();
+    };
+    size.observe(body);
+    body.addEventListener('focusin', came);
+    return () => { size.disconnect(); words.disconnect(); };
+  }
+
+  /**
+   * Where a dialog starts: on its first field. Not on a link in its words or on what cannot be used, and in a group of radios on
+   * the chosen one, because Space would change the choice. A page says otherwise with `data-autofocus`.
+   */
+  function start(node: HTMLElement): HTMLElement | null {
+    const usable = ':is(input, select, textarea, button):not(:disabled)';
+    const first = node.querySelector<HTMLElement>(`${usable}[data-autofocus], [data-autofocus] ${usable}`) ?? node.querySelector<HTMLElement>(confirm ? 'footer button' : `.body ${usable}`);
+    const chosen = first?.matches('[type=radio]') && first.closest('fieldset, .body')!.querySelector<HTMLElement>('[type=radio]:checked:not(:disabled)');
+    return chosen || first;
+  }
 
   /** The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. */
   function modal(node: HTMLDialogElement) {
     const before = document.activeElement;
     typed = false;
     node.showModal();
-    if (confirm) node.querySelector<HTMLElement>('footer button')?.focus();
+    const leave = toasts.enter(place);
+    const first = start(node); // not left to the browser, which would start on the box that scrolls when there is little room
+    if (first) first.focus(); else if (document.activeElement?.matches('a')) node.focus();
     return () => {
       node.close();
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      leave();
+      giveBack(before);
     };
   }
   const close = () => { open = false; };
@@ -59,16 +109,18 @@
 
 {#if open}
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
-  <dialog class="cut" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
+  <dialog class="cut" tabindex="-1" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
     <div class="content">
       <h2 {id}>{title}</h2>
-      <div class="body" id="{id}-body">{@render children()}</div>
+      <div class="body" id="{id}-body" {@attach keepInView}>{@render children()}</div>
+      <!-- Only what is in the dialog can be used, so what is said meanwhile stands here, and not over its buttons. -->
+      <div class="said" {@attach (box) => { if (said) box.scrollTop = 0; }}><ToastList list={said ? [said] : []} /></div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
-      <IconButton class="cross" icon="close" label="Close this window" disabled={locked} onclick={close} />
+      <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />
     </div>
   </dialog>
 {/if}
@@ -78,14 +130,19 @@
     max-width: calc(100vw - 2 * var(--space-4)); max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius);
     --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-panel); position: fixed; background: none; color: var(--text); box-shadow: var(--float); animation: rise var(--calm) var(--ease-out);
   }
-  dialog::backdrop { background: rgb(0 0 0 / 0.6); animation: dim var(--calm) var(--ease-out); }
+  dialog::backdrop { background: var(--shade); animation: dim var(--calm) var(--ease-out); }
   @keyframes rise { from { opacity: 0; transform: translateY(0.5rem); } }
   @keyframes dim { from { opacity: 0; } }
-  /* Title and buttons stay in view; a long text scrolls between them. */
+  /* Title, messages and buttons stay in view; a long text scrolls between them. */
   .content { --edge: var(--space-5); display: flex; flex-direction: column; max-height: calc(100vh - 2 * var(--space-4)); }
   h2 { font-size: var(--size-h3); padding: var(--edge) calc(var(--edge) + var(--control-height)) var(--space-3) var(--edge); }
   .content > :global(.cross) { position: absolute; top: calc(var(--edge) - var(--space-2)); right: calc(var(--edge) - var(--space-2)); }
-  .body { display: grid; gap: var(--space-4); overflow: auto; min-height: 0; padding: var(--space-1) var(--edge) var(--edge); }
+  .body { display: grid; gap: var(--space-4); overflow: auto; scroll-padding-block: var(--space-2); min-height: 0; padding: var(--space-1) var(--edge) var(--edge); }
+  .said { flex: none; max-height: 40vh; overflow: auto; }
+  .said:has(:global([data-message])) { padding: var(--space-3) var(--edge) var(--edge); }
+  .body:has(+ .said :global([data-message])) { padding-bottom: var(--space-1); } /* so that what is scrolled ends short of the messages */
   footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--edge); border-top: 1px solid var(--line); }
   @media (max-width: 639.98px), (max-height: 559.98px) { .content { --edge: var(--space-4); } }
+  /* Lower than any real window, so one that was zoomed in: there is no room to keep anything in view, and all of it scrolls. */
+  @media (max-height: 399.98px) { .content { overflow: auto; } .body, .said { flex: none; max-height: none; overflow: visible; } }
 </style>

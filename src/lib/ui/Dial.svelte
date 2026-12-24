@@ -54,9 +54,7 @@
   .dial { position: relative; width: 100%; aspect-ratio: 1; container-type: inline-size; }
   svg { display: block; width: 100%; height: 100%; overflow: visible; }
   path { fill: var(--track); }
-  /* Soft pity must be seen coming, so these stand at 3:1 on the bare backdrop; the ones that are lit are stronger still. */
-  .soft { fill: color-mix(in srgb, #f2bd4b 46%, transparent); }
-  :global([data-mode='light']) .soft { fill: #ad7000; }
+  .soft { fill: var(--gold-soft); }
   .lit { fill: var(--accent); }
   .lit.soft { fill: var(--gold); }
   .lit.four { fill: var(--purple); }

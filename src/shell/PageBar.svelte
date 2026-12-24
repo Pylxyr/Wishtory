@@ -30,15 +30,14 @@
 <style>
   header {
     --row: 4.5rem; --tab-gap: var(--space-5);
-    position: relative; display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 0 var(--space-5); min-height: var(--row); padding: 0 var(--gutter);
+    position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 0 var(--space-5); min-height: var(--row); padding: 0 var(--gutter);
   }
   /* The fade keeps the bar readable over the brightest part of the backdrop without drawing a box. */
   header::before {
     content: ''; position: absolute; inset: 0 0 -3.5rem; z-index: -1; pointer-events: none;
     background: linear-gradient(color-mix(in srgb, var(--bg) 80%, transparent) 30%, color-mix(in srgb, var(--bg) 45%, transparent) 65%, transparent);
   }
-  h1, .tabs { align-self: baseline; } /* on one line, whatever the display face */
-  h1 { top: 0; white-space: nowrap; }
+  h1 { top: 0; white-space: nowrap; } /* everything here stands on one line, whatever the display face */
   @media (max-width: 1279.98px) {
     header { --tab-gap: var(--space-4); column-gap: var(--space-4); }
     h1 { font-size: var(--size-h3); }

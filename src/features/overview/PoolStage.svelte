@@ -52,7 +52,7 @@
   h2 { position: static; grid-column: 1 / -1; justify-self: center; }
   h2 span { position: relative; top: var(--display-shift); }
   h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
-  h2 button:hover { background: var(--hover); }
+  @media (hover: hover) and (pointer: fine) { h2 button:hover { background: var(--hover); } }
   /* The name of the pool is the button, and all of its stage is where it can be clicked. */
   .aside { position: relative; }
   h2 button::after { content: ''; position: absolute; z-index: 1; inset: 0; }

@@ -1,5 +1,7 @@
 import { asError, backend } from '../backend/client';
 import type { ApiError, FetchSummary, GameId, Highlight, RefreshEvent, RefreshProgress } from '../backend/types.gen';
+import { plural } from '../domain/format';
+import { INFO } from '../domain/games';
 import { accounts } from './accounts.svelte';
 import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
@@ -11,10 +13,12 @@ export type RefreshState =
   | { phase: 'idle' }
   | { phase: 'running'; game: GameId; message: string; progress: RefreshProgress | null; cancelling: boolean }
   | { phase: 'done'; game: GameId; summary: FetchSummary }
-  | { phase: 'failed'; game: GameId; error: ApiError }
-  | { phase: 'cancelled'; game: GameId };
+  | { phase: 'failed'; game: GameId; error: ApiError };
 
-/** Reading new pulls from the game. One refresh runs at a time. */
+/** "Genshin: " in front of a message about another game than the one on screen. */
+const named = (game: GameId) => (game === session.game ? '' : `${INFO[game].short}: `);
+
+/** Reading new pulls from the game. One refresh runs at a time. How it ended is said in passing; what has to be read or settled stands above the page. */
 class Refresh {
   state = $state.raw<RefreshState>({ phase: 'idle' });
   /** The 5★ the last refresh added, oldest first, until `clearHighlights()`. The new history is loaded before they appear. */
@@ -40,7 +44,7 @@ class Refresh {
     }
   }
 
-  /** Asks the running refresh to stop. It ends as `cancelled` once the page it is reading has arrived. */
+  /** Asks the running refresh to stop, which it does once the page it is reading has arrived. */
   async cancel(): Promise<void> {
     if (this.state.phase !== 'running' || this.state.cancelling) return;
     this.state = { ...this.state, cancelling: true };
@@ -64,7 +68,11 @@ class Refresh {
       case 'progress': this.state = { ...this.state, message: event.message, progress: event.progress }; break;
       case 'finished': void this.#finish(game, event.summary); break;
       case 'failed': this.state = { phase: 'failed', game, error: event.error }; break;
-      case 'cancelled': this.state = { phase: 'cancelled', game }; break;
+      case 'cancelled':
+        this.state = { phase: 'idle' };
+        toasts.info(`${named(game)}Refresh stopped. Everything saved before is still there.`);
+        break;
+      default: event satisfies never;
     }
   }
 
@@ -75,6 +83,8 @@ class Refresh {
     await library.reload(); // and says itself when the new figures cannot be read
     this.state = { phase: 'done', game, summary };
     this.highlights = summary.highlights;
+    if (summary.added) toasts.ok(`${named(game)}${plural(summary.added, 'new pull')} saved.`);
+    else toasts.info(`${named(game)}No new pulls since the last refresh.`);
   }
 }
 export const refresh = new Refresh();

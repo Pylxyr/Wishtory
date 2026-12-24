@@ -3,10 +3,10 @@
 // E2E_SLOTS=4 leaves more of the PC to others.
 import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
-import { openBrowser, sleep, startApp } from './harness.mjs';
+import { atEverySize, openBrowser, sleep, startApp } from './harness.mjs';
 
 export const app = await startApp();
-let failed = 0;
+let failed = 0, ran = 0;
 
 const queue = [];
 /** Puts a check in line. Each opens a browser of its own, so they run side by side; `slots` is how much of the PC one takes. */
@@ -26,9 +26,16 @@ export const check = (name, { query = '', mock, ...options }, run) => later(name
   } finally { await browser.close(); }
 });
 
+/** A check that goes through every size by itself, in as many windows, and returns a list of what is wrong. */
+export const checkSizes = (name, options) => later(name, 3, async () => {
+  const wrong = await atEverySize(app.url, options);
+  if (wrong.length) throw new Error(wrong.join('\n'));
+});
+
 /** Runs what is in line, the large ones first so that none is left over at the end. */
 async function runAll(only) {
   const waiting = queue.filter(({ name }) => name.includes(only)).sort((a, b) => b.slots - a.slots);
+  if (!waiting.length) { failed++; console.log(`FAIL no check has "${only}" in its name`); }
   const running = new Set();
   let free = Math.max(3, Number(process.env.E2E_SLOTS) || Math.min(8, availableParallelism() >> 1));
   while (waiting.length || running.size) {
@@ -37,7 +44,7 @@ async function runAll(only) {
     const [{ name, slots, run }] = waiting.splice(next, 1);
     free -= slots;
     const done = run(`e2e/out/failed-${queue.findIndex((q) => q.name === name) + 1}.png`).then(
-      () => console.log(`ok   ${name}`),
+      () => { ran++; console.log(`ok   ${name}`); },
       (e) => { failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 20).join('\n     ')}`); }
     ).then(() => { free += slots; running.delete(done); });
     running.add(done);
@@ -60,6 +67,6 @@ export async function becomes(read, value) {
 export async function finish() {
   await runAll(process.argv.slice(2).join(' '));
   app.stop();
-  console.log(failed ? `${failed} failed` : 'all passed');
+  console.log(failed ? `${failed} failed` : `all passed: ${ran}`);
   process.exit(failed ? 1 : 0);
 }

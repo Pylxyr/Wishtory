@@ -111,15 +111,17 @@ export const SIZES = [
 
 /**
  * What does not fit on the screen as it is now, in words; nothing when all is well. It finds what reaches out of the window
- * or needs scrolling sideways, text that is cut off, and text that lies over other text (a menu, a dialog or a message may
- * lie over the page). `oneScreen` also reports a page that has to be scrolled.
+ * or needs scrolling sideways, text that is cut off, text that lies over other text (a menu, a dialog or a message may
+ * lie over the page), and text that is hard to read: in lines far longer than the measure, or centred over several, also
+ * where a line is made of several boxes.
+ * `oneScreen` also reports a page that has to be scrolled.
  */
 export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneScreen) => {
-  const found = [], area = document.querySelector('#page');
+  const found = [], area = document.querySelector('#page') ?? document.querySelector('main'); // the failed start has no page
   const say = (e) => `"${(e.ariaLabel || e.textContent || e.className || e.tagName).toString().trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
   for (const box of [document.documentElement, area]) if (box.scrollWidth > box.clientWidth) found.push(`${box.id || 'the window'} scrolls sideways, ${box.scrollWidth} in ${box.clientWidth}`);
   if (oneScreen && area.scrollHeight > area.clientHeight) found.push(`the page is ${area.scrollHeight} high and has ${area.clientHeight}`);
-  const texts = [];
+  const texts = [], pieces = [];
   const layer = (e) => e.closest('dialog, [popover]');
   /** Whether something that is not see-through lies over `e` here: the head of a list over its rows, a menu over the page. */
   const covered = (e, x, y) => {
@@ -134,24 +136,58 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
     const text = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
     if (!text.length && !e.matches('button, input, select, img')) continue;
     const box = e.getBoundingClientRect();
-    if (box.left < -1 || box.right > innerWidth + 1) found.push(`${say(e)} reaches out of the window`);
-    let top = 0, bottom = innerHeight, reachX = false, reachY = false; // what a scrolling box hides can be scrolled to
+    const cropped = e.matches('.icon img, .painting img'); // a portrait may be larger than its tile, to fill it, and a painting than its mask
+    if (!cropped && (box.left < -1 || box.right > innerWidth + 1)) found.push(`${say(e)} reaches out of the window`);
+    let top = 0, bottom = innerHeight, reachX = false, reachY = false, frame = null; // what a scrolling box hides can be scrolled to
     for (let up = e; up && up !== document.body; up = up.parentElement) {
       const { overflowX, overflowY } = getComputedStyle(up), edge = up.getBoundingClientRect();
       if (overflowY !== 'visible') { top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom); }
       const cutX = !reachX && /hidden|clip/.test(overflowX) && (up === e ? e.scrollWidth > e.clientWidth + 1 : box.right > edge.right + 1);
       const cutY = !reachY && /hidden|clip/.test(overflowY) && (up === e ? e.scrollHeight > e.clientHeight + 4 : box.bottom > edge.bottom + 1);
-      if ((cutX || cutY) && !e.matches('input, select')) { found.push(`${say(e)} is cut off`); break; }
+      if ((cutX || cutY) && !cropped && !e.matches('input, select')) { found.push(`${say(e)} is cut off`); break; }
       reachX ||= /auto|scroll/.test(overflowX); reachY ||= /auto|scroll/.test(overflowY);
+      if (reachX || reachY) frame ??= up;
     }
+    let block = e;
+    while (getComputedStyle(block).display === 'inline') block = block.parentElement;
     for (const node of text) {
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const { left, right, ...whole } of [...range.getClientRects()].map((r) => r.toJSON())) {
+      const rects = [...range.getClientRects()], wide = rects.reduce((sum, r) => sum + r.width, 0), signs = node.data.trim().replace(/\s+/g, ' ').length;
+      for (const { left, right, top, bottom, width } of rects) if (width > 0) pieces.push({ block, frame, layer: layer(e), left, right, top, bottom, signs: (signs * width) / wide });
+      for (const { left, right, ...whole } of rects.map((r) => r.toJSON())) {
         const r = new DOMRect(left, Math.max(top, whole.top), right - left, Math.min(bottom, whole.bottom) - Math.max(top, whole.top)); // as much of it as a scrolling box shows
         if (r.height > 0 && !covered(e, r.x + r.width / 2, r.y + r.height / 2)) texts.push({ e, r, layer: layer(e) });
       }
     }
+  }
+  // What one reads as a line: words side by side, whatever their size and whichever box each stands in.
+  const lines = [];
+  for (const piece of pieces.sort((a, b) => a.left - b.left)) {
+    const high = piece.bottom - piece.top;
+    const line = lines.find(({ last, right }) => last.frame === piece.frame && last.layer === piece.layer && piece.left - right > -2 && piece.left - right < high * 0.4
+      && Math.min(last.bottom, piece.bottom) - Math.max(last.top, piece.top) > Math.min(high, last.bottom - last.top) * 0.5);
+    if (line) Object.assign(line, { last: piece, right: piece.right, signs: line.signs + piece.signs }).blocks.add(piece.block);
+    else lines.push({ last: piece, left: piece.left, right: piece.right, signs: piece.signs, blocks: new Set([piece.block]) });
+  }
+  // About 65 signs a line are meant; words do not break evenly, and a few narrow letters more are no fault.
+  for (const { signs, blocks: [block] } of lines) if (signs > 80.5) found.push(`${say(block)} has ${Math.round(signs)} signs on a line`);
+  for (const box of document.querySelectorAll('textarea')) if (box.checkVisibility() && box.value) {
+    const pen = document.createElement('canvas').getContext('2d'), { font, whiteSpace, paddingLeft, paddingRight } = getComputedStyle(box);
+    pen.font = font;
+    const room = (box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)) / (pen.measureText(box.value).width / box.value.length), longest = Math.max(...box.value.split('\n').map((l) => l.length));
+    const signs = Math.round(/^(pre|nowrap)$/.test(whiteSpace) ? longest : Math.min(longest, room));
+    if (signs > 80) found.push(`${say(box)} has ${signs} signs on a line`);
+  }
+  // Centred by its own style, or by the box it stands in: then the lines share a middle, and none begins where another does.
+  const spread = (all) => Math.max(...all) - Math.min(...all), of = (own) => lines.filter(({ blocks }) => [...blocks].some(own));
+  for (const block of new Set(pieces.map((p) => p.block))) {
+    const own = of((b) => b === block).length;
+    if (own > 1 && getComputedStyle(block).textAlign === 'center' && !block.closest('button')) found.push(`${say(block)} is centred over ${own} lines`);
+  }
+  for (const box of new Set(pieces.map((p) => p.block.parentElement))) {
+    const long = of((b) => b.parentElement === box).filter((l) => l.signs > 25); // a figure with its name below it is not a text
+    if (long.length > 1 && spread(long.map((l) => l.left)) > 8 && spread(long.map((l) => (l.left + l.right) / 2)) < 4) found.push(`${say(box)} is centred over ${long.length} lines`);
   }
   texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => {
     const wide = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), high = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
@@ -175,7 +211,7 @@ export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, a
     return (await Promise.all(sizes.map(async ([width, height]) => {
       const { page, errors } = await openWindow(browser, { still: true, ...options, width, height });
       await page.goto(`${url}/${query}`, { timeout: 90_000 });
-      await page.locator('#page[aria-busy=false]').waitFor({ timeout: 90_000 });
+      await page.locator('#page[aria-busy=false], main.failed').waitFor({ timeout: 90_000 });
       await page.waitForTimeout(300); // until fonts and first answers are there
       await act?.(page, [width, height]);
       if (shots) await page.screenshot({ path: `${shots}-${width}x${height}.png` });

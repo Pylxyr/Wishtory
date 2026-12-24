@@ -44,7 +44,7 @@
 <style>
   .tabs { display: flex; flex-wrap: wrap; column-gap: var(--tab-gap, var(--space-5)); }
   button { position: relative; min-height: var(--control-height); color: var(--muted); font-weight: 500; white-space: nowrap; }
-  button:hover { color: var(--text); }
+  @media (hover: hover) and (pointer: fine) { button:hover { color: var(--text); } }
   button[aria-selected='true'] { color: var(--text); font-weight: 600; }
   /* The bold label keeps its room while it is not selected, so choosing a tab never moves the others. */
   .label { display: inline-grid; }
@@ -64,10 +64,12 @@
     clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
   }
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
+  @media (forced-colors: active) { button::after { --accent: Highlight; } }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--tab-inner, var(--space-3)); padding: var(--tab-padding, var(--space-2) var(--space-4) var(--space-2) var(--space-3)); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
-  .rich button:hover, .rich button[aria-selected='true'] { background: var(--hover); }
+  .rich button[aria-selected='true'] { background: var(--hover); }
+  @media (hover: hover) and (pointer: fine) { .rich button:hover { background: var(--hover); } }
   .rich button:nth-child(n)::after { bottom: -1px; }
   :global([data-game='genshin']) .rich button::after { bottom: -0.375rem; }
   .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--accent); }
