@@ -8,7 +8,7 @@ use crate::{
     error::AppError,
     logging::Level,
     models::{Game, Pull, shared_wish_type},
-    net::{Backoff, Cause, Failure, Http, Limits, NetError, Pause, exchange, http, retry},
+    net::{Backoff, Cause, Failure, Http, Limits, NetError, Pause, http, retry},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -691,7 +691,7 @@ async fn request_page(
         waiting,
         || async {
             let request = server.http.get(&server.base)?.query(&query);
-            let reply = exchange(request, PAGE_LIMITS).await?;
+            let reply = source.server.http.exchange(request, PAGE_LIMITS).await?;
             if !reply.is_success() {
                 return Err(reply.refused().into());
             }

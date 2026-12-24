@@ -6,8 +6,7 @@ use super::{device, oauth::random_token};
 use crate::{
     error::AppError,
     net::{
-        Backoff, CancellationToken, Failure, Http, Limits, NetError, Reply, RequestBuilder,
-        exchange, retry,
+        Backoff, CancellationToken, Failure, Http, Limits, NetError, Reply, RequestBuilder, retry,
     },
 };
 use serde::Deserialize;
@@ -28,8 +27,8 @@ const FILE_FIELDS: &str = "id,name,size,createdTime,appProperties";
 
 /// A short question about files.
 const ANSWER: Limits = Limits::new(8 * 1024 * 1024, Duration::from_secs(60));
-/// Moving a whole backup, also over a slow line.
-const TRANSFER: Duration = Duration::from_mins(15);
+/// Fetching a whole backup, also over a slow line. (A server that goes silent is given up on long before.)
+const DOWNLOAD: Duration = Duration::from_mins(15);
 
 /// Names of the properties a backup file carries. They are the only thing about a backup that is not encrypted.
 mod property {
@@ -185,7 +184,7 @@ impl Drive {
             self.backoff,
             &CancellationToken::new(),
             |_| {},
-            || async { judge(exchange(request()?, limits).await?) },
+            || async { judge(self.http.exchange(request()?, limits).await?) },
         )
         .await
     }
@@ -282,7 +281,7 @@ impl Drive {
         body.extend_from_slice(bytes);
         body.extend_from_slice(format!("\r\n--{boundary}--").as_bytes());
         let reply = self
-            .run(Limits::upload(1 << 20, TRANSFER), || {
+            .run(Limits::upload(1 << 20, body.len()), || {
                 Ok(self
                     .http
                     .post(&self.upload)?
@@ -312,7 +311,7 @@ impl Drive {
         check_id(id)?;
         let url = format!("{}/files/{id}", self.api);
         let reply = self
-            .run(Limits::new(max_bytes, TRANSFER), || {
+            .run(Limits::new(max_bytes, DOWNLOAD), || {
                 Ok(self
                     .http
                     .get(&url)?

@@ -1,8 +1,9 @@
 //! The one place the app reaches the internet from.
 //!
 //! * One client for everything ([`http`]), so connections are reused. It speaks HTTPS only, uses the system's
-//!   proxy settings and asks for compressed answers.
-//! * One request, one bounded answer ([`exchange`]), given up on when the server goes silent.
+//!   proxy settings and asks for compressed answers. When it cannot connect any more a new one takes its place,
+//!   because the proxy may have changed.
+//! * One request, one bounded answer ([`Http::exchange`]), given up on when the server goes silent.
 //! * One way to try again ([`retry`]): growing pauses, `Retry-After`, and a token that stops it at once.
 //! * One error ([`NetError`]) that names the cause and never an address. A history address carries a login key.
 //!
@@ -18,8 +19,8 @@ use reqwest::header;
 use std::{
     error::Error,
     fmt, io,
-    sync::{LazyLock, Once},
-    time::Duration,
+    sync::{Arc, LazyLock, Once, PoisonError, RwLock},
+    time::{Duration, Instant},
 };
 use tokio::time::{sleep, timeout};
 pub use tokio_util::sync::CancellationToken;
@@ -29,6 +30,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A server that sends nothing for this long is given up on. A slow but steady download is not. (reqwest has such
 /// a limit too, but starts it when the request does, which would cut every upload short that takes longer.)
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a client is used at least, however many connections fail.
+const RENEWED_AFTER: Duration = Duration::from_secs(1);
+/// No upload is expected to be slower than this many bytes a second (half a megabit).
+const SLOWEST_UPLOAD: usize = 64 * 1024;
 /// Error pages are only read to find out why; nobody needs more than this of one.
 const MAX_ERROR_BODY: usize = 64 * 1024;
 
@@ -54,47 +59,101 @@ fn client_builder() -> reqwest::ClientBuilder {
         .connect_timeout(CONNECT_TIMEOUT)
 }
 
-/// The shared client. Cheap to clone: every copy uses the same connections.
+/// The app's way to the internet. Cheap to clone: every copy uses the same connections.
 #[derive(Clone)]
-pub struct Http {
+pub struct Http(Arc<Shared>);
+
+struct Shared {
+    build: Box<dyn Fn() -> Result<reqwest::Client, NetError> + Send + Sync>,
+    current: RwLock<Current>,
+    /// The least time between two clients.
+    renewed_after: Duration,
+}
+
+struct Current {
     /// Building fails when the system offers no certificates to check servers with. That is reported by every
     /// request instead of stopping the app, which works offline.
     client: Result<reqwest::Client, NetError>,
+    built: Instant,
 }
 
 /// The app's one HTTP client.
 pub fn http() -> &'static Http {
-    static SHARED: LazyLock<Http> = LazyLock::new(|| Http::build(client_builder()));
+    static SHARED: LazyLock<Http> =
+        LazyLock::new(|| Http::build(RENEWED_AFTER, || finish(client_builder())));
     &SHARED
 }
 
+fn finish(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, NetError> {
+    let builder = builder.redirect(reqwest::redirect::Policy::custom(|attempt| {
+        if redirect_allowed(attempt.previous(), attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop() // the 3xx answer itself is returned, and is not a success
+        }
+    }));
+    Ok(builder.build()?)
+}
+
 impl Http {
-    fn build(builder: reqwest::ClientBuilder) -> Self {
-        let client = builder
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if redirect_allowed(attempt.previous(), attempt.url()) {
-                    attempt.follow()
-                } else {
-                    attempt.stop() // the 3xx answer itself is returned, and is not a success
-                }
-            }))
-            .build()
-            .map_err(NetError::from);
-        Self { client }
+    fn build(
+        renewed_after: Duration,
+        build: impl Fn() -> Result<reqwest::Client, NetError> + Send + Sync + 'static,
+    ) -> Self {
+        let current = Current {
+            client: build(),
+            built: Instant::now(),
+        };
+        Self(Arc::new(Shared {
+            build: Box::new(build),
+            current: RwLock::new(current),
+            renewed_after,
+        }))
     }
 
     /// For a server on this machine: plain HTTP, past any proxy, otherwise the same client.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self::build(client_builder().https_only(false).no_proxy())
+        Self::build(RENEWED_AFTER, || {
+            finish(client_builder().https_only(false).no_proxy())
+        })
+    }
+
+    /// Makes a new client after a connection that could not be made. The proxy is read when a client is made, and the
+    /// person may have switched a VPN or a proxy program on or off since. The certificates are read again too.
+    async fn renew(&self) {
+        let shared = self.0.clone();
+        let renewed = tokio::task::spawn_blocking(move || {
+            {
+                // Many requests fail together when the connection is gone. One new client is enough for all.
+                let mut current = shared
+                    .current
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if current.built.elapsed() < shared.renewed_after {
+                    return;
+                }
+                current.built = Instant::now();
+            }
+            if let Ok(client) = (shared.build)() {
+                let mut current = shared
+                    .current
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner);
+                current.client = Ok(client);
+            }
+        });
+        let _ = renewed.await;
     }
 
     fn request(&self, method: reqwest::Method, url: &str) -> Result<RequestBuilder, NetError> {
-        Ok(self
-            .client
-            .as_ref()
-            .map_err(Clone::clone)?
-            .request(method, url))
+        let current = self
+            .0
+            .current
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let client = current.client.as_ref().map_err(Clone::clone)?;
+        Ok(client.request(method, url))
     }
     pub fn get(&self, url: &str) -> Result<RequestBuilder, NetError> {
         self.request(reqwest::Method::GET, url)
@@ -117,9 +176,28 @@ impl Http {
             backoff,
             &CancellationToken::new(),
             |_| {},
-            || async { Ok(exchange(self.get(url)?, limits).await?.success()?) },
+            || async { Ok(self.exchange(self.get(url)?, limits).await?.success()?) },
         )
         .await
+    }
+
+    /// Sends one request and reads its whole answer, never more than `limits` allow.
+    pub async fn exchange(
+        &self,
+        request: RequestBuilder,
+        limits: Limits,
+    ) -> Result<Reply, NetError> {
+        let sent = timeout(limits.begin, request.timeout(limits.total).send()).await;
+        match sent {
+            Ok(Ok(response)) => read_reply(response, limits).await,
+            Ok(Err(e)) => {
+                if e.is_connect() {
+                    self.renew().await;
+                }
+                Err(e.into())
+            }
+            Err(_) => Err(NetError::new(Cause::Timeout)),
+        }
     }
 }
 
@@ -160,8 +238,10 @@ impl Limits {
             begin: SILENCE_TIMEOUT,
         }
     }
-    /// For a request with a large body: the server answers once it has all of it.
-    pub const fn upload(max_bytes: usize, total: Duration) -> Self {
+    /// For a request with a body of `sent` bytes: the server answers once it has all of it. The time follows the size,
+    /// so that a server that never answers is not waited for as long as the largest upload would take.
+    pub const fn upload(max_bytes: usize, sent: usize) -> Self {
+        let total = Duration::from_secs(60 + (sent / SLOWEST_UPLOAD) as u64);
         Self {
             max_bytes,
             total,
@@ -210,12 +290,7 @@ impl Reply {
     }
 }
 
-/// Sends one request and reads its whole answer, never more than `limits` allow.
-pub async fn exchange(request: RequestBuilder, limits: Limits) -> Result<Reply, NetError> {
-    let silent = |_| NetError::new(Cause::Timeout);
-    let mut response = timeout(limits.begin, request.timeout(limits.total).send())
-        .await
-        .map_err(silent)??;
+async fn read_reply(mut response: reqwest::Response, limits: Limits) -> Result<Reply, NetError> {
     let status = response.status();
     let retry_after = response
         .headers()
@@ -240,7 +315,7 @@ pub async fn exchange(request: RequestBuilder, limits: Limits) -> Result<Reply, 
             Ok(Ok(None)) => break,
             _ if !wanted => break,
             Ok(Err(e)) => return Err(e.into()),
-            Err(e) => return Err(silent(e)),
+            Err(_) => return Err(NetError::new(Cause::Timeout)),
         };
         if body.len() + chunk.len() > max_bytes {
             if wanted {
@@ -540,7 +615,10 @@ mod tests {
         testserver::{Answer, TestServer},
         *,
     };
-    use std::{cell::RefCell, time::Instant};
+    use std::{
+        cell::RefCell,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     const LIMITS: Limits = Limits::new(1000, Duration::from_secs(5));
     const QUICK: Backoff = Backoff {
@@ -613,7 +691,7 @@ mod tests {
         let server = TestServer::start(|_, _| Answer::ok("late").cut_after(1)).await;
         let slow =
             TestServer::start(|_, _| Answer::ok("late").after(Duration::from_secs(30))).await;
-        let plain_http_refused = Http::build(client_builder());
+        let plain_http_refused = Http::build(RENEWED_AFTER, || finish(client_builder()));
         let http = Http::for_tests();
         let hurried = Limits::new(1000, Duration::from_millis(100));
         let cases = [
@@ -639,6 +717,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_upload_gets_the_time_its_size_needs_and_not_more() {
+        let hour = Duration::from_hours(1);
+        let megabytes = |n: usize| Limits::upload(1000, n * 1024 * 1024).total;
+        // An ordinary backup that gets no answer is given up on soon.
+        assert!(megabytes(1) < Duration::from_mins(2));
+        // The largest one still gets through on a slow line (half a megabit a second).
+        assert!(megabytes(64) > Duration::from_secs(64 * 1024 / 64) && megabytes(64) < hour);
+        assert_eq!(Limits::upload(1000, 0).begin, Limits::upload(1000, 0).total);
+    }
+
     #[tokio::test]
     async fn connections_are_reused() {
         let server = TestServer::start(|_, _| Answer::ok("a")).await;
@@ -648,6 +737,33 @@ mod tests {
         }
         assert_eq!(server.count(), 4);
         assert_eq!(server.connections(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_was_switched_off_is_noticed() {
+        // The first client was made while a proxy program ran, which is gone now; so is its port.
+        let gone = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let server = TestServer::start(|_, _| Answer::ok("a")).await;
+        let made = Arc::new(AtomicUsize::new(0));
+        let http = Http::build(Duration::ZERO, {
+            let made = made.clone();
+            move || {
+                let builder = client_builder().https_only(false).no_proxy();
+                finish(match made.fetch_add(1, Ordering::SeqCst) {
+                    0 => builder.proxy(reqwest::Proxy::all(&gone).unwrap()),
+                    _ => builder,
+                })
+            }
+        });
+        // A copy made before, like the one every part of the app holds.
+        let copy = http.clone();
+        let answer = http.download(&server.url, LIMITS, QUICK).await;
+        assert_eq!(answer.unwrap(), b"a");
+        copy.download(&server.url, LIMITS, QUICK).await.unwrap();
+        assert_eq!(made.load(Ordering::SeqCst), 2, "one that works is kept");
     }
 
     #[tokio::test]
@@ -774,7 +890,7 @@ mod tests {
                 |_| waited += 1,
                 || async {
                     let request = http.get(&format!("{}{path}", server.url))?;
-                    Ok(exchange(request, LIMITS).await?.success()?)
+                    Ok(http.exchange(request, LIMITS).await?.success()?)
                 },
             )
             .await;

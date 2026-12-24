@@ -1,7 +1,7 @@
 //! The pictures of items, kept on the disk so that a page does not load them again on every start.
 //!
-//! SAFETY: only pictures from two public hosts are fetched, by addresses made of plain characters, without following
-//! a redirect. A request carries nothing but the address: no cookie, no account, no referrer. What arrives is only
+//! SAFETY: only pictures from one folder each of two public hosts are fetched, by addresses made of plain characters,
+//! without following a redirect. A request carries nothing but the address: no cookie, no account, no referrer. What arrives is only
 //! kept and handed on when its first bytes say that it is a picture.
 
 use crate::{
@@ -17,7 +17,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
@@ -30,11 +30,22 @@ pub fn default_dir() -> PathBuf {
         .join("pictures")
 }
 
-/// The hosts pictures come from. The page's content security policy names the same two.
-const HOSTS: [&str; 2] = ["enka.network", "raw.githubusercontent.com"];
+/// The hosts pictures come from, and the one folder of each that holds them. The second host serves the files of
+/// anybody, so the folder counts as much as the host.
+const SOURCES: [(&str, &str); 2] = [
+    ("enka.network", "ui/"),
+    (
+        "raw.githubusercontent.com",
+        "MadeBaruna/paimon-moe/main/static/images/",
+    ),
+];
 const MAX_ADDRESS: usize = 300;
-/// Downloads at the same time. A page of history shows hundreds of faces.
-const DOWNLOADS: usize = 8;
+/// Downloads from one host at the same time. A page of history shows hundreds of faces.
+const DOWNLOADS: usize = 6;
+/// How long a host that could not be reached is left alone.
+const HOST_RESTS: Duration = Duration::from_secs(30);
+/// How long a picture that is not there is not asked for again. New ones appear with a new version of a game.
+const PICTURE_RESTS: Duration = Duration::from_hours(1);
 
 /// What the cache may take.
 #[derive(Clone, Copy)]
@@ -57,7 +68,7 @@ pub struct Picture {
     pub mime: &'static str,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtError {
     /// Not the address of a picture this app shows.
     Refused,
@@ -74,23 +85,32 @@ pub struct ArtCache {
 
 struct Inner {
     http: Http,
-    /// Where each host is reached. Tests put a server on this machine in the place of both.
-    origins: HashMap<&'static str, String>,
+    hosts: HashMap<&'static str, Host>,
     dir: PathBuf,
     room: Room,
     backoff: Backoff,
-    downloads: Semaphore,
+    /// What just failed, by host or by file name, with the time from which it may be tried again.
+    failed: Mutex<HashMap<String, (Instant, ArtError)>>,
     /// One lock per picture that is being fetched, so that two places asking for it cause one download.
     fetching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Bytes on the disk, once counted.
     used: Mutex<Option<u64>>,
 }
 
-/// `enka.network/ui/UI_AvatarIcon_Ayaka.png` as host and path, or `None` when it is not a picture of the two hosts.
+struct Host {
+    /// Where it is reached. Tests put a server on this machine in the place of both.
+    origin: String,
+    /// Its own turns, so that one that does not answer does not hold up the other.
+    downloads: Semaphore,
+}
+
+/// `enka.network/ui/UI_AvatarIcon_Ayaka.png` as host and path, or `None` when it is not a picture of the two sources.
 /// There is no way to write "..", an escape or a query, so what is asked for is what is written.
 fn parse(address: &str) -> Option<(&'static str, &str)> {
     let (host, path) = address.split_once('/')?;
-    let host = HOSTS.into_iter().find(|known| *known == host)?;
+    let (host, _) = SOURCES
+        .into_iter()
+        .find(|(known, folder)| *known == host && path.starts_with(folder))?;
     let plain = address.len() <= MAX_ADDRESS
         && path
             .bytes()
@@ -123,10 +143,9 @@ fn picture(bytes: Vec<u8>) -> Option<Picture> {
 impl ArtCache {
     /// Nothing is created before the first picture is kept.
     pub fn open(dir: &Path) -> Self {
-        let origins = HOSTS.map(|host| (host, format!("https://{host}")));
         Self::with(
             http().clone(),
-            HashMap::from(origins),
+            |host| format!("https://{host}"),
             dir,
             ROOM,
             Backoff::PICTURE,
@@ -135,19 +154,26 @@ impl ArtCache {
 
     fn with(
         http: Http,
-        origins: HashMap<&'static str, String>,
+        origin: impl Fn(&str) -> String,
         dir: &Path,
         room: Room,
         backoff: Backoff,
     ) -> Self {
+        let hosts = SOURCES.map(|(host, _)| {
+            let reached = Host {
+                origin: origin(host),
+                downloads: Semaphore::new(DOWNLOADS),
+            };
+            (host, reached)
+        });
         Self {
             inner: Arc::new(Inner {
                 http,
-                origins,
+                hosts: HashMap::from(hosts),
                 dir: dir.to_path_buf(),
                 room,
                 backoff,
-                downloads: Semaphore::new(DOWNLOADS),
+                failed: Mutex::default(),
                 fetching: Mutex::default(),
                 used: Mutex::default(),
             }),
@@ -232,19 +258,21 @@ impl Inner {
         path: &str,
         file: &str,
     ) -> Result<Picture, ArtError> {
-        let origin = self.origins.get(host).ok_or(ArtError::Refused)?;
-        let bytes = {
-            let _turn = self.downloads.acquire().await;
+        let found = {
+            self.not_resting(file)?;
+            let source = self.hosts.get(host).ok_or(ArtError::Refused)?;
+            let _turn = source.downloads.acquire().await;
+            // Looked at only now: the host may have stopped answering while this one waited for its turn.
+            self.not_resting(host)?;
             let limits = Limits::new(self.room.picture, Duration::from_mins(1));
-            self.http
-                .download(&format!("{origin}/{path}"), limits, self.backoff)
-                .await
-                .map_err(|e| match e.cause {
-                    Cause::Status(404) => ArtError::Missing,
-                    _ => ArtError::Net(e),
-                })?
+            let address = format!("{}/{path}", source.origin);
+            match self.http.download(&address, limits, self.backoff).await {
+                Ok(bytes) => picture(bytes).ok_or(ArtError::NotAPicture),
+                Err(e) if e.cause == Cause::Status(404) => Err(ArtError::Missing),
+                Err(e) => Err(ArtError::Net(e)),
+            }
         };
-        let picture = picture(bytes).ok_or(ArtError::NotAPicture)?;
+        let picture = found.inspect_err(|e| self.rest(host, file, e))?;
         let (inner, name, bytes) = (self.clone(), file.to_string(), picture.bytes.clone());
         // A full disk costs the next start a download and nothing else.
         let kept = spawn_blocking(move || inner.keep(&name, &bytes)).await;
@@ -252,6 +280,36 @@ impl Inner {
             wlog!(Level::Warn, "a picture could not be kept: {e}");
         }
         Ok(picture)
+    }
+
+    /// The error of the last time when a host or picture is not to be asked again yet.
+    fn not_resting(&self, name: &str) -> Result<(), ArtError> {
+        let failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        match failed.get(name) {
+            Some((until, error)) if Instant::now() < *until => Err(error.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remembers a failure, of the host when it was the connection and of the picture otherwise. Without this a page
+    /// that shows a hundred faces would wait for a host that is away a hundred times.
+    fn rest(&self, host: &str, file: &str, error: &ArtError) {
+        let (name, time) = match error {
+            ArtError::Net(e) => match e.cause {
+                Cause::NoSuchHost
+                | Cause::Connect
+                | Cause::Certificate
+                | Cause::Timeout
+                | Cause::Dropped
+                | Cause::Status(429) => (host, HOST_RESTS),
+                _ => (file, HOST_RESTS),
+            },
+            _ => (file, PICTURE_RESTS),
+        };
+        let now = Instant::now();
+        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        failed.retain(|_, (until, _)| now < *until);
+        failed.insert(name.into(), (now + time, error.clone()));
     }
 
     fn keep(&self, file: &str, bytes: &[u8]) -> io::Result<()> {
@@ -313,19 +371,13 @@ mod tests {
 
     fn cache(server: &TestServer, dir: &Path, room: Room) -> ArtCache {
         // Each host is a folder of the test server, so that a mix-up would show.
-        let origins = HOSTS.map(|host| (host, format!("{}/{host}", server.url)));
+        let origin = |host: &str| format!("{}/{host}", server.url);
         let backoff = Backoff {
             tries: 2,
             first: Duration::from_millis(1),
             longest: Duration::from_millis(5),
         };
-        ArtCache::with(
-            Http::for_tests(),
-            HashMap::from(origins),
-            dir,
-            room,
-            backoff,
-        )
+        ArtCache::with(Http::for_tests(), origin, dir, room, backoff)
     }
 
     async fn pictures() -> TestServer {
@@ -333,42 +385,53 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_picture_addresses_of_the_two_hosts_are_accepted() {
+    fn only_plain_addresses_of_pictures_the_app_shows_are_accepted() {
+        const PAIMON: &str = "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images";
         for good in [
             "enka.network/ui/UI_AvatarIcon_Ayaka.png",
             "enka.network/ui/hsr/SpriteOutput/AvatarRoundIcon/1001.png",
-            "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/weapons/a_b.png",
-            "enka.network/x.webp",
-            "enka.network/x.y-2.jpg",
+            "enka.network/ui/x.webp",
+            "enka.network/ui/x.y-2.jpg",
+            &format!("{PAIMON}/weapons/a_b.png"),
         ] {
             assert!(parse(good).is_some(), "{good}");
         }
-        let long = format!("enka.network/{}.png", "x".repeat(300));
+        let long = format!("enka.network/ui/{}.png", "x".repeat(300));
         for bad in [
             "",
             "enka.network",
             "enka.network/",
-            "enka.network/.png",
+            "enka.network/ui/",
+            "enka.network/ui/.png",
             "example.com/ui/a.png",
-            "enka.network.example.com/a.png",
-            "ENKA.NETWORK/a.png",
-            "enka.network:8080/a.png",
-            "me@enka.network/a.png",
-            "https://enka.network/a.png",
-            "enka.network//a.png",
-            "enka.network/../a.png",
+            "enka.network.example.com/ui/a.png",
+            "ENKA.NETWORK/ui/a.png",
+            "enka.network:8080/ui/a.png",
+            "me@enka.network/ui/a.png",
+            "https://enka.network/ui/a.png",
+            "enka.network//ui/a.png",
+            "enka.network/ui//a.png",
+            "enka.network/ui/../a.png",
             "enka.network/ui/../../a.png",
-            "enka.network/%2e%2e/a.png",
-            "enka.network/a b.png",
-            "enka.network/a.png?x=1",
-            "enka.network/a?b.png",
-            "enka.network/a#b.png",
-            "enka.network/a\\b.png",
-            "enka.network/a.svg",
-            "enka.network/a.html",
-            "enka.network/a.PNG",
-            "enka.network/png",
-            "enka.network/ü.png",
+            "enka.network/ui/%2e%2e/a.png",
+            "enka.network/ui/a b.png",
+            "enka.network/ui/a.png?x=1",
+            "enka.network/ui/a?b.png",
+            "enka.network/ui/a#b.png",
+            "enka.network/ui/a\\b.png",
+            "enka.network/ui/a.svg",
+            "enka.network/ui/a.html",
+            "enka.network/ui/a.PNG",
+            "enka.network/ui/png",
+            "enka.network/ui/ü.png",
+            // Other places on the same hosts. Anybody can put files on the second one, and a script that got into the
+            // page could name what it saw in the address.
+            "enka.network/api/uid/100000001.png",
+            "enka.network/uix/a.png",
+            "raw.githubusercontent.com/somebody/else/main/history-of-100000001.png",
+            "raw.githubusercontent.com/MadeBaruna/paimon-moe/other/static/images/a.png",
+            "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/a.png",
+            &format!("{PAIMON}/../../a.png"),
             long.as_str(),
         ] {
             assert!(parse(bad).is_none(), "{bad}");
@@ -389,10 +452,10 @@ mod tests {
         assert_eq!(again.get("enka.network/ui/a.png").await, Ok(first));
         assert_eq!(server.count(), 1);
         again
-            .get("raw.githubusercontent.com/ui/a.png")
+            .get("raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/a.png")
             .await
             .unwrap();
-        assert_eq!(server.count(), 2, "the same path at the other host");
+        assert_eq!(server.count(), 2, "the same name at the other host");
     }
 
     #[tokio::test]
@@ -413,7 +476,7 @@ mod tests {
             TestServer::start(|_, _| Answer::ok(PNG).after(Duration::from_millis(50))).await;
         let dir = Scratch::new("art-twice");
         let art = cache(&server, &dir, ROOM);
-        let get = || art.get("enka.network/a.png");
+        let get = || art.get("enka.network/ui/a.png");
         let (a, b, c) = tokio::join!(get(), get(), get());
         assert!(a.is_ok() && a == b && b == c);
         assert_eq!(server.count(), 1);
@@ -424,20 +487,20 @@ mod tests {
     async fn what_is_not_a_picture_is_neither_shown_nor_kept() {
         let server = TestServer::start(|seen, _| match seen.path() {
             // The host's own claims about the contents do not count.
-            "/enka.network/page.png" => {
+            "/enka.network/ui/page.png" => {
                 Answer::ok("<html><script>").header("content-type", "image/png")
             }
-            "/enka.network/drawing.png" => Answer::ok("<svg onload='x()'/>"),
-            "/enka.network/animation.png" => Answer::ok("GIF89a...."),
-            "/enka.network/empty.png" => Answer::ok(""),
-            "/enka.network/gone.png" => Answer::new(404, PNG),
-            "/enka.network/moved.png" => {
-                Answer::new(302, "").header("location", "/enka.network/a.png")
+            "/enka.network/ui/drawing.png" => Answer::ok("<svg onload='x()'/>"),
+            "/enka.network/ui/animation.png" => Answer::ok("GIF89a...."),
+            "/enka.network/ui/empty.png" => Answer::ok(""),
+            "/enka.network/ui/gone.png" => Answer::new(404, PNG),
+            "/enka.network/ui/moved.png" => {
+                Answer::new(302, "").header("location", "/enka.network/ui/a.png")
             }
-            "/enka.network/busy.png" => Answer::new(503, ""),
-            "/enka.network/large.png" => Answer::ok([PNG, &[0; 100]].concat()),
-            "/enka.network/photo.png" => Answer::ok(b"\xff\xd8\xff\xe0 jpeg".to_vec()),
-            "/enka.network/small.png" => Answer::ok(b"RIFF\x10\0\0\0WEBPVP8 ".to_vec()),
+            "/enka.network/ui/busy.png" => Answer::new(503, ""),
+            "/enka.network/ui/large.png" => Answer::ok([PNG, &[0; 100]].concat()),
+            "/enka.network/ui/photo.png" => Answer::ok(b"\xff\xd8\xff\xe0 jpeg".to_vec()),
+            "/enka.network/ui/small.png" => Answer::ok(b"RIFF\x10\0\0\0WEBPVP8 ".to_vec()),
             other => panic!("nobody asked for {other}"),
         })
         .await;
@@ -447,7 +510,7 @@ mod tests {
             ..ROOM
         };
         let art = cache(&server, &dir, room);
-        let get = async |name: &str| art.get(&format!("enka.network/{name}.png")).await;
+        let get = async |name: &str| art.get(&format!("enka.network/ui/{name}.png")).await;
         for name in ["page", "drawing", "animation", "empty"] {
             assert_eq!(get(name).await, Err(ArtError::NotAPicture), "{name}");
         }
@@ -482,7 +545,7 @@ mod tests {
         let get = async |n: u32| {
             // Two uses in one tick of the file system's clock could not be told apart.
             tokio::time::sleep(Duration::from_millis(15)).await;
-            art.get(&format!("enka.network/{n}.png")).await.unwrap();
+            art.get(&format!("enka.network/ui/{n}.png")).await.unwrap();
             server.count()
         };
         for n in 0..10 {
@@ -507,14 +570,67 @@ mod tests {
         let server = pictures().await;
         let dir = Scratch::new("art-damaged");
         let art = cache(&server, &dir, ROOM);
-        art.get("enka.network/a.png").await.unwrap();
+        art.get("enka.network/ui/a.png").await.unwrap();
         fs::write(dir.join(&dir.names()[0]), b"cut short").unwrap();
-        assert_eq!(art.get("enka.network/a.png").await.unwrap().bytes, PNG);
+        assert_eq!(art.get("enka.network/ui/a.png").await.unwrap().bytes, PNG);
         assert_eq!(server.count(), 2);
-        assert_eq!(art.get("enka.network/a.png").await.unwrap().bytes, PNG);
+        assert_eq!(art.get("enka.network/ui/a.png").await.unwrap().bytes, PNG);
         assert_eq!(server.count(), 2);
         // Nothing can be written where a file is in the way.
         let blocked = cache(&server, &dir.file("not-a-folder", ""), ROOM);
-        assert!(blocked.get("enka.network/a.png").await.is_ok());
+        assert!(blocked.get("enka.network/ui/a.png").await.is_ok());
+    }
+
+    const OTHER: &str =
+        "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/other.png";
+
+    #[tokio::test]
+    async fn a_host_that_does_not_answer_does_not_hold_up_the_other() {
+        let server = TestServer::start(|seen, _| {
+            let hangs = seen.path().starts_with("/enka.network");
+            Answer::ok(PNG).after(Duration::from_secs(if hangs { 600 } else { 0 }))
+        })
+        .await;
+        let dir = Scratch::new("art-hangs");
+        let art = Arc::new(cache(&server, &dir, ROOM));
+        for n in 0..100 {
+            let art = art.clone();
+            tokio::spawn(async move { art.get(&format!("enka.network/ui/{n}.png")).await });
+        }
+        while server.count() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let other = tokio::time::timeout(Duration::from_secs(5), art.get(OTHER)).await;
+        assert!(other.expect("it had to wait").is_ok());
+    }
+
+    #[tokio::test]
+    async fn what_failed_is_not_asked_for_again_at_once() {
+        let server = TestServer::start(|seen, _| {
+            if seen.path().ends_with("gone.png") {
+                Answer::new(404, "")
+            } else if seen.path().starts_with("/enka.network") {
+                Answer::ok(PNG).cut_after(3)
+            } else {
+                Answer::ok(PNG)
+            }
+        })
+        .await;
+        let dir = Scratch::new("art-failed");
+        let art = cache(&server, &dir, ROOM);
+        for _ in 0..5 {
+            assert_eq!(
+                art.get("enka.network/ui/gone.png").await,
+                Err(ArtError::Missing)
+            );
+        }
+        assert_eq!(server.count(), 1, "a picture the host does not have");
+        // The connection breaks: the host is left alone for a while, whichever picture is next.
+        for n in 0..20 {
+            let address = format!("enka.network/ui/{n}.png");
+            assert!(matches!(art.get(&address).await, Err(ArtError::Net(_))));
+        }
+        assert_eq!(server.count(), 1 + 2, "one picture, tried twice");
+        assert!(art.get(OTHER).await.is_ok(), "the other host works");
     }
 }

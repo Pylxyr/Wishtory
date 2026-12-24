@@ -8,9 +8,7 @@
 
 use crate::{
     error::AppError,
-    net::{
-        Backoff, CancellationToken, Cause, Failure, Http, Limits, NetError, Reply, exchange, retry,
-    },
+    net::{Backoff, CancellationToken, Cause, Failure, Http, Limits, NetError, Reply, retry},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
@@ -197,7 +195,9 @@ impl OAuth {
     }
 
     async fn post(&self, url: &str, form: &[(&str, &str)]) -> Result<Reply, NetError> {
-        exchange(self.http.post(url)?.form(form), ANSWER).await
+        self.http
+            .exchange(self.http.post(url)?.form(form), ANSWER)
+            .await
     }
 
     pub fn authorization_url(
