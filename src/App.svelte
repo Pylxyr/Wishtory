@@ -95,5 +95,5 @@
   .page:focus-visible { outline-offset: -2px; }
   @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
   @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
-  main.failed { position: relative; display: grid; place-content: center; height: 100%; padding: var(--gutter); }
+  main.failed { position: relative; grid-template: none; place-content: center; height: 100%; padding: var(--gutter); }
 </style>

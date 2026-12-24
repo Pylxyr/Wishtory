@@ -6,7 +6,7 @@ import { availableParallelism } from 'node:os';
 import { atEverySize, misfits, openBrowser, startApp } from './harness.mjs';
 
 const app = await startApp();
-let failed = 0;
+let failed = 0, ran = 0;
 
 const queue = [];
 /** Puts a check in line. Each opens a browser of its own, so they run side by side; `slots` is how much of the PC one takes. */
@@ -29,6 +29,7 @@ const check = (name, { query = '', mock, ...options }, run) => later(name, 1, as
 /** Runs what is in line, the large ones first so that none is left over at the end. */
 async function runAll(only) {
   const waiting = queue.filter(({ name }) => name.includes(only)).sort((a, b) => b.slots - a.slots);
+  if (!waiting.length) { failed++; console.log(`FAIL no check has "${only}" in its name`); }
   const running = new Set();
   let free = Math.max(3, Number(process.env.E2E_SLOTS) || Math.min(8, availableParallelism() >> 1));
   while (waiting.length || running.size) {
@@ -37,7 +38,7 @@ async function runAll(only) {
     const [{ name, slots, run }] = waiting.splice(next, 1);
     free -= slots;
     const done = run(`e2e/out/failed-${queue.findIndex((q) => q.name === name) + 1}.png`).then(
-      () => console.log(`ok   ${name}`),
+      () => { ran++; console.log(`ok   ${name}`); },
       (e) => { failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 20).join('\n     ')}`); }
     ).then(() => { free += slots; running.delete(done); });
     running.add(done);
@@ -280,6 +281,13 @@ check('a switch and the buttons of a message stand at the edge of their box', { 
   });
   assert.ok(gaps.length >= 5, String(gaps));
   assert.deepEqual(gaps.filter((g) => g !== 0), []);
+});
+
+check('the arrow of a select field stands inside its box, in the middle of its height', { query: '?gallery' }, async (page) => {
+  await page.getByLabel('Theme').waitFor();
+  const [box, sign] = await page.getByLabel('Theme').evaluate((e) => [e, e.parentElement.querySelector('svg')].map((x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, height: r.height }; }));
+  assert.ok(sign.top > box.top && sign.bottom < box.bottom && sign.right < box.right, JSON.stringify({ box, sign }));
+  assert.ok(Math.abs((sign.top + sign.bottom) - (box.top + box.bottom)) <= 2, 'in the middle of its height');
 });
 
 check('tabs work with the keyboard', {}, async (page) => {
@@ -757,6 +765,8 @@ check('the first start and a start that fails', { query: '?accounts=0' }, async 
   await page.getByRole('heading', { name: 'Wishtory could not start' }).waitFor();
   await page.getByText('The data folder cannot be opened.').waitFor();
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
+  const { top, bottom } = await page.locator('main > *').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: innerHeight - r.bottom }; });
+  assert.ok(Math.abs(top - bottom) <= 2, `in the middle of the window, not ${top} above and ${bottom} below`);
 });
 
 check('the hidden window is shown once, in the colour of its page, with the page in it or its outline', { prefs: { mode: 'light' } }, async (page) => {
@@ -1014,5 +1024,5 @@ check('numbers count to the right end', { query: '?gallery' }, async (page) => {
 
 await runAll(process.argv.slice(2).join(' '));
 app.stop();
-console.log(failed ? `${failed} failed` : 'all passed');
+console.log(failed ? `${failed} failed` : `all passed: ${ran}`);
 process.exit(failed ? 1 : 0);

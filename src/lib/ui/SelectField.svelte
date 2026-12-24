@@ -24,7 +24,7 @@
 
 <style>
   .box { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
-  .box > * { grid-area: 1 / 1; }
+  .box > :global(*) { grid-area: 1 / 1; }
   .box > :global(svg) { justify-self: end; margin-right: var(--space-3); color: var(--muted); pointer-events: none; }
   select.control { appearance: none; padding-right: calc(2 * var(--space-3) + 1rem); text-overflow: ellipsis; }
   /* The list itself is drawn by the system, which does not know the theme. */
