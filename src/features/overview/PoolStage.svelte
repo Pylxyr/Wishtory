@@ -21,7 +21,7 @@
 <div class={['stage', { aside }]}>
   <div class="inside">
     {#if aside}<h2><button type="button" onclick={aside.choose}>{aside.title}</button></h2>{/if}
-    <Figures {stage} last={pity?.recent_fives[0] ?? null} />
+    <Figures {stage} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
     {#if instead}{@render instead()}
     {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={!stage.featured.length} aside={!!aside} nameOf={(id) => catalog.itemById(id)?.name} />{/if}
   </div>

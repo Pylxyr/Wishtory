@@ -3,6 +3,7 @@
   import { artUrls } from '../../lib/domain/art';
   import { beside, castOf, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
+  import { motionOn } from '../../lib/motion';
   import { measureArt } from '../../lib/scene';
   import { catalog, library, pictures, prefs, rem, scenery, session } from '../../lib/state';
   import { Tabs } from '../../lib/ui';
@@ -29,6 +30,12 @@
   const tall = $derived(height / rem.px);
   const row = $derived(stages.length ? beside(casts, chosen, { width: width / rem.px, height: tall }) : []);
 
+  /** Where the pointer is, from -1 to 1 across the window. The art leans that way. */
+  let lean = $state.raw({ x: 0, y: 0 });
+  function follow({ pointerType, clientX, clientY }: PointerEvent) {
+    if (pointerType === 'mouse' && motionOn()) lean = { x: (clientX / innerWidth) * 2 - 1, y: (clientY / innerHeight) * 2 - 1 };
+  }
+
   /** The light on the stage has the colours of who stands on it: of the first two, or both of the one that is there. */
   const onStage = $derived.by(() => {
     const tab = tabs[chosen];
@@ -48,6 +55,9 @@
   });
 </script>
 
+<svelte:window onpointermove={follow} />
+<svelte:document onpointerleave={() => { lean = { x: 0, y: 0 }; }} />
+
 <div class="overview">
   {#if tabs.length}
     <div class={['strip', { many: tabs.length > 4 }]}>
@@ -55,7 +65,7 @@
         {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh} />{/snippet}
       </Tabs>
     </div>
-    <div class={['stages', { crowd: casts[chosen].faces > 2 }]} bind:clientWidth={width} bind:clientHeight={height}>
+    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { crowd: casts[chosen].faces > 2 }]} bind:clientWidth={width} bind:clientHeight={height}>
       <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
       <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={roomOf(casts[chosen], tall)}>
         <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />

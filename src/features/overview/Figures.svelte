@@ -9,8 +9,8 @@
   import { Art } from '../../lib/ui';
   import { nextWords } from './words';
 
-  interface Props { stage: Stage; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null }
-  let { stage, last }: Props = $props();
+  interface Props { stage: Stage; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
+  let { stage, last, level }: Props = $props();
 
   const nameOf = (id: string) => catalog.itemById(id)?.name;
   const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) ?? `New ${session.info.r5}` }))
@@ -25,7 +25,7 @@
   {#each faces as face, i (i)}
     <div class="face" style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
-      {#if face.name}<h2>{face.name}</h2>{/if}
+      {#if face.name}<svelte:element this={`h${level}`} class="who">{face.name}</svelte:element>{/if}
     </div>
   {/each}
   {#each groups as { banner, from, count }, line (banner.id)}
@@ -48,14 +48,15 @@
     text-align: center;
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
-  .place { min-width: 0; min-height: 0; }
-  h2 { padding: 0 var(--space-1); }
+  /* The art leans toward the pointer, at most six pixels. */
+  .place { min-width: 0; min-height: 0; translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
+  .who { position: relative; top: var(--display-shift); padding: 0 var(--space-1); font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); text-wrap: balance; }
   p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); text-wrap: balance; }
   .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
   .below { grid-row: 4; grid-column: 1 / -1; }
   .time { color: var(--text); font-size: var(--size-h3); }
   .next { color: var(--muted); font-size: var(--size-small); }
-  @container stage (width < 60rem) or (height < 40rem) { .crowd h2 { font-size: var(--size-h3); } }
+  @container stage (width < 60rem) or (height < 40rem) { .crowd .who { font-size: var(--size-h3); } }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container stage (aspect-ratio < 0.8) {
@@ -66,5 +67,5 @@
     .split .below { grid-row: auto; }
   }
   /* Captions go first where it is low. */
-  @container stage (height < 27rem) { .name, .next { display: none; } h2 { font-size: var(--size-h3); } .crowd h2 { font-size: var(--size-body); } }
+  @container stage (height < 27rem) { .name, .next { display: none; } .who { font-size: var(--size-h3); } .crowd .who { font-size: var(--size-body); } }
 </style>

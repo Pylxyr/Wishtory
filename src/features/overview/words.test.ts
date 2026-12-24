@@ -13,7 +13,7 @@ const pool = (p: Partial<PoolPity>): PoolPity => ({
 test('a pool is called by the game’s own name for it, without the words all of them share', () => {
   const names = {
     'Character Event Wish': 'Character', 'Light Cone Event Warp': 'Light Cone', 'Stellar Warp': 'Stellar', 'Exclusive Channel': 'Exclusive', 'Bangboo Channel': 'Bangboo',
-    'Collaboration Light Cone Warp': 'Collaboration Light Cone', 'Exclusive Rescreening': 'Exclusive Rescreening', "Beginners' Wish": "Beginners'", Wish: 'Wish'
+    'Collaboration Light Cone Warp': 'Collaboration Light Cone', 'Exclusive Rescreening': 'Rescreening', 'W-Engine Reverberation': 'Reverberation', "Beginners' Wish": "Beginners'", Wish: 'Wish'
   };
   for (const [label, short] of Object.entries(names)) expect(shortPool(label)).toBe(short);
 });

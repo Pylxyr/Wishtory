@@ -4,13 +4,14 @@
   import { Button } from '../../lib/ui';
 
   const { short, wish, r5, howTo } = $derived(session.info);
+  const inGame = $derived(`In ${short}, ${howTo[0].toLowerCase()}${howTo.slice(1)}`);
 </script>
 
 <div class="begin">
   <h2>{session.account ? `${session.accountName} has no saved pulls yet` : `See how close your next ${r5} is`}</h2>
   <p>Wishtory reads your {wish} history from {short} on this PC, keeps it, and shows how far you are on every banner.</p>
   <ol>
-    <li>{howTo}</li>
+    <li>{inGame}</li>
     <li>Come back here and refresh.</li>
   </ol>
   <div class="ways">

@@ -6,8 +6,8 @@ import { percent } from '../../lib/domain/format';
 import { INFO } from '../../lib/domain/games';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
 
-/** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. */
-export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '');
+/** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. The rerun pools of Zenless have a word of their own. */
+export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '').replace(/^.* (?=(Rescreening|Reverberation)$)/, '');
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
