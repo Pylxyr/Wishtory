@@ -165,10 +165,15 @@ fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
         let judge = Judge::new(rules.game(Game::Hkrpg), &index, zone);
         // Himeko is in the permanent pool, but she is what this banner is about.
         let himeko = moment(Pool::Character, opens, "1003");
-        assert!(!judge.lost(himeko, "Himeko", index.place(himeko)), "{zone}");
+        assert_eq!(
+            judge.lost(himeko, "Himeko", index.place(himeko)),
+            Some(false),
+            "{zone}"
+        );
         let earlier = moment(Pool::Character, before, "1003");
-        assert!(
+        assert_eq!(
             judge.lost(earlier, "Himeko", index.place(earlier)),
+            Some(true),
             "{zone}"
         );
     }
@@ -403,12 +408,20 @@ fn placing_twenty_thousand_pulls_is_fast() {
 // ---- Lost or not ----
 
 /// Whether the bundled rules and banner list call this 5★ a loss.
-fn lost(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
+fn verdict(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> Option<bool> {
     let list = BannerSet::bundled().banners;
     let rules = RuleSet::bundled();
     let index = BannerIndex::new(&list, game, zone);
     let pull = moment(pool, time, item_id);
     Judge::new(rules.game(game), &index, zone).lost(pull, "", index.place(pull))
+}
+
+fn lost(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
+    verdict(game, zone, pool, item_id, time) == Some(true)
+}
+
+fn featured(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
+    verdict(game, zone, pool, item_id, time) == Some(false)
 }
 
 #[test]
@@ -420,7 +433,7 @@ fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
             "{item}"
         );
         assert!(
-            !lost(Game::Hkrpg, 8, Pool::Character, item, "2025-04-01 12:00:00"),
+            featured(Game::Hkrpg, 8, Pool::Character, item, "2025-04-01 12:00:00"),
             "{item} was limited"
         );
     }
@@ -431,7 +444,7 @@ fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
         "1102",
         "2025-06-01 12:00:00"
     ));
-    assert!(!lost(
+    assert!(featured(
         Game::Hkrpg,
         8,
         Pool::Character,
@@ -443,7 +456,7 @@ fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
 #[test]
 fn permanent_items_pulled_while_featured_are_not_losses() {
     // Skyward Atlas (14501) was a rate-up weapon in version 1.2 (2020-12-23 to 2021-01-12).
-    assert!(!lost(
+    assert!(featured(
         Game::Hk4e,
         8,
         Pool::Weapon,
@@ -459,7 +472,7 @@ fn permanent_items_pulled_while_featured_are_not_losses() {
     ));
     // Tighnari (10000069) headlined the 3.0 banner (2022-08-24 to 2022-09-09), before he
     // joined the permanent pool.
-    assert!(!lost(
+    assert!(featured(
         Game::Hk4e,
         8,
         Pool::Character,
@@ -488,12 +501,12 @@ fn a_banner_that_opens_with_a_version_is_open_the_evening_before_in_america() {
             None,
         )
     };
-    assert!(!tighnari(-5, "2022-08-23 22:30:00"));
-    assert!(tighnari(-5, "2022-08-23 21:30:00"));
-    assert!(tighnari(8, "2022-08-23 22:30:00"));
-    assert!(!tighnari(8, "2022-08-24 11:00:00"));
+    assert_eq!(tighnari(-5, "2022-08-23 22:30:00"), Some(false));
+    assert_eq!(tighnari(-5, "2022-08-23 21:30:00"), Some(true));
+    assert_eq!(tighnari(8, "2022-08-23 22:30:00"), Some(true));
+    assert_eq!(tighnari(8, "2022-08-24 11:00:00"), Some(false));
     // The published list, which knows the hours, says the same about that evening.
-    assert!(!lost(
+    assert!(featured(
         Game::Hk4e,
         -5,
         Pool::Character,
@@ -505,9 +518,9 @@ fn a_banner_that_opens_with_a_version_is_open_the_evening_before_in_america() {
 #[test]
 fn the_hour_a_banner_closed_counts_not_only_the_day() {
     // Primordial Jade Winged-Spear was featured until 2022-01-25 17:59:59.
-    let spear = |time: &str| lost(Game::Hk4e, 8, Pool::Weapon, "13505", time);
-    assert!(!spear("2022-01-25 17:00:00"));
-    assert!(spear("2022-01-25 20:00:00"));
+    let spear = |time: &str| verdict(Game::Hk4e, 8, Pool::Weapon, "13505", time);
+    assert_eq!(spear("2022-01-25 17:00:00"), Some(false));
+    assert_eq!(spear("2022-01-25 20:00:00"), Some(true));
 }
 
 #[test]
@@ -532,6 +545,42 @@ fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
         let pull = moment(Pool::Character, "2026-08-20 12:00:00", item);
         judge.lost(pull, "", index.place(pull))
     };
-    assert!(is_lost("1481"));
-    assert!(!is_lost("1591"));
+    assert_eq!(is_lost("1481"), Some(true));
+    assert_eq!(is_lost("1591"), Some(false));
+}
+
+#[test]
+fn a_five_star_that_fits_neither_its_banner_nor_the_loss_pool_is_left_open() {
+    let window = ("2026-08-19 12:00:00", "2026-09-08 14:59:59");
+    let list = [
+        event("a", "hk4e", "character", window, &["10000022"]),
+        event("b", "nap", "weapon", window, &["14148"]),
+    ];
+    let rules = RuleSet::bundled();
+    let found = |game: Game, pool, item: &str, name: &str, time: &str| {
+        let index = BannerIndex::new(&list, game, 8);
+        let pull = moment(pool, time, item);
+        Judge::new(rules.game(game), &index, 8).lost(pull, name, index.place(pull))
+    };
+    let (during, before) = ("2026-08-20 12:00:00", "2026-08-01 12:00:00");
+    let of_genshin = |item, name, time| found(Game::Hk4e, Pool::Character, item, name, time);
+    // The banner is Venti's. Diluc is a loss there, and Hu Tao cannot come from it.
+    assert_eq!(of_genshin("10000022", "Venti", during), Some(false));
+    assert_eq!(of_genshin("10000016", "Diluc", during), Some(true));
+    assert_eq!(of_genshin("10000046", "Hu Tao", during), None);
+    // Without a banner in the list she can only be the featured one, because no lost wish gives her.
+    assert_eq!(of_genshin("10000046", "Hu Tao", before), Some(false));
+    // Someone the catalog does not know may be anything.
+    assert_eq!(of_genshin("", "Somebody New", during), None);
+    assert_eq!(of_genshin("", "Somebody New", before), None);
+    // With Custom Search a limited agent can be a loss, so it takes the agent banner to tell.
+    let of_zenless = |pool, item, time| found(Game::Nap, pool, item, "", time);
+    assert_eq!(of_zenless(Pool::Character, "1191", during), None);
+    assert_eq!(
+        of_zenless(Pool::Character, "1191", "2026-07-01 12:00:00"),
+        Some(false)
+    );
+    assert_eq!(of_zenless(Pool::Weapon, "14124", during), None);
+    assert_eq!(of_zenless(Pool::Weapon, "14148", during), Some(false));
+    assert_eq!(of_zenless(Pool::Weapon, "14119", during), None);
 }

@@ -224,24 +224,91 @@ fn a_record_is_measured_against_the_odds_of_its_own_time() {
 }
 
 #[test]
-fn luck_is_left_out_where_it_cannot_be_told() {
-    let luck = |ranks: Vec<u8>| {
-        let i = read(Game::Hk4e, &history(Game::Hk4e, "301", ranks)).insights(quiet_day());
-        let c = i
-            .pools
-            .into_iter()
-            .find(|p| p.pool == Pool::Character)
-            .unwrap();
-        c.luck
+fn luck_is_measured_where_the_counter_is_known() {
+    let luck = |wish: &[(&str, Vec<u8>)]| {
+        let mut pulls = Vec::new();
+        for (wish, ranks) in wish {
+            for (n, p) in history(Game::Hk4e, wish, ranks.iter().copied())
+                .into_iter()
+                .enumerate()
+            {
+                let at = pulls.len();
+                assert!(n <= at);
+                let mut p = p;
+                p.id = (at + 1).to_string();
+                p.time = pull(Game::Hk4e, wish, at, 3, "").time;
+                pulls.push(p);
+            }
+        }
+        let i = read(Game::Hk4e, &pulls).insights(quiet_day());
+        let c = i.pools.into_iter().find(|p| p.pool == Pool::Character);
+        c.unwrap().luck
     };
-    assert!(luck(vec![3; 49]).is_none());
-    let unlucky = luck(vec![3; 85]).unwrap();
+    let used = |luck: Option<Luck>| luck.map(|l| (l.pulls, l.fives));
+    let start = || ("100", vec![3]);
+    // From the account's first day every pull counts.
+    assert!(luck(&[start(), ("301", ranks(49, &[]))]).is_none());
+    let unlucky = luck(&[start(), ("301", ranks(85, &[]))]).unwrap();
     assert!(unlucky.percentile < 0.05);
-    let mut lucky = vec![3; 60];
-    lucky[5] = 5;
-    lucky[6] = 5;
-    assert!(luck(lucky).unwrap().percentile > 0.95);
-    assert!(luck(vec![3; 120]).is_none(), "a gap");
+    assert_eq!(used(Some(unlucky)), Some((85, 0)));
+    let lucky = luck(&[start(), ("301", ranks(60, &[5, 6]))]).unwrap();
+    assert!(lucky.percentile > 0.95);
+    // A history that begins in the middle: how far the counter was is unknown, so it is measured from the first 5★.
+    assert!(luck(&[("301", ranks(85, &[]))]).is_none());
+    assert!(luck(&[("301", ranks(85, &[40]))]).is_none(), "45 pulls");
+    let later = luck(&[("301", ranks(150, &[40, 110]))]);
+    assert_eq!(used(later), Some((110, 1)));
+    // A 5★ is missing at the end. What came before the last whole stretch still counts, the broken one does not.
+    assert!(luck(&[start(), ("301", ranks(120, &[]))]).is_none());
+}
+
+/// The rule the numbers rest on, for a player whose counter was anywhere when the saved history begins.
+#[test]
+fn an_average_player_gets_an_average_luck_whatever_the_history_begins_with() {
+    let odds = PoolOdds::of(
+        Game::Hk4e,
+        Pool::Character,
+        crate::rules::RuleSet::bundled().game(Game::Hk4e),
+    )
+    .unwrap();
+    // A small generator of random numbers (xorshift), so the test is the same every time.
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut chance = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        #[allow(clippy::cast_precision_loss, reason = "a random number from 0 to 1")]
+        let of_one = (state >> 11) as f64 / (1u64 << 53) as f64;
+        of_one
+    };
+    let (mut sum, mut players) = (0.0, 0u32);
+    for _ in 0..400 {
+        // 500 pulls nobody saved, then the 300 a server still lists.
+        let mut pity = 0usize;
+        let mut fives = Vec::new();
+        for _ in 0..800 {
+            let five = chance() < odds.rates[pity];
+            pity = if five { 0 } else { pity + 1 };
+            fives.push(five);
+        }
+        let i = read(
+            Game::Hk4e,
+            &history(
+                Game::Hk4e,
+                "301",
+                with_fours(fives.into_iter()).split_off(500),
+            ),
+        )
+        .insights(quiet_day());
+        let pool = i.pools.iter().find(|p| p.pool == Pool::Character).unwrap();
+        if let Some(luck) = &pool.luck {
+            sum += luck.percentile;
+            players += 1;
+        }
+    }
+    let average = sum / f64::from(players);
+    assert!(players > 390, "{players}");
+    assert!((average - 0.5).abs() < 0.03, "{average}");
 }
 
 #[test]
@@ -295,7 +362,10 @@ fn accounts_with_next_to_nothing_get_true_numbers_and_no_nan() {
 fn a_plan_starts_from_the_accounts_own_counter() {
     let a = read(Game::Hk4e, &history(Game::Hk4e, "301", [5, 3, 3]));
     let plan = a.plan(Pool::Character, 2).unwrap();
-    assert_eq!((plan.pity, plan.guaranteed, plan.featured), (2, true, true));
+    assert_eq!(
+        (plan.pity, plan.guaranteed, plan.featured),
+        (2, Some(true), true)
+    );
     // 88 pulls to the guaranteed one, then 90 and 90.
     assert_eq!(plan.cdf.len(), 88 + 180 + 1);
     let standard = a.plan(Pool::Standard, 1).unwrap();
@@ -306,9 +376,99 @@ fn a_plan_starts_from_the_accounts_own_counter() {
     // Nothing on the Beginners' Wish is certain, and this game has no Bangboo.
     assert!(a.plan(Pool::Beginner, 1).is_err());
     assert!(a.plan(Pool::Bangboo, 1).is_err());
-    // A counter past the guarantee comes from a gap in the history.
-    let a = read(Game::Hk4e, &history(Game::Hk4e, "301", [3; 200]));
-    assert_eq!(a.plan(Pool::Character, 1).unwrap().pity, 89);
+    let of = |found: Result<PullPlan, AppError>| found.unwrap_err().to_string();
+    assert!(of(a.plan(Pool::Beginner, 1)).contains("no pull of it is certain"));
+    assert!(of(a.plan(Pool::Bangboo, 1)).contains("does not have that wish"));
+}
+
+/// As many pulls as asked for, with a 5★ on those named and a 4★ on every tenth pull after the last one, as the games
+/// give them.
+fn ranks(count: usize, fives: &[usize]) -> Vec<u8> {
+    with_fours((1..=count).map(|n| fives.contains(&n)))
+}
+
+fn with_fours(is_five: impl Iterator<Item = bool>) -> Vec<u8> {
+    let mut since = 0;
+    let rank = |five: bool| {
+        since += 1;
+        match (five, since) {
+            (true, _) => 5,
+            (false, 10..) => {
+                since = 0;
+                4
+            }
+            _ => 3,
+        }
+    };
+    is_five.map(rank).collect()
+}
+
+#[test]
+fn a_plan_promises_nothing_when_pulls_are_missing() {
+    // 95 pulls without a 5★: one is missing among them, so the real counter may be 0.
+    let read = |wish: &str, ranks: Vec<u8>| read(Game::Hk4e, &history(Game::Hk4e, wish, ranks));
+    for (wish, pool, next) in [
+        ("200", Pool::Standard, 0.006),
+        ("301", Pool::Character, 0.0033),
+    ] {
+        let plan = read(wish, ranks(95, &[])).plan(pool, 1).unwrap();
+        assert_eq!((plan.pity, plan.incomplete, plan.at_least), (0, true, true));
+        assert_eq!(plan.guaranteed, None);
+        assert!(
+            (plan.cdf[1] - next).abs() < 1e-9,
+            "{pool:?} {}",
+            plan.cdf[1]
+        );
+    }
+    // A history that begins in the middle: the counter is at least this, and nobody knows about a guarantee. It is
+    // planned as if there were none.
+    let plan = read("301", ranks(40, &[]))
+        .plan(Pool::Character, 1)
+        .unwrap();
+    assert_eq!(
+        (plan.pity, plan.incomplete, plan.at_least, plan.guaranteed),
+        (40, false, true, None)
+    );
+    assert_eq!(plan.cdf.len(), 50 + 90 + 1);
+    // Known again after the next 5★.
+    let plan = read("301", ranks(100, &[97]))
+        .plan(Pool::Character, 1)
+        .unwrap();
+    assert_eq!(
+        (plan.pity, plan.incomplete, plan.at_least, plan.guaranteed),
+        (3, false, false, Some(true))
+    );
+}
+
+#[test]
+fn a_plan_for_a_genshin_weapon_is_about_the_one_on_the_path() {
+    let mut pulls = history(Game::Hk4e, "302", ranks(61, &[1]));
+    let plan = |pulls: &[Pull]| read(Game::Hk4e, pulls).plan(Pool::Weapon, 1).unwrap();
+    // The first 5★ was a permanent weapon: a featured one is certain, but half of those are the other one.
+    pulls[0].item_id = "15501".into();
+    let lost = plan(&pulls);
+    assert_eq!((lost.pity, lost.guaranteed), (60, Some(true)));
+    assert!((lost.cdf[20] - 0.54).abs() < 0.01, "{}", lost.cdf[20]);
+    assert!(lost.cdf[99] < 1.0);
+    assert_eq!(lost.cdf.len(), 100 + 1);
+    let fresh = plan(&[]);
+    assert!((fresh.cdf[80] - 0.51).abs() < 0.01, "{}", fresh.cdf[80]);
+    assert_eq!((fresh.cdf.len(), fresh.most_copies), (160 + 1, 7));
+}
+
+#[test]
+fn the_departure_warp_is_planned_for_its_one_certain_five_star() {
+    let plan = |ranks: Vec<u8>, copies| {
+        let a = read(Game::Hkrpg, &history(Game::Hkrpg, "2", ranks));
+        a.plan(Pool::Beginner, copies)
+    };
+    let open = plan(ranks(20, &[]), 1).unwrap();
+    assert_eq!((open.cdf.len(), open.most_copies), (30 + 1, 1));
+    let error = |found: Result<PullPlan, AppError>| found.unwrap_err().to_string();
+    assert!(error(plan(ranks(20, &[]), 2)).contains("only one 5★"));
+    assert!(error(plan(ranks(20, &[]), 0)).contains("only one 5★"));
+    assert!(error(plan(ranks(20, &[7]), 1)).contains("nothing left to plan"));
+    assert!(error(plan(ranks(50, &[50]), 1)).contains("nothing left to plan"));
 }
 
 #[test]

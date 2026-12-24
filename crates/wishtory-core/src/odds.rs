@@ -45,6 +45,9 @@ pub struct PoolOdds {
     pub featured: Option<f64>,
     /// The same before it changed, and when it changed (UTC+8).
     earlier: Option<(f64, i64)>,
+    /// Chance (0 to 1) that a 5★ is the one a person wants: while nothing is guaranteed, and with a featured one
+    /// guaranteed. When it is not, the next 5★ is.
+    wanted: (f64, f64),
 }
 
 impl PoolOdds {
@@ -82,6 +85,14 @@ impl PoolOdds {
             earlier = Some((50.0, from));
             featured = Some(RADIANCE_ODDS);
         }
+        let wanted = match featured.map(|percent| percent / 100.0) {
+            None => (1.0, 1.0),
+            // Two weapons share Genshin's weapon wish. With one of them chosen on the Epitomized Path, as it is since
+            // version 5.0, half of the featured 5★ are the other one, and after any 5★ that is not the chosen one the
+            // next is certain to be.
+            Some(featured) if (game, pool) == (Game::Hk4e, Pool::Weapon) => (featured / 2.0, 0.5),
+            Some(featured) => (featured, 1.0),
+        };
         let (base, overall) = published(game, pool);
         Some(Self {
             hard: rule.hard,
@@ -89,6 +100,7 @@ impl PoolOdds {
             rates: curve(base, overall, soft, rule.hard),
             featured,
             earlier,
+            wanted,
         })
     }
 
@@ -211,22 +223,31 @@ impl Spread {
 }
 
 /// How a history compares with everyone else's by the published chances.
+///
+/// It is measured on the longest part of the history in which no pull is missing and which begins right after a 5★,
+/// or with the account. Before that nobody knows how far the counter was, and counting those pulls from 0 would call
+/// everyone lucky.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Luck {
-    /// Share (0 to 1) of players with the same number of pulls who would have fewer 5★ than this, by the published rates.
+    /// Share (0 to 1) of players who have fewer 5★ after as many pulls, plus half of those who have exactly as many,
+    /// by the published rates. 0.5 is average.
     pub percentile: f64,
+    /// The average number of 5★ in `pulls` pulls.
     pub expected_fives: f64,
+    /// The pulls and the 5★ this was measured on.
+    pub pulls: u32,
+    pub fives: u32,
 }
 
-/// The place of `fives` 5★ among all the numbers of 5★ that `total` pulls from an empty counter can give: the share
+/// The place of `fives` 5★ among all the numbers of 5★ that so many pulls from an empty counter can give: the share
 /// that have fewer, and half of those that have as many.
-pub fn luck(rates: &[f64], total: u32, fives: u32) -> Luck {
+pub fn luck(rates: &[f64], pulls: u32, fives: u32) -> Luck {
     let one_run = Spread {
         from: 1,
         chances: landing(rates, 0),
     };
-    let total = total as usize;
+    let total = pulls as usize;
     // "At least n 5★ in t pulls" is "n runs take at most t pulls", so two sums of runs give both shares.
     let (mut sum, mut power, mut left) = (
         Spread {
@@ -250,6 +271,8 @@ pub fn luck(rates: &[f64], total: u32, fives: u32) -> Luck {
     Luck {
         percentile: (1.0 - at_least + (at_least - more) / 2.0).clamp(0.0, 1.0),
         expected_fives: expected_fives(&one_run.chances, total),
+        pulls,
+        fives,
     }
 }
 
@@ -272,10 +295,10 @@ fn expected_fives(run: &[f64], total: usize) -> f64 {
     sum
 }
 
-/// The chance of having `copies` featured 5★ (or any 5★, in a pool without a featured one) within n pulls, for every n
-/// up to the worst case. `cdf[0]` is 0 and the last entry is 1.
+/// The chance of having `copies` of one featured 5★ (or any 5★, in a pool without a featured one) within n pulls, for
+/// every n up to the worst case. `cdf[0]` is 0 and the last entry is 1.
 pub fn plan(odds: &PoolOdds, copies: u32, pity: u32, guaranteed: bool) -> Vec<f64> {
-    let win = odds.featured.map_or(1.0, |percent| percent / 100.0);
+    let (open, promised) = odds.wanted;
     let fresh = landing(&odds.rates, 0);
     // `free` and `owed`: the chance of standing right after a 5★ on pull n, with the next one open or guaranteed.
     let (mut free, mut owed) = if guaranteed {
@@ -300,16 +323,19 @@ pub fn plan(odds: &PoolOdds, copies: u32, pity: u32, guaranteed: bool) -> Vec<f6
     for _ in 0..copies {
         let landed = after(&free, &run);
         let sure = after(&owed, &run);
-        let lost: Vec<f64> = landed.iter().map(|p| p * (1.0 - win)).collect();
-        let second = if win < 1.0 {
-            after(&lost, &fresh)
+        let of = |list: &[f64], at: usize| list.get(at).copied().unwrap_or_default();
+        // It was another 5★, so the next one is certain to be the wanted one.
+        let other: Vec<f64> = (0..landed.len().max(sure.len()))
+            .map(|at| of(&landed, at) * (1.0 - open) + of(&sure, at) * (1.0 - promised))
+            .collect();
+        let second = if other.iter().any(|p| *p > 0.0) {
+            after(&other, &fresh)
         } else {
             Vec::new()
         };
-        let mut next = vec![0.0; second.len().max(landed.len()).max(sure.len())];
+        let mut next = vec![0.0; second.len().max(other.len())];
         for (at, sum) in next.iter_mut().enumerate() {
-            let of = |list: &[f64]| list.get(at).copied().unwrap_or_default();
-            *sum = of(&second) + of(&landed) * win + of(&sure);
+            *sum = of(&second, at) + of(&landed, at) * open + of(&sure, at) * promised;
         }
         free = next;
         owed = vec![0.0];

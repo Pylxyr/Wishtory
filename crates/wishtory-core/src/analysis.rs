@@ -4,17 +4,21 @@
 //!
 //! * The first run of a pool may have begun before the first saved pull (the games only keep a year), so its length is
 //!   "at least this many". It is shown, but it does not count in averages, unless the history reaches back to the
-//!   account's first days. The Beginners' Wish and the Departure Warp say so: they are cheaper than any other and gone
-//!   after a few ten-pulls, so they are made first.
-//! * A run longer than the guarantee allows has pulls missing in it. It does not count in averages either, the pool is
-//!   marked incomplete, and whether the next 5★ is guaranteed is unknown again.
+//!   account's first days. The Beginners' Wish and the Departure Warp say so when their pulls are the oldest there
+//!   are: they are cheaper than any other and gone after a few ten-pulls, so they are made first.
+//! * Pulls are missing where one download or file ends before the next begins, and where a run is longer than the
+//!   guarantee allows. The counters start again at such a place, because a 5★ may be among the missing pulls: from
+//!   there they count what is proven, and the run that crosses it is "at least this many" too. The pool is marked
+//!   incomplete, and whether the next 5★ is guaranteed is unknown until a later 5★ settles it.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is.
+//! * A 5★ that the catalog does not know, or that does not belong on its banner, has no result, and leaves open
+//!   whether the next one is guaranteed.
 
 use crate::{
     banners::{BannerIndex, Judge, Moment, Window},
     catalog::{BannerEntry, BannerSet},
     clock,
-    db::{SavedAccount, Stamp},
+    db::{SavedAccount, Stamp, Stretch},
     identity::Names,
     models::{Game, Kind, Pool, PoolSpec},
     odds::PoolOdds,
@@ -66,6 +70,8 @@ pub struct AnalysedPull {
     pub banner: Option<usize>,
     /// Pulls it took to a 5★ or 4★; `None` for a 3★.
     pub pity: Option<u32>,
+    /// It took at least so many: part of the run is not saved.
+    pub at_least: bool,
     pub outcome: Option<Outcome>,
 }
 
@@ -82,8 +88,52 @@ pub struct Star {
     /// Position in [`Analysis::pulls`].
     pub pull: usize,
     pub pity: u32,
-    /// Whether every pull of its run is saved, as far as that can be told.
+    /// Whether every pull of its run is saved, as far as that can be told. If not, it took at least `pity` pulls.
     pub whole: bool,
+}
+
+/// A part of a history that begins with an empty counter and in which no pull is missing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Whole {
+    pub pulls: u32,
+    pub fives: u32,
+}
+
+/// What the account as a whole says about pulls that are not saved.
+struct Gaps {
+    /// The oldest saved pull is one of the account's first.
+    from_start: bool,
+    oldest: Option<i64>,
+    /// After which moments pulls may be missing, in any pool.
+    ends: Vec<i64>,
+}
+
+impl Gaps {
+    fn new(oldest: Option<(Pool, Option<i64>)>, stretches: &HashMap<Pool, Vec<Stretch>>) -> Self {
+        let before_a_gap = |of_pool: &Vec<Stretch>| {
+            let ends: Vec<i64> = of_pool.iter().map(|stretch| stretch.to).collect();
+            ends[..ends.len().saturating_sub(1)].to_vec()
+        };
+        Self {
+            from_start: oldest.is_some_and(|(pool, _)| pool == Pool::Beginner),
+            oldest: oldest.and_then(|(_, at)| at),
+            ends: stretches.values().flat_map(before_a_gap).collect(),
+        }
+    }
+
+    /// Whether nothing of a pool can be missing before a moment, or at all.
+    fn none_before(&self, moment: Option<i64>, of_pool: &[Stretch]) -> bool {
+        let covered = |stretch: &Stretch| {
+            self.oldest.is_some_and(|at| stretch.from <= at)
+                && moment.map_or(of_pool.len() == 1, |at| at <= stretch.to)
+        };
+        self.from_start
+            && (of_pool.first().is_some_and(covered)
+                || !self
+                    .ends
+                    .iter()
+                    .any(|end| moment.is_none_or(|at| *end < at)))
+    }
 }
 
 /// One pity counter from its first saved pull to its last.
@@ -98,14 +148,26 @@ pub struct PoolRun {
     /// Oldest first.
     pub fives: Vec<Star>,
     pub fours: Vec<Star>,
-    /// Pulls since the last 5★ and since the last 4★.
+    /// Pulls since the last 5★ and since the last 4★, or since the last place where pulls are missing.
     pub pity: u32,
     pub four_pity: u32,
     /// Where the open run gave a 4★, counted from 1.
     pub current_fours: Vec<u32>,
+    /// `None` when it is not proven either way, and for a pool without a featured item.
     pub guaranteed: Option<bool>,
-    /// Pulls are missing between saved ones.
+    /// Pulls are missing between saved ones, or after the last.
     pub incomplete: bool,
+    /// Pulls are missing in the open run.
+    pub broken: bool,
+    four_broken: bool,
+    /// Every pull before the first saved one is known not to exist.
+    from_start: bool,
+    /// The part since the counter was last known to be empty, and the longest one before.
+    since_known: Option<Whole>,
+    longest_whole: Whole,
+    /// For which times the pulls are complete, oldest first, and the one the last pull is in.
+    stretches: Vec<Stretch>,
+    in_stretch: usize,
     /// When the pool is open, on the account's server clock; `None` for one that always is.
     seasons: Option<Vec<Window>>,
 }
@@ -130,10 +192,9 @@ impl PoolRun {
         game: Game,
         rules: &RuleSet,
         index: &BannerIndex<'_>,
-        from_start: bool,
+        stretches: Vec<Stretch>,
     ) -> Self {
         let rules = rules.game(game);
-        let odds = PoolOdds::of(game, spec.pool, rules);
         Self {
             pool: spec.pool,
             label: rules
@@ -141,63 +202,157 @@ impl PoolRun {
                 .iter()
                 .find(|b| b.key == spec.pool.as_str())
                 .map_or_else(|| spec.name.to_owned(), |b| b.label.clone()),
-            guaranteed: odds
-                .as_ref()
-                .filter(|odds| odds.featured.is_some() && from_start)
-                .map(|_| false),
-            odds,
+            odds: PoolOdds::of(game, spec.pool, rules),
             total: 0,
             fives: Vec::new(),
             fours: Vec::new(),
             pity: 0,
             four_pity: 0,
             current_fours: Vec::new(),
+            guaranteed: None,
             incomplete: false,
+            broken: false,
+            four_broken: false,
+            from_start: false,
+            since_known: None,
+            longest_whole: Whole::default(),
+            stretches,
+            in_stretch: 0,
             seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
         }
     }
 
-    /// Counts one more pull, before its rank is looked at.
-    fn count(&mut self) {
-        self.total += 1;
-        self.pity += 1;
-        self.four_pity += 1;
-        if self.odds.as_ref().is_some_and(|odds| self.pity > odds.hard) {
-            self.incomplete = true;
-            if self.guaranteed.is_some() {
-                self.guaranteed = None;
-            }
+    pub fn has_featured(&self) -> bool {
+        self.odds
+            .as_ref()
+            .is_some_and(|odds| odds.featured.is_some())
+    }
+
+    /// The counter is at least `pity`: the run began before the first saved pull, or pulls of it are missing.
+    pub fn at_least(&self) -> bool {
+        self.broken || (self.fives.is_empty() && !self.from_start)
+    }
+
+    pub fn four_at_least(&self) -> bool {
+        self.four_broken || (self.fours.is_empty() && !self.from_start)
+    }
+
+    /// Star Rail's Departure Warp ends after its 50 pulls, and only one 5★ of it is certain.
+    pub fn is_over(&self) -> bool {
+        let last = self.odds.as_ref().map(|odds| odds.hard);
+        self.pool == Pool::Beginner
+            && (!self.fives.is_empty() || last.is_some_and(|last| self.total >= last))
+    }
+
+    /// The longest part that luck can be measured on.
+    pub fn longest_whole(&self) -> Whole {
+        let since = self.since_known.unwrap_or_default();
+        if since.pulls >= self.longest_whole.pulls {
+            since
+        } else {
+            self.longest_whole
         }
     }
 
-    fn five(&mut self, pull: usize, from_start: bool) -> u32 {
-        let pity = std::mem::take(&mut self.pity);
-        self.current_fours.clear();
-        let within = self.odds.as_ref().is_none_or(|odds| pity <= odds.hard);
-        self.fives.push(Star {
-            pull,
-            pity,
-            whole: within && (from_start || !self.fives.is_empty()),
-        });
-        pity
+    /// Before the first pull, or for a pool without any (`first` is `None`).
+    fn begin(&mut self, first: Option<i64>, gaps: &Gaps) {
+        self.from_start = gaps.none_before(first, &self.stretches);
+        if self.from_start {
+            self.since_known = Some(Whole::default());
+            self.guaranteed = self.has_featured().then_some(false);
+        }
     }
 
-    fn four(&mut self, pull: usize, from_start: bool) -> u32 {
-        // A 5★ in between does not start this count again: the games guarantee a 4★ on a counter of its own.
-        let pity = std::mem::take(&mut self.four_pity);
-        self.current_fours.push(self.pity);
-        self.fours.push(Star {
+    /// Moves on to the stretch a moment is in. Returns whether pulls may be missing on the way there.
+    fn crosses_a_gap(&mut self, at: Option<i64>) -> bool {
+        let before = self.in_stretch;
+        while let Some(at) = at
+            && self.in_stretch + 1 < self.stretches.len()
+            && self.stretches[self.in_stretch].to < at
+        {
+            self.in_stretch += 1;
+        }
+        self.in_stretch > before && self.total > 0
+    }
+
+    /// Pulls are missing here, and a 5★ or a 4★ may be among them.
+    fn break_off(&mut self) {
+        self.longest_whole = self.longest_whole();
+        self.since_known = None;
+        self.pity = 0;
+        self.four_pity = 0;
+        self.current_fours.clear();
+        self.guaranteed = None;
+        self.incomplete = true;
+        self.broken = true;
+        self.four_broken = true;
+    }
+
+    /// Counts one more pull.
+    fn count(&mut self, at: Option<i64>, rank: u8, gaps: &Gaps) {
+        if self.total == 0 {
+            self.begin(at, gaps);
+        }
+        if self.crosses_a_gap(at) {
+            self.break_off();
+        }
+        let too_long = |odds: &PoolOdds| self.pity + u32::from(rank != 5) >= odds.hard;
+        if self.four_pity >= LONGEST_FOUR_RUN || self.odds.as_ref().is_some_and(too_long) {
+            // Somewhere since the last 5★ or 4★, so nothing of that part is a measure of luck.
+            self.since_known = None;
+            self.break_off();
+        }
+        self.total += 1;
+        self.pity += 1;
+        self.four_pity += 1;
+        if let Some(whole) = &mut self.since_known {
+            whole.pulls += 1;
+        }
+    }
+
+    /// After the last pull: whether later ones may be missing.
+    fn finish(&mut self, gaps: &Gaps) {
+        if self.total == 0 {
+            self.begin(None, gaps);
+        } else if self.in_stretch + 1 < self.stretches.len() && !self.is_over() {
+            self.break_off();
+        }
+    }
+
+    fn five(&mut self, pull: usize) -> Star {
+        let star = Star {
             pull,
-            pity,
-            whole: pity <= LONGEST_FOUR_RUN && (from_start || !self.fours.is_empty()),
-        });
-        pity
+            pity: std::mem::take(&mut self.pity),
+            whole: !self.at_least(),
+        };
+        self.fives.push(star);
+        self.broken = false;
+        self.current_fours.clear();
+        // The first 5★ after an unknown start is not counted: it only says that the counter is empty now.
+        match &mut self.since_known {
+            Some(whole) => whole.fives += 1,
+            unknown => *unknown = Some(Whole::default()),
+        }
+        star
+    }
+
+    fn four(&mut self, pull: usize) -> Star {
+        // A 5★ in between does not start this count again: the games guarantee a 4★ on a counter of its own.
+        let star = Star {
+            pull,
+            pity: std::mem::take(&mut self.four_pity),
+            whole: !self.four_at_least(),
+        };
+        self.current_fours.push(self.pity);
+        self.fours.push(star);
+        self.four_broken = false;
+        star
     }
 
     /// What a 5★ of a pool with a featured item was, and what that makes the next one.
-    fn decide(&mut self, lost: bool) -> Option<Outcome> {
-        let before = self.guaranteed.replace(lost);
-        match (lost, before) {
+    fn decide(&mut self, lost: Option<bool>) -> Option<Outcome> {
+        let before = std::mem::replace(&mut self.guaranteed, lost);
+        match (lost?, before) {
             (true, _) => Some(Outcome::Loss),
             (false, Some(true)) => Some(Outcome::Guaranteed),
             (false, Some(false)) => Some(Outcome::Win),
@@ -224,7 +379,7 @@ impl Analysis {
             timezone,
             items: stored,
             pulls: saved,
-            coverage: _,
+            coverage,
         } = account;
         let items: Vec<ShownItem> = stored
             .iter()
@@ -244,11 +399,24 @@ impl Analysis {
         };
         let placed = index.place_all((0..saved.len()).map(moment));
 
-        let from_start = pools.contains(&Some(Pool::Beginner));
+        let mut stretches: HashMap<Pool, Vec<Stretch>> = HashMap::new();
+        for stretch in coverage {
+            if let Some(pool) = game.pool(&stretch.wish_type) {
+                stretches.entry(pool).or_default().push(stretch);
+            }
+        }
+        for of_pool in stretches.values_mut() {
+            of_pool.sort_by_key(|stretch| stretch.from);
+        }
+        let oldest = pools.first().and_then(|pool| Some(((*pool)?, times[0])));
+        let gaps = Gaps::new(oldest, &stretches);
         let mut runs: Vec<PoolRun> = game
             .pools()
             .iter()
-            .map(|spec| PoolRun::new(spec, game, data.rules, &index, from_start))
+            .map(|spec| {
+                let of_pool = stretches.remove(&spec.pool).unwrap_or_default();
+                PoolRun::new(spec, game, data.rules, &index, of_pool)
+            })
             .collect();
         let mut results = Vec::with_capacity(saved.len());
         for (at, pull) in saved.iter().enumerate() {
@@ -257,25 +425,26 @@ impl Analysis {
                 results.push((None, None));
                 continue;
             };
-            run.count();
             let item = &items[pull.item];
+            run.count(times[at], item.rank, &gaps);
             results.push(match item.rank {
                 5 => {
-                    let has_featured = run.odds.as_ref().is_some_and(|o| o.featured.is_some());
                     let outcome = moment(at)
-                        .filter(|_| has_featured)
-                        .and_then(|moment| run.decide(judge.lost(moment, &item.name, placed[at])));
-                    (Some(run.five(at, from_start)), outcome)
+                        .filter(|_| run.has_featured())
+                        .and_then(|moment| {
+                            // A weapon on a character banner is a mistake in the data and proves nothing.
+                            let fits = (item.kind == Kind::Weapon) == run.pool.gives_weapons();
+                            let lost = judge.lost(moment, &item.name, placed[at]);
+                            run.decide(lost.filter(|_| fits))
+                        });
+                    (Some(run.five(at)), outcome)
                 }
-                4 => (Some(run.four(at, from_start)), None),
+                4 => (Some(run.four(at)), None),
                 _ => (None, None),
             });
         }
-
-        // Nobody is owed anything in a pool that was never pulled on.
-        for run in runs.iter_mut().filter(|run| run.total == 0) {
-            let has_featured = run.odds.as_ref().is_some_and(|o| o.featured.is_some());
-            run.guaranteed = has_featured.then_some(false);
+        for run in &mut runs {
+            run.finish(&gaps);
         }
 
         let mut banners = Vec::new();
@@ -295,14 +464,15 @@ impl Analysis {
             .zip(results)
             .zip(pools)
             .zip(banner_of)
-            .map(|(((pull, (pity, outcome)), pool), banner)| AnalysedPull {
+            .map(|(((pull, (star, outcome)), pool), banner)| AnalysedPull {
                 id: pull.id,
                 time: pull.time,
                 item: pull.item,
                 wish_type: pull.wish_type,
                 pool,
                 banner,
-                pity,
+                pity: star.map(|star: Star| star.pity),
+                at_least: star.is_some_and(|star| !star.whole),
                 outcome,
             })
             .collect();

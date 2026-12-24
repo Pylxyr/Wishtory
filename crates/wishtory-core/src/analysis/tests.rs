@@ -1,5 +1,5 @@
 use super::*;
-use crate::{catalog::Catalog, models::Pull};
+use crate::{catalog::Catalog, insights::PoolPity, models::Pull};
 use std::sync::Arc;
 
 /// `id`, wish type, rank and item id; one pull a minute from 2024-01-01 on.
@@ -38,6 +38,26 @@ pub fn read(game: Game, pulls: &[Pull]) -> Analysis {
     read_with(game, pulls, &BannerSet::bundled(), &RuleSet::bundled())
 }
 
+/// A history with places where pulls may be missing: `(wish type, from, to)` are the times without a gap.
+pub fn read_covered(game: Game, pulls: &[Pull], covered: &[(&str, &str, &str)]) -> Analysis {
+    let names = Names::new(Arc::new(Catalog::bundled()));
+    let mut account = SavedAccount::of(&names, game, 8, pulls);
+    account.coverage = covered
+        .iter()
+        .map(|(wish_type, from, to)| Stretch {
+            wish_type: (*wish_type).into(),
+            from: clock::parse(from).unwrap(),
+            to: clock::parse(to).unwrap(),
+        })
+        .collect();
+    let data = GameData {
+        names: &names,
+        banners: &BannerSet::bundled(),
+        rules: &RuleSet::bundled(),
+    };
+    Analysis::new(account, data)
+}
+
 fn of_rows(game: Game, rows: &[Row<'_>]) -> Analysis {
     let pulls: Vec<Pull> = rows
         .iter()
@@ -65,8 +85,8 @@ fn outcomes(analysis: &Analysis, pool: Pool) -> Vec<Option<Outcome>> {
 }
 
 const JEAN: &str = "10000003";
-/// A character that was never in the permanent pool.
-const LIMITED: &str = "10000099";
+/// Navia, whose banner ran on the day of these pulls.
+const LIMITED: &str = "10000091";
 const NEVER: Option<Outcome> = None;
 const WIN: Option<Outcome> = Some(Outcome::Win);
 const LOSS: Option<Outcome> = Some(Outcome::Loss);
@@ -102,16 +122,16 @@ fn counts_pity_and_fifty_fifty() {
 fn a_loss_makes_the_next_one_certain_and_the_one_after_that_open() {
     for (game, wish, pool, lost, featured) in [
         (Game::Hk4e, "301", Pool::Character, JEAN, LIMITED),
-        (Game::Hkrpg, "11", Pool::Character, "1003", "1202"),
+        (Game::Hkrpg, "11", Pool::Character, "1003", "1212"),
         // Skyward Harp, then featured bows. A featured weapon counts as a win even when it is not the one chosen on
         // the Epitomized Path.
-        (Game::Hk4e, "302", Pool::Weapon, "15501", "14516"),
+        (Game::Hk4e, "302", Pool::Weapon, "15501", "12512"),
         (Game::Hkrpg, "12", Pool::Weapon, "23013", "23020"),
         (Game::Nap, "2", Pool::Character, "1181", "1391"),
-        (Game::Nap, "3", Pool::Weapon, "14102", "14999"),
+        (Game::Nap, "3", Pool::Weapon, "14102", "14139"),
         // The collaboration warps know a loss too.
-        (Game::Hkrpg, "21", Pool::Collab, "1003", "9001"),
-        (Game::Hkrpg, "22", Pool::CollabWeapon, "23013", "9002"),
+        (Game::Hkrpg, "21", Pool::Collab, "1003", "1014"),
+        (Game::Hkrpg, "22", Pool::CollabWeapon, "23013", "23045"),
     ] {
         let a = of_rows(
             game,
@@ -208,7 +228,7 @@ fn every_kind_of_warp_and_channel_has_its_own_counter() {
         &[
             ("11", 3, "a"),
             ("21", 3, "b"),
-            ("21", 5, "9001"),
+            ("21", 5, "1014"),
             ("22", 3, "c"),
             ("12", 3, "d"),
             ("99", 5, "1"),
@@ -285,7 +305,8 @@ fn every_pool_open_now_has_a_counter_before_the_first_pull() {
     let pools: Vec<Pool> = Game::Nap.pools().iter().map(|spec| spec.pool).collect();
     assert_eq!(shown_at(&searches, at("2026-09-01 00:00:00")), pools);
 
-    // Nobody pulled here: all zeros, nothing owed, and the whole curve of chances.
+    // Nobody pulled here: all zeros and the whole curve of chances. Pulls from before the history could still be
+    // missing, so nothing is said about a guarantee.
     let wishes = of_rows(Game::Hk4e, &[]);
     for (a, now) in [
         (&warps, at("2026-08-01 00:00:00")),
@@ -298,11 +319,7 @@ fn every_pool_open_now_has_a_counter_before_the_first_pull() {
             assert_eq!((pool.five_stars, pool.four_stars), (0, 0), "{name}");
             assert!(pool.recent_fives.is_empty() && pool.recent_fours.is_empty());
             assert_eq!((pool.avg_five_pity, pool.incomplete), (None, false));
-            assert_eq!(
-                pool.guaranteed,
-                pool.featured_odds.map(|_| false),
-                "{name}: false where there is a guarantee, null where there is none"
-            );
+            assert_eq!((pool.guaranteed, pool.at_least), (None, true), "{name}");
             assert_eq!(pool.rates.len(), pool.hard_pity as usize, "{name}");
             assert!((pool.rates[pool.rates.len() - 1] - 1.0).abs() < 1e-12);
         }
@@ -314,16 +331,66 @@ fn every_pool_open_now_has_a_counter_before_the_first_pull() {
         .unwrap();
     assert_eq!(
         (collab.guaranteed, collab.featured_odds, collab.hard_pity),
-        (Some(false), Some(50.0), 90)
+        (None, Some(50.0), 90)
     );
+}
 
-    // A pool nobody pulled on is open even when the rest of the history began in the middle.
-    let other = of_rows(Game::Hk4e, &[("301", 3, "a")]);
-    let run = |pool| other.run(pool).unwrap().guaranteed;
+#[test]
+fn a_pool_without_pulls_is_known_to_be_empty_only_when_the_history_is_complete() {
+    let weapon = |a: &Analysis| -> (Option<bool>, bool) {
+        let pools: Vec<PoolPity> = a.pity(quiet_day());
+        let weapon = pools.iter().find(|p| p.pool == Pool::Weapon).unwrap();
+        (weapon.guaranteed, weapon.at_least)
+    };
+    // A year ago a lost 5★ may have left a guarantee that the games no longer list.
+    let middle = of_rows(Game::Hk4e, &[("301", 3, "a")]);
+    assert_eq!(weapon(&middle), (None, true));
+    // The account's first pulls are the oldest ones here.
+    let start = of_rows(Game::Hk4e, &[("100", 3, "a"), ("301", 3, "a")]);
+    assert_eq!(weapon(&start), (Some(false), false));
+    // The same, but nobody looked for half a year, and weapon pulls of that time would be missing here too.
+    let mut pulls = vec![
+        pull(Game::Hk4e, "100", 0, 3, "a"),
+        pull(Game::Hk4e, "301", 1, 3, "a"),
+        pull(Game::Hk4e, "301", 2, 3, "a"),
+    ];
+    pulls[2].time = "2025-06-01 00:00:00".into();
+    let gap = [
+        ("301", "2024-01-01 00:00:00", "2024-02-01 00:00:00"),
+        ("301", "2025-01-01 00:00:00", "2025-06-02 00:00:00"),
+    ];
     assert_eq!(
-        (run(Pool::Character), run(Pool::Weapon)),
-        (None, Some(false))
+        weapon(&read_covered(Game::Hk4e, &pulls, &gap)),
+        (None, true)
     );
+    // Unless the list of the weapon wish itself was complete all the time.
+    let covered = [
+        gap[0],
+        gap[1],
+        ("302", "2023-12-01 00:00:00", "2025-06-02 00:00:00"),
+    ];
+    assert_eq!(
+        weapon(&read_covered(Game::Hk4e, &pulls, &covered)),
+        (Some(false), false)
+    );
+}
+
+#[test]
+fn beginner_pulls_prove_a_complete_start_only_as_the_oldest_ones() {
+    // The Beginners' Wish made late: what was before the first saved pull is as unknown as ever.
+    let a = of_rows(
+        Game::Hk4e,
+        &[
+            ("301", 3, "a"),
+            ("100", 3, "a"),
+            ("301", 5, LIMITED),
+            ("302", 3, "a"),
+        ],
+    );
+    assert_eq!(outcomes(&a, Pool::Character), [NEVER]);
+    assert!(!a.run(Pool::Character).unwrap().fives[0].whole);
+    let weapon = a.run(Pool::Weapon).unwrap();
+    assert_eq!((weapon.guaranteed, weapon.at_least()), (None, true));
 }
 
 #[test]
@@ -404,6 +471,128 @@ fn a_gap_in_the_history_is_said_and_left_out_of_averages() {
     assert_eq!(average(&a.run(Pool::Character).unwrap().fours), Some(1.0));
 }
 
+/// 3★ with a 4★ on every tenth, as the games give them.
+fn plain(game: Game, wish: &str, from: usize, count: usize) -> Vec<Pull> {
+    (0..count)
+        .map(|n| {
+            if n % 10 == 9 {
+                pull(game, wish, from + n, 4, "10000021")
+            } else {
+                pull(game, wish, from + n, 3, "11301")
+            }
+        })
+        .collect()
+}
+
+fn on_day(day: &str, pulls: Vec<Pull>) -> Vec<Pull> {
+    pulls
+        .into_iter()
+        .map(|mut p| {
+            p.time.replace_range(..10, day);
+            p
+        })
+        .collect()
+}
+
+#[test]
+fn across_missing_pulls_the_counter_starts_again_and_the_guarantee_is_open() {
+    // A lost 5★ and ten pulls in January 2024. The next download, in June 2026, did not reach back to them.
+    let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
+    pulls.extend(plain(Game::Hk4e, "301", 1, 10));
+    let early = pulls.clone();
+    pulls.extend(on_day("2026-06-01", plain(Game::Hk4e, "301", 11, 45)));
+    let covered = [
+        ("301", "2023-06-01 00:00:00", "2024-01-02 00:00:00"),
+        ("301", "2025-12-01 00:00:00", "2026-06-02 00:00:00"),
+    ];
+    let state = |a: &Analysis| {
+        let run = a.run(Pool::Character).unwrap();
+        (
+            run.pity,
+            run.four_pity,
+            run.at_least(),
+            run.incomplete,
+            run.guaranteed,
+        )
+    };
+    // 55 pulls since the 5★ that is saved, but in between another one may have come and used the guarantee up.
+    let a = read_covered(Game::Hk4e, &pulls, &covered);
+    assert_eq!(state(&a), (45, 5, true, true, None));
+    assert_eq!(
+        a.run(Pool::Character).unwrap().current_fours,
+        [10, 20, 30, 40]
+    );
+    // The same pulls from one complete list.
+    let whole = [("301", "2023-06-01 00:00:00", "2026-06-02 00:00:00")];
+    let a = read_covered(Game::Hk4e, &pulls, &whole);
+    assert_eq!(state(&a), (55, 5, false, false, Some(true)));
+    // Nothing was pulled since the gap: the counter is somewhere between 0 and its end.
+    let a = read_covered(Game::Hk4e, &early, &covered);
+    assert_eq!(state(&a), (0, 0, true, true, None));
+
+    // The next 5★ settles it. It took at least 46 pulls and is a loss for certain; the one after that is guaranteed.
+    pulls.extend(on_day(
+        "2026-06-01",
+        vec![pull(Game::Hk4e, "301", 60, 5, JEAN)],
+    ));
+    pulls.extend(on_day("2026-06-01", plain(Game::Hk4e, "301", 61, 3)));
+    let a = read_covered(Game::Hk4e, &pulls, &covered);
+    assert_eq!(state(&a).0, 3);
+    assert_eq!((state(&a).2, state(&a).4), (false, Some(true)));
+    assert!(state(&a).3, "the pool still has a gap");
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.fives[1].pity, run.fives[1].whole), (46, false));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, LOSS]);
+    assert!(a.pulls[run.fives[1].pull].at_least);
+}
+
+#[test]
+fn a_run_no_guarantee_allows_starts_again_where_it_became_impossible() {
+    let state = |pulls: &[Pull]| {
+        let a = read(Game::Hk4e, pulls);
+        let run = a.run(Pool::Character).unwrap();
+        (run.pity, run.at_least(), run.incomplete, run.guaranteed)
+    };
+    let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
+    pulls.extend(plain(Game::Hk4e, "301", 1, 89));
+    assert_eq!(state(&pulls), (89, false, false, Some(true)));
+    // The ninetieth is a 5★ for certain. This one is not, so a 5★ is missing somewhere before it.
+    pulls.extend(plain(Game::Hk4e, "301", 90, 1));
+    assert_eq!(state(&pulls), (1, true, true, None));
+    // Ten pulls without a 4★ happen when a 5★ comes in between, twenty never do.
+    let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
+    pulls.extend(plain(Game::Hk4e, "301", 1, 9));
+    pulls.extend(plain(Game::Hk4e, "301", 10, 9));
+    assert_eq!(state(&pulls), (7, true, true, None));
+    let a = read(Game::Hk4e, &pulls);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.four_pity, run.four_at_least()), (7, true));
+}
+
+#[test]
+fn a_five_star_that_cannot_be_placed_leaves_the_guarantee_open() {
+    // Lost, then somebody the catalog does not know yet, then Hu Tao while a banner of others was running.
+    for unknown in ["99999999", "10000046"] {
+        let a = of_rows(
+            Game::Hk4e,
+            &[
+                ("301", 5, JEAN),
+                ("301", 5, unknown),
+                ("301", 3, "a"),
+                ("301", 5, LIMITED),
+                ("301", 5, LIMITED),
+            ],
+        );
+        assert_eq!(
+            outcomes(&a, Pool::Character),
+            [LOSS, NEVER, NEVER, WIN],
+            "{unknown}"
+        );
+        let a = of_rows(Game::Hk4e, &[("301", 5, JEAN), ("301", 5, unknown)]);
+        assert_eq!(a.run(Pool::Character).unwrap().guaranteed, None);
+    }
+}
+
 #[test]
 fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
     // The first 5★ says "at least 2 pulls", the second exactly 4.
@@ -429,7 +618,7 @@ fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
 fn the_rules_and_the_banner_list_decide_not_the_code() {
     let pulls = [
         pull(Game::Hk4e, "301", 0, 5, "diluc"),
-        pull(Game::Hk4e, "301", 1, 5, "hu_tao"),
+        pull(Game::Hk4e, "301", 1, 5, "navia"),
     ];
     let a = read(Game::Hk4e, &pulls);
     assert_eq!(outcomes(&a, Pool::Character), [LOSS, SURE]);
@@ -438,12 +627,12 @@ fn the_rules_and_the_banner_list_decide_not_the_code() {
         90
     );
 
-    // Here Diluc leaves the permanent pool and the guarantee moves.
+    // Here Diluc leaves the permanent pool, so neither the pool nor the banner explains him, and the guarantee moves.
     let mut rules = RuleSet::bundled();
     rules.game_mut(Game::Hk4e).standard.character = crate::rules::ItemSet::default();
     rules.game_mut(Game::Hk4e).banners[0].hard = 80;
     let a = read_with(Game::Hk4e, &pulls, &BannerSet::bundled(), &rules);
-    assert_eq!(outcomes(&a, Pool::Character), [NEVER, WIN]);
+    assert_eq!(outcomes(&a, Pool::Character), [NEVER, NEVER]);
     assert_eq!(
         a.run(Pool::Character).unwrap().odds.as_ref().unwrap().hard,
         80

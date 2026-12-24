@@ -27,8 +27,11 @@ pub struct FiveStar {
     pub name: String,
     /// Pulls it took, this one included.
     pub pity: u32,
+    /// It took at least so many: the run began before the first saved pull, or pulls of it are missing.
+    pub at_least: bool,
     pub time: String,
-    /// null when the pool has no featured item, or when the history cannot tell a win from a guaranteed one.
+    /// null when the pool has no featured item, when the history cannot tell a win from a guaranteed one, and when the
+    /// item is unknown or does not belong on its banner.
     pub outcome: Option<Outcome>,
 }
 
@@ -38,6 +41,8 @@ pub struct FourStar {
     pub item_id: String,
     pub name: String,
     pub pity: u32,
+    /// As for a 5★.
+    pub at_least: bool,
     pub time: String,
     pub is_character: bool,
 }
@@ -47,18 +52,28 @@ pub struct FourStar {
 pub struct PoolPity {
     pub pool: Pool,
     pub label: String,
-    /// Pulls since the last 5★.
+    /// Pulls since the last 5★, or since the last place where pulls are missing.
     pub pity: u32,
+    /// The counter may be higher than `pity`: the history begins in the middle of this run, or pulls of it are missing.
+    /// Also true for a pool without saved pulls, unless the history is complete from the account's first day.
+    pub at_least: bool,
     pub hard_pity: u32,
     pub soft_pity: Option<u32>,
     /// Pulls since the last 4★. A 5★ does not reset it.
     pub four_pity: u32,
+    pub four_at_least: bool,
     /// Positions (1-based) in the current run of `pity` pulls that gave a 4★.
     pub current_fours: Vec<u32>,
     /// Chance of a 5★ on pull 1, 2, … `hard_pity` of a run. Length is `hard_pity` and the last entry is 1.
     pub rates: Vec<f64>,
+    /// Whether the next 5★ is certain to be a featured one. null when the saved pulls do not prove it either way, and
+    /// for a pool without a featured item (`featured_odds` is null as well then).
     pub guaranteed: Option<bool>,
-    /// Chance in percent that the next 5★ is the featured one when nothing is guaranteed; null for pools without one.
+    /// Chance in percent that the next 5★ is a featured one when nothing is guaranteed; null for pools without one.
+    ///
+    /// Genshin raises its 55% after several lost ones in a row (Capturing Radiance) but does not say by how much, so
+    /// the 55% are used throughout. The Chronicled Wish has no value here: which items a person set their path to
+    /// is not in the history, so any 5★ counts there.
     pub featured_odds: Option<f64>,
     pub total: u32,
     pub five_stars: u32,
@@ -66,7 +81,8 @@ pub struct PoolPity {
     /// Average over the runs that are saved from their first pull to their last; null when there is none.
     pub avg_five_pity: Option<f64>,
     pub avg_four_pity: Option<f64>,
-    /// Pulls are missing from the saved history of this pool, so counts across the gap are left out of averages.
+    /// Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left
+    /// out of averages, and `guaranteed` is null until a later 5★ settles it.
     pub incomplete: bool,
     /// Newest first: at most 50 and 20. `get_pool_stars` returns the rest.
     pub recent_fives: Vec<FiveStar>,
@@ -111,6 +127,9 @@ pub struct HistoryTable {
     pub banner: Vec<u32>,
     /// Pity at which a 4★ or 5★ landed; null for 3★.
     pub pity: Vec<Option<u32>>,
+    /// The positions in `pity` that say "at least": the run began before the first saved pull, or pulls of it are
+    /// missing. There are only a few of these, in rising order.
+    pub pity_at_least: Vec<u32>,
     pub outcome: Vec<Option<Outcome>>,
 }
 
@@ -160,6 +179,7 @@ pub struct PoolInsight {
     pub avg_five_pity: Option<f64>,
     /// Average pulls per 5★ by the published rates.
     pub expected_pity: f64,
+    /// null with fewer than 50 pulls it can be measured on.
     pub luck: Option<Luck>,
     pub featured: Option<FeaturedRecord>,
     pub earliest: Option<FiveStar>,
@@ -213,14 +233,28 @@ pub struct Insights {
     pub collection: Vec<OwnedItem>,
 }
 
+/// How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has
+/// no featured one (the Chronicled Wish too, whose chosen path is not in the history).
+///
+/// On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since
+/// version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier
+/// banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not
+/// in the history, so none is assumed; with one, the next 5★ is certain.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PullPlan {
     pub pool: Pool,
     pub copies: u32,
-    /// Where the plan starts from: the account's own counter.
+    /// The most copies this pool can be planned for: 7, or 1 for Star Rail's Departure Warp. More is an error.
+    pub most_copies: u32,
+    /// Where the plan starts from: the account's own counter, or 0 when pulls are missing in it.
     pub pity: u32,
-    pub guaranteed: bool,
+    /// The counter may be higher than `pity`, so fewer pulls may do.
+    pub at_least: bool,
+    /// Pulls are missing in the open run, so the plan starts from 0 and with nothing guaranteed.
+    pub incomplete: bool,
+    /// null when it is not known; the plan then counts on none. Also null for a pool without a featured item.
+    pub guaranteed: Option<bool>,
     /// `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1.
     pub cdf: Vec<f64>,
     /// False when the pool has no featured item: the plan is then about any 5★.
@@ -238,6 +272,8 @@ pub struct Highlight {
     pub time: String,
     pub pool: Option<Pool>,
     pub pity: Option<u32>,
+    /// It took at least `pity` pulls, as in `FiveStar`.
+    pub at_least: bool,
     pub outcome: Option<Outcome>,
 }
 
@@ -252,6 +288,7 @@ impl Analysis {
             item_id: item.item_id.clone(),
             name: item.name.clone(),
             pity: star.pity,
+            at_least: !star.whole,
             time: pull.time.clone(),
             outcome: pull.outcome,
         }
@@ -263,6 +300,7 @@ impl Analysis {
             item_id: item.item_id.clone(),
             name: item.name.clone(),
             pity: star.pity,
+            at_least: !star.whole,
             time: self.pulls[star.pull].time.clone(),
             is_character: item.kind == Kind::Character,
         }
@@ -275,9 +313,11 @@ impl Analysis {
                 pool: run.pool,
                 label: run.label.clone(),
                 pity: run.pity,
+                at_least: run.at_least(),
                 hard_pity: odds.hard,
                 soft_pity: odds.soft,
                 four_pity: run.four_pity,
+                four_at_least: run.four_at_least(),
                 current_fours: run.current_fours.clone(),
                 rates: odds.rates.clone(),
                 guaranteed: run.guaranteed,
@@ -362,6 +402,9 @@ impl Analysis {
                     });
                     small(table.banners.len() - 1)
                 }));
+            if pull.at_least {
+                table.pity_at_least.push(small(table.pity.len()));
+            }
             table.pity.push(pull.pity);
             table.outcome.push(pull.outcome);
         }
@@ -450,20 +493,20 @@ impl Analysis {
             }
         }
         let whole = || run.fives.iter().filter(|s| s.whole);
-        let fives = small(run.fives.len());
+        let measured = run.longest_whole();
         PoolInsight {
             pool: run.pool,
             label: run.label.clone(),
             total: run.total,
-            five_stars: fives,
+            five_stars: small(run.fives.len()),
             hard_pity: odds.hard,
             soft_pity: odds.soft,
             rates: odds.rates.clone(),
             histogram,
             avg_five_pity: average(&run.fives),
             expected_pity: odds.average_run(),
-            luck: (run.total >= LUCK_FROM && !run.incomplete)
-                .then(|| odds::luck(&odds.rates, run.total, fives)),
+            luck: (measured.pulls >= LUCK_FROM)
+                .then(|| odds::luck(&odds.rates, measured.pulls, measured.fives)),
             featured: self.featured_record(run, odds),
             // Of equals, the first one that happened.
             earliest: whole().min_by_key(|s| s.pity).map(|s| self.five(*s)),
@@ -517,27 +560,41 @@ impl Analysis {
 
     /// The exact chance of having some copies within so many pulls, from where the account's counter stands.
     pub fn plan(&self, pool: Pool, copies: u32) -> Result<PullPlan, AppError> {
-        if !(1..=MOST_COPIES).contains(&copies) {
-            return Err(AppError::Message(format!(
-                "Choose between 1 and {MOST_COPIES} copies."
-            )));
+        let problem = |text: &str| Err(AppError::Message(text.into()));
+        let Some(run) = self.run(pool) else {
+            return problem("This game does not have that wish. Choose another one.");
+        };
+        let Some(odds) = &run.odds else {
+            return problem(
+                "There is nothing to plan for this wish: no pull of it is certain to be a 5★. Choose another one.",
+            );
+        };
+        let ends = pool == Pool::Beginner;
+        if ends && run.is_over() {
+            return problem(
+                "There is nothing left to plan here: this warp makes one 5★ certain, and only within its first pulls. Choose another warp.",
+            );
         }
-        let run = self.run(pool);
-        let odds = run.and_then(|r| r.odds.as_ref()).ok_or_else(|| {
-            AppError::Message(
-                "There is nothing to plan for this wish: no pull of it is certain to be a 5★. Choose another one.".into(),
-            )
-        })?;
-        // A counter past the guarantee comes from a gap in the history; the next pull is then as good as certain.
-        let pity = run.map_or(0, |r| r.pity).min(odds.hard - 1);
-        let guaranteed = run.and_then(|r| r.guaranteed).unwrap_or(false);
+        let most_copies = if ends { 1 } else { MOST_COPIES };
+        if copies == 0 || copies > most_copies {
+            return Err(AppError::Message(if ends {
+                "This warp makes only one 5★ certain. Choose 1 copy.".into()
+            } else {
+                format!("Choose between 1 and {MOST_COPIES} copies.")
+            }));
+        }
+        // What was before the missing pulls says nothing about the counter now.
+        let pity = if run.broken { 0 } else { run.pity };
         Ok(PullPlan {
             pool,
             copies,
+            most_copies,
             pity,
-            guaranteed,
-            cdf: odds::plan(odds, copies, pity, guaranteed),
-            featured: odds.featured.is_some(),
+            at_least: run.at_least(),
+            incomplete: run.broken,
+            guaranteed: run.guaranteed,
+            cdf: odds::plan(odds, copies, pity, run.guaranteed == Some(true)),
+            featured: run.has_featured(),
         })
     }
 
@@ -556,6 +613,7 @@ impl Analysis {
                     time: pull.time.clone(),
                     pool: pull.pool,
                     pity: pull.pity,
+                    at_least: pull.at_least,
                     outcome: pull.outcome,
                 }
             })

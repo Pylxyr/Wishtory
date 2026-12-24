@@ -301,17 +301,14 @@ impl<'a> Judge<'a> {
     }
 
     /// Whether this 5★ of a pool with a featured item was not the featured one. `banner` is where the pull was placed.
-    pub fn lost(&self, pull: Moment<'_>, name: &str, banner: Option<&BannerEntry>) -> bool {
-        let featured = match banner {
-            Some(banner) => features(banner, pull.item_id),
-            None => self
-                .index
-                .live(pull.pool, pull.at)
-                .iter()
-                .any(|b| features(b, pull.item_id)),
-        };
-        if featured {
-            return false;
+    ///
+    /// `None` when the data does not say: the catalog does not know the item, or the item is neither on the banner
+    /// nor among those a lost 5★ gives, so one of the lists is behind.
+    pub fn lost(&self, pull: Moment<'_>, name: &str, banner: Option<&BannerEntry>) -> Option<bool> {
+        let live = self.index.live(pull.pool, pull.at);
+        let is_featured = |b: &BannerEntry| features(b, pull.item_id);
+        if banner.map_or_else(|| live.iter().any(|b| is_featured(b)), is_featured) {
+            return Some(false);
         }
         let loss_pool = if pull.pool.gives_weapons() {
             &self.weapons
@@ -319,9 +316,26 @@ impl<'a> Judge<'a> {
             &self.characters
         };
         if loss_pool.holds(pull.item_id, name) && !self.was_out_of_the_pool(pull, name) {
-            return true;
+            return Some(true);
         }
-        self.lost_to_custom_search(pull)
+        if pull.item_id.is_empty() {
+            return None;
+        }
+        // Zenless Custom Search lets players keep limited agents, and their W-Engines, among the results of a lost
+        // search. An engine counts as featured while its agent has a live banner.
+        if let Some((from, engines)) = &self.custom_search
+            && pull.at.is_none_or(|at| at >= *from)
+            && let Some(agent) = match pull.pool {
+                Pool::Character => Some(pull.item_id),
+                Pool::Weapon => engines.get(pull.item_id).copied(),
+                _ => None,
+            }
+        {
+            let live = self.index.live(Pool::Character, pull.at);
+            return (!live.is_empty()).then(|| !live.iter().any(|b| features(b, agent)));
+        }
+        // No lost 5★ gives this item, so it was the featured one, unless the banner is known and says otherwise.
+        (banner.is_none() && live.is_empty()).then_some(false)
     }
 
     fn was_out_of_the_pool(&self, pull: Moment<'_>, name: &str) -> bool {
@@ -330,28 +344,6 @@ impl<'a> Judge<'a> {
         self.featured_windows.iter().any(|(id, known_as, window)| {
             (id == pull.item_id || *known_as == name) && window.holds(at)
         })
-    }
-
-    /// Zenless Custom Search lets players keep limited agents, and their W-Engines, among the results of a lost
-    /// search. An engine counts as featured while its agent has a live banner. Without a live agent banner in the list
-    /// nothing can be said.
-    fn lost_to_custom_search(&self, pull: Moment<'_>) -> bool {
-        let Some((from, engines)) = &self.custom_search else {
-            return false;
-        };
-        if pull.item_id.is_empty() || pull.at.is_none_or(|at| at < *from) {
-            return false;
-        }
-        let live = self.index.live(Pool::Character, pull.at);
-        let is_live = |agent: &str| live.iter().any(|b| features(b, agent));
-        !live.is_empty()
-            && match pull.pool {
-                Pool::Character => !is_live(pull.item_id),
-                Pool::Weapon => engines
-                    .get(pull.item_id)
-                    .is_some_and(|agent| !is_live(agent)),
-                _ => false,
-            }
     }
 }
 
