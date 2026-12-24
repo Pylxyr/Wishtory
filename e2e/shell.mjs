@@ -1015,6 +1015,38 @@ check('theme, brightness and animations change at once and are kept', { store: {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.motion), 'off');
 });
 
+check('a list opened by a key is simply there, one opened by the pointer comes from its button', { store: {}, prefs: { motion: true } }, async (page) => {
+  const moves = (selector) => page.locator(selector).evaluate((e) => getComputedStyle(e).animationName);
+  const button = page.getByRole('button', { name: 'Lumine' });
+  await button.click();
+  assert.match(await moves('[role=menu]'), /open/);
+  await page.keyboard.press('Escape');
+  await button.focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await moves('[role=menu]'), 'none');
+});
+
+check('with animations off nothing moves, not even the shade behind a dialog', { prefs: { motion: false } }, async (page) => {
+  await page.getByRole('button', { name: 'Lumine' }).click();
+  await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').waitFor();
+  const lasting = await page.evaluate(() => ['', '::before', '::backdrop'].map((part) => getComputedStyle(document.querySelector('dialog[open]'), part)).flatMap((s) => [s.animationDuration, s.transitionDuration]));
+  assert.deepEqual([...new Set(lasting)], ['0s']);
+});
+
+check('a finger leaves no hover behind on what it touched', { }, async (page) => {
+  const rules = await page.evaluate(() => {
+    const loose = [];
+    const walk = (list, inside) => { for (const r of list) {
+      if (r.selectorText?.includes(':hover') && !inside) loose.push(r.selectorText);
+      if (r.cssRules) walk(r.cssRules, inside || /hover: hover/.test(r.conditionText ?? ''));
+    } };
+    for (const sheet of document.styleSheets) walk(sheet.cssRules, false);
+    return loose;
+  });
+  assert.deepEqual(rules, []);
+});
+
 check('numbers count to the right end', { query: '?gallery' }, async (page) => {
   const number = page.locator('p.number');
   await becomes(() => number.textContent(), '61');

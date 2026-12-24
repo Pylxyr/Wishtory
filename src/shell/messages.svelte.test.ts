@@ -46,7 +46,7 @@ describe('the strips above the page', () => {
     expect(messages.list[0].text).toBe('Genshin: Reading Weapon wish…');
     refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'auth_expired', message: 'The sign-in has ended.' } };
     expect(messages.list[0]).toMatchObject({ kind: 'error', title: 'Genshin could not be refreshed' });
-    messages.list[0].actions[0].run();
+    messages.list[0].action!.run();
     expect(refresh.linkGame).toBe('genshin');
     refresh.closeLink();
     messages.list[0].close!();
@@ -81,16 +81,29 @@ describe('the strips above the page', () => {
     expect(ids()).toEqual([]);
   });
 
-  it('show that a second try is running, and end it when the try has ended', async () => {
-    let answer = () => {};
+  it('offer the details of a problem inside Wishtory or a server, and not of one the person can put right', () => {
+    const failed = (code: 'api' | 'auth_expired') => { refresh.state = { phase: 'failed', game: 'genshin', error: { code, message: 'No.' } }; };
+    failed('api');
+    expect(messages.list[0].problem).toEqual({ code: 'api', message: 'No.' });
+    failed('auth_expired');
+    expect(messages.list[0].problem).toBeUndefined();
+  });
+
+  it('show which of them are being tried again, each until its own try has ended', async () => {
+    const answers: (() => void)[] = [];
+    const waiting = () => new Promise<void>((done) => { answers.push(done); });
     vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
-    vi.spyOn(library, 'reload').mockReturnValue(new Promise((done) => { answer = done; }));
-    const again = () => messages.list[0].actions.find((a) => a.label === 'Try again')!;
-    const run = again().run();
-    flushSync();
-    expect(again().busy).toBe(true);
-    answer();
-    await run;
-    expect(again().busy).toBe(false);
+    vi.spyOn(library, 'reload').mockImplementation(waiting);
+    vi.spyOn(catalog, 'error', 'get').mockReturnValue(broken);
+    vi.spyOn(catalog, 'reload').mockImplementation(waiting);
+    const busy = () => { flushSync(); return messages.list.map((s) => s.action?.busy); };
+    const tries = messages.list.map((s) => s.action!.run());
+    expect(busy()).toEqual([true, true]);
+    answers[0]();
+    await tries[0];
+    expect(busy()).toEqual([false, true]);
+    answers[1]();
+    await tries[1];
+    expect(busy()).toEqual([false, false]);
   });
 });

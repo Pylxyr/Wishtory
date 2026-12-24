@@ -41,7 +41,7 @@
     content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; pointer-events: none;
     transition: opacity var(--quick);
   }
-  .button:hover:not(:disabled, .busy)::after { opacity: 0.1; }
+  @media (hover: hover) and (pointer: fine) { .button:hover:not(:disabled, .busy)::after { opacity: 0.1; } }
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
   .button:disabled { opacity: 0.5; }
   .busy { cursor: progress; }

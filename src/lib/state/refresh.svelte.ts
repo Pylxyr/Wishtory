@@ -13,8 +13,7 @@ export type RefreshState =
   | { phase: 'idle' }
   | { phase: 'running'; game: GameId; message: string; progress: RefreshProgress | null; cancelling: boolean }
   | { phase: 'done'; game: GameId; summary: FetchSummary }
-  | { phase: 'failed'; game: GameId; error: ApiError }
-  | { phase: 'cancelled'; game: GameId };
+  | { phase: 'failed'; game: GameId; error: ApiError };
 
 /** "Genshin: " in front of a message about another game than the one on screen. */
 const named = (game: GameId) => (game === session.game ? '' : `${INFO[game].short}: `);
@@ -45,7 +44,7 @@ class Refresh {
     }
   }
 
-  /** Asks the running refresh to stop. It ends as `cancelled` once the page it is reading has arrived. */
+  /** Asks the running refresh to stop, which it does once the page it is reading has arrived. */
   async cancel(): Promise<void> {
     if (this.state.phase !== 'running' || this.state.cancelling) return;
     this.state = { ...this.state, cancelling: true };
@@ -70,9 +69,10 @@ class Refresh {
       case 'finished': void this.#finish(game, event.summary); break;
       case 'failed': this.state = { phase: 'failed', game, error: event.error }; break;
       case 'cancelled':
-        this.state = { phase: 'cancelled', game };
+        this.state = { phase: 'idle' };
         toasts.info(`${named(game)}Refresh stopped. Everything saved before is still there.`);
         break;
+      default: event satisfies never;
     }
   }
 

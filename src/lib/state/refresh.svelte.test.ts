@@ -7,6 +7,7 @@ import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
 import { refresh } from './refresh.svelte';
 import { session } from './session.svelte';
+import { toasts } from './toasts.svelte';
 
 const hooks = globalThis as TestHooks;
 const ended = () => vi.waitFor(() => expect(refresh.running).toBe(false), { timeout: 3000 });
@@ -45,7 +46,8 @@ describe('refresh', () => {
     await vi.waitFor(() => expect(refresh.state).toMatchObject({ progress: { pool_index: 0 } }), { interval: 5 });
     await refresh.cancel();
     await ended();
-    expect(refresh.state).toEqual({ phase: 'cancelled', game: 'genshin' });
+    expect(refresh.state).toEqual({ phase: 'idle' });
+    expect(toasts.list.at(-1)?.text).toBe('Refresh stopped. Everything saved before is still there.');
   });
 
   it('names the game that was refreshed, also after another one was opened', async () => {

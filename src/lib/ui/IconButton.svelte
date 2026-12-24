@@ -20,7 +20,7 @@
     display: inline-grid; place-items: center; flex: none; width: var(--control-height-small); height: var(--control-height-small); border-radius: var(--radius-control);
     color: var(--muted); transition: transform var(--quick) var(--ease-out);
   }
-  .icon-button:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+  @media (hover: hover) and (pointer: fine) { .icon-button:hover:not(:disabled) { color: var(--text); background: var(--hover); } }
   .icon-button:active:not(:disabled) { transform: scale(0.97); }
   .icon-button:disabled { opacity: 0.5; }
 </style>

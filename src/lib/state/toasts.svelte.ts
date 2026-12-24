@@ -11,6 +11,8 @@ export interface Toast {
 const STAYS_MS = 10_000;
 /** Problems inside Wishtory or a game's server; the others are about something the person can put right. */
 const UNEXPECTED: readonly ApiError['code'][] = ['database', 'api', 'other'];
+/** Whether a message about it cannot say what to do, so that "Copy error details" belongs beside it. */
+export const isUnexpected = (problem: ApiError): boolean => UNEXPECTED.includes(problem.code);
 /** More than this at once is noise. The oldest goes first, but never an error: nobody can have read it before it is closed. */
 const MOST = 4;
 
@@ -25,7 +27,7 @@ class Toasts {
   /** Takes any caught value: `catch (e) { toasts.error(e); }`. */
   error(caught: unknown): void {
     const problem = asError(caught);
-    this.#add('error', problem.message, UNEXPECTED.includes(problem.code) ? problem : undefined);
+    this.#add('error', problem.message, isUnexpected(problem) ? problem : undefined);
   }
 
   close(id: number): void {

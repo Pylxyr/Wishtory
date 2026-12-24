@@ -125,6 +125,7 @@
     box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
   @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
+  .menu:has(:focus-visible) { animation: none; } /* opened by a key, it is simply there */
   button {
     display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-control) - var(--space-1)); text-align: left;

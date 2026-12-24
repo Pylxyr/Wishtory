@@ -1,5 +1,6 @@
 <script lang="ts">
   // What concerns the whole app stands in one strip above the page: the most urgent message, and the others behind a button.
+  import { copyErrorDetails } from '../lib/state';
   import { Button, IconButton, Notice } from '../lib/ui';
   import { messages, type Strip } from './messages.svelte';
 
@@ -21,13 +22,12 @@
 
 <svelte:window onresize={() => { if (open) document.getElementById(id)?.hidePopover(); }} />
 
-{#snippet message({ kind, title, text, count, actions: does, close }: Strip, more: number)}
+{#snippet message({ kind, title, text, count, action, problem, close }: Strip, more: number)}
   <Notice strip {kind} {title} onclose={close}>
     {text}{#if count}{' '}<span class="muted" aria-live="off">{count}</span>{/if}
     {#snippet actions()}
-      {#each does as { label, icon, bare, busy, run } (label)}
-        {#if bare && icon}<IconButton {icon} {label} onclick={run} />{:else}<Button small {icon} {busy} onclick={run}>{label}</Button>{/if}
-      {/each}
+      {#if action}<Button small icon={action.icon} busy={action.busy} onclick={action.run}>{action.label}</Button>{/if}
+      {#if problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(problem)} />{/if}
     {/snippet}
     {#snippet end()}
       {#if more}<Button small kind="quiet" icon="down" popovertarget={id} aria-expanded={open}>{more} more<span class="visually-hidden"> {more === 1 ? 'message' : 'messages'}</span></Button>{/if}
@@ -56,4 +56,5 @@
   .others > :global(.notice) { --surface: transparent; --edge: transparent; }
   .others > :global(.notice + .notice) { border-top: 1px solid var(--line); }
   @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
+  .strips:has(:global([aria-expanded='true']:focus-visible)) > .others { animation: none; } /* opened by a key, it is simply there */
 </style>
