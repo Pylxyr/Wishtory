@@ -1,0 +1,59 @@
+<script lang="ts">
+  // What concerns the whole app stands in one strip above the page: the most urgent message, and the others behind a button.
+  import { Button, IconButton, Notice } from '../lib/ui';
+  import { messages, type Strip } from './messages.svelte';
+
+  const first = $derived(messages.list.at(0));
+  const others = $derived(messages.list.slice(1));
+  const id = 'more-messages';
+  let now: HTMLElement;
+  let open = $state(false);
+
+  /** Right under the first one and as wide, over the page, which stays where it is. */
+  function below(node: HTMLElement) {
+    const { left, bottom, width } = now.getBoundingClientRect();
+    node.style.left = `${left}px`;
+    node.style.top = `${bottom}px`;
+    node.style.width = `${width}px`;
+    node.style.maxHeight = `calc(${innerHeight - bottom}px - var(--space-3))`;
+  }
+</script>
+
+<svelte:window onresize={() => { if (open) document.getElementById(id)?.hidePopover(); }} />
+
+{#snippet message({ kind, title, text, count, actions: does, close }: Strip, more: number)}
+  <Notice strip {kind} {title} onclose={close}>
+    {text}{#if count}{' '}<span class="muted" aria-live="off">{count}</span>{/if}
+    {#snippet actions()}
+      {#each does as { label, icon, bare, busy, run } (label)}
+        {#if bare && icon}<IconButton {icon} {label} onclick={run} />{:else}<Button small {icon} {busy} onclick={run}>{label}</Button>{/if}
+      {/each}
+    {/snippet}
+    {#snippet end()}
+      {#if more}<Button small kind="quiet" icon="down" popovertarget={id} aria-expanded={open}>{more} more<span class="visually-hidden"> {more === 1 ? 'message' : 'messages'}</span></Button>{/if}
+    {/snippet}
+  </Notice>
+{/snippet}
+
+<div class="strips" data-messages>
+  <!-- Always there, so that a screen reader hears what is added to it. -->
+  <div aria-live="polite" bind:this={now}>{#key first?.id}{#if first}{@render message(first, others.length)}{/if}{/key}</div>
+  {#if others.length}
+    <!-- Read by whoever opens it, and not read out at once. That there is one more, the button above says. -->
+    <div class="others" {id} popover="auto" aria-live="off" ontoggle={(e) => { open = e.newState === 'open'; }} onbeforetoggle={(e) => { if (e.newState === 'open') below(e.currentTarget); }}>
+      {#each others as strip (strip.id)}{@render message(strip, 0)}{/each}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .strips { padding: 0 var(--gutter); }
+  .others {
+    position: fixed; inset: auto; margin: var(--space-1) 0 0; padding: 0; overflow: hidden auto; border: var(--stroke) solid var(--line); border-radius: var(--radius-control);
+    background: var(--panel-2); color: var(--text); box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
+  }
+  /* Rows of one list, not boxes in a box; the sign in front says which one is a problem. */
+  .others > :global(.notice) { --surface: transparent; --edge: transparent; }
+  .others > :global(.notice + .notice) { border-top: 1px solid var(--line); }
+  @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
+</style>

@@ -634,7 +634,7 @@ check('a failed refresh says what to do next', {
   mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The history link has expired.' } }) }; }
 }, async (page) => {
   await page.keyboard.press('Control+r');
-  await page.getByRole('alert').getByText('In Genshin, open Wish, then History, let the list load, then refresh again.').waitFor();
+  await message(page, 'In Genshin, open Wish, then History, let the list load, then refresh again.').waitFor();
   await page.keyboard.press('Control+2'); // the way out is for the game that failed, not for the one that is open now
   await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
   await page.getByRole('button', { name: 'Use a history link' }).click();
@@ -642,6 +642,7 @@ check('a failed refresh says what to do next', {
   await page.getByRole('dialog').getByRole('textbox').fill('https://example.com/log?authkey=1');
   await page.keyboard.press('Enter');
   await becomes(() => page.evaluate(() => window.__wishtoryCalls.find((c) => c.cmd === 'fetch_history')?.args.game), 'genshin');
+  await becomes(() => page.evaluate(() => document.activeElement.id), 'page'); // the button that opened the dialog went with its message
 });
 
 check('the link a person pastes does not stay in the window', { query: '?slow=1' }, async (page) => {
@@ -650,22 +651,24 @@ check('the link a person pastes does not stay in the window', { query: '?slow=1'
     await page.getByRole('menuitem', { name: 'Use a history link' }).click();
   };
   await open();
-  const field = page.getByRole('textbox', { name: 'History link' });
+  const field = page.getByRole('textbox', { name: 'Address' });
   await field.fill('example.com');
   assert.equal(await page.getByRole('alert').count(), 0);
   await page.keyboard.press('Tab');
-  await page.getByRole('alert').getByText('Paste the whole address').waitFor();
-  await page.getByRole('button', { name: 'Read pulls from link' }).click();
+  await page.getByRole('alert').getByText('This does not begin with https://. Paste the whole address.').waitFor();
+  await field.fill('');
+  await page.getByRole('button', { name: 'Read pulls' }).click();
+  await page.getByRole('alert').getByText('Paste the address first.').waitFor();
   await becomes(() => field.evaluate((e) => document.activeElement === e), true);
   await field.fill('https://example.com/log?authkey=SECRET');
   assert.equal(await page.getByRole('alert').count(), 0);
-  await page.getByRole('button', { name: 'Read pulls from link' }).click();
+  await page.getByRole('button', { name: 'Read pulls' }).click();
   await page.getByText(/Reading/).waitFor();
   assert.ok(!(await page.content()).includes('SECRET'));
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('SECRET'));
   await page.getByText('10 new pulls saved.').waitFor({ timeout: 8000 });
   await open();
-  assert.equal(await page.getByRole('textbox', { name: 'History link' }).inputValue(), '');
+  assert.equal(await page.getByRole('textbox', { name: 'Address' }).inputValue(), '');
 });
 
 check('scroll comes back where it was left', { query: '?gallery', height: 700 }, async (page) => {
@@ -783,10 +786,117 @@ check('a window that had no size at the start is laid out by its first one', { q
   }
 });
 
+/** A message above the page or in the corner, by what it says. */
+const message = (page, text) => page.getByRole('group').filter({ hasText: text });
+/** Three things to say at once: figures that cannot be read, a refresh that failed, and what an upgrade did. */
+const troubled = {
+  query: '?upgraded=120', mock: () => { window.__wishtoryMock = {
+    refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }),
+    get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; }
+  }; }
+};
+const pageTop = (page) => page.locator('#page').evaluate((e) => e.getBoundingClientRect().top);
+
+check('one message stands above the page, the most urgent one, and the others wait behind it', {
+  width: 1920, height: 1080, query: '?upgraded=120',
+  mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }) }; }
+}, async (page) => {
+
+  await message(page, '120 pulls had been saved twice').waitFor();
+  assert.equal(await page.getByRole('button', { name: /more/ }).count(), 0);
+  await page.keyboard.press('Control+r');
+  await message(page, 'Genshin could not be refreshed').waitFor();
+  assert.ok((await message(page, 'Genshin could not be refreshed').boundingBox()).height <= 57, 'one line high, with what to do about it');
+  await page.evaluate(async () => {
+    window.__wishtoryMock.get_pity = () => { throw { code: 'database', message: 'The history file is damaged.' }; };
+    await (await import('/src/lib/state/index.ts')).library.reload();
+  });
+  const first = message(page, 'What you see is from before the last change');
+  await first.waitFor();
+  assert.equal(await page.getByRole('group').count(), 1);
+  assert.ok((await first.boundingBox()).height <= 57, 'one line high');
+  const before = await pageTop(page);
+
+  const more = page.getByRole('button', { name: '2 more messages' });
+  await more.click();
+  const others = page.locator('#more-messages');
+  assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed.', '120 pulls had been saved twice.']);
+  assert.equal(await pageTop(page), before, 'the page stays where it is');
+  const [over, under] = [await others.boundingBox(), await first.boundingBox()];
+  assert.ok(Math.abs(over.x - under.x) < 1 && Math.abs(over.width - under.width) < 1 && over.y >= under.y + under.height, 'below the first and as wide');
+  await page.keyboard.press('Escape');
+  await others.waitFor({ state: 'hidden' });
+  assert.equal(await more.evaluate((e) => document.activeElement === e), true);
+});
+
+check('a refresh ends with a short message and leaves the page where it was', {}, async (page) => {
+  const before = await pageTop(page);
+  await page.keyboard.press('Control+r');
+  await page.getByText('10 new pulls saved.').waitFor();
+  await becomes(() => pageTop(page), before);
+  assert.equal(await page.locator('main').getByRole('group').count(), 0);
+});
+
+check('focus goes on when a message is closed: to the next one, then to the page', troubled, async (page) => {
+  await page.keyboard.press('Control+r');
+  await page.getByRole('button', { name: '2 more messages' }).focus();
+  await page.keyboard.press('Enter');
+  const others = page.locator('#more-messages');
+  const now = () => page.evaluate(() => { const e = document.activeElement; return e.id || e.querySelector('b')?.textContent || e.textContent.trim(); });
+  await others.getByRole('group').nth(0).getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, '120 pulls had been saved twice.');
+  await page.keyboard.press('Enter'); // a key that is still held closes nothing that was not read
+  assert.equal(await others.getByRole('group').count(), 1);
+  await others.getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, 'This account’s history could not be loaded.');
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await page.getByRole('button', { name: 'Try again' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, 'page');
+
+  await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.error('First'); toasts.error('Second'); });
+  await message(page, 'First').getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, 'Second');
+  await message(page, 'Second').getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, 'page');
+});
+
+check('a message is read out once: by the place it appears in, or by itself where that says nothing', { ...troubled, query: '?gallery&upgraded=120' }, async (page) => {
+  await page.keyboard.press('Control+r');
+  await message(page, 'could not be').first().waitFor();
+  await page.getByRole('button', { name: 'Show an error' }).click();
+  const nested = () => page.evaluate(() => {
+    const live = (e) => (e.getAttribute('aria-live') ?? 'off') !== 'off' || ['alert', 'status', 'log'].includes(e.getAttribute('role'));
+    return [...document.querySelectorAll('*')].filter((e) => live(e) && e.parentElement?.closest('[aria-live]:not([aria-live=off]), [role=alert], [role=status], [role=log]')).map((e) => e.outerHTML.slice(0, 120));
+  });
+  assert.deepEqual(await nested(), []);
+  assert.equal(await page.locator('#page').getByRole('status').filter({ hasText: '10 new pulls saved.' }).count(), 1, 'one on a page speaks for itself');
+  assert.equal(await page.locator('#page').getByRole('alert').filter({ hasText: 'Genshin could not be refreshed' }).count(), 1);
+});
+
+checkSizes('messages leave room for the page, and stand on its edges, in every window', {
+  ...troubled, init: troubled.mock,
+  act: async (page, size) => {
+    await page.keyboard.press('Control+r');
+    await page.getByRole('button', { name: '2 more messages' }).waitFor();
+    const at = await page.evaluate(() => {
+      const box = (e) => e.getBoundingClientRect(), strip = box(document.querySelector('main [role=group]')), main = document.querySelector('main');
+      return { scrolls: main.scrollHeight > main.clientHeight, left: strip.left - box(document.querySelector('h1')).left, right: strip.right - box([...document.querySelectorAll('header button')].at(-1)).right, height: strip.height };
+    });
+    assert.deepEqual([at.scrolls, Math.round(at.left), Math.round(at.right)], [false, 0, 0], `${size}`);
+    await page.getByRole('button', { name: '2 more messages' }).click();
+    assert.deepEqual(await misfits(page), [], `the others at ${size}`);
+  }
+});
+
 check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
-  const notice = page.getByRole('status').filter({ hasText: '120 pulls had been saved twice' });
+  const notice = message(page, '120 pulls had been saved twice');
   await notice.waitFor();
-  assert.match(await notice.innerText(), /Every pull is now kept once.*untouched original is kept as a file/s);
+  assert.match(await notice.innerText(), /The doubles are gone.*from before is kept as a file/s);
   assert.deepEqual(await notice.getByRole('button').evaluateAll((all) => all.map((b) => b.ariaLabel ?? b.textContent.trim())), ['Show the file', 'Close this message']);
   await page.keyboard.press('Control+,'); // it stands above every page
   await notice.getByRole('button', { name: 'Show the file' }).click();
@@ -814,13 +924,14 @@ check('a number that is a minimum says so, and a plan says what it counts on', {
 
 check('a refresh tells about doubles it removed', { query: '?repeats=12' }, async (page) => {
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await page.getByText('12 pulls from a file had been saved twice.').waitFor();
+  await message(page, '12 pulls from a file had been saved twice').waitFor();
+  await page.getByText('10 new pulls saved.').waitFor();
 });
 
 check('nobody is kept from their history by banners that cannot be read', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_banners: () => { throw { code: 'other', message: 'The banner list is damaged.' }; }, get_catalog_status: () => { throw { code: 'other', message: 'No status.' }; } }; }
 }, async (page) => {
-  const alert = page.getByRole('alert').filter({ hasText: 'The game catalog could not be loaded' });
+  const alert = message(page, 'The game catalog could not be loaded');
   await alert.waitFor();
   await page.locator('[data-pity]').waitFor();
   await page.evaluate(() => { window.__wishtoryMock = {}; });
@@ -832,7 +943,7 @@ check('nobody is kept from their history by banners that cannot be read', {
 check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {
-  await page.getByRole('alert').getByText('The history file is damaged.').waitFor();
+  await message(page, 'The history file is damaged.').waitFor();
   await page.getByRole('button', { name: 'Copy error details' }).first().click();
   await page.getByText('Error details copied.').waitFor();
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Wishtory .*\nPage: overview, genshin\nError: database\nThe history file is damaged\.$/);
@@ -843,7 +954,7 @@ check('a history that cannot be read says so, and can be tried again', {
   // New pulls were saved but cannot be read: the old figures stay, and say that they are old.
   await page.evaluate(() => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is busy.' }; } }; });
   await page.keyboard.press('Control+r');
-  await page.getByRole('alert').getByText('What you see is from before the last change').waitFor();
+  await message(page, 'What you see is from before the last change').waitFor();
   assert.equal(await page.locator('[data-pity]').count() > 0, true);
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).click();

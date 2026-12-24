@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
+  import { focusPage } from './hand-on';
   import IconButton from './IconButton.svelte';
 
   interface Props {
@@ -33,6 +34,7 @@
     return () => {
       node.close();
       if (before instanceof HTMLElement && before.isConnected) before.focus();
+      else focusPage(); // the message its button stood in is settled
     };
   }
   const close = () => { open = false; };

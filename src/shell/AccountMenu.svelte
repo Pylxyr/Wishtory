@@ -13,7 +13,7 @@
       checked: a.uid === account?.uid, onselect: () => session.pickAccount(a.uid)
     })),
     { label: 'Use a history link', icon: 'link', separate: session.gameAccounts.length > 0, detail: waits, disabled: refresh.running, onselect: () => refresh.openLink() },
-    { label: 'Download the whole history again', icon: 'download', detail: waits, disabled: refresh.running, onselect: () => refresh.start({ full: true }) },
+    { label: 'Download all pulls again', icon: 'download', detail: waits, disabled: refresh.running, onselect: () => refresh.start({ full: true }) },
     { label: 'Import or export pulls', icon: 'transfer', separate: true, onselect: () => session.openPage('transfer') },
     { label: 'Manage accounts', icon: 'accounts', onselect: () => session.openPage('accounts') }
   ]);

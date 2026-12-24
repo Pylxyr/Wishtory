@@ -106,7 +106,7 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
       if (overflowY !== 'visible') { top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom); }
       const cutX = !reachX && /hidden|clip/.test(overflowX) && (up === e ? e.scrollWidth > e.clientWidth + 1 : box.right > edge.right + 1);
       const cutY = !reachY && /hidden|clip/.test(overflowY) && (up === e ? e.scrollHeight > e.clientHeight + 4 : box.bottom > edge.bottom + 1);
-      if ((cutX || cutY) && !e.matches('input, select')) { found.push(`${say(e)} is cut off`); break; }
+      if ((cutX || cutY) && !e.matches('input, select, .icon img')) { found.push(`${say(e)} is cut off`); break; } // a portrait may be larger than its tile, to fill it
       reachX ||= /auto|scroll/.test(overflowX); reachY ||= /auto|scroll/.test(overflowY);
     }
     for (const node of text) {
