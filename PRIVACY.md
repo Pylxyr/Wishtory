@@ -47,7 +47,7 @@ Uninstalling Wishtory keeps this folder, so your history survives a reinstall. O
 | GitHub (`raw.githubusercontent.com`, only the pictures in Paimon.moe's open-source repository) | To load pictures for items enka.network does not have yet | Standard web request data. No account data, but each picture's address names an item, as above |
 | Google (only if you use cloud backup) | Sign-in, and uploading and downloading your encrypted backups | See section 3 |
 
-Standard web request data is what every website receives, such as your IP address. Wishtory adds its name and version. If your system is set to use a proxy, the requests go through it. These services have their own privacy policies. The developer receives none of this data.
+Standard web request data is what every website receives, such as your IP address. Wishtory adds its name and version. If a proxy is set in Windows, or in the variable `HTTPS_PROXY`, the requests go through it. These services have their own privacy policies. The developer receives none of this data.
 
 ## 3. Optional Google Drive backup
 

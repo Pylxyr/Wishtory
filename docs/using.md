@@ -28,6 +28,8 @@ Your history, its safety copies, the catalog and the settings live in one folder
 
 **Zoom.** `Ctrl` + `+` and `Ctrl` + `-` make everything larger or smaller, `Ctrl` + `0` goes back.
 
+**Proxy.** Wishtory uses the proxy named in the variable `HTTPS_PROXY`, on Windows and on Linux, or else the one set in Windows. It notices a change when a connection fails. It cannot read a setup script (automatic configuration). If your network needs one, enter the address of the proxy in Windows by hand.
+
 **Import and export.** Wishtory reads and writes the [UIGF](https://uigf.org) standard (v4.x, recommended for moving between trackers, plus older v2 and v3 for Genshin), SRGF v1.0 for Star Rail, and Paimon.moe backups for Genshin. Rows without a rarity are skipped, and the import summary tells you how many.
 
 See also [Wishtory on Linux](linux.md) if a game is not found, and the [Privacy Policy](../PRIVACY.md).
