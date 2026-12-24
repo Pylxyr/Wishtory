@@ -100,7 +100,7 @@ import { measureArt } from '../scene/measure';
    * is a grey smudge: there it is short.
    */
   .painting {
-    --tall: min(100cqh, 180cqw);
+    --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
     inset: auto calc(-1 * var(--reach)) 0; height: var(--tall);
     mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
   }

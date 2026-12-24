@@ -28,12 +28,12 @@
 </div>
 
 <style>
-  .stage { container: stage / size; flex: var(--room) 1 0; min-width: 0; height: 100%; }
+  .stage { container: stage / size; height: 100%; }
   .inside {
-    --dial: clamp(9rem, min(54cqh, 28cqw), 36rem);
-    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), 15rem); column-gap: var(--space-5); height: 100%;
+    --dial: min(56cqh, 28cqw, 36rem);
+    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), 16rem); column-gap: var(--space-5); height: 100%;
   }
   @container stage (aspect-ratio < 1.2) {
-    .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: clamp(9rem, min(34cqh, 42cqw), 30rem); }
+    .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(36cqh, 40cqw, 26rem); }
   }
 </style>

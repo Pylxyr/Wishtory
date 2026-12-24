@@ -45,10 +45,14 @@
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   .place { min-width: 0; min-height: 0; }
-  h2 { top: 0; padding: 0 var(--space-2); }
+  h2 { padding: 0 var(--space-1); }
   p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); text-wrap: balance; }
   .banner { grid-row: 3; font-size: var(--size-small); color: var(--muted); }
   .below { grid-row: 4; grid-column: 1 / -1; }
-  .time { color: var(--text); }
+  .time { color: var(--text); font-size: var(--size-h3); }
   .next { color: var(--muted); font-size: var(--size-small); }
+  @container stage (width < 60rem) or (height < 40rem) { .crowd h2 { font-size: var(--size-h3); } }
+  @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
+  /* Captions go first where it is low. */
+  @container stage (height < 27rem) { .name, .next { display: none; } h2 { font-size: var(--size-h3); } .crowd h2 { font-size: var(--size-body); } }
 </style>

@@ -62,7 +62,7 @@
   .lit.four { fill: var(--purple); }
   .middle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; }
   .count { font: var(--display-weight) 36cqw / 0.95 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: lining-nums; }
-  .word { color: var(--muted); font-size: max(var(--size-small), 6cqw); line-height: 1.4; }
+  .word { color: var(--muted); font-size: clamp(var(--size-small), 6cqw, 1.25rem); line-height: 1.4; }
   /* Its digits stand high in their line, and Zenless' are very wide. */
   .star_rail .count { line-height: 0.75; padding-top: 0.12em; }
   .zenless .count { font-size: 27cqw; line-height: 1.12; }

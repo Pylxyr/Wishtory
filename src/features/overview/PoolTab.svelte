@@ -19,7 +19,7 @@
   const when = $derived(stage.ends !== null ? timeLeft(stage.ends - clock.now) : alwaysOpen(stage.pool) ? 'Always open' : catalog.running ? 'No banner now' : null);
 </script>
 
-{#if pity}<MiniDial {...counterOf(pity)} hard={pity.hard_pity} soft={pity.soft_pity} size={3} />
+{#if pity}<MiniDial {...counterOf(pity)} hard={pity.hard_pity} soft={pity.soft_pity} />
 {:else if loading}<span class="dial"><Skeleton height="100%" /></span>{/if}
 <span class="words">
   <b>{shortPool(label)}</b>
@@ -35,10 +35,16 @@
 {/if}
 
 <style>
-  .dial { flex: none; width: 3rem; height: 3rem; }
+  .dial { flex: none; width: var(--size, 3rem); height: var(--size, 3rem); }
   .words { display: grid; gap: 0.125rem; color: var(--text); line-height: 1.25; }
   .facts { display: flex; flex-wrap: wrap; column-gap: var(--space-3); font-size: var(--size-small); }
   .gold { font-weight: 600; }
   .when { color: var(--muted); }
+  /* The strip is one row in every window from 960 wide. In less room it gives up the faces first, which stand on the stage as
+     well, then the time where something else tells how it is with the pool. Six pools need more room than four. */
   .faces { display: flex; gap: var(--space-1); }
+  @container page (width < 70rem) { .faces { display: none; } }
+  @container page (width < 100rem) { :global(.many) .faces { display: none; } }
+  @container page (width < 44rem) { b { font-size: var(--size-small); } .also { display: none; } }
+  @container page (width < 68rem) { :global(.many) .also { display: none; } }
 </style>

@@ -71,4 +71,21 @@
   .row { display: flex; justify-content: center; gap: var(--space-3); }
   .fours { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
   .fours .row { gap: var(--space-1); }
+
+  /* Captions go first where it is low. */
+  @container stage (height < 48rem) { .fours { display: none; } }
+  @container stage (height < 35rem) {
+    .numbers, .words { gap: var(--space-2); }
+    .headline { font-size: var(--size-h3); }
+    .soft, .chance { font-size: var(--size-small); }
+    .chance b { font-size: var(--size-body); }
+    .last .note { display: none; }
+  }
+  /* Under the art its words stand beside it, so that the art keeps the larger part. */
+  @container stage (aspect-ratio < 1.2) {
+    .numbers { grid-template: auto / var(--dial) minmax(0, max-content); justify-content: center; align-items: center; gap: var(--space-6); height: auto; text-align: left; }
+    .dial { height: var(--dial); }
+    .words, .says, .last { justify-items: start; }
+    .row, .fours { justify-content: start; }
+  }
 </style>
