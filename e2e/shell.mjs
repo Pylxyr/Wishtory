@@ -749,6 +749,34 @@ check('a message closed by a click leaves focus on nothing a key would press, an
   await page.clock.runFor(11_000);
   await becomes(left, 1);
 });
+check('closing the message of a dialog sends nothing and changes nothing', { query: '?gallery' }, async (page) => {
+  const dialog = page.getByRole('dialog'), say = () => page.evaluate(async () => { (await import('/src/lib/state/index.ts')).toasts.error({ code: 'file', message: 'An error' }); });
+  // By a click, after a click on a box: the next key must not change that box, which shows no ring.
+  await page.getByRole('button', { name: 'Open a form', exact: true }).click();
+  const pictures = dialog.getByRole('checkbox', { name: 'Save the pictures too' });
+  await pictures.click({ force: true });
+  await say();
+  await message(page, 'An error').getByRole('button', { name: 'Close this message' }).click();
+  await becomes(() => page.evaluate(() => document.activeElement.tagName), 'DIALOG');
+  await page.keyboard.press('Space');
+  assert.equal(await pictures.isChecked(), true);
+  await page.keyboard.press('Escape');
+  // By Enter that is held down: it goes on in the field, and must not send the form.
+  await page.getByRole('button', { name: /^Account:/ }).click();
+  await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+  const field = dialog.getByRole('textbox', { name: 'Address' });
+  await field.fill('https://example.com/?authkey=x');
+  await say();
+  await message(page, 'An error').getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.down('Enter');
+  await becomes(() => field.evaluate((e) => document.activeElement === e), true);
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(100);
+  assert.equal(await dialog.count(), 1);
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await dialog.waitFor({ state: 'detached' });
+});
 check('a click beside the list of messages closes it and leaves focus alone', { ...troubled, width: 1280, height: 720 }, async (page) => {
   await page.keyboard.press('Control+r');
   const more = page.getByRole('button', { name: '2 more messages' }), others = page.locator('#more-messages');
