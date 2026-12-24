@@ -226,6 +226,20 @@ fn a_file_with_the_newest_pulls_first_keeps_the_order_they_were_made_in() {
 }
 
 #[test]
+fn two_wishes_of_one_pool_show_together_that_a_file_has_the_newest_pulls_first() {
+    let mut second_banner = row("", "Slingshot", 3, "2024-01-04 03:04:05");
+    second_banner["gacha_type"] = "400".into();
+    let rows = json!([
+        row("", "Raven Bow", 3, SECOND),
+        row("", "Cool Steel", 3, SECOND),
+        second_banner,
+    ]);
+    let db = temp_db("newest-first-in-a-pool");
+    import(&db, &file_of("other", UID, &rows)).unwrap();
+    assert_eq!(names(&db, UID), ["Slingshot", "Cool Steel", "Raven Bow"]);
+}
+
+#[test]
 fn a_file_with_one_wish_after_the_other_and_the_newest_first_keeps_the_order_too() {
     // The first list ends before the last one begins, so the ends of the file say the opposite of what is true.
     let of = |wish: &str, name: &str, time: &str| {
@@ -520,7 +534,7 @@ fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
     assert_eq!(names(&db, UID).len(), 2);
 }
 
-/// The bundled catalog and a new hero with all the names the tests below call it by.
+/// The bundled catalog with a new hero and a new sword, by all the names the tests below call them.
 fn that_knows_the_hero() -> Arc<Catalog> {
     let mut catalog = Catalog::bundled();
     let jean = catalog.items.iter().find(|i| i.id == "10000003").unwrap();
@@ -529,7 +543,56 @@ fn that_knows_the_hero() -> Arc<Catalog> {
     hero.aliases = vec!["新しい英雄".into(), "새로운 영웅".into()];
     hero.paimon_key = Some("brand_new_hero".into());
     catalog.items.push(hero);
+    let steel = catalog.items.iter().find(|i| i.name == "Cool Steel");
+    let mut sword = steel.unwrap().clone();
+    (sword.id, sword.name) = ("19998".into(), "Brand New Sword".into());
+    sword.aliases = vec!["新しい剣".into()];
+    catalog.items.push(sword);
     Arc::new(catalog)
+}
+
+#[test]
+fn a_ten_pull_two_tools_have_numbered_keeps_its_order() {
+    // Each tool counts from its own beginning, and neither knows the new items by the names the other one has.
+    let ten = |first: usize, hero: &str, sword: &str| {
+        let items = ["Raven Bow", hero, sword, "Slingshot"];
+        let rows: Vec<Value> = (first..)
+            .zip(items)
+            .map(|(id, name)| row(&id.to_string(), name, 3, SECOND))
+            .collect();
+        file_of("other", UID, &json!(rows))
+    };
+    let japanese = ("新しい英雄", "新しい剣");
+    let english = ("Brand New Hero", "Brand New Sword");
+    // The second time the numbers get longer in the middle, the third time they begin lower than the saved ones.
+    for (one, two) in [(72, 72), (72, 98), (98, 72)] {
+        let files = [
+            ten(one, japanese.0, japanese.1),
+            ten(two, english.0, english.1),
+        ];
+        for again in [0, 1] {
+            let db = temp_db("two-numberings");
+            for file in files.iter().chain(&files[..again]) {
+                import(&db, file).unwrap();
+                let saved = names(&db, UID);
+                assert_eq!(import(&db, file).unwrap().added, 0);
+                assert_eq!(names(&db, UID), saved);
+            }
+            assert_eq!(names(&db, UID).len(), 6, "nobody can tell yet");
+            db.use_catalog(that_knows_the_hero()).unwrap();
+            let expected = [
+                "Raven Bow",
+                "Brand New Hero",
+                "Brand New Sword",
+                "Slingshot",
+            ];
+            assert_eq!(names(&db, UID), expected, "{one} {two} {again}");
+            for file in &files {
+                assert_eq!(import(&db, file).unwrap().added, 0);
+                assert_eq!(names(&db, UID), expected, "{one} {two} {again}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -627,6 +690,52 @@ fn an_id_of_the_game_that_happens_to_look_rounded_is_still_the_games() {
         names(&db, UID),
         ["Raven Bow", "Raven Bow", "Brand New Hero"]
     );
+}
+
+#[test]
+fn an_id_of_the_game_that_looks_rounded_is_not_replaced_by_one_of_a_tool() {
+    let db = temp_db("looks-rounded-and-stays");
+    let ids = |db: &Db| {
+        let ids = db.pulls_for("hk4e", UID).unwrap().into_iter().map(|p| p.id);
+        ids.collect::<Vec<_>>()
+    };
+    let real = ["1704394800000000299", "1704394800000000300"];
+    let file = |ids: [&str; 2], hero: &str| {
+        let rows = json!([
+            row(ids[0], hero, 5, SECOND),
+            row(ids[1], "Slingshot", 3, SECOND)
+        ]);
+        file_of("one", UID, &rows)
+    };
+    import(&db, &file(real, "Brand New Hero")).unwrap();
+    import(&db, &file(["1", "2"], "新しい英雄")).unwrap();
+    db.use_catalog(that_knows_the_hero()).unwrap();
+    assert_eq!(ids(&db), real);
+}
+
+#[test]
+fn a_rounded_id_among_whole_ones_of_other_days_is_no_pull_of_its_own() {
+    // Our own file has the ids of every tool the pulls came from.
+    let db = temp_db("rounded-among-whole");
+    let first = "2024-01-04 14:04:05";
+    let of_a_tool = row("1704348000000000512", "Raven Bow", 3, first);
+    let of_the_game = |id: &str| row(id, "Slingshot", 3, SECOND);
+    let later = [
+        of_the_game("1704394800000000101"),
+        of_the_game("1704394800000000102"),
+    ];
+    import(&db, &file_of("one", UID, &json!([of_a_tool]))).unwrap();
+    import(&db, &file_of("two", UID, &json!(later))).unwrap();
+    let (ours, _) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+    let whole = row("1704348000000000415", "Raven Bow", 3, first);
+    assert_eq!(
+        import(&db, &file_of("two", UID, &json!([whole])))
+            .unwrap()
+            .added,
+        0
+    );
+    assert_eq!(import(&db, &ours).unwrap().added, 0);
+    assert_eq!(names(&db, UID).len(), 3);
 }
 
 #[test]

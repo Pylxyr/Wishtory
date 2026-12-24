@@ -11,7 +11,12 @@ mod tests;
 pub use export::{export, export_backup, restore_backup_extras};
 pub use import::import;
 
-use crate::{clock, db::Saved, identity::Names};
+use crate::{
+    clock,
+    db::Saved,
+    identity::Names,
+    models::{Game, shared_wish_type},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{cmp::Ordering, collections::HashMap};
@@ -108,18 +113,22 @@ impl ImportSummary {
 }
 
 /// Whether a list has its newest pulls first, by which way most of its times go. Takes the wish and the time of each
-/// pull. The first and the last time of the list do not tell, because some tools write one wish after the other.
-fn is_newest_first<'a>(pulls: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
-    let mut last: HashMap<&str, &str> = HashMap::new();
-    let mut steps = 0i64;
+/// pull. The first and the last time of the list do not tell, because some tools write one wish after the other. Where
+/// the wishes alone say nothing, the two wishes of one pool do together.
+fn is_newest_first<'a>(game: Game, pulls: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    let (mut wishes, mut pools) = (HashMap::new(), HashMap::new());
+    let (mut of_wishes, mut of_pools) = (0i64, 0i64);
+    let step = |last: Option<&str>, time: &str| match last.map(|last| time.cmp(last)) {
+        Some(Ordering::Greater) => 1,
+        Some(Ordering::Less) => -1,
+        Some(Ordering::Equal) | None => 0,
+    };
     for (wish, time) in pulls {
-        steps += match last.insert(wish, time).map(|last| time.cmp(last)) {
-            Some(Ordering::Greater) => 1,
-            Some(Ordering::Less) => -1,
-            Some(Ordering::Equal) | None => 0,
-        };
+        of_wishes += step(wishes.insert(wish, time), time);
+        let pool = shared_wish_type(game.as_str(), wish);
+        of_pools += step(pools.insert(pool, time), time);
     }
-    steps < 0
+    (of_wishes, of_pools) < (0, 0)
 }
 
 /// The text of a field that some tools write as a number.

@@ -108,7 +108,10 @@ fn rows_of<'a>(root: &'a Value, prefix: &str) -> Vec<(&'static Collection, Vec<&
         .flat_map(|((wish, _), rows)| rows.iter().map(|row| (*wish, *row)))
         .filter_map(|(wish, row)| Some((wish, clock::read(&text_of(row, "time"), 8)?)))
         .collect();
-    if is_newest_first(times.iter().map(|(wish, time)| (*wish, time.as_str()))) {
+    if is_newest_first(
+        Game::Hk4e,
+        times.iter().map(|(wish, time)| (*wish, time.as_str())),
+    ) {
         for (_, rows) in &mut wishes {
             rows.reverse();
         }

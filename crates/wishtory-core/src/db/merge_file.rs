@@ -62,6 +62,8 @@ struct FileMerge<'a> {
     seconds: HashMap<Second<'a>, Vec<usize>>,
     /// Seconds in which the file has the ids of the game.
     with_real_ids: HashSet<Second<'a>>,
+    /// Seconds that are sorted by the ids a tool gave them in this file.
+    with_ids_of_a_tool: HashSet<Second<'a>>,
     /// The rows of the file that are each saved pull. There are several when the file has it under several names.
     rows_of: Vec<Vec<usize>>,
     /// Saved pulls that turned out to be another one under another name, and which one.
@@ -95,12 +97,12 @@ pub fn save_file(
     } else {
         HashSet::new()
     };
-    let unclear = merge.compare_the_ids_in_the_file();
+    merge.compare_the_ids_in_the_file();
     merge.forget_falling_ids(&falling);
-    let unclear = merge.find_by_id(unclear);
-    merge.forget_the_ids_of(&unclear);
+    merge.find_by_id();
     merge.find_by_content();
     merge.refuse_what_the_game_rules_out();
+    merge.choose_the_ids_of_each_second();
     let changed = merge.write(tx, account)?;
     let done = merge.done;
     if coverage::add_file(tx, account, from)? || changed {
@@ -138,37 +140,34 @@ impl<'a> FileMerge<'a> {
         let is_whole = |row: &Incoming<'_>| owner.is_whole(row.id, &row.pull.time);
         let (whole, rounded): (Vec<bool>, Vec<bool>) =
             rows.iter().filter_map(is_whole).partition(|whole| *whole);
-        let mut merge = Self {
+        let with_real_ids = rows
+            .iter()
+            .filter(|row| owner.got_from_the_game(row.id, &row.pull.gacha_type, &row.pull.time))
+            .map(|row| row.second)
+            .collect();
+        Self {
             names,
             file,
             owner,
             rows,
             // One in a hundred ids of the game looks rounded, which proves nothing alone.
-            are_rounded: !rounded.is_empty() && rounded.len() >= whole.len(),
-            with_real_ids: HashSet::new(),
+            are_rounded: rounded.len() > whole.len(),
+            with_real_ids,
+            with_ids_of_a_tool: HashSet::new(),
             rows_of: vec![Vec::new(); saved.len()],
             copies: HashMap::new(),
             saved,
             seconds,
             done: Saved::default(),
-        };
-        merge.with_real_ids = merge
-            .rows
-            .iter()
-            .filter(|row| merge.is_the_games(row))
-            .map(|row| row.second)
-            .collect();
-        merge
+        }
     }
 
-    /// Whether the id of a row in the file is one only the game gives.
+    /// Whether the id of a row in the file is one only the game gives. One that looks rounded is, when others of its
+    /// second have all their digits. The rest of the file does not tell: it may be from several sources.
     fn is_the_games(&self, row: &Incoming<'_>) -> bool {
         let (wish_type, time) = (&row.pull.gacha_type, &row.pull.time);
-        if self.are_rounded {
-            self.owner.got_from_the_game(row.id, wish_type, time)
-        } else {
-            self.owner.began_as_the_games(row.id, wish_type, time)
-        }
+        self.with_real_ids.contains(&row.second)
+            && self.owner.began_as_the_games(row.id, wish_type, time)
     }
 
     /// The same for a saved pull.
@@ -181,9 +180,16 @@ impl<'a> FileMerge<'a> {
         self.names.get(self.file.game, &item.item_id).is_some()
     }
 
-    /// Rows that share an id are one pull that is listed twice, or show that the id names nothing. Returns the seconds
-    /// such an id is in.
-    fn compare_the_ids_in_the_file(&mut self) -> HashSet<Second<'a>> {
+    /// Whether a tool or Wishtory made up the id of a saved pull. One that may be the game's, rounded or not, stays.
+    fn has_a_made_up_id(&self, saved: &Stored) -> bool {
+        !saved.source.is_official()
+            && !self
+                .owner
+                .began_as_the_games(&saved.id, &saved.wish_type, &saved.time)
+    }
+
+    /// Rows that share an id are one pull that is listed twice, or show that the id names nothing.
+    fn compare_the_ids_in_the_file(&mut self) {
         let mut first: HashMap<&str, usize> = HashMap::new();
         let mut again: Vec<usize> = Vec::new();
         let mut names_nothing: HashSet<&str> = HashSet::new();
@@ -211,14 +217,11 @@ impl<'a> FileMerge<'a> {
                 self.done.listed_twice += 1;
             }
         }
-        let mut unclear = HashSet::new();
         for row in &mut self.rows {
             if names_nothing.contains(row.id) {
                 row.id = "";
-                unclear.insert(row.second);
             }
         }
-        unclear
     }
 
     /// The pools a tool has numbered from the newest pull on. Every id of the file counts for that, those that name
@@ -253,8 +256,8 @@ impl<'a> FileMerge<'a> {
     }
 
     /// Finds the saved pull with the id of a row. Only an id of the game settles it alone; any other has to come with
-    /// the same item, pool and time, because two files can both count from 1. Adds the seconds in which it did not.
-    fn find_by_id(&mut self, mut unclear: HashSet<Second<'a>>) -> HashSet<Second<'a>> {
+    /// the same item, pool and time, because two files can both count from 1.
+    fn find_by_id(&mut self) {
         let by_id: HashMap<&str, usize> = self
             .saved
             .iter()
@@ -287,19 +290,6 @@ impl<'a> FileMerge<'a> {
                 };
                 self.rows_of[known].push(at);
             } else {
-                unclear.insert(row.second);
-                self.rows[at].id = "";
-            }
-        }
-        unclear
-    }
-
-    /// Where one row of a second has no id that means something, the others of the file there lose theirs too, unless
-    /// the game gave it: only ids from one source sort the pulls of a second in the order they were made in.
-    fn forget_the_ids_of(&mut self, unclear: &HashSet<Second<'a>>) {
-        for at in 0..self.rows.len() {
-            let row = &self.rows[at];
-            if row.fate == Fate::Open && unclear.contains(&row.second) && !self.is_the_games(row) {
                 self.rows[at].id = "";
             }
         }
@@ -395,6 +385,50 @@ impl<'a> FileMerge<'a> {
         }
     }
 
+    /// The ids sort the pulls of a second in the order they were made in, which only ids from one source do. Those a
+    /// tool made up are used where its file has an id for every pull of the second that has no id of the game. Anywhere
+    /// else they are forgotten, and the pulls get ids of Wishtory in the order of the file.
+    fn choose_the_ids_of_each_second(&mut self) {
+        let mut seconds: HashMap<Second<'a>, Vec<usize>> = HashMap::new();
+        for (at, row) in self.rows.iter().enumerate() {
+            if row.fate != Fate::Dropped && !self.is_the_games(row) {
+                seconds.entry(row.second).or_default().push(at);
+            }
+        }
+        for (second, rows) in seconds {
+            let saved = self.seconds.get(&second).into_iter().flatten().copied();
+            let others: Vec<usize> = saved
+                .filter(|at| {
+                    !self.copies.contains_key(at) && self.has_a_made_up_id(&self.saved[*at])
+                })
+                .collect();
+            let is_settled = rows.iter().all(|at| self.rows[*at].fate != Fate::Open)
+                && !others.iter().any(|at| self.is_own(&self.saved[*at]));
+            if is_settled {
+                continue; // or two files would take turns
+            }
+            let has_all = rows.iter().all(|at| !self.rows[*at].id.is_empty())
+                && others.iter().all(|at| !self.rows_of[*at].is_empty());
+            if has_all {
+                self.with_ids_of_a_tool.insert(second);
+            } else {
+                for at in rows {
+                    self.rows[at].id = "";
+                }
+            }
+        }
+    }
+
+    fn is_own(&self, row: &Stored) -> bool {
+        pull_id::is_own(
+            &row.id,
+            self.file.game,
+            &self.file.uid,
+            &row.wish_type,
+            &row.time,
+        )
+    }
+
     /// Writes what is new and what changed. Returns whether that was anything.
     fn write(&mut self, tx: &Transaction<'_>, account: i64) -> Result<bool, AppError> {
         let mut items = ItemTable::load(tx)?;
@@ -467,13 +501,13 @@ impl<'a> FileMerge<'a> {
         let better_channel = is_rerun_gacha_type(game.as_str(), &row.pull.gacha_type)
             && row.pull.gacha_type != saved.wish_type
             && row.second.1 == shared_wish_type(game.as_str(), &saved.wish_type);
-        // An id of the game is better than any other, and the ids of one source sort its pulls.
-        let better_id = !row.id.is_empty()
-            && row.id != saved.id
-            && (self.is_own(saved)
-                || (self.with_real_ids.contains(&row.second)
-                    && !saved.source.is_official()
-                    && !self.has_the_games_id(saved)));
+        let better_id = row.id != saved.id
+            && !saved.source.is_official()
+            && if self.is_the_games(row) {
+                !self.has_the_games_id(saved)
+            } else {
+                self.with_ids_of_a_tool.contains(&row.second) && self.has_a_made_up_id(saved)
+            };
         let banner_id = saved.gacha_id.is_empty() && !row.pull.gacha_id.is_empty();
         if !(names_it || better_channel || better_id || banner_id) {
             return Ok(None);
@@ -504,19 +538,8 @@ impl<'a> FileMerge<'a> {
         Ok(Some(after))
     }
 
-    fn is_own(&self, row: &Stored) -> bool {
-        !row.source.is_official()
-            && pull_id::is_own(
-                &row.id,
-                self.file.game,
-                &self.file.uid,
-                &row.wish_type,
-                &row.time,
-            )
-    }
-
-    /// Ids for the new rows that have none, by their place in the file. These ids sort in the order of the pulls, so
-    /// the saved pulls of the same second that have one may get another: a row that was missing belongs between them.
+    /// Ids for the new rows that have none, by their place in the file. The saved pulls of the same second that have a
+    /// made up id get another one with them: a row that was missing belongs between them.
     fn number_the_rows_without_an_id(
         &self,
         after: &mut HashMap<usize, Stored>,
@@ -541,7 +564,7 @@ impl<'a> FileMerge<'a> {
                 .into_iter()
                 .flatten()
                 .filter(|at| !self.copies.contains_key(at))
-                .filter(|at| self.is_own(after.get(at).unwrap_or(&self.saved[**at])))
+                .filter(|at| self.has_a_made_up_id(after.get(at).unwrap_or(&self.saved[**at])))
                 .map(|at| Numbered::Saved(*at))
                 .collect();
             let place_of = |order: &[Numbered], row: usize| match self.rows[row].fate {

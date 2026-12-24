@@ -413,7 +413,8 @@ impl RowReader<'_> {
         }
         // Rows without an id are saved in the order of the file, and some tools write the newest first.
         let pulls = read.list.iter().map(|row| &row.pull);
-        if is_newest_first(pulls.map(|p| (p.gacha_type.as_str(), p.time.as_str()))) {
+        let times = pulls.map(|p| (p.gacha_type.as_str(), p.time.as_str()));
+        if is_newest_first(self.game, times) {
             read.list.reverse();
         }
         // The ids of older versions were not written in the order they stand for.
