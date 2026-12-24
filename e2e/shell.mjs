@@ -120,6 +120,60 @@ await check('nobody is told that there is no account while the accounts are stil
   assert.deepEqual(said.filter((text) => text.includes('No account')), []);
 });
 
+/** The colour of points on the screen as it is drawn, as [red, green, blue]. */
+async function colourAt(page, points) {
+  const png = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ([png, points]) => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const canvas = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    canvas.drawImage(picture, 0, 0);
+    return points.map(([x, y]) => [...canvas.getImageData(Math.floor(x), Math.floor(y), 1, 1).data.slice(0, 3)]);
+  }, [png, points]);
+}
+const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
+
+await check('each game keeps its own hand: tiles, corners, marks, lines and one line for title and tabs', { prefs: { mode: 'dark' } }, async (page) => {
+  const tiles = () => page.evaluate(() => [...document.querySelectorAll('.rail .game')].map((t) => {
+    const { fontFamily, borderRadius, color } = getComputedStyle(t);
+    return { face: fontFamily.split(',')[0], borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
+  }));
+  const seen = [], marks = [], faces = ['Philosopher', '"Josefin Sans Variable"', '"Dela Gothic One"'];
+  for (const [i, cut] of [false, true, false].entries()) {
+    await page.keyboard.press(`Control+${i + 1}`);
+    await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel === document.querySelector('h1').textContent && !document.documentElement.dataset.move), true);
+    await page.mouse.move(640, 500);
+    const rail = await tiles();
+    assert.deepEqual(rail.map((t) => t.face), faces);
+    assert.equal(new Set(rail.map((t) => t.borderRadius)).size, 3);
+    seen.push(rail.map((t) => (t.on ? null : t.color)));
+    marks.push(await page.evaluate(() => { const m = getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'), '::after'); return `${m.width.slice(0, 2)} ${m.height} ${m.clipPath.slice(0, 7)}`; }));
+    // The corner of the main button is cut in Star Rail only, and the ring around it is whole.
+    const button = page.getByRole('button', { name: 'Refresh' });
+    await button.focus(); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+    const { x, y, width } = await button.boundingBox(), right = x + width;
+    const [corner, inside, ring, above] = await colourAt(page, [[right - 2, y + 1], [right - 14, y + 12], [right - 2, y - 3], [right - 60, y - 3]]);
+    if (i > 0) assert.equal(alike(corner, inside), !cut, `the corner in game ${i + 1}`);
+    if (i > 0) assert.ok(alike(ring, inside) && alike(above, inside), `the ring in game ${i + 1}: ${ring} ${above} ${inside}`);
+    const lines = await page.evaluate(() => ['h1', '[role=tab]'].map((s) => {
+      const foot = Object.assign(document.createElement('span'), { style: 'display:inline-block;width:0;height:0' });
+      document.querySelector(s).prepend(foot);
+      const { bottom } = foot.getBoundingClientRect();
+      foot.remove();
+      return bottom;
+    }));
+    assert.ok(Math.abs(lines[0] - lines[1]) <= 1, `title and tabs stand on ${lines}`);
+  }
+  assert.equal(new Set(marks).size, 3, marks.join(' | '));
+  // A tile looks the same from every game, and under a theme that belongs to none.
+  assert.equal(new Set(seen.map((colours) => colours[0]).filter(Boolean)).size, 1);
+  const own = seen[0][2];
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).prefs.themeId = 'ocean'; });
+  await page.keyboard.press('Control+1');
+  await becomes(async () => (await tiles())[2].color, own);
+  const stroke = (game) => page.evaluate((g) => { const e = Object.assign(document.createElement('i')); e.dataset.game = g; document.body.append(e); const s = getComputedStyle(e).getPropertyValue('--stroke'); e.remove(); return s; }, game);
+  assert.deepEqual([await stroke('genshin'), await stroke('star_rail'), await stroke('zenless')], ['1px', '1px', '2px']);
+});
+
 await check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
   const strip = page.getByRole('tablist', { name: 'Pools' });
   const first = strip.getByRole('tab', { selected: true });

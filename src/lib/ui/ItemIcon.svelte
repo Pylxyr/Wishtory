@@ -38,7 +38,7 @@
 <style>
   .icon {
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
-    border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: 1px solid transparent;
+    border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: var(--stroke) solid transparent;
   }
   .five { border-color: var(--gold); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }

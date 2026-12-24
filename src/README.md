@@ -229,7 +229,14 @@ Each page has one shape, and keeps it while it is empty, loading or broken:
 The stage on the Overview is the one bold thing, and the backdrop the one thing that keeps moving. Everything else is quiet.
 
 - **Colour and font.** Use the tokens in `styles/tokens.css`, never a colour or a font by name. The accent is for what can be pressed or is chosen. Text that stands on the backdrop without a panel is `--text`, `--muted` or `--gold` and nothing else: the scene keeps the contrast of these three. Text in the accent, purple, green or red stands on a panel, and so do links, the danger button and fields, which use them. A line or a shape in these colours may stand anywhere. Behind a 5★ or a 4★ lies `--gold-wash` or `--purple-wash`.
-- **Type.** What a page says is 16 (the default) or 14 (class `small`). 12 (class `note`) is only for times, notes and keys. Weights are 400, 500 and 600. `--font-display` is for names and big numbers, always with `--display-weight`. Numbers that line up in a column get the class `digits`. Paragraphs end at `--measure`.
+- **Three worlds.** Each game has its own hand, also where there is no stage: display face, corner, cut, strength of lines and the mark under the chosen tab. The primitives do all of it; `styles/games.css` holds what differs. For a surface of your own in the same shape, give it the class `cut` and
+
+  ```css
+  .card { --surface: var(--panel); --edge: var(--line); --cut: var(--cut-control); border-radius: var(--radius-control); }
+  ```
+
+  and neither a background nor a border. The surface lies behind the content, so a focus ring stays whole. Any other frame is `var(--stroke) solid`: 2 pixels in Zenless, 1 in the others; hairlines between rows stay at 1 everywhere. A capital or a number in the display face that stands in the middle of a box gets `position: relative; top: var(--display-shift)`; `h1` and `h2` have it.
+- **Type.** What a page says is 16 (the default) or 14 (class `small`). 12 (class `note`) is only for times, notes and keys. Weights are 400, 500 and 600. `--font-display` is for names and big numbers, always with `--display-weight`: `font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display)`. The three faces look equally large at one size, so no page corrects that. Numbers that line up in a column get the class `digits`. Paragraphs end at `--measure`.
 - **Space and depth.** Gaps come from `--space-*`. A panel is a surface with a line around it. Only what floats above the page has `--float`. No blur, no glow, no gradient on a button or a border, no pill around a fact.
 - **Movement.** `--instant`, `--quick`, `--calm` and `--slow` are 100, 150, 200 and 300 ms; in with `--ease-out`, out with `--ease-in`. Animate only `transform` and `opacity`. With animations off every CSS animation ends at once by itself, and code asks `motionOn()`.
 - **Zoom.** The smallest window can be zoomed to 200%, which leaves 320 by 240: everything must still be reachable and nothing may scroll sideways.

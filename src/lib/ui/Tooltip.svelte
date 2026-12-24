@@ -23,7 +23,7 @@
 
 <style>
   .tooltip {
-    position: fixed; inset: auto; margin: 0; padding: var(--space-1) var(--space-2); max-width: min(17.5rem, calc(100vw - 1rem)); border: 1px solid var(--line);
+    position: fixed; inset: auto; margin: 0; padding: var(--space-1) var(--space-2); max-width: min(17.5rem, calc(100vw - 1rem)); border: var(--stroke) solid var(--line);
     border-radius: min(var(--radius-control), 0.5rem); background: var(--panel-2); color: var(--text); font-size: var(--size-small); box-shadow: var(--float);
     animation: appear var(--instant) var(--ease-out);
   }

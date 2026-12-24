@@ -27,7 +27,7 @@
   .ask { display: inline; min-height: 0; font-size: var(--size-small); font-weight: 500; text-decoration: underline; text-underline-offset: 0.2em; position: relative; }
   .ask::after { content: ''; position: absolute; inset: 50% 0 auto; height: var(--control-height-small); min-width: var(--control-height-small); transform: translateY(-50%); } /* easier to hit than the word is large */
   .answer {
-    position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(20rem, calc(100vw - 1rem)); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-control);
+    position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(20rem, calc(100vw - 1rem)); padding: var(--space-3) var(--space-4); border: var(--stroke) solid var(--line); border-radius: var(--radius-control);
     background: var(--panel-2); color: var(--text); box-shadow: var(--float); font-weight: 400; text-align: left; text-wrap: pretty;
   }
 </style>

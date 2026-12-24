@@ -19,8 +19,8 @@
 </section>
 
 <style>
-  .panel { min-width: 0; padding: var(--space-5); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-  .flush { padding: 0; overflow: hidden; }
+  .panel { --surface: var(--panel); --edge: var(--line); --cut: var(--cut-panel); min-width: 0; padding: var(--space-5); border-radius: var(--radius); }
+  .flush { padding: var(--stroke); overflow: hidden; clip-path: var(--shape); }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
   .flush > header { margin: 0; padding: var(--space-4) var(--space-5); }
   h2 { flex: 1; font-size: var(--size-h3); }

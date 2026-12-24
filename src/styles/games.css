@@ -1,4 +1,27 @@
-/* What each game changes beyond its colours: the display face, in the one weight that suits it, and the shape of corners. */
-:root[data-game='genshin'] { --font-display: 'Philosopher', var(--font-body); --display-weight: 400; --radius: 1.125rem; --radius-control: 0.75rem; }
-:root[data-game='star_rail'] { --font-display: 'Josefin Sans Variable', var(--font-body); --display-weight: 500; --radius: 0.25rem; --radius-control: 0.25rem; }
-:root[data-game='zenless'] { --font-display: 'Dela Gothic One', var(--font-body); --display-weight: 400; --radius: 0px; --radius-control: 0px; }
+/* The hand of each game, beyond its colours: the display face, in the one weight that suits it, the shape of corners and the
+   strength of lines. On the root it holds for the whole window; a tile of the rail names its own game and always looks
+   like that one. How large a display face is drawn is evened out in `fonts.css`. */
+[data-game='genshin'] {
+  --font-display: 'Philosopher', var(--font-body); --display-weight: 700; --display-shift: 0em;
+  --radius: 1.125rem; --radius-control: 0.75rem; --cut-panel: 0px; --cut-control: 0px; --stroke: 1px;
+}
+[data-game='star_rail'] {
+  --font-display: 'Josefin Sans Variable', var(--font-body); --display-weight: 500; --display-shift: 0.1em;
+  --radius: 0.25rem; --radius-control: 0.25rem; --cut-panel: 1rem; --cut-control: 0.5rem; --stroke: 1px;
+}
+[data-game='zenless'] {
+  --font-display: 'Dela Gothic One', var(--font-body); --display-weight: 400; --display-shift: -0.07em;
+  --radius: 0px; --radius-control: 0px; --cut-panel: 0px; --cut-control: 0px; --stroke: 2px;
+}
+
+/* A surface in the shape of its game, with Star Rail's cut at the top right. Give the element `--surface`, `--edge`, a
+   `border-radius` and `--cut` (`--cut-panel` or `--cut-control`), and neither a background nor a border. The surface is a layer
+   behind the content, so the clip takes nothing from a focus ring. The line along the cut is a small picture in its corner. */
+.cut {
+  --shape: polygon(-1px -1px, calc(100% - var(--cut) - 1px) -1px, calc(100% + 1px) calc(var(--cut) + 1px), calc(100% + 1px) calc(100% + 1px), -1px calc(100% + 1px));
+  position: relative; isolation: isolate;
+}
+.cut::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border: var(--stroke) solid var(--edge); border-radius: inherit; clip-path: var(--shape); pointer-events: none;
+  background: linear-gradient(to top right, transparent calc(50% - var(--stroke)), var(--edge) 0) top right / var(--cut) var(--cut) no-repeat border-box, var(--surface);
+}

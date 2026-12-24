@@ -174,7 +174,7 @@
   h1, h2, h3, h3 + p { margin-bottom: var(--space-2); }
   .panels > :global(.whole) { grid-column: 1 / -1; }
   .two { display: grid; line-height: 1.35; }
-  .count { min-width: 2ch; font: var(--display-weight) var(--size-h2) / 1 var(--font-display); text-align: center; }
+  .count { min-width: 2.25rem; font: var(--display-weight) var(--size-h2) / 1 var(--font-display); text-align: center; }
   .stage { padding-top: var(--space-4); }
   .stage .row { margin: 0; }
   .result { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--space-1) 0; }

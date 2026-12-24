@@ -114,7 +114,7 @@
 <style>
   .menu {
     position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 13.75rem; max-width: min(21.25rem, calc(100vw - 1rem)); max-height: calc(100vh - 1rem);
-    overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
+    overflow: auto; border: var(--stroke) solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
     box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
   @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }

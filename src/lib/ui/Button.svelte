@@ -15,7 +15,7 @@
   let { kind = 'plain', small = false, icon, busy = false, children, onclick, class: extra, ...rest }: Props = $props();
 </script>
 
-<button type="button" {...rest} class={['button', kind, { small, busy, bare: !icon }, extra]} aria-busy={busy || undefined} aria-disabled={busy || undefined}
+<button type="button" {...rest} class={['button', 'cut', kind, { small, busy, bare: !icon }, extra]} aria-busy={busy || undefined} aria-disabled={busy || undefined}
   onclick={busy ? undefined : onclick}>
   {#if busy}<span class="turning"><Icon name="refresh" size={1} /></span>{:else if icon}<Icon name={icon} size={1} />{/if}
   {@render children()}
@@ -23,23 +23,23 @@
 
 <style>
   .button {
-    --side: var(--space-5);
+    --side: var(--space-5); --surface: transparent; --edge: var(--control); --cut: var(--cut-control);
     display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); flex: none;
-    min-height: var(--control-height); padding: 0 var(--side); border: 1px solid var(--control); border-radius: var(--radius-control);
-    font-weight: 600; white-space: nowrap; user-select: none; position: relative;
+    min-height: var(--control-height); padding: 0 var(--side); border-radius: var(--radius-control);
+    font-weight: 600; white-space: nowrap; user-select: none;
     transition: transform var(--quick) var(--ease-out);
   }
   .small { --side: var(--space-4); min-height: var(--control-height-small); font-size: var(--size-small); }
-  .primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
-  .quiet { border-color: transparent; }
-  .danger { border-color: var(--err); color: var(--err); }
+  .primary { --surface: var(--accent); --edge: transparent; color: var(--accent-ink); }
+  .quiet { --edge: transparent; }
+  .danger { --edge: var(--err); color: var(--err); }
 
   /* The lift under the pointer is a layer that fades in, so nothing repaints but its opacity. */
-  .button::before {
-    content: ''; position: absolute; inset: -1px; border-radius: inherit; background: currentColor; opacity: 0; pointer-events: none;
+  .button::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; pointer-events: none;
     transition: opacity var(--quick);
   }
-  .button:hover:not(:disabled, .busy)::before { opacity: 0.1; }
+  .button:hover:not(:disabled, .busy)::after { opacity: 0.1; }
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
   .button:disabled { opacity: 0.5; }
   .busy { cursor: progress; }

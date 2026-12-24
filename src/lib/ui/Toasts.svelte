@@ -21,7 +21,7 @@
   {#each [{ list: calm, live: 'polite' }, { list: errors, live: 'assertive' }] as const as box (box.live)}
     <div class="box" aria-live={box.live}>
       {#each box.list as toast (toast.id)}
-        <div class={['toast', toast.kind]}>
+        <div class={['toast', 'cut', toast.kind]}>
           <span class="mark"><Icon name={toast.kind === 'ok' ? 'check' : toast.kind === 'error' ? 'warning' : 'info'} /></span>
           <span class="text">{toast.text}</span>
           {#if toast.problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(toast.problem)} />{/if}
@@ -42,13 +42,13 @@
   .box:last-child:not(:empty) { margin-top: var(--space-2); }
   .toast {
     display: flex; align-items: center; gap: var(--space-3); min-height: 3rem; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); pointer-events: auto;
-    border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); box-shadow: var(--float);
+    --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-control); border-radius: var(--radius-control); box-shadow: var(--float);
     animation: arrive var(--calm) var(--ease-out);
   }
   @keyframes arrive { from { opacity: 0; transform: translateY(0.5rem); } }
   .mark { display: inline-flex; color: var(--accent); }
   .ok .mark { color: var(--ok); }
-  .error { border-color: var(--err); }
+  .error { --edge: var(--err); }
   .error .mark { color: var(--err); }
   .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 </style>

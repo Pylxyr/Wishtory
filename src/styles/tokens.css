@@ -33,8 +33,9 @@
   /* The most a page of text or fields takes, and one of lists or panels: classes `column` and `wide`. */
   --column: 64rem; --wide: 144rem;
 
-  /* Shape: `--radius` is a panel's corner, `--radius-control` a button's or a field's. */
-  --radius: 1.125rem; --radius-control: 0.75rem;
+  /* Shape: `--radius` is a panel's corner, `--radius-control` a button's or a field's; `--stroke` is the line around both.
+     `games.css` sets them for each game, and draws a surface with a cut corner. */
+  --radius: 1.125rem; --radius-control: 0.75rem; --stroke: 1px;
   /* The height of what a page is used with, and of what is only sometimes needed. Rows of a dense list may go down to 2rem. */
   --control-height: 2.75rem; --control-height-small: 2.25rem;
 

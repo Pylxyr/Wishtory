@@ -31,7 +31,7 @@
 <div class={['split', { open }]} onkeydown={(e) => { if (open && e.key === 'Escape') { e.stopPropagation(); onclose(); } }}>
   <div class="beside">{@render beside()}</div>
   {#if open}
-    <aside aria-labelledby={id} tabindex="-1" {@attach details}>
+    <aside class="cut" aria-labelledby={id} tabindex="-1" {@attach details}>
       <header><h2 {id}>{title}</h2><IconButton icon="close" label="Close" onclick={onclose} /></header>
       <div class="body">{@render children()}</div>
     </aside>
@@ -43,10 +43,10 @@
   .beside { height: 100%; min-width: 0; overflow: auto; }
   aside {
     position: absolute; inset: 0 0 0 auto; width: 22rem; display: flex; flex-direction: column; overflow: hidden;
-    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); animation: arrive var(--quick) var(--ease-out);
+    --surface: var(--panel); --edge: var(--line); --cut: var(--cut-panel); border-radius: var(--radius); animation: arrive var(--quick) var(--ease-out);
   }
   aside:focus { outline: none; }
-  aside:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  aside:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @keyframes arrive { from { opacity: 0; transform: translateX(0.5rem); } }
   .open > .beside { margin-right: calc(22rem + var(--space-4)); }
   header { display: flex; align-items: start; gap: var(--space-3); padding: var(--space-5) var(--space-4) var(--space-3) var(--space-5); }
@@ -54,7 +54,7 @@
   h2 { flex: 1; min-width: 0; font-size: var(--size-h3); overflow-wrap: anywhere; }
   .body { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--space-5) var(--space-5); }
   @container (width < 48rem) {
-    aside { width: auto; left: 0; background: var(--panel-2); }
+    aside { --surface: var(--panel-2); width: auto; left: 0; }
     .open > .beside { margin-right: 0; visibility: hidden; } /* also out of reach for the keyboard */
   }
 </style>

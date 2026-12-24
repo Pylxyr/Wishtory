@@ -49,15 +49,26 @@
   /* The bold label keeps its room while it is not selected, so choosing a tab never moves the others. */
   .label { display: inline-grid; }
   .label::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+  /* The mark of the chosen tab is the game's own: a slab in Zenless, a thin line that ends in a tick in Star Rail, a small star
+     in Genshin. */
   button::after {
-    content: ''; position: absolute; inset: auto 0 0.25rem; height: 0.125rem; background: var(--accent); transform: scaleX(0);
+    content: ''; position: absolute; inset: auto 0 0.125rem; height: 0.25rem; background: var(--accent); transform: scaleX(0); transform-origin: left;
     transition: transform var(--calm) var(--ease-out);
   }
-  button[aria-selected='true']::after { transform: none; }
+  :global([data-game='star_rail']) button::after {
+    height: 0.4375rem;
+    background: linear-gradient(var(--accent), var(--accent)) bottom / 100% 1px no-repeat, linear-gradient(var(--accent), var(--accent)) bottom right / 2px 100% no-repeat;
+  }
+  :global([data-game='genshin']) button::after {
+    inset: auto auto 0 calc(50% - 0.375rem); width: 0.75rem; height: 0.75rem; transform: scale(0); transform-origin: center;
+    clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  }
+  button[aria-selected='true']:nth-child(n)::after { transform: none; }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
   .rich button:hover, .rich button[aria-selected='true'] { background: var(--hover); }
-  .rich button::after { bottom: -1px; }
-  .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--gold); }
+  .rich button:nth-child(n)::after { bottom: -1px; }
+  :global([data-game='genshin']) .rich button::after { bottom: -0.375rem; }
+  .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--accent); }
 </style>

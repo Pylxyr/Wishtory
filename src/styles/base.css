@@ -13,7 +13,7 @@ body {
 h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset, legend { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 fieldset { border: 0; min-width: 0; }
-h1, h2 { font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); text-wrap: balance; }
+h1, h2 { position: relative; top: var(--display-shift); font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); text-wrap: balance; } /* the shift puts the capitals of every face in the middle of their line */
 h3 { font-size: var(--size-body); font-weight: 600; line-height: 1.25; }
 p { max-width: var(--measure); text-wrap: pretty; }
 b, strong { font-weight: 600; }

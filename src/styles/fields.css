@@ -4,7 +4,7 @@
 .field > .hint { color: var(--muted); font-size: var(--size-small); }
 .field > .error { color: var(--err); font-size: var(--size-small); }
 .field .control {
-  width: 100%; min-height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
+  width: 100%; min-height: var(--control-height); padding: 0 var(--space-3); border: var(--stroke) solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
 }
 .field .control:hover:not(:disabled) { border-color: var(--muted); }
 .field .control:focus-visible { outline-offset: 0; border-color: transparent; }
