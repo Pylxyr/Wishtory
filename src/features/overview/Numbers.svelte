@@ -34,13 +34,13 @@
         <p>With <PullsSaved hideLabel /> pulls saved</p>
         <p class="chance" aria-live="polite">
           {#if chance}<b>{chance.chance}</b> <span class="of">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
-          {:else if saved === null}<span class="muted">How many have you saved?</span>{:else}&nbsp;{/if}
+          {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
         </p>
       </div>
       {#if last.length}
         <div class="last">
           <div class="row">{#each last as item, i (pool.five_stars - skip - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
-          <p class="note">{lastShown ? 'The ones before it' : `Your last ${star} here`} and the pulls they took</p>
+          <p class="note">{lastShown ? 'The ones before it' : `The pulls your last ${star} took`}, newest first</p>
         </div>
       {:else if !pool.five_stars}<p class="last muted small">No {star} from here is saved yet.</p>{/if}
       {#if four || fours.length}

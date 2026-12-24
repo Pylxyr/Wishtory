@@ -27,7 +27,7 @@
   {#each faces as face, i (i)}
     <div class="face" style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
-      {#if face.name}<svelte:element this={`h${level}`} class="who">{face.name}</svelte:element>{/if}
+      {#if face.name}<svelte:element this={`h${level}`} class="who">{face.name.replaceAll(' •', '\u00a0•')}</svelte:element>{/if}
     </div>
   {/each}
   {#each groups as { banner, from, count }, line (banner.id)}

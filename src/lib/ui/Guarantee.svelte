@@ -8,10 +8,13 @@
 
   let { pool }: { pool: PoolPity } = $props();
   const words = $derived(guaranteeWords(session.game, pool));
+  const star = $derived(session.info.r5), parts = $derived(words?.sentence.split(star) ?? []);
 </script>
 
-{#if words}<span class="guarantee">{words.sentence}</span>{#if words.why}{' '}<Explain>{words.why}</Explain>{/if}{/if}
+<!-- "S-Rank" stays on one line. -->
+{#if words}<span class="guarantee">{#each parts as part, i (i)}{#if i}<span class="rank">{star}</span>{/if}{part}{/each}</span>{#if words.why}{' '}<Explain>{words.why}</Explain>{/if}{/if}
 
 <style>
   .guarantee { font-weight: 600; }
+  .rank { white-space: nowrap; }
 </style>

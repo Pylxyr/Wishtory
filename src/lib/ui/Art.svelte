@@ -114,7 +114,11 @@
 
   .figure { inset: 0 calc(var(--reach, 0) * -100cqw); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
-  .thing img { left: 50%; top: 50%; height: min(100cqh / var(--high, 1), 100cqw / var(--wide, 1)); translate: calc(-100% * var(--x, 0.5)) calc(-100% * var(--y, 0.5)); }
+  /* What is measured of it stands on the ground too, close to its name. */
+  .thing img {
+    left: 50%; top: 100%; height: min(100cqh / var(--high, 1), 100cqw / var(--wide, 1));
+    translate: calc(-100% * var(--x, 0.5)) calc(-100% * (var(--y, 0.5) + var(--high, 1) / 2));
+  }
 
   /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. */
   .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
