@@ -1,0 +1,80 @@
+<!doctype html><html><meta charset=utf8>
+<link rel=stylesheet href="node_modules/@fontsource-variable/onest/index.css"><link rel=stylesheet href="node_modules/@fontsource/philosopher/400.css"><link rel=stylesheet href="node_modules/@fontsource/philosopher/700.css"><link rel=stylesheet href="node_modules/@fontsource-variable/josefin-sans/index.css"><link rel=stylesheet href="node_modules/@fontsource/dela-gothic-one/index.css">
+<style>
+*{box-sizing:border-box}html{font-size:clamp(16px,calc(6.4px + min(.5vw,.8889vh)),25.6px)}html,body{margin:0;height:100%;overflow:hidden}
+:root{--gold:#F2BD4B;--purple:#B48CF2;--ok:#55D39B}
+[data-game=genshin]{--disp:"Philosopher";--dw:700;--nw:400;--accent:#E3CF9C;--bg:#0c1020;--text:#F1EEE6;--muted:#AEB2C4;--r:1.125rem;--track:#ffffff2b}
+[data-game=star_rail]{--disp:"Josefin Sans Variable";--dw:500;--nw:400;--accent:#8AD7FF;--bg:#0a0918;--text:#EEF1FA;--muted:#A6AAC6;--r:0.25rem;--track:#ffffff2e}
+[data-game=zenless]{--disp:"Dela Gothic One";--dw:400;--nw:400;--accent:#D6F633;--bg:#121310;--text:#F4F5EE;--muted:#ADB0A2;--r:0px;--track:#ffffff30}
+body{background:var(--bg);color:var(--text);font:0.9375rem/1.45 "Onest Variable";font-variant-numeric:tabular-nums}
+#gl{position:fixed;inset:0;width:100%;height:100%}
+.app{position:relative;display:grid;grid-template-columns:4.75rem 1fr;height:100%}
+.rail{display:flex;flex-direction:column;align-items:center;gap:0.625rem;padding:1.125rem 0;background:color-mix(in oklab,var(--bg) 55%,transparent)}
+.g{width:3rem;height:3rem;display:grid;place-items:center;border-radius:calc(var(--r)*.8);color:var(--muted);font:600 0.8125rem "Onest Variable"}.g.on{background:var(--accent);color:var(--bg)}
+.sp{flex:1}
+main{padding:0 2.5rem 1.375rem;overflow:hidden;display:grid;grid-template-rows:4.25rem auto minmax(0,1fr)}
+header{display:flex;align-items:center;gap:1.625rem;height:4.25rem}header h1{font:var(--dw) 1.562rem/1 var(--disp);margin:0}
+nav{display:flex;gap:1.375rem;color:var(--muted);font-weight:500}nav b{color:var(--text);font-weight:600;position:relative}nav b:after{content:"";position:absolute;left:0;right:0;bottom:-8px;height:2px;background:var(--accent)}
+.acc{margin-left:auto;color:var(--muted)}.btn{background:var(--accent);color:var(--bg);font-weight:650;padding:0.6875rem 1.25rem;border-radius:calc(var(--r)*.7)}
+.pools{display:flex;gap:0.25rem;align-items:stretch;border-bottom:1px solid var(--track)}
+.pool{position:relative;display:grid;grid-template-columns:auto auto;gap:0 0.75rem;align-items:center;padding:0.5rem 1.125rem 0.75rem 0.625rem;color:var(--muted);font-size:0.875rem;border-radius:calc(var(--r)*.5) calc(var(--r)*.5) 0 0}
+.pool canvas{width:3.25rem;height:3.25rem;grid-row:1/3}.pool .num{position:absolute;left:0.625rem;top:0.5rem;width:3.25rem;height:3.25rem;display:grid;place-items:center;font:var(--nw) 1.25rem/1 var(--disp);color:var(--text)}
+.pool b{color:var(--text);font-weight:600;font-size:0.9375rem;align-self:end}.pool span{align-self:start;white-space:nowrap}.pool.on{background:color-mix(in srgb,var(--text) 8%,transparent)}.pool.on:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--accent)}
+.pool .gg{color:var(--gold);font-weight:600}
+.stage{container-type:size;position:relative;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 19.75rem;gap:1.5rem;align-items:stretch}
+.arts{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.unit{position:relative;text-align:center;display:flex;flex-direction:column;justify-content:flex-end;min-width:0}
+.pic{position:absolute;inset:0.5rem -9% 6.125rem}.pic img{position:absolute;max-width:none}
+[data-game=genshin] .pic,[data-game=star_rail] .pic{-webkit-mask-image:radial-gradient(ellipse 50% 52% at 50% 48%,#000 58%,transparent 100%)}
+.nm{position:relative;z-index:3;height:5.75rem}.nm h2{font:var(--dw) 1.875rem/1.1 var(--disp);margin:0}.nm p{margin:0.25rem 0 0;color:var(--muted);font-size:0.9062rem}.nm p b{color:var(--text);font-weight:600}
+.p{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.face{position:relative;--d:min(46cqh,25cqw,30rem);width:var(--d);height:var(--d)}.face canvas{position:absolute;inset:0;width:100%;height:100%}.face .c{position:absolute;inset:0;display:grid;place-content:center}
+.n{font:var(--nw) calc(var(--d)*.34)/.9 var(--disp);letter-spacing:-.02em}.of{color:var(--muted);font-size:0.875rem;margin-top:0.25rem}
+.g5{font-weight:600;font-size:1.25rem;margin-top:0.375rem}.soft{color:var(--muted);margin-top:2px}
+[data-game=star_rail] .n{padding-top:.12em}
+[data-light]{--bg:var(--lbg)!important;--accent:var(--la)!important;--text:#1a1c26!important;--muted:#4d5162!important;--track:#00000026!important;--gold:#9a6500!important;--purple:#6A3FC4!important}
+[data-game=genshin]{--lbg:#dfe8f4;--la:#38568c}[data-game=star_rail]{--lbg:#e4e5f3;--la:#4048c4}[data-game=zenless]{--lbg:#e9ebe0;--la:#4d6a00}
+.have{display:flex;align-items:center;gap:0.625rem;margin-top:1rem;padding-top:0.875rem;border-top:1px solid var(--track);width:100%;justify-content:center;color:var(--muted)}
+.have i{font-style:normal;color:var(--text);font-weight:600;border:1px solid var(--muted);border-radius:calc(var(--r)*.45);padding:0.3125rem 0.75rem}.have strong{color:var(--text);font-weight:600}
+.last{display:flex;gap:0.625rem;justify-content:center;margin-top:1rem}.last div{display:grid;justify-items:center;gap:0.25rem;font-size:0.875rem;font-weight:600}.last img{width:2.75rem;height:2.75rem;border-radius:calc(var(--r)*.45);object-fit:cover;background:color-mix(in srgb,var(--gold) 26%,transparent)}.last .no{color:var(--muted)}.last .yes{color:var(--gold)}.cap{color:var(--muted);font-size:0.875rem;margin-top:0.5rem}
+.scrim{position:absolute;inset:0;z-index:-1}
+
+main{container-type:inline-size}
+.stage{grid-template-columns:none!important;display:block!important}
+.inner{display:grid;grid-template-columns:minmax(0,1fr) clamp(18rem,26cqw,34rem);gap:1.5rem;height:100%;max-width:240cqh;margin:0 auto}
+@container (max-aspect-ratio: 1/1){.inner{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}.face{--d:min(30cqh,50cqw,30rem)}}
+@media (max-height:700px){main{grid-template-rows:3.4rem auto minmax(0,1fr);padding-bottom:.6rem}header{height:3.4rem}.pool{padding:.3rem 1rem .5rem .5rem}.pool canvas,.pool .num{width:2.6rem;height:2.6rem}.pool .num{top:.3rem;left:.5rem;font-size:1rem}.face{--d:min(42cqh,25cqw,30rem)}.have{margin-top:.6rem;padding-top:.6rem}.last{margin-top:.6rem}.cap{display:none}.nm{height:4.9rem}.pic{bottom:5rem}.nm h2{font-size:1.5rem}}
+</style>
+<body><canvas id=gl></canvas><div class=app><aside class=rail id=rail></aside><main><header><h1 id=title></h1><nav><b>Overview</b><span>History</span><span>Insights</span><span>Collection</span></nav><span class=acc id=acc></span><span class=btn>Refresh</span></header><div class=pools id=pools></div>
+<section class=stage><div class=inner><div class=arts id=arts></div><div class=p><div class=face><canvas id=dial></canvas><div class=c><div class=n id=n></div><div class=of id=of></div></div></div><div class=g5 id=odds></div><div class=soft id=soft></div><div class=have>With <i id=sv></i> pulls saved<strong id=ch></strong></div><div class=last id=last></div><div class=cap id=cap></div></div></div></section></main></div>
+<script type=module>
+import {createScene} from './scene.js'; import {drawDial} from './dial.js';
+const q=new URLSearchParams(location.search), game=q.get('game')||'genshin'; document.documentElement.dataset.game=game; if(q.get('light'))document.documentElement.dataset.light=1;
+const E='https://enka.network/ui/';
+const D={genshin:{t:'Genshin Impact',acc:'Lumine 812345678',ban:'Darkest Night Turns to Dawn',pool:'Character Event Wish',names:['Anastasya','Danica'],v:61,h:90,s:74,f:[4,13,21,30,39,48,57],odds:'Next 5★ is guaranteed',soft:'Soft pity in 13',time:['13 d 11 h 24 m left','Ends Jan 5, 03:59'],arts:[E+'UI_Gacha_AvatarImg_Furina.png',E+'UI_Gacha_AvatarImg_Shougun.png'],style:'needle',pools:[['Character',61,90,74],['Weapon',33,80,63],['Chronicled',12,90,74],['Standard',45,90,74]]},
+star_rail:{t:'Honkai: Star Rail',acc:'Stelle 702468135',ban:'Upon the First Echo of “Aha”',pool:'Character Event Warp',names:['Sparkle','Robin'],v:78,h:90,s:74,f:[2,12,22,31,41,50,60,70],odds:'Next 5★ is a 50/50',soft:'In soft pity',time:['1 d 5 h 24 m left','Ends Dec 23, 11:59'],arts:[E+'hsr/SpriteOutput/AvatarDrawCard/1306.png',E+'hsr/SpriteOutput/AvatarDrawCard/1309.png'],style:'bar',pools:[['Character',78,90,74],['Light Cone',29,80,66],['Stellar',7,90,74]]},
+zenless:{t:'Zenless Zone Zero',acc:'Belle 1300975312',ban:'Radiant Timbre',pool:'Exclusive Channel',names:['Miyabi','Astra Yao'],v:12,h:90,s:74,f:[3,11],odds:'Next 5★ is a 50/50',soft:'Soft pity in 62',time:['20 d 8 h 10 m left','Ends Jan 12, 05:59'],arts:[E+'zzz/IconRole13.png',E+'zzz/IconRole31.png'],style:'block',pools:[['Exclusive',12,90,74],['W-Engine',51,80,65],['Standard',30,90,74],['Bangboo',8,80,65]]}}[game];
+const $=(i)=>document.getElementById(i); $('title').textContent=D.t;$('acc').textContent=D.acc;$('n').textContent=D.v;$('of').textContent=`of ${D.h} pulls`;$('odds').textContent=D.odds;$('soft').textContent=D.soft;
+$('rail').innerHTML=['genshin','star_rail','zenless'].map(g=>`<div class="g ${g==game?'on':''}">${{genshin:'GI',star_rail:'SR',zenless:'ZZ'}[g]}</div>`).join('')+'<div class=sp></div>';
+const css=()=>{const c=getComputedStyle(document.documentElement);return{accent:c.getPropertyValue('--accent').trim(),gold:c.getPropertyValue('--gold').trim(),goldDim:'#F2BD4B59',purple:c.getPropertyValue('--purple').trim(),track:c.getPropertyValue('--track').trim()}};
+const X={genshin:[['Guaranteed',1],['50/50 at 75%',0],['No banner now',0],['Always open',0]],star_rail:[['50/50',0],['75/25',0],['Always open',0]],zenless:[['50/50',0],['Guaranteed',1],['Always open',0],['Always open',0]]}[game];
+$('pools').innerHTML=D.pools.map((p,i)=>`<div class="pool ${i?'':'on'}"><canvas></canvas><div class=num>${p[1]}</div><b>${p[0]}</b><span class="${X[i][1]?'gg':''}">${X[i][0]}</span></div>`).join('');
+const L={genshin:{sv:62,ch:'91%',cap:'Your last 5★ here, with pity',l:[['UI_AvatarIcon_Furina',74,1],['UI_AvatarIcon_Mona',81,0],['UI_AvatarIcon_Shougun',12,1],['UI_AvatarIcon_Hutao',77,1]]},star_rail:{sv:24,ch:'50%',cap:'Your last 5★ here, with pity',l:[['hsr/SpriteOutput/AvatarRoundIcon/1306',76,1],['hsr/SpriteOutput/AvatarRoundIcon/1003',80,0],['hsr/SpriteOutput/AvatarRoundIcon/1309',31,1]]},zenless:{sv:140,ch:'78%',cap:'Your last 5★ here, with pity',l:[['zzz/IconRoleCircle13',71,1],['zzz/IconRoleCircle31',79,1]]}}[game];
+$('sv').textContent=L.sv;$('ch').textContent=L.ch+' chance';$('cap').textContent=L.cap;$('last').innerHTML=L.l.map(x=>`<div><img src="${E}${x[0]}.png"><span class="${x[2]?'yes':'no'}">${x[1]}</span></div>`).join('');
+await document.fonts.ready; [...document.querySelectorAll('.pool canvas')].forEach((c,i)=>{const p=D.pools[i];const x=c.getContext('2d');const d=devicePixelRatio;const W=c.clientWidth;c.width=c.height=W*d;x.scale(d*W/52,d*W/52);x.translate(26,26);const g=Math.PI*.3,a=Math.PI/2+g/2,s=Math.PI*2-g;x.lineWidth=3.5;x.strokeStyle=css().track;x.beginPath();x.arc(0,0,23,a,a+s);x.stroke();x.strokeStyle=p[1]>=p[3]?css().gold:css().accent;x.beginPath();x.arc(0,0,23,a,a+s*p[1]/p[2]);x.stroke()});
+drawDial($('dial'),{value:D.v,hard:D.h,soft:D.s,fours:D.f,style:D.style,css:css()});
+const scene=createScene($('gl')); const hex=(h)=>h.match(/\d+/g).slice(0,3).map(v=>v/255);
+if(scene){scene.S.day=q.get('light')?1:0;const c=getComputedStyle(document.documentElement);scene.S.game=game;scene.S.bg=hex(getComputedStyle(document.body).backgroundColor);scene.S.accent=hex(getComputedStyle(document.querySelector('.btn')).backgroundColor);scene.S.heat=D.v>=D.s?1:D.v/D.s*.5;}
+// art: measure ink + hues, then place so the ink centres
+async function load(u){const im=new Image();im.crossOrigin='anonymous';im.src=u;await im.decode();const W=96,H=Math.round(96*im.height/im.width);const cv=new OffscreenCanvas(W,H),x=cv.getContext('2d');x.drawImage(im,0,0,W,H);const p=x.getImageData(0,0,W,H).data;let n=0,sx=0,sy=0,x0=W,x1=0,y0=H,y1=0;const hist=new Float32Array(24),rgb=Array.from({length:24},()=>[0,0,0]);
+ for(let j=0;j<H;j++)for(let i=0;i<W;i++){const k=(j*W+i)*4;if(p[k+3]<150)continue;n++;sx+=i;sy+=j;x0=Math.min(x0,i);x1=Math.max(x1,i);y0=Math.min(y0,j);y1=Math.max(y1,j);const r=p[k]/255,g=p[k+1]/255,b=p[k+2]/255,M=Math.max(r,g,b),m=Math.min(r,g,b),C=M-m;if(C<.12)continue;let h=M==r?((g-b)/C+6)%6:M==g?(b-r)/C+2:(r-g)/C+4;const w=C*C;const z=Math.floor(h*4)%24;hist[z]+=w;rgb[z][0]+=r*w;rgb[z][1]+=g*w;rgb[z][2]+=b*w}
+ const a=hist.indexOf(Math.max(...hist));let bst=-1,bi=a;hist.forEach((v,i)=>{const d=Math.min(Math.abs(i-a),24-Math.abs(i-a));if(d>=3&&v>bst){bst=v;bi=i}});const norm=(z)=>{const c=rgb[z].map(v=>v/(hist[z]||1));const M=Math.max(...c,.01);return c.map(v=>v/M*.85)};
+ return{im,cx:sx/n/W,cy:sy/n/H,box:[x0/W,x1/W,y0/H,y1/H],g1:norm(a),g2:norm(bi)}}
+const A=await Promise.all(D.arts.map(u=>load(u).catch(e=>(console.log('art failed',u),null)))); const st=$('arts');
+A.forEach((a,i)=>{const u=document.createElement('div');u.className='unit';u.innerHTML=`<div class=pic></div><div class=nm><h2>${D.names[i]}</h2><p>${D.ban}<br><b>${D.time[0]}</b></p></div>`;st.append(u)});A.forEach((a,i)=>{if(!a)return;const pic=st.children[i].firstChild;const PW=pic.clientWidth,PH=pic.clientHeight;const ih=a.box[3]-a.box[2],iw=a.box[1]-a.box[0];const paint=game!=='zenless';
+ const s=paint?PH*1.12/a.im.height:Math.min(PH/(a.im.height*ih),PW/(a.im.width*iw)*1.12);const w=a.im.width*s,h=a.im.height*s;a.im.style.width=w+'px';const fx=paint?.5:a.cx;a.im.style.left=(PW/2-fx*w)+'px';a.im.style.top=(PH/2-(paint?.5:(a.box[2]+a.box[3])/2)*h)+'px';pic.append(a.im)});
+if(scene&&A[0]){scene.S.g1=A[0].g1;scene.S.g2=(A[1]||A[0]).g1;}
+window.__scene=scene; const fit=()=>scene.resize(innerWidth,innerHeight,Math.min(devicePixelRatio,1.5)); fit(); let t0=performance.now(),fr=0; window.__frame=(t)=>{scene.S.pulse=+q.get('pulse')||0;scene.S.travel=t*.02;scene.draw(t+40)};
+if(q.get('live')){const l=(t)=>{fr++;__frame((t-t0)/1000);requestAnimationFrame(l)};requestAnimationFrame(l)}else __frame(3);
+window.__ready=true;
+</script>
