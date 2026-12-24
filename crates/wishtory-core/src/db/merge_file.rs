@@ -13,7 +13,7 @@ use crate::{
     error::AppError,
     identity::{Item, Names, same_item},
     models::{Game, Pull, is_rerun_gacha_type, shared_wish_type},
-    pull_id,
+    pull_id::{self, Owner},
 };
 use rusqlite::Transaction;
 use std::collections::{HashMap, HashSet};
@@ -52,11 +52,14 @@ fn is_one_item(a: &Item, b: &Item) -> bool {
 struct FileMerge<'a> {
     names: &'a Names,
     file: &'a AccountPulls,
-    zone: i32,
+    owner: Owner<'a>,
     rows: Vec<Incoming<'a>>,
     /// The pulls of the account as they are, oldest first, and where to find them.
     saved: &'a [Stored],
     seconds: HashMap<Second<'a>, Vec<usize>>,
+    /// Seconds in which the file has the ids of the game. One in a hundred of those looks like a rounded number, which
+    /// proves nothing alone.
+    with_real_ids: HashSet<Second<'a>>,
     /// Whether a row of the file was found to be this saved pull.
     taken: Vec<bool>,
     done: Saved,
@@ -111,11 +114,23 @@ impl<'a> FileMerge<'a> {
             second: second_of(file.game, &pull.time, &pull.gacha_type),
             fate: Fate::Open,
         };
+        let owner = Owner {
+            game: file.game,
+            uid: &file.uid,
+            zone,
+        };
+        let rows: Vec<Incoming<'_>> = file.pulls.iter().map(incoming).collect();
+        let with_real_ids = rows
+            .iter()
+            .filter(|row| owner.got_from_the_game(row.id, &row.pull.gacha_type, &row.pull.time))
+            .map(|row| row.second)
+            .collect();
         Self {
             names,
             file,
-            zone,
-            rows: file.pulls.iter().map(incoming).collect(),
+            owner,
+            rows,
+            with_real_ids,
             taken: vec![false; saved.len()],
             saved,
             seconds,
@@ -123,8 +138,17 @@ impl<'a> FileMerge<'a> {
         }
     }
 
-    fn is_the_games(&self, id: &str, time: &str) -> bool {
-        pull_id::is_the_games(id, time, self.zone)
+    /// Whether the id of a row in the file is one only the game gives.
+    fn is_the_games(&self, row: &Incoming<'_>) -> bool {
+        let pull = row.pull;
+        self.owner
+            .got_from_the_game(row.id, &pull.gacha_type, &pull.time)
+    }
+
+    /// The same for a saved pull.
+    fn has_the_games_id(&self, saved: &Stored) -> bool {
+        self.owner
+            .got_from_the_game(&saved.id, &saved.wish_type, &saved.time)
     }
 
     fn is_known(&self, item: &Item) -> bool {
@@ -149,7 +173,7 @@ impl<'a> FileMerge<'a> {
             let known = &self.rows[known];
             let one_item = is_one_item(&row.item, &known.item)
                 // Under an id of the game, an item nobody knows may be the known one in another language.
-                || (self.is_the_games(row.id, &row.pull.time)
+                || (self.is_the_games(row)
                     && !(self.is_known(&row.item) && self.is_known(&known.item)));
             if row.second != known.second || !one_item {
                 names_nothing.insert(row.id);
@@ -191,7 +215,7 @@ impl<'a> FileMerge<'a> {
             let saved = &self.saved[known];
             let one_item = is_one_item(&row.item, &saved.item);
             let second = second_of(self.file.game, &saved.time, &saved.wish_type);
-            let one_pull = self.is_the_games(row.id, &row.pull.time)
+            let one_pull = self.is_the_games(row)
                 || (one_item
                     && row.second.1 == second.1
                     && (saved.source.is_official() || row.second == second));
@@ -218,10 +242,7 @@ impl<'a> FileMerge<'a> {
     fn forget_the_ids_of(&mut self, unclear: &HashSet<Second<'a>>) {
         for at in 0..self.rows.len() {
             let row = &self.rows[at];
-            if row.fate == Fate::Open
-                && unclear.contains(&row.second)
-                && !self.is_the_games(row.id, &row.pull.time)
-            {
+            if row.fate == Fate::Open && unclear.contains(&row.second) && !self.is_the_games(row) {
                 self.rows[at].id = "";
             }
         }
@@ -235,13 +256,13 @@ impl<'a> FileMerge<'a> {
             if row.fate != Fate::Open {
                 continue;
             }
-            let real = self.is_the_games(row.id, &row.pull.time);
+            let real = self.is_the_games(row);
             let found = self.seconds.get(&row.second).and_then(|rows| {
                 rows.iter().copied().find(|known| {
                     let saved = &self.saved[*known];
                     !self.taken[*known]
                         && is_one_item(&row.item, &saved.item)
-                        && !(real && self.is_the_games(&saved.id, &saved.time))
+                        && !(real && self.has_the_games_id(saved))
                 })
             });
             if let Some(known) = found {
@@ -313,7 +334,7 @@ impl<'a> FileMerge<'a> {
     }
 
     /// What a file adds to a pull that is saved already: an item nobody could name, a banner id, a rerun channel, and
-    /// an id in place of one Wishtory made. `None` when that is nothing.
+    /// an id in place of one that says less. `None` when that is nothing.
     fn with_gaps_filled(
         &self,
         tx: &Transaction<'_>,
@@ -331,7 +352,13 @@ impl<'a> FileMerge<'a> {
         let better_channel = is_rerun_gacha_type(game.as_str(), &row.pull.gacha_type)
             && row.pull.gacha_type != saved.wish_type
             && row.second.1 == shared_wish_type(game.as_str(), &saved.wish_type);
-        let better_id = !row.id.is_empty() && row.id != saved.id && self.is_own(saved);
+        // An id of the game is better than any other, and the ids of one source sort its pulls.
+        let better_id = !row.id.is_empty()
+            && row.id != saved.id
+            && (self.is_own(saved)
+                || (self.with_real_ids.contains(&row.second)
+                    && !saved.source.is_official()
+                    && !self.has_the_games_id(saved)));
         let banner_id = saved.gacha_id.is_empty() && !row.pull.gacha_id.is_empty();
         if !(names_it || better_channel || better_id || banner_id) {
             return Ok(None);

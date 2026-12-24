@@ -1189,5 +1189,6 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
 
+mod random;
 mod safety_copies;
 mod upgrade;

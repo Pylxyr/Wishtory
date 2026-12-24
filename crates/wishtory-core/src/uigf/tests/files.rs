@@ -1,6 +1,7 @@
 //! What becomes of the rows of a file: that no pull is lost, none is saved twice, and none changes its place.
 
 use super::*;
+use crate::pull_id;
 
 const UID: &str = "800000009";
 const SECOND: &str = "2024-01-05 03:04:05";
@@ -130,6 +131,24 @@ fn a_paimon_file_read_again_brings_back_the_item_an_older_version_left_out() {
     // And a third time.
     assert_eq!(import(&db, &file).unwrap().added, 0);
     assert_eq!(names(&db, UID), expected);
+}
+
+#[test]
+fn a_number_of_our_own_that_begins_like_the_games_does_not_double_a_pull() {
+    // Found by playing two thousand random histories: this happens to one second in twenty thousand.
+    let db = temp_db("alike");
+    let uid = (800_000_000..)
+        .map(|uid: u32| uid.to_string())
+        .find(|uid| pull_id::own(Game::Hk4e, uid, "301", SECOND, 0).starts_with("17043"))
+        .unwrap();
+    let file = paimon(&["cool_steel", "raven_bow"]).replace(UID, &uid);
+    assert_eq!(import(&db, &file).unwrap().added, 2);
+    let rows = json!([
+        row("1704394800000000101", "Cool Steel", 3, SECOND),
+        row("1704394800000000102", "Raven Bow", 3, SECOND),
+    ]);
+    assert_eq!(import(&db, &file_of("f", &uid, &rows)).unwrap().added, 0);
+    assert_eq!(names(&db, &uid), ["Cool Steel", "Raven Bow"]);
 }
 
 #[test]

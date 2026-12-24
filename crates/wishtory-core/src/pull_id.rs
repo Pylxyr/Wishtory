@@ -20,12 +20,30 @@ pub fn is_usable(id: &str) -> bool {
         && id.parse::<i64>().is_ok_and(|number| number > 0)
 }
 
-/// Whether only the game can have given this id to a pull made at `time` on the clock of a server in `zone`. Two
-/// records with such an id are one pull whatever else they say, and two such ids are two pulls.
+/// Whose pulls the ids belong to.
+#[derive(Debug, Clone, Copy)]
+pub struct Owner<'a> {
+    pub game: Game,
+    pub uid: &'a str,
+    /// The clock of the server the account is on, in hours from UTC.
+    pub zone: i32,
+}
+
+impl Owner<'_> {
+    /// Whether only the game can have given this id to a pull made at `time`. Two records with such an id are one
+    /// pull whatever else they say, and two such ids are two pulls.
+    pub fn got_from_the_game(&self, id: &str, wish_type: &str, time: &str) -> bool {
+        // One in twenty thousand of the numbers Wishtory makes begins like one of the game's.
+        looks_like_the_games(id, time, self.zone)
+            && !is_own(id, self.game, self.uid, wish_type, time)
+    }
+}
+
+/// Whether an id has the form of the game's for a pull made at `time` on the clock of a server in `zone`.
 ///
 /// A tool that kept ids as floating-point numbers lost their last digits, and several pulls then share what is left.
 /// Those end in zeros or are a multiple of 256, and prove nothing.
-pub fn is_the_games(id: &str, time: &str, zone: i32) -> bool {
+fn looks_like_the_games(id: &str, time: &str, zone: i32) -> bool {
     let (Some(seconds), Some(at)) = (id.get(..10), clock::parse(time)) else {
         return false;
     };
@@ -81,8 +99,8 @@ pub fn place(id: &str) -> i64 {
     id.parse().unwrap_or(0)
 }
 
-/// Where a pull of an older version goes among those of its second: by its number; an old Paimon.moe id by the number at its end; and any
-/// other text before all numbers, by its letters.
+/// Where a pull of an older version goes among those of its second: by its number; an old Paimon.moe id by the number
+/// at its end; and any other text before all numbers, by its letters.
 pub fn order(id: &str) -> (bool, u64, &str) {
     let number = id
         .strip_prefix(OLD_PREFIX)
@@ -114,9 +132,9 @@ mod tests {
     #[test]
     fn the_games_own_ids_are_told_from_made_up_and_rounded_ones() {
         // 2024-01-05 03:04:05 in Asia is 1704395045.
-        let of_the_game = |id: &str| is_the_games(id, "2024-01-05 03:04:05", 8);
+        let of_the_game = |id: &str| looks_like_the_games(id, "2024-01-05 03:04:05", 8);
         assert!(of_the_game("1704394800000000123"));
-        assert!(is_the_games(
+        assert!(looks_like_the_games(
             "1704394800000000123",
             "2024-01-04 14:04:05",
             -5
@@ -132,7 +150,7 @@ mod tests {
         ] {
             assert!(!of_the_game(other), "{other}");
         }
-        assert!(!is_the_games("1704394800000000123", "yesterday", 8));
+        assert!(!looks_like_the_games("1704394800000000123", "yesterday", 8));
     }
 
     #[test]
@@ -149,6 +167,27 @@ mod tests {
         assert!(!is("1704395045000000001") && !is("") && !is(&id(0)[..18]));
         let warp = own(Game::Hkrpg, "800000009", "11", time, 0);
         assert!(warp != id(0) && is_own(&warp, Game::Hkrpg, "800000009", "11", time));
+    }
+
+    #[test]
+    fn a_number_of_our_own_is_never_taken_for_the_games() {
+        // Of the numbers for one second, those of a few UIDs in a hundred thousand begin like the second itself.
+        let time = "2024-01-05 03:04:05";
+        let alike: Vec<(String, String)> = (800_000_000..800_100_000)
+            .map(|uid: u32| uid.to_string())
+            .map(|uid| (own(Game::Hk4e, &uid, "301", time, 1), uid))
+            .filter(|(id, _)| looks_like_the_games(id, time, 8))
+            .collect();
+        assert!(!alike.is_empty());
+        for (id, uid) in &alike {
+            let owner = Owner {
+                game: Game::Hk4e,
+                uid,
+                zone: 8,
+            };
+            assert!(!owner.got_from_the_game(id, "301", time), "{uid} {id}");
+            assert!(owner.got_from_the_game("1704394800000000123", "301", time));
+        }
     }
 
     #[test]

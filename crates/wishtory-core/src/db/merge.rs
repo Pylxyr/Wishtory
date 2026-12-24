@@ -17,7 +17,7 @@ use crate::{
     identity::{Item, Names, same_item},
     logging::Level,
     models::{Game, Pull, is_rerun_gacha_type, shared_wish_type},
-    pull_id,
+    pull_id::{self, Owner},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use std::collections::{HashMap, HashSet};
@@ -204,7 +204,7 @@ struct Merge<'a> {
     tx: &'a Transaction<'a>,
     game: Game,
     account: i64,
-    zone: i32,
+    owner: Owner<'a>,
     /// Ids of the download: a saved row with one of them is that pull, and must not be taken for another.
     ids: HashSet<&'a str>,
     items: ItemTable,
@@ -246,7 +246,11 @@ pub fn save_download(
         tx,
         game: block.game,
         account,
-        zone: block.tz,
+        owner: Owner {
+            game: block.game,
+            uid: &block.uid,
+            zone: block.tz,
+        },
         ids: block.pulls.iter().map(|p| p.id.as_str()).collect(),
         items: ItemTable::load(tx)?,
         seconds: HashMap::new(),
@@ -364,7 +368,10 @@ impl Merge<'_> {
             .position(|row| {
                 shared_wish_type(game, &row.wish_type) == wish
                     && same_item(&row.item, item)
-                    && !(another && pull_id::is_the_games(&row.id, &row.time, self.zone))
+                    && !(another
+                        && self
+                            .owner
+                            .got_from_the_game(&row.id, &row.wish_type, &row.time))
             })
             .map(|at| rows.remove(at)))
     }

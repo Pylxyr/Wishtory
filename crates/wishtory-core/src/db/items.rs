@@ -6,10 +6,10 @@ use crate::{
     identity::{Item, Names, same_item},
     logging::Level,
     models::{Game, Pull, shared_wish_type},
-    pull_id,
+    pull_id::{self, Owner},
 };
 use rusqlite::{Connection, Row, Transaction, params};
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 pub fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -137,7 +137,8 @@ struct Renamed {
     /// Its pool, by the wish type all sources use.
     pool: String,
     id: String,
-    /// 0 for the game's own record, 1 for a row with an id of the game, then the rest.
+    /// 0 for the game's own record, 1 for a row with an id of the game, 2 for one with an id of another tool, 3 for
+    /// one Wishtory gave its id. An id that came with the row sorts it among the others of its second.
     trust: u8,
     /// Under which of its names the item was saved with this pull, and with the rows dropped in its favour. Empty for
     /// a dropped row.
@@ -178,7 +179,7 @@ fn settle(tx: &Transaction<'_>, saved: &[SavedItem]) -> Result<usize, AppError> 
             }
         }
         let place = |p: &Renamed| (p.account, p.time.clone(), p.pool.clone());
-        pulls.sort_by_key(|p| (place(p), p.trust, p.id.clone()));
+        pulls.sort_by_key(|p| (place(p), p.trust, Reverse(p.id.len()), p.id.clone()));
         for second in pulls.chunk_by_mut(|a, b| place(a) == place(b)) {
             for at in 1..second.len() {
                 let (before, rest) = second.split_at_mut(at);
@@ -208,19 +209,27 @@ fn pulls_of(
     name: usize,
 ) -> Result<Vec<Renamed>, AppError> {
     let mut query = tx.prepare_cached(
-        "SELECT p.account_id, p.time, p.wish_type, p.id, p.official, a.timezone
+        "SELECT p.account_id, p.time, p.wish_type, p.id, p.official, a.timezone, a.uid
          FROM pulls p JOIN accounts a ON a.id = p.account_id WHERE p.item = ?1",
     )?;
     let rows = query.query_map([item], |row| {
         let (time, wish_type, id): (String, String, String) =
             (row.get(1)?, row.get(2)?, row.get(3)?);
+        let uid: String = row.get(6)?;
+        let owner = Owner {
+            game,
+            uid: &uid,
+            zone: row.get(5)?,
+        };
         Ok(Renamed {
             account: row.get(0)?,
             pool: shared_wish_type(game.as_str(), &wish_type).to_owned(),
             trust: if row.get(4)? {
                 0
-            } else if pull_id::is_the_games(&id, &time, row.get(5)?) {
+            } else if owner.got_from_the_game(&id, &wish_type, &time) {
                 1
+            } else if pull_id::is_own(&id, game, &uid, &wish_type, &time) {
+                3
             } else {
                 2
             },
