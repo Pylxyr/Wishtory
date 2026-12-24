@@ -63,6 +63,7 @@ class Toasts {
     this.#timers.clear();
   }
   release(): void {
+    if (!this.#held) return;
     this.#held = false;
     for (const t of this.list) this.#expire(t);
   }

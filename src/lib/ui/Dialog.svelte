@@ -41,7 +41,8 @@
     typed = false;
     node.showModal();
     const leave = toasts.enter(place);
-    if (confirm) node.querySelector<HTMLElement>('footer button')?.focus();
+    // Not left to the browser, which would start on the box that scrolls when there is little room.
+    node.querySelector<HTMLElement>(confirm ? 'footer button' : '.body :is(input, select, textarea, button, a)')?.focus();
     return () => {
       node.close();
       leave();
@@ -80,7 +81,7 @@
       <h2 {id}>{title}</h2>
       <div class="body" id="{id}-body" {@attach keepInView}>{@render children()}</div>
       <!-- Only what is in the dialog can be used, so what is said meanwhile stands here, and not over its buttons. -->
-      <div class="said"><ToastList list={said} /></div>
+      <div class="said" {@attach (box) => { if (said.length) box.scrollTop = box.scrollHeight; }}><ToastList list={said} /></div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
       <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />

@@ -586,6 +586,17 @@ checkSizes('a message in a dialog covers none of its buttons, in every window', 
     assert.deepEqual(under, [], `cannot be pressed at ${size}`);
   }
 });
+checkSizes('a dialog starts in its first field, also where all of it has to scroll', {
+  sizes: [[320, 240], [490, 320], [640, 480], [1280, 720]],
+  act: async (page, size) => {
+    await page.getByRole('button', { name: /^Account:/ }).click();
+    await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+    const field = page.getByRole('textbox', { name: 'Address' });
+    await becomes(() => field.evaluate((e) => document.activeElement === e), true);
+    const { y, height } = await field.boundingBox();
+    assert.ok(y >= 0 && y + height <= size[1], `${size}: it is in view`);
+  }
+});
 checkSizes('the field somebody types in stays in view when a message takes room from it', {
   act: async (page, size) => {
     await page.getByRole('button', { name: /^Account:/ }).click();
