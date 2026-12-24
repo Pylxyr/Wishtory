@@ -35,6 +35,7 @@ The mock answers every command from the real catalog and a made-up history. Choo
 | `?gallery` | Every primitive in every state, instead of the pages |
 | `?pulls=0`, `1`, `220`, `50000` | Pulls on each game's first account |
 | `?accounts=0` | The first start, without any account |
+| `?start=fails` | A start that fails with the longest thing the Rust side can have to say; "Try again" works |
 | `?seed=3` | Other pulls; the same number always gives the same ones |
 | `?slow=1` | Late answers in the wrong order. Try every page with it |
 | `?cloud=ready`, `expired`, `passphrase_mismatch` | The state cloud backup starts in |
@@ -81,7 +82,7 @@ assert.deepEqual(await atEverySize(app.url, {
 app.stop();
 ```
 
-`query` is the mock's address, `prefs` are saved choices, and `act: async (page) => {…}` opens something first, such as a dialog. In a test with a window of its own, `misfits(page)` says the same about what is on screen.
+`query` is the mock's address, `prefs` are saved choices, and `act: async (page) => {…}` opens something first, such as a dialog. In a test with a window of its own, `misfits(page)` says the same about what is on screen. Both also find text with more than 80 letters on a line and text that is centred over more than one.
 
 ## Stores
 
@@ -91,7 +92,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | :--- | :--- |
 | `session`: the open game, page and account | `session.info.name`, `session.accountName`, `session.openPage('history')`, `session.pickAccount(uid)` |
 | `library`: what is saved about the open account | `library.pity`, `library.pool` (the pool that is looked at), `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
-| `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status`. The two lists of banners are `null` until they are there, which does not mean that no banner runs |
+| `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status` (`catalog.statusError` says why there is none). The two lists of banners are `null` until they are there, which does not mean that no banner runs |
 | `clock`: the time to count from | `duration(banner.end - clock.now)` moves by itself; never use `Date.now()` in a template |
 | `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.openLink()`, `refresh.state.phase`, `refresh.highlights` |
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
@@ -110,7 +111,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 {/if}
 ```
 
-The banners work the same way. When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that. Older figures stay in their place, and the shell says that they are old.
+The banners work the same way. When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that. Older figures stay in their place, and the shell says that they are old. It speaks of figures and banners on the pages of a game only. A page of the app that shows such an answer says itself when it is missing: Settings has `catalog.statusError` and `catalog.reloadStatus()`, Accounts has `library.accountsError` and `library.reload()`.
 
 After a command that changes what is saved, call `await library.reload()`; after a catalog update, `await catalog.reload()`. It never fails: what could not be read is told by the shell. Nothing else has to be told. After deleting an account also call `forgetAccounts([accountKey(account)])`.
 
@@ -154,10 +155,11 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Button kind="primary" onclick={save}>Save nickname</Button>       <!-- also plain, quiet, danger; small, icon, busy; icon="down" stands after the words -->
 <IconButton icon="copy" label="Copy the link" keys="Ctrl+C" onclick={copy} />   <!-- the label is also its tooltip -->
 <button {@attach tip('Honkai: Star Rail', { keys: 'Ctrl+2' })}>SR</button>      <!-- a tooltip for anything else; never `title` -->
-<TextField label="Nickname" hint="Shown in place of the UID." check={wrong} bind:error bind:value={name} />
+<TextField label="Nickname" hint="Up to 40 characters." check={wrong} bind:error bind:value={name} />
 <TextField label="Search pulls" type="search" bind:value={query} />             <!-- brings its magnifier and clear button -->
 <SelectField label="Theme" options={[{ value: 'ocean', label: 'Ocean' }]} bind:value={prefs.themeId} />
-<Switch label="Show animations" bind:checked={prefs.motion} />
+<Switch label="Show animations" bind:checked={prefs.motion} />                  <!-- applies at once -->
+<Checkbox label="Download all pulls again" bind:checked={full} />               <!-- counts when the button of its form is pressed -->
 <Choice label="Brightness" options={[{ id: 'dark', label: 'Dark' }]} bind:value={prefs.mode} />   <!-- one of a few, all in view -->
 <Tabs label="Pools" tabs={[{ id: 'character', label: 'Character' }]} selected={pool} onselect={(id) => { pool = id; }} controls="pool" />
 <Tabs label="Pools" {tabs} {selected} {onselect} controls="pool">               <!-- a tab that is more than a word; its text is its name -->
@@ -177,7 +179,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Panel title="Backups">…</Panel>
 <Facts facts={[{ name: 'Version', value: '0.9.0' }, { name: 'New version', value: link }]} />   <!-- a value may be a snippet; null leaves it out -->
 <Notice kind="error" title="The file could not be read" onclose={hide}>Check that it is still there.</Notice>   <!-- also info, ok -->
-<EmptyState title="No pulls yet">Refresh to read them from the game.</EmptyState>
+<EmptyState title="No pulls yet">Refresh to read them from the game.</EmptyState>   <!-- in the middle of its place, its lines at one edge -->
 <Skeleton height={3} />
 
 <Menu label="Export" items={[{ label: 'UIGF', value: '1,200 pulls', detail: 'For other trackers', onselect: save }]}>
@@ -213,7 +215,11 @@ Menu, tabs, tooltip, dialog and messages bring their keyboard handling and give 
   | :--- | :--- |
   | It went well, or is good to know | `toasts.ok(…)`, `toasts.info(…)`: in the corner, gone after ten seconds. Nothing that must be read belongs there |
   | Something the person just did went wrong | `toasts.error(e)`, or a `Notice` next to the thing itself, such as in its panel. Both stay until they are closed. A toast offers "Copy error details" when the cause is not one the person can put right; for a button of your own there is `copyErrorDetails(problem)` in `lib/state`, which leaves out links and account numbers |
-  | It concerns the whole app: figures that cannot be read, a refresh that runs or failed | The strip above the page, from the list in `shell/messages.svelte.ts`. One at a time, the most urgent first, the others behind "2 more". A page adds nothing there |
+  | It concerns the whole app: figures that cannot be read, a refresh that runs or failed | The strip above the page, from the list in `shell/messages.svelte.ts`. One at a time: first a refresh that runs, because it can be stopped, then the most urgent; the others behind "2 more". A page adds nothing there |
+
+  While a dialog is open nothing outside it can be used, so a toast that comes then stands in the dialog, above its buttons, and goes on in the corner when the dialog closes first.
+
+  The title of a message says what happened, and the text under it what that means or what to do. In our own words each takes one line, so a strip is 56 pixels high; what the Rust side says may take more.
 
   A `Notice` is read out by itself. Where several can come and go, give their box `aria-live="polite"` and keep the box when it is empty: the box then does the reading, and the notices in it know that they must not. Never put `role="alert"` or `role="status"` around or inside one.
 - **Waiting.** `Skeleton` and the `busy` button show themselves only after 100 ms. Use a `Skeleton` as large as what will stand there, never a spinner for a page.
@@ -239,7 +245,7 @@ The shell gives a page the space under the bar, with the gutter around it, and s
   | `wide` | Lists and panels | Fills every common screen; ends at `--wide`, centred, on an ultrawide one |
   | `column` | Text, forms and settings | Ends at `--column`, centred |
 
-  `panels` lays `Panel`s side by side, as many as fit, with the right gap, and those in one row end together: `<div class="wide panels" style:--columns="2">`. Name the most columns the page is made for, so that a wide window does not deal them out anew. Running text ends at `--measure` by itself.
+  `panels` lays `Panel`s side by side, as many as fit, with the right gap, and those in one row end together: `<div class="wide panels" style:--columns="2">`. Name the most columns the page is made for, so that a wide window does not deal them out anew. Put panels of about the same height side by side: a short one beside a long one is stretched, and most of it is empty. Running text ends at `--measure` by itself.
 - **Another layout** in less room asks the page's own box, not the window: `@container page (width < 50rem) { … }`, and `(height < 30rem)` for a low one. `cqw` and `cqh` are hundredths of it. Do not use a media query for this: a `rem` in one is always 16 pixels.
 - **Measured sizes** change. The window is hidden while the app starts and is 0 by 0 until it is shown, so never measure once: use CSS, `bind:clientWidth`, or something else that hears about every resize.
 - **Low windows** matter as much as narrow ones. Half of a 1080p screen is 960 wide and 1008 high, a quarter only 504 high.
@@ -271,11 +277,11 @@ The stage on the Overview is the one bold thing, and the backdrop the one thing 
   ```
 
   and neither a background nor a border. The surface lies behind the content, so a focus ring stays whole. Any other frame is `var(--stroke) solid`: 2 pixels in Zenless, 1 in the others; hairlines between rows stay at 1 everywhere. A capital or a number in the display face that stands in the middle of a box gets `position: relative; top: var(--display-shift)`; `h1` and `h2` have it.
-- **Type.** What a page says is 16 (the default) or 14 (class `small`). 12 (class `note`) is only for times, notes and keys. Weights are 400, 500 and 600. `--font-display` is for names and big numbers, always with `--display-weight`: `font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display)`. The three faces look equally large at one size, so no page corrects that. Numbers that line up in a column get the class `digits`. Paragraphs end at `--measure`.
+- **Type.** What a page says is 16 (the default) or 14 (class `small`). 12 (class `note`) is only for times, notes and keys. Weights are 400, 500 and 600. `--font-display` is for names and big numbers, always with `--display-weight`: `font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display)`. The three faces look equally large at one size, so no page corrects that. Numbers that line up in a column get the class `digits`. Paragraphs end at `--measure`, about 65 letters, and text of more than one line is never centred.
 - **Space and depth.** Gaps come from `--space-*`. A panel is a surface with a line around it. Only what floats above the page has `--float`. No blur, no glow, no gradient on a button or a border, no pill around a fact.
 - **Movement.** `--instant`, `--quick`, `--calm` and `--slow` are 100, 150, 200 and 300 ms; in with `--ease-out`, out with `--ease-in`. Animate only `transform` and `opacity`. What is used all day long, or opened by a key, does not animate. With animations off every CSS animation ends at once by itself, and code asks `motionOn()`.
 - **Zoom.** The smallest window can be zoomed to 200%, which leaves 320 by 240: everything must still be reachable and nothing may scroll sideways.
-- **Not now.** What cannot be used loses its colour and its line, and says why beside it or in its menu row: `disabled` on the shared parts does the first half. A send button stays enabled.
+- **Not now.** What cannot be used loses its colour and its line, whichever part it is, and says why beside it or in its menu row: `disabled` on the shared parts does the first half. Nothing goes half transparent. A send button stays enabled.
 - **Pressing.** What can be pressed is `--control-height` high (44), `--control-height-small` when it is secondary (36), 2rem only inside dense rows. Nothing may depend on hovering, and what hovering changes stands inside `@media (hover: hover) and (pointer: fine) { … }`: a finger would leave it behind on what it touched.
 - **Names** of items, accounts and banners wrap; they are never cut off.
 - **Words.** Sentence case and plain words. Buttons start with a verb and say what happens: "Export history", not "OK". An error says what happened and what to do next. A question names the account and what is lost. No dots or dashes as decoration between facts, no arrows on buttons.
