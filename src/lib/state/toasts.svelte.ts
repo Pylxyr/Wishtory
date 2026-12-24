@@ -11,7 +11,7 @@ export interface Toast {
 const STAYS_MS = 10_000;
 /** Problems inside Wishtory or a game's server; the others are about something the person can put right. */
 const UNEXPECTED: readonly ApiError['code'][] = ['database', 'api', 'other'];
-/** More than this at once is noise; the oldest goes first. */
+/** More than this at once is noise. The oldest goes first, but never an error: nobody can have read it before it is closed. */
 const MOST = 4;
 
 /** Short messages in the corner. A success or a note goes away by itself; an error stays until it is closed. */
@@ -46,7 +46,8 @@ class Toasts {
     const same = this.list.find((t) => t.kind === kind && t.text === text);
     const toast = same ?? { id: ++this.#last, kind, text, problem };
     if (!same) {
-      for (const old of this.list.slice(0, Math.max(0, this.list.length + 1 - MOST))) this.close(old.id);
+      const tooMany = this.list.length + 1 - MOST;
+      for (const old of this.list.filter((t) => t.kind !== 'error').slice(0, Math.max(0, tooMany))) this.close(old.id);
       this.list = [...this.list, toast];
     }
     this.#expire(toast);

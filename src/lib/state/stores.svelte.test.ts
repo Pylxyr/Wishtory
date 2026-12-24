@@ -57,12 +57,24 @@ describe('toasts', () => {
     expect(toasts.list).toHaveLength(0);
   });
 
-  it('does not repeat itself and never piles up', () => {
-    toasts.error('Same');
-    toasts.error('Same');
+  it('does not repeat itself, and lets the oldest go when there are many', () => {
+    toasts.ok('Same');
+    toasts.ok('Same');
     expect(toasts.list).toHaveLength(1);
-    for (let i = 0; i < 9; i++) toasts.error(`Number ${i}`);
+    for (let i = 0; i < 9; i++) toasts.info(`Number ${i}`);
     expect(toasts.list.map((t) => t.text)).toEqual(['Number 5', 'Number 6', 'Number 7', 'Number 8']);
+  });
+
+  it('never pushes out an error, however much comes after it', () => {
+    toasts.info('Older');
+    toasts.error('Not read yet');
+    for (let i = 0; i < 5; i++) toasts.ok(`Number ${i}`);
+    expect(toasts.list.map((t) => t.text)).toEqual(['Not read yet', 'Number 2', 'Number 3', 'Number 4']);
+    for (let i = 0; i < 6; i++) toasts.error(`Problem ${i}`);
+    expect(toasts.list.filter((t) => t.kind === 'error')).toHaveLength(7);
+    toasts.ok('Saved.');
+    expect(toasts.list.at(-1)!.text, 'what somebody just did is always answered').toBe('Saved.');
+    expect(toasts.list.filter((t) => t.kind !== 'error')).toHaveLength(1);
   });
 });
 
@@ -214,6 +226,32 @@ describe('startup', () => {
     prefs.appUpdate = { ...prefs.appUpdate!, current: '0.8.0' };
     await startup.run();
     expect(asked()).toBe(2);
+  });
+
+  it('forgets what it knew about the version before, also while nobody can be asked', async () => {
+    const known = { current: '0.8.0', latest: '0.8.1', available: true, url: 'https://example.com', prerelease: false, published_at: '2026-12-01T00:00:00Z' };
+    prefs.appUpdate = known;
+    prefs.appUpdateCheckedAt = Date.now();
+    let seen: unknown = 'not opened';
+    hooks.__wishtoryMock = { check_app_update: () => { throw { code: 'network', message: 'Offline.' }; } };
+    const stop = $effect.root(() => { $effect(() => { if (startup.phase === 'ready' && seen === 'not opened') seen = $state.snapshot(prefs.appUpdate); }); });
+    startup.phase = 'loading';
+    flushSync();
+    await startup.run();
+    stop();
+    expect(seen, 'gone before the first page is there').toBeNull();
+    expect(prefs.appUpdate).toBeNull();
+    hooks.__wishtoryMock = {};
+    await startup.run();
+    expect(prefs.appUpdate, 'and asked about at the next start').toMatchObject({ current: '0.8.1', latest: '0.9.0' });
+  });
+
+  it('asks again when the last time it asked lies in the future', async () => {
+    prefs.appUpdateCheckedAt = Date.now() + 90 * 86_400_000;
+    hooks.__wishtoryCalls = [];
+    await startup.run();
+    expect(hooks.__wishtoryCalls!.some((c) => c.cmd === 'check_app_update')).toBe(true);
+    expect(prefs.appUpdateCheckedAt).toBeLessThanOrEqual(Date.now());
   });
 
   it('tells about a waiting catalog update once', async () => {

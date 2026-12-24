@@ -16,13 +16,17 @@ class Startup {
   error = $state.raw<ApiError | null>(null);
   /** What an upgrade of the saved history did, until the person has put it away. */
   upgrade = $state.raw<UpgradeNotice | null>(null);
+  /** Which Wishtory this is; null until it is known. */
+  version = $state<string | null>(null);
 
   async run(): Promise<void> {
     try {
       this.error = await backend.startupError();
       if (!this.error) {
         // The notice stays saved until it is put away, so one that cannot be read now is there at the next start.
-        [, , this.upgrade] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null)]);
+        const about = backend.getAbout().then((a) => a.version).catch(() => null);
+        [, , this.upgrade, this.version] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null), about]);
+        forgetOldUpdate(this.version);
       }
     } catch (e) {
       this.error = asError(e);
@@ -79,11 +83,20 @@ async function checkCatalog(): Promise<void> {
   toasts.info('A game catalog update is waiting for your review in Settings.');
 }
 
-/** Once a day, and at once after Wishtory itself was updated, so a notice about that version does not linger. */
+/**
+ * After Wishtory itself was updated, what is known about newer versions is about the one before. It goes before the first
+ * page is shown, so that nobody is told to install what they just did, also where the new answer cannot be had.
+ */
+function forgetOldUpdate(version: string | null): void {
+  if (!version || !prefs.appUpdate || prefs.appUpdate.current === version) return;
+  prefs.appUpdate = null;
+  prefs.appUpdateCheckedAt = 0;
+}
+
+/** Once a day. A time in the future is from a clock that was wrong, and would keep this quiet until then. */
 async function checkApp(): Promise<void> {
-  const known = prefs.appUpdate;
-  const updated = known?.available && (await backend.getAbout()).version !== known.current;
-  if (!updated && Date.now() - prefs.appUpdateCheckedAt < DAY) return;
+  const since = Date.now() - prefs.appUpdateCheckedAt;
+  if (since >= 0 && since < DAY) return;
   prefs.appUpdate = await backend.checkAppUpdate();
   prefs.appUpdateCheckedAt = Date.now();
 }
