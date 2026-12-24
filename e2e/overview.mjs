@@ -68,6 +68,27 @@ check('the saved pulls of an account give its chance, and only its own', { width
   await becomes(() => field.inputValue(), '62');
 });
 
+check('at the start nobody stands on the stage who has to leave it again', { width: 1360, pictures: true, mock: () => {
+  // Who is on is known last, half a second after the numbers.
+  window.__wishtoryMock = { get_banners: async (args, real) => { await new Promise((done) => { setTimeout(done, 500); }); return real(); } };
+  const told = window.__told = [];
+  const look = () => {
+    const stage = document.querySelector('#pool-stage');
+    if (stage) {
+      const names = [...stage.querySelectorAll('h2')].map((name) => name.textContent).join(), note = stage.querySelector('.last .note')?.textContent ?? '';
+      const emblem = [...stage.querySelectorAll('.emblem')].some((one) => one.checkVisibility({ opacityProperty: true }));
+      const now = [names, note, emblem && 'an emblem'].filter(Boolean).join(' | ');
+      if (now && now !== told.at(-1)) told.push(now);
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+} }, async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  const note = 'The pulls your last 5★ took, newest first';
+  assert.deepEqual(await page.evaluate(() => window.__told), [note, `Anastasya,Danica | ${note}`]);
+});
+
 // ---- Pictures ----
 
 /** Notes at every frame which places on the stage show neither a picture nor an emblem, and any picture of a wrong person. */
@@ -246,6 +267,13 @@ check('somebody without an account sees who is on and how to begin', { width: 13
   await page.getByRole('dialog').waitFor();
 });
 
+check('somebody without an account sees the pool beside by its name, and nothing that never comes', { width: 2560, height: 1080, query: '?accounts=0' }, async (page) => {
+  const beside = page.getByRole('region', { name: 'Weapon Event Wish' });
+  await beside.getByRole('button', { name: 'Weapon Event Wish' }).waitFor();
+  assert.deepEqual(await beside.getByRole('heading', { level: 3 }).allTextContents(), ['Silverdawn', 'Torrents of Spring']);
+  assert.equal(await page.locator('#page .skeleton').count(), 0);
+});
+
 check('an account without a pull is told so by its name', { width: 1360, query: '?pulls=0' }, async (page) => {
   await says(page, 'Lumine has no saved pulls yet');
   await saysNot(page, /guaranteed|soft pity/i);
@@ -322,6 +350,27 @@ check('without animations everything is there at once', { width: 1360, still: tr
 
 // ---- Every window ----
 
+/** Text of more than one line begins at one edge. Gives every block of it that does not; facts that only stand under each other,
+    in a grid, are blocks of their own. */
+const ragged = (page) => page.locator('#page').evaluate((all) => [...all.querySelectorAll('h2, h3, p, ol > li')]
+  .flatMap((block) => (getComputedStyle(block).display === 'grid' && block.children.length ? [...block.children] : [block])).flatMap((block) => {
+  if (!block.checkVisibility()) return [];
+  const range = document.createRange(), lines = [], text = document.createTreeWalker(block, NodeFilter.SHOW_TEXT), rects = [];
+  while (text.nextNode()) {
+    if (!text.currentNode.data.trim() || text.currentNode.parentElement.closest('.visually-hidden')) continue;
+    range.selectNodeContents(text.currentNode);
+    rects.push(...range.getClientRects());
+  }
+  for (const { left, right, top, bottom } of rects) {
+    if (right - left < 1) continue;
+    const middle = (top + bottom) / 2, line = lines.find((one) => one.top < middle && middle < one.bottom);
+    if (line) Object.assign(line, { left: Math.min(line.left, left), top: Math.min(line.top, top), bottom: Math.max(line.bottom, bottom) });
+    else lines.push({ left, top, bottom });
+  }
+  const edges = lines.map((line) => line.left);
+  return Math.max(...edges) - Math.min(...edges) > 2 ? [`"${block.textContent.trim().slice(0, 50)}" has lines that begin at ${edges.map(Math.round).join(' and ')}`] : [];
+}));
+
 /** Also turned screens of 1440p and 4K, and small windows that were zoomed in. */
 const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [490, 800], [320, 240]];
 const oneScreen = ([width, height]) => width >= 960 && height >= 504;
@@ -334,7 +383,7 @@ for (const game of GAMES) {
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
         await becomes(async () => (await seen(page)).every((one) => one?.length), true);
-        wrong.push(...(await misfits(page, { oneScreen: oneScreen(size) })).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
+        wrong.push(...[...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page)].map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
       }
     } }));
     assert.deepEqual(wrong, []);
@@ -351,7 +400,7 @@ for (const [name, options] of STATES) {
     const wrong = [];
     wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
       await becomes(async () => (await seen(page)).every((one) => one?.length), true);
-      wrong.push(...(await misfits(page, { oneScreen: oneScreen(size) })).map((line) => `${size.join('x')}: ${line}`));
+      wrong.push(...[...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page)].map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);
   });

@@ -28,6 +28,7 @@
 
 <div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} bind:clientHeight={height}
   style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
+  <!-- By place, not by person: the picture in a place changes into the next one. -->
   {#each faces as face, i (told ? i : -1)}
     <div class={['face', { waiting: !told }]} bind:clientWidth={rooms[i]} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
@@ -56,8 +57,8 @@
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   .waiting { animation: appear var(--calm) 800ms backwards; }
   @keyframes appear { from { opacity: 0; } }
-  /* The art leans toward the pointer, at most six pixels. */
-  .place { min-width: 0; min-height: 0; translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
+  /* The art leans toward the pointer, at most six pixels, and does not step on its name then. */
+  .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
   .crowd { --stretch: 2.3; } /* many stand close, like on a poster, and as high as there is room */
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
   /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */

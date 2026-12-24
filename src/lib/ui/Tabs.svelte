@@ -68,8 +68,10 @@
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--tab-inner, var(--space-3)); padding: var(--tab-padding, var(--space-2) var(--space-4) var(--space-2) var(--space-3)); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
-  .rich button[aria-selected='true'] { background: var(--hover); }
-  @media (hover: hover) and (pointer: fine) { .rich button:hover { background: var(--hover); } }
+  /* They have a surface of their own: small text on `--hover` is too faint where the backdrop is at its brightest. */
+  .rich button { --surface: color-mix(in srgb, var(--panel-2) 70%, transparent); }
+  .rich button[aria-selected='true'] { background: var(--surface); }
+  @media (hover: hover) and (pointer: fine) { .rich button:hover { background: var(--surface); } }
   .rich button:nth-child(n)::after { bottom: -1px; }
   :global([data-game='genshin']) .rich button::after { bottom: -0.375rem; }
   .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--accent); }

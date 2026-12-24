@@ -45,7 +45,7 @@
       </div>
       {#if last.length}
         <div class="last">
-          <div class="row">{#each last as item, i (pool.five_stars - skip - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
+          <ul class="row">{#each last as item, i (pool.five_stars - skip - i)}<li><ItemPity {item} odds={pool.featured_odds} size={2.5} /></li>{/each}</ul>
           <p class="note">{lastShown ? 'The ones before it' : `The pulls your last ${star} took`}, newest first</p>
         </div>
       {:else if !pool.five_stars}<p class="last muted small">No {star} from here is saved yet.</p>{/if}
