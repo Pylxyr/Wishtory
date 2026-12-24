@@ -27,6 +27,7 @@
   .box > :global(*) { grid-area: 1 / 1; }
   .box > :global(svg) { justify-self: end; margin-right: var(--space-3); color: var(--muted); pointer-events: none; }
   select.control { appearance: none; padding-right: calc(2 * var(--space-3) + 1rem); text-overflow: ellipsis; }
+  .box > select:disabled + :global(svg) { color: var(--off); }
   /* The list itself is drawn by the system, which does not know the theme. */
   option { background: var(--panel-2); color: var(--text); }
 </style>

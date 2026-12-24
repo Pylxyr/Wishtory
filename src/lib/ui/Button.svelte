@@ -43,7 +43,9 @@
   }
   @media (hover: hover) and (pointer: fine) { .button:hover:not(:disabled, .busy)::after { opacity: 0.1; } }
   .button:active:not(:disabled, .busy) { transform: scale(0.97); }
-  .button:disabled { opacity: 0.5; }
+  /* A flat grey face without a line: a paler button would still look like one to press. */
+  .button:disabled { --surface: var(--hover); --edge: transparent; color: var(--off); }
+  .quiet:disabled { --surface: transparent; }
   .busy { cursor: progress; }
   /* The sign that it is working takes its room (1rem wide and a gap of 0.5) from the sides, so the button keeps its width. */
   .busy.bare { padding: 0 calc(var(--side) - 0.75rem); }

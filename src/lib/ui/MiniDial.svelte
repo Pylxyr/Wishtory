@@ -50,9 +50,7 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
   .genshin svg { stroke-linecap: round; }
   path { stroke: var(--track); }
-  /* The gold of `--gold-wash`, but strong enough for a thin line; `--gold` itself would be brown here in light looks. */
-  .soft { stroke: color-mix(in srgb, #f2bd4b 42%, transparent); }
-  :global([data-mode='light']) .soft { stroke: color-mix(in srgb, #d99a1c 55%, transparent); }
+  .soft { stroke: var(--gold-soft); }
   .lit { stroke: var(--accent); }
   .lit.soft { stroke: var(--gold); }
   .count {
