@@ -29,23 +29,54 @@ describe('the strips above the page', () => {
     startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
     refresh.state = { phase: 'done', game: 'genshin', summary: { ...summary, repeats_removed: 12 } };
     expect(ids()).toEqual(['refreshed', 'upgrade']);
-    vi.spyOn(catalog, 'error', 'get').mockReturnValue(broken);
+    vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });
     refresh.state = { phase: 'running', game: 'genshin', message: 'Reading', progress: null, cancelling: false };
     expect(ids()).toEqual(['running', 'catalog', 'upgrade']);
     vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
     refresh.state = { ...refresh.state };
-    expect(ids(), 'wrong figures on the page come before everything else').toEqual(['figures', 'running', 'catalog', 'upgrade']);
+    expect(ids(), 'what runs can be stopped, and nobody should have to look for that').toEqual(['running', 'figures', 'catalog', 'upgrade']);
     refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'network', message: 'No answer.' } };
     expect(ids()).toEqual(['figures', 'failed', 'catalog', 'upgrade']);
   });
 
+  it('speak of figures and banners only on the pages that show them', async () => {
+    vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
+    const trouble = vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });
+    for (const page of ['settings', 'about', 'transfer', 'accounts'] as const) {
+      await session.openPage(page);
+      expect(ids(), page).toEqual([]);
+    }
+    trouble.mockReturnValue({ what: 'items', error: broken });
+    await session.openPage('settings');
+    expect(messages.list, 'names and pictures are missing everywhere').toMatchObject([{ id: 'catalog', title: 'New names and pictures could not be loaded' }]);
+    trouble.mockReturnValue({ what: 'banners', error: broken });
+    await session.openPage('history');
+    expect(messages.list.map((s) => s.title)).toEqual(['This account’s pulls could not be loaded', 'The banners could not be loaded']);
+  });
+
+  it('do not speak of a catalog whose state alone could not be read', async () => {
+    const no = () => { throw broken; };
+    const stop = $effect.root(() => { $effect(() => { void catalog.running; }); });
+    await vi.waitFor(() => expect(catalog.running).not.toBeNull());
+    hooks.__wishtoryMock = { get_catalog_status: no };
+    await catalog.reload();
+    expect([ids(), catalog.statusError?.message, catalog.running?.length]).toEqual([[], broken.message, expect.any(Number)]);
+    hooks.__wishtoryMock = { get_banners: no };
+    await catalog.reload();
+    expect([messages.list.map((s) => s.title), catalog.statusError]).toEqual([['The banners could not be loaded'], null]);
+    hooks.__wishtoryMock = {};
+    await catalog.reload();
+    expect(ids()).toEqual([]);
+    stop();
+  });
+
   it('name the game only when it is not the one on screen, and offer the way out for it', async () => {
     refresh.state = { phase: 'running', game: 'genshin', message: 'Reading Weapon wish…', progress: { pool_label: 'Weapon wish', pool_index: 1, pool_count: 4, pulls: 60 }, cancelling: false };
-    expect(messages.list[0]).toMatchObject({ text: 'Reading Weapon wish…', count: 'Pool 2 of 4, 60 pulls read' });
+    expect(messages.list[0]).toMatchObject({ title: 'Reading Weapon wish…', count: 'Pool 2 of 4, 60 pulls read' });
     await session.openGame('star_rail');
-    expect(messages.list[0].text).toBe('Genshin: Reading Weapon wish…');
+    expect(messages.list[0].title).toBe('Genshin: Reading Weapon wish…');
     refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'auth_expired', message: 'The sign-in has ended.' } };
-    expect(messages.list[0]).toMatchObject({ kind: 'error', title: 'Genshin could not be refreshed' });
+    expect(messages.list[0]).toMatchObject({ kind: 'error', title: 'Genshin could not be refreshed: the sign-in has ended', text: 'In Genshin, open Wish, then History. Refresh once it loads.' });
     messages.list[0].action!.run();
     expect(refresh.linkGame).toBe('genshin');
     refresh.closeLink();
@@ -64,7 +95,7 @@ describe('the strips above the page', () => {
     await refresh.start();
     await vi.waitFor(() => expect(refresh.state.phase).toBe('done'));
     expect(toasts.list.at(-1)!.text).toBe('No new pulls since the last refresh.');
-    expect(messages.list[0]).toMatchObject({ id: 'refreshed', text: 'One banner could not be read.' });
+    expect(messages.list[0]).toMatchObject({ id: 'refreshed', title: 'Genshin was refreshed, with one thing to know', text: 'One banner could not be read.' });
   });
 
   it('names the game in that message when another one was opened meanwhile', async () => {
@@ -82,9 +113,11 @@ describe('the strips above the page', () => {
   });
 
   it('offer the details of a problem inside Wishtory or a server, and not of one the person can put right', () => {
-    const failed = (code: 'api' | 'auth_expired') => { refresh.state = { phase: 'failed', game: 'genshin', error: { code, message: 'No.' } }; };
+    const failed = (code: 'api' | 'network' | 'auth_expired') => { refresh.state = { phase: 'failed', game: 'genshin', error: { code, message: 'No.' } }; };
     failed('api');
     expect(messages.list[0].problem).toEqual({ code: 'api', message: 'No.' });
+    failed('network');
+    expect(messages.list[0].problem, 'the cause, which is not in our words').toEqual({ code: 'network', message: 'No.' });
     failed('auth_expired');
     expect(messages.list[0].problem).toBeUndefined();
   });
@@ -94,7 +127,7 @@ describe('the strips above the page', () => {
     const waiting = () => new Promise<void>((done) => { answers.push(done); });
     vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
     vi.spyOn(library, 'reload').mockImplementation(waiting);
-    vi.spyOn(catalog, 'error', 'get').mockReturnValue(broken);
+    vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });
     vi.spyOn(catalog, 'reload').mockImplementation(waiting);
     const busy = () => { flushSync(); return messages.list.map((s) => s.action?.busy); };
     const tries = messages.list.map((s) => s.action!.run());

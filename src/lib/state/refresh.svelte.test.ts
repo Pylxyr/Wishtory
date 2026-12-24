@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TestHooks } from '../backend/mock';
 import type { RefreshEvent } from '../backend/types.gen';
-import { refreshHelp } from '../domain/refresh-help';
 import { accounts } from './accounts.svelte';
 import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
@@ -58,7 +57,6 @@ describe('refresh', () => {
     await session.openGame('star_rail');
     send({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in ended.' } });
     expect(refresh.state).toMatchObject({ phase: 'failed', game: 'genshin' });
-    expect(refreshHelp('auth_expired', 'genshin')).toContain('Genshin');
   });
 
   it('opens the account that was refreshed, also a new one', async () => {

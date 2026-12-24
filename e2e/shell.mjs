@@ -3,7 +3,7 @@
 // uses a server that is already running. E2E_SLOTS=4 leaves more of the PC to others.
 import assert from 'node:assert/strict';
 import { availableParallelism } from 'node:os';
-import { atEverySize, misfits, openBrowser, startApp } from './harness.mjs';
+import { atEverySize, misfits, openBrowser, SIZES, startApp } from './harness.mjs';
 
 const app = await startApp();
 let failed = 0, ran = 0;
@@ -60,6 +60,32 @@ async function becomes(read, value) {
   }
   assert.deepEqual(last, value);
 }
+
+/** A check that goes through every size by itself, in as many windows, and returns a list of what is wrong. */
+const checkSizes = (name, options) => later(name, 3, async () => {
+  const wrong = await atEverySize(app.url, options);
+  if (wrong.length) throw new Error(wrong.join('\n'));
+});
+/** Goes through what `steps` do and looks after each one. Whatever does not fit fails the window it happened in. */
+const looking = (steps) => async (page) => {
+  for (const [what, step] of Object.entries(steps)) {
+    await step(page);
+    await page.waitForTimeout(150);
+    assert.deepEqual(await misfits(page), [], `${what} at ${JSON.stringify(page.viewportSize())}`);
+  }
+};
+const press = (key) => (page) => page.keyboard.press(key);
+
+/** A message above the page or in the corner, by what it says. */
+const message = (page, text) => page.getByRole('group').filter({ hasText: text });
+/** Three things to say at once: figures that cannot be read, a refresh that failed, and what an upgrade did. */
+const troubled = {
+  query: '?upgraded=120', mock: () => { window.__wishtoryMock = {
+    refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }),
+    get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; }
+  }; }
+};
+const pageTop = (page) => page.locator('#page').evaluate((e) => e.getBoundingClientRect().top);
 
 check('every page can be reached and shows itself', {}, async (page) => {
   for (const name of ['History', 'Insights', 'Collection', 'Overview']) {
@@ -155,7 +181,7 @@ async function colourAt(page, points) {
 }
 const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
 
-check('each game keeps its own hand: tiles, corners, marks, lines and one line for title and tabs', { prefs: { mode: 'dark' } }, async (page) => {
+check('each game keeps its own hand: tiles, corners, marks and lines', { prefs: { mode: 'dark' } }, async (page) => {
   const tiles = () => page.evaluate(() => [...document.querySelectorAll('.rail .game')].map((t) => {
     const { fontFamily, borderRadius, color } = getComputedStyle(t);
     return { face: fontFamily.split(',')[0], borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
@@ -177,14 +203,6 @@ check('each game keeps its own hand: tiles, corners, marks, lines and one line f
     const [corner, inside, ring, above] = await colourAt(page, [[right - 2, y + 1], [right - 14, y + 12], [right - 2, y - 3], [right - 60, y - 3]]);
     if (i > 0) assert.equal(alike(corner, inside), !cut, `the corner in game ${i + 1}`);
     if (i > 0) assert.ok(alike(ring, inside) && alike(above, inside), `the ring in game ${i + 1}: ${ring} ${above} ${inside}`);
-    const lines = await page.evaluate(() => ['h1', '[role=tab]'].map((s) => {
-      const foot = Object.assign(document.createElement('span'), { style: 'display:inline-block;width:0;height:0' });
-      document.querySelector(s).prepend(foot);
-      const { bottom } = foot.getBoundingClientRect();
-      foot.remove();
-      return bottom;
-    }));
-    assert.ok(Math.abs(lines[0] - lines[1]) <= 1, `title and tabs stand on ${lines}`);
   }
   assert.equal(new Set(marks).size, 3, marks.join(' | '));
   // A tile looks the same from every game, and under a theme that belongs to none.
@@ -195,6 +213,50 @@ check('each game keeps its own hand: tiles, corners, marks, lines and one line f
   await becomes(async () => (await tiles())[2].color, own);
   const stroke = (game) => page.evaluate((g) => { const e = Object.assign(document.createElement('i')); e.dataset.game = g; document.body.append(e); const s = getComputedStyle(e).getPropertyValue('--stroke'); e.remove(); return s; }, game);
   assert.deepEqual([await stroke('genshin'), await stroke('star_rail'), await stroke('zenless')], ['1px', '1px', '2px']);
+});
+
+check('title, tabs, account and button of the bar stand on one line in every game', {}, async (page) => {
+  const feet = () => page.evaluate(() => Object.fromEntries(Object.entries({ title: 'h1', tab: 'header [role=tab] .label', account: 'header .account .name', button: 'header .primary' }).map(([what, where]) => {
+    const words = [...document.querySelector(where).childNodes].find((n) => n.nodeType === 3 && n.data.trim()), line = document.createElement('span');
+    const foot = Object.assign(document.createElement('span'), { style: 'display:inline-block;width:0;height:0' });
+    words.replaceWith(line);
+    line.append(foot, words);
+    const { bottom } = foot.getBoundingClientRect();
+    line.replaceWith(words);
+    return [what, bottom];
+  })));
+  for (const [i, game] of ['Genshin', 'Star Rail', 'Zenless'].entries()) for (const [width, height] of [[640, 480], [960, 504], [1280, 720], [1920, 1080], [3840, 2160], [1080, 1920]]) {
+    await page.setViewportSize({ width, height });
+    await page.keyboard.press(`Control+${i + 1}`);
+    await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel.includes(document.querySelector('h1').textContent) && !document.documentElement.dataset.move), true);
+    const { tab, ...at } = await feet();
+    if (width >= 900) at.tab = tab; // below that the tabs have a row of their own
+    const all = Object.values(at);
+    assert.ok(Math.max(...all) - Math.min(...all) <= 1, `${game} at ${width}x${height}: ${JSON.stringify(at)}`);
+  }
+});
+
+check('a row of tabs stays clear of the mark of the row above it', { query: '?gallery', width: 640, height: 720 }, async (page) => {
+  const strip = page.getByRole('tablist', { name: 'Pools' });
+  await strip.getByRole('tab', { selected: true }).waitFor();
+  const rows = await strip.getByRole('tab').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(), after = getComputedStyle(e, '::after'); return { top: r.top, end: r.bottom - parseFloat(after.bottom) }; }));
+  const below = rows.find((r) => r.top > rows[0].top + 4);
+  assert.ok(below, 'the pools take two rows here');
+  assert.ok(rows[0].end <= below.top, `the mark ends at ${rows[0].end} and the next row begins at ${below.top}`);
+});
+
+check('what cannot be used has lost its colour and its line, whichever part it is', { query: '?gallery' }, async (page) => {
+  const looks = await page.evaluate(() => [...document.querySelectorAll('#page :disabled')].map((e) => {
+    const part = e.closest('label') ?? e, track = part.querySelector('.track, .box'), words = part.querySelector('b, .label') ?? e;
+    return { what: e.ariaLabel || part.textContent.trim(), opacity: getComputedStyle(part).opacity, colour: getComputedStyle(words).color, line: track && getComputedStyle(track).borderColor, filled: track && e.checked && getComputedStyle(track).backgroundColor };
+  }));
+  const off = await page.evaluate(() => { const e = Object.assign(document.createElement('i'), { style: 'color: var(--off); background: var(--accent)' }); document.body.append(e); const { color, backgroundColor } = getComputedStyle(e); e.remove(); return { color, accent: backgroundColor }; });
+  assert.ok(looks.length >= 5, JSON.stringify(looks.map((l) => l.what)));
+  for (const { what, opacity, colour, line, filled } of looks) {
+    assert.deepEqual([opacity, colour], ['1', off.color], what);
+    if (line) assert.match(line, /, 0\)$|transparent/, `${what} has no line`);
+    assert.notEqual(filled, off.accent, `${what} has no colour`);
+  }
 });
 
 check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
@@ -275,8 +337,11 @@ check('a switch and the buttons of a message stand at the edge of their box', { 
     const right = (e) => e.getBoundingClientRect().right;
     return [
       ...[...document.querySelectorAll('.switch')].map((s) => inner(s.closest('.panel')) - right(s.querySelector('.track'))),
-      // In a strip the buttons follow the words, and what opens the others stands at the edge.
-      ...[...document.querySelectorAll('.notice:not(.strip) .actions, .notice.strip .end')].map((a) => right(a.closest('.content')) - right(a))
+      // In a strip the buttons follow the words, and what opens the others stands at the edge. Below the words they begin with them.
+      ...[...document.querySelectorAll('.notice:not(.strip) .actions, .notice.strip .end')].map((a) => {
+        const words = a.closest('.content').querySelector('.words').getBoundingClientRect(), at = a.getBoundingClientRect();
+        return at.top >= words.bottom && !a.matches('.end') ? at.left - words.left : right(a.closest('.content')) - at.right;
+      })
     ].map(Math.round);
   });
   assert.ok(gaps.length >= 5, String(gaps));
@@ -318,7 +383,7 @@ check('the account menu works with the keyboard and gives focus back', {}, async
   await page.keyboard.press('ArrowDown');
   assert.match(await focused(page), /^Lumine/);
   await page.keyboard.press('i');
-  assert.match(await focused(page), /^Import or export pulls/);
+  assert.match(await focused(page), /^Import or export$/);
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('menu').count(), 0);
   assert.match(await focused(page), /^Account:/);
@@ -363,6 +428,12 @@ check('a menu goes when what it belongs to does, and focus stays with its button
   await menu.waitFor({ state: 'detached' });
   await becomes(() => example.evaluate((e) => document.activeElement === e), true);
   assert.equal(await page.locator('#page').evaluate((e) => e.scrollTop), 60, 'handing focus back does not scroll the page back');
+
+  await button.click(); // what scrolls elsewhere, such as the messages in the corner when one more comes, is no reason to go
+  await menu.waitFor();
+  await page.getByRole('list', { name: 'Example rows' }).evaluate((e) => { let box = e; while (box.scrollHeight <= box.clientHeight) box = box.parentElement; box.scrollTop = 200; });
+  await page.waitForTimeout(100);
+  assert.equal(await menu.count(), 1);
 });
 
 check('a menu keeps its signs on the line of their words, and what is counted at the edge', {}, async (page) => {
@@ -464,6 +535,66 @@ check('a dialog keeps focus inside, closes in every way, and gives focus back', 
   await closed();
 });
 
+check('what is said while a dialog is open stands in it, and can be read and closed there', { query: '?gallery' }, async (page) => {
+  const say = (kind, text) => page.evaluate(async ([kind, text]) => (await import('/src/lib/state/index.ts')).toasts[kind](text), [kind, text]);
+  const corner = page.getByRole('region', { name: 'Messages' }), dialog = page.getByRole('alertdialog'), count = (place) => place.locator('[data-message]').count();
+  await say('error', 'From before');
+  await page.locator('#dialog-button').click();
+  await say('error', { code: 'file', message: 'The first one' });
+  await say('error', { code: 'file', message: 'The second one' });
+  await say('ok', 'Saved');
+  await becomes(() => count(dialog), 3);
+  assert.equal(await count(corner), 1, 'what was said before stays where it is, like the rest of the page');
+  assert.deepEqual(await misfits(page), []);
+  // By pointer: the message goes and the dialog stays.
+  await message(page, 'The first one').getByRole('button', { name: 'Close this message' }).click();
+  await becomes(() => count(dialog), 2);
+  assert.equal(await dialog.count(), 1);
+  // By key: Tab goes from the body over the messages to the buttons, and focus never leaves the dialog.
+  await dialog.getByRole('switch').focus();
+  await page.keyboard.press('Tab');
+  assert.match(await page.evaluate(() => document.activeElement.closest('[data-message]').textContent.trim()), /^Saved$/);
+  await page.keyboard.press('Enter');
+  await becomes(() => page.evaluate(() => document.activeElement.textContent.trim()), 'The second one');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await becomes(() => count(dialog), 0);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('dialog')), true, 'after the last one the dialog has it, not one of its buttons');
+  // The same words again, which stand in the corner and cannot be reached there now.
+  await say('error', 'From before');
+  await becomes(async () => [await count(corner), await count(dialog)], [0, 1]);
+  await page.keyboard.press('Escape');
+  await becomes(() => dialog.count(), 0);
+  await becomes(() => count(corner), 1); // nobody has closed it, so it goes on in the corner
+  await corner.getByRole('button', { name: 'Close this message' }).click();
+  await becomes(() => count(corner), 0);
+});
+
+checkSizes('a message in a dialog covers none of its buttons, in every window', {
+  query: '?gallery',
+  act: async (page, size) => {
+    await page.locator('#dialog-button').click();
+    await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.ok('10 new pulls saved.'); toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
+    await page.locator('dialog [data-message]').nth(1).waitFor();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await misfits(page), [], `${size}`);
+    const under = await page.locator('dialog button').evaluateAll((all) => all.filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).map((b) => b.ariaLabel ?? b.textContent.trim()));
+    assert.deepEqual(under, [], `cannot be pressed at ${size}`);
+  }
+});
+checkSizes('the field somebody types in stays in view when a message takes room from it', {
+  act: async (page, size) => {
+    await page.getByRole('button', { name: /^Account:/ }).click();
+    await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+    await page.getByRole('textbox', { name: 'Address' }).focus();
+    await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.ok('10 new pulls saved.'); toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
+    await page.locator('dialog [data-message]').nth(1).waitFor();
+    await page.waitForTimeout(100);
+    const [field, body, said] = await page.evaluate(() => [document.activeElement, document.querySelector('dialog .body'), document.querySelector('dialog [data-message]')].map((e) => { const { top, bottom } = e.getBoundingClientRect(); return { top, bottom }; }));
+    assert.ok(field.top >= body.top && field.bottom <= body.bottom && said.top - body.bottom >= 8, `${size}: ${JSON.stringify({ field, body, said })}`);
+  }
+});
+
 check('every icon button says its name and shortcut in a tooltip', {}, async (page) => {
   const tooltip = page.getByRole('tooltip');
   for (const [name, text] of [['Genshin Impact', 'Genshin ImpactCtrl+1'], ['Zenless Zone Zero', 'Zenless Zone ZeroCtrl+3'], ['Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is available', 'Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is availableCtrl+,'], ['Refresh', 'Read new pulls from GenshinCtrl+R']]) {
@@ -496,21 +627,6 @@ check('every icon button says its name and shortcut in a tooltip', {}, async (pa
 /** The longest name an account can have, on every account. */
 const LONG = 'Wise and Belle of the Random Play shop 40';
 const longNames = `window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: '${LONG}' })) };`;
-
-/** A check that goes through every size by itself, in as many windows, and returns a list of what is wrong. */
-const checkSizes = (name, options) => later(name, 3, async () => {
-  const wrong = await atEverySize(app.url, options);
-  if (wrong.length) throw new Error(wrong.join('\n'));
-});
-/** Goes through what `steps` do and looks after each one. Whatever does not fit fails the window it happened in. */
-const looking = (steps) => async (page) => {
-  for (const [what, step] of Object.entries(steps)) {
-    await step(page);
-    await page.waitForTimeout(150);
-    assert.deepEqual(await misfits(page), [], `${what} at ${JSON.stringify(page.viewportSize())}`);
-  }
-};
-const press = (key) => (page) => page.keyboard.press(key);
 
 checkSizes('every page, game and dialog fits every window, with the longest account name and a notice', {
   init: longNames, query: '?upgraded=1234',
@@ -643,7 +759,9 @@ check('a failed refresh says what to do next', {
   mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The history link has expired.' } }) }; }
 }, async (page) => {
   await page.keyboard.press('Control+r');
-  await message(page, 'In Genshin, open Wish, then History, let the list load, then refresh again.').waitFor();
+  const told = message(page, 'Genshin could not be refreshed: the sign-in has ended');
+  await told.getByText('In Genshin, open Wish, then History. Refresh once it loads.').waitFor();
+  assert.ok(!(await told.innerText()).includes('The history link has expired.'), 'the core gives the same advice for all three games at once');
   await page.keyboard.press('Control+2'); // the way out is for the game that failed, not for the one that is open now
   await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
   await page.getByRole('button', { name: 'Use a history link' }).click();
@@ -671,10 +789,13 @@ check('the link a person pastes does not stay in the window', { query: '?slow=1'
   await becomes(() => field.evaluate((e) => document.activeElement === e), true);
   await field.fill('https://example.com/log?authkey=SECRET');
   assert.equal(await page.getByRole('alert').count(), 0);
+  await page.getByRole('checkbox', { name: 'Download all pulls again' }).check(); // counts with the button, so it is no switch
+  assert.equal(await page.getByRole('dialog').getByRole('switch').count(), 0);
   await page.getByRole('button', { name: 'Read pulls' }).click();
   await page.getByText(/Reading/).waitFor();
   assert.ok(!(await page.content()).includes('SECRET'));
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('SECRET'));
+  assert.equal(await page.evaluate(() => window.__wishtoryCalls.find((c) => c.cmd === 'fetch_history').args.full), true);
   await page.getByText('10 new pulls saved.').waitFor({ timeout: 8000 });
   await open();
   assert.equal(await page.getByRole('textbox', { name: 'Address' }).inputValue(), '');
@@ -769,6 +890,38 @@ check('the first start and a start that fails', { query: '?accounts=0' }, async 
   assert.ok(Math.abs(top - bottom) <= 2, `in the middle of the window, not ${top} above and ${bottom} below`);
 });
 
+/** The start fails with the longest thing the Rust side can have to say, and what to do about it can be read and pressed. */
+const failedStart = {
+  query: '?start=fails',
+  act: async (page, size) => {
+    const again = page.getByRole('button', { name: 'Try again' });
+    assert.deepEqual(await page.getByRole('heading', { level: 1 }).allTextContents(), ['Wishtory could not start'], `${size}`);
+    assert.deepEqual(await misfits(page), [], `at the top, ${size}`);
+    await again.scrollIntoViewIfNeeded();
+    const { y, height } = await again.boundingBox();
+    assert.ok(y >= 0 && y + height <= size[1], `${size}: the button can be reached`);
+    const name = await page.locator('main.failed .muted').evaluate((e) => { // it has to be found in a folder, so it is not cut in two
+      const node = [...e.childNodes].find((n) => n.nodeType === 3 && n.data.startsWith('wishtory.sqlite')), range = document.createRange();
+      range.setStart(node, 0); range.setEnd(node, 'wishtory.sqlite'.length);
+      return range.getClientRects().length;
+    });
+    assert.equal(name, 1, `${size}: the name of the file stands on one line`);
+  }
+};
+checkSizes('a start that fails fits every window, however much there is to say about it', failedStart);
+checkSizes('a start that fails fits a window that was zoomed in', { ...failedStart, sizes: [[490, 320], [320, 240]] });
+
+later('trying again after a start that failed leads into the app', 1, async () => {
+  const { browser, page, errors } = await openBrowser();
+  try {
+    await page.goto(`${app.url}/?start=fails`);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.locator('#page[aria-busy=false] h2').first().waitFor();
+    assert.equal(await heading(page).textContent(), 'Genshin Impact');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 check('the hidden window is shown once, in the colour of its page, with the page in it or its outline', { prefs: { mode: 'light' } }, async (page) => {
   await becomes(() => calls(page, 'window_ready'), 1);
   const { order, sent, bg } = await page.evaluate(() => ({
@@ -814,27 +967,14 @@ check('a window that had no size at the start is laid out by its first one', { q
   }
 });
 
-/** A message above the page or in the corner, by what it says. */
-const message = (page, text) => page.getByRole('group').filter({ hasText: text });
-/** Three things to say at once: figures that cannot be read, a refresh that failed, and what an upgrade did. */
-const troubled = {
-  query: '?upgraded=120', mock: () => { window.__wishtoryMock = {
-    refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }),
-    get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; }
-  }; }
-};
-const pageTop = (page) => page.locator('#page').evaluate((e) => e.getBoundingClientRect().top);
-
 check('one message stands above the page, the most urgent one, and the others wait behind it', {
-  width: 1920, height: 1080, query: '?upgraded=120',
+  width: 1280, height: 720, query: '?upgraded=120',
   mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }) }; }
 }, async (page) => {
-
-  await message(page, '120 pulls had been saved twice').waitFor();
+  await message(page, 'had been saved twice').waitFor();
   assert.equal(await page.getByRole('button', { name: /more/ }).count(), 0);
   await page.keyboard.press('Control+r');
   await message(page, 'Genshin could not be refreshed').waitFor();
-  assert.ok((await message(page, 'Genshin could not be refreshed').boundingBox()).height <= 57, 'one line high, with what to do about it');
   await page.evaluate(async () => {
     window.__wishtoryMock.get_pity = () => { throw { code: 'database', message: 'The history file is damaged.' }; };
     await (await import('/src/lib/state/index.ts')).library.reload();
@@ -842,18 +982,95 @@ check('one message stands above the page, the most urgent one, and the others wa
   const first = message(page, 'What you see is from before the last change');
   await first.waitFor();
   assert.equal(await page.getByRole('group').count(), 1);
-  assert.ok((await first.boundingBox()).height <= 57, 'one line high');
   const before = await pageTop(page);
 
   const more = page.getByRole('button', { name: '2 more messages' });
   await more.click();
   const others = page.locator('#more-messages');
-  assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed.', '120 pulls had been saved twice.']);
+  assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed: the sign-in has ended', '120 pulls from a Paimon.moe file had been saved twice']);
   assert.equal(await pageTop(page), before, 'the page stays where it is');
   const [over, under] = [await others.boundingBox(), await first.boundingBox()];
   assert.ok(Math.abs(over.x - under.x) < 1 && Math.abs(over.width - under.width) < 1 && over.y >= under.y + under.height, 'below the first and as wide');
+  const rows = await page.locator('main [data-message]').evaluateAll((all) => all.map((row) => {
+    const middle = (e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }, [title, text] = ['b', 'b + *'].map((s) => row.querySelector(s));
+    return { sign: middle(row.querySelector('svg')) - middle(title), under: text.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1, buttons: Math.round(row.querySelector('.actions').getBoundingClientRect().left), corner: row.closest('[popover]') ? getComputedStyle(row).borderRadius : '0px' };
+  }));
+  assert.equal(new Set(rows.map((r) => r.buttons)).size, 1, 'the buttons of all rows begin at one place');
+  for (const row of rows) assert.deepEqual([Math.abs(row.sign) <= 1, row.under, row.corner], [true, true, '0px'], JSON.stringify(row));
   await page.keyboard.press('Escape');
   await others.waitFor({ state: 'hidden' });
+  assert.equal(await more.evaluate((e) => document.activeElement === e), true);
+});
+
+checkSizes('a message in our own words has a line for what happened and one for what to do, in every game', {
+  sizes: SIZES.filter(([width]) => width >= 1280), query: '?upgraded=12345',
+  act: async (page, size) => {
+    const codes = ['auth_expired', 'history_page_not_opened', 'game_not_found', 'network', 'rate_limited', 'invalid_url'];
+    for (const game of ['genshin', 'star_rail', 'zenless']) for (const code of [null, ...codes]) {
+      await page.evaluate(async ([game, code]) => {
+        const { refresh } = await import('/src/lib/state/index.ts');
+        refresh.state = code ? { phase: 'failed', game, error: { code, message: 'Words of the core.' } } : { phase: 'done', game, summary: { game, uid: '1', fetched: 0, added: 0, repeats_removed: 12_345, warning: null, highlights: [] } };
+        await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+      }, [game, code]);
+      const { high, lines } = await page.locator('main [data-message]').first().evaluate((e) => ({ high: e.getBoundingClientRect().height / parseFloat(getComputedStyle(document.documentElement).fontSize) * 16, lines: ['b', 'b + *'].map((s) => { const words = e.querySelector(s), range = document.createRange(); range.selectNodeContents(words); return new Set([...range.getClientRects()].map((r) => Math.round(r.bottom / 4))).size; }) }));
+      assert.ok(high <= 56.5 && lines.join() === '1,1', `${game}, ${code} at ${size}: ${high} high, ${lines} lines`);
+    }
+  }
+});
+
+check('a refresh that runs can always be stopped, whatever else there is to say', { ...troubled, query: '?upgraded=120&slow=1' }, async (page) => {
+  await message(page, 'could not be loaded').waitFor();
+  await page.evaluate(() => { delete window.__wishtoryMock.refresh_from_game; });
+  await page.keyboard.press('Control+r');
+  await message(page, 'Pool 1 of 4').getByRole('button', { name: 'Stop refresh' }).click();
+  await page.getByText(/^Refresh stopped/).waitFor({ timeout: 5000 });
+});
+
+check('the list of the other messages stays under the first one, also when that one changes', { ...troubled, width: 640, height: 720 }, async (page) => {
+  await page.keyboard.press('Control+r');
+  const more = page.getByRole('button', { name: /more message/ }), others = page.locator('#more-messages');
+  await more.click();
+  await others.waitFor();
+  const gap = () => page.evaluate(() => Math.round(document.querySelector('#more-messages').getBoundingClientRect().top - document.querySelector('main [data-message]').getBoundingClientRect().bottom));
+  await becomes(gap, 4);
+  const change = (words) => page.evaluate(async (words) => { // what is said first becomes much longer, then something else comes first
+    const { library, refresh } = await import('/src/lib/state/index.ts');
+    window.__wishtoryMock.get_pity = () => { throw { code: 'database', message: words }; };
+    if (words) await library.reload(); else refresh.state = { phase: 'running', game: 'genshin', message: 'Reading', progress: null, cancelling: false };
+  }, words);
+  await change('The history file is damaged, and this is a long way of saying so that needs several lines in a window like this one, whatever its face.');
+  await becomes(gap, 4);
+  await change('');
+  await message(page, 'Reading').waitFor();
+  await becomes(gap, 4);
+  assert.equal(await others.isVisible(), true);
+  await others.getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Escape');
+  await becomes(() => more.evaluate((e) => document.activeElement === e), true);
+});
+
+check('the button for the other messages says open only while they are', troubled, async (page) => {
+  await page.keyboard.press('Control+r');
+  const more = page.getByRole('button', { name: /more message/ });
+  await more.click();
+  await becomes(() => more.getAttribute('aria-expanded'), 'true');
+  await page.evaluate(async () => { // all but one settle while their list is open
+    const { refresh, startup } = await import('/src/lib/state/index.ts');
+    refresh.dismiss(); startup.upgrade = null;
+  });
+  await becomes(() => more.count(), 0);
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).startup.upgrade = { pulls_saved_twice: 3, safety_copy_id: 'x' }; });
+  await becomes(() => more.getAttribute('aria-expanded'), 'false');
+});
+
+check('a dialog opened from the list of messages gives focus to what is still there', troubled, async (page) => {
+  await page.keyboard.press('Control+r');
+  const more = page.getByRole('button', { name: '2 more messages' });
+  await more.click();
+  await page.locator('#more-messages').getByRole('button', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await becomes(() => page.getByRole('dialog').count(), 0);
   assert.equal(await more.evaluate((e) => document.activeElement === e), true);
 });
 
@@ -873,12 +1090,12 @@ check('focus goes on when a message is closed: to the next one, then to the page
   const now = () => page.evaluate(() => { const e = document.activeElement; return e.id || e.querySelector('b')?.textContent || e.textContent.trim(); });
   await others.getByRole('group').nth(0).getByRole('button', { name: 'Close this message' }).focus();
   await page.keyboard.press('Enter');
-  await becomes(now, '120 pulls had been saved twice.');
+  await becomes(now, '120 pulls from a Paimon.moe file had been saved twice');
   await page.keyboard.press('Enter'); // a key that is still held closes nothing that was not read
   assert.equal(await others.getByRole('group').count(), 1);
   await others.getByRole('button', { name: 'Close this message' }).focus();
   await page.keyboard.press('Enter');
-  await becomes(now, 'This account’s history could not be loaded.');
+  await becomes(now, 'This account’s pulls could not be loaded');
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).focus();
   await page.keyboard.press('Enter');
@@ -922,12 +1139,12 @@ checkSizes('messages leave room for the page, and stand on its edges, in every w
 });
 
 check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
-  const notice = message(page, '120 pulls had been saved twice');
+  const notice = message(page, '120 pulls from a Paimon.moe file had been saved twice');
   await notice.waitFor();
-  assert.match(await notice.innerText(), /The doubles are gone.*from before is kept as a file/s);
-  assert.deepEqual(await notice.getByRole('button').evaluateAll((all) => all.map((b) => b.ariaLabel ?? b.textContent.trim())), ['Show the file', 'Close this message']);
+  assert.match(await notice.innerText(), /The doubles are gone/);
+  assert.deepEqual(await notice.getByRole('button').evaluateAll((all) => all.map((b) => b.ariaLabel ?? b.textContent.trim())), ['Show the safety copy', 'Close this message']);
   await page.keyboard.press('Control+,'); // it stands above every page
-  await notice.getByRole('button', { name: 'Show the file' }).click();
+  await notice.getByRole('button', { name: 'Show the safety copy' }).click();
   await becomes(() => calls(page, 'open_safety_folder'), 1);
   await page.evaluate(() => { window.__wishtoryMock = { dismiss_upgrade_notice: () => { throw { code: 'database', message: 'The history could not be written.' }; } }; });
   await notice.getByRole('button', { name: 'Close this message' }).click();
@@ -959,8 +1176,8 @@ check('a refresh tells about doubles it removed', { query: '?repeats=12' }, asyn
 check('nobody is kept from their history by banners that cannot be read', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_banners: () => { throw { code: 'other', message: 'The banner list is damaged.' }; }, get_catalog_status: () => { throw { code: 'other', message: 'No status.' }; } }; }
 }, async (page) => {
-  const alert = message(page, 'The game catalog could not be loaded');
-  await alert.waitFor();
+  const alert = message(page, 'The banners could not be loaded');
+  await alert.getByText('Your pulls are safe. The banner list is damaged.').waitFor();
   await page.locator('[data-pity]').waitFor();
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await alert.getByRole('button', { name: 'Try again' }).click();

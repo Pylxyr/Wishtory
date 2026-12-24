@@ -52,7 +52,9 @@
   .busy.bare { padding: 0 calc(var(--side) - 0.75rem); }
 
   /* Shows after a moment, so what is done at once never flashes it. */
-  .turning { display: inline-flex; animation: turn 900ms linear infinite, appear var(--instant) var(--instant) both; }
+  .turning { display: inline-flex; align-items: center; }
+  .turning::before { content: '\200b'; } /* the first thing in a button says which line it stands on: the one of its words */
+  .turning > :global(svg) { animation: turn 900ms linear infinite, appear var(--instant) var(--instant) both; }
   @keyframes turn { to { transform: rotate(1turn); } }
   @keyframes appear { from { opacity: 0; } }
 </style>

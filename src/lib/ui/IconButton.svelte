@@ -22,5 +22,5 @@
   }
   @media (hover: hover) and (pointer: fine) { .icon-button:hover:not(:disabled) { color: var(--text); background: var(--hover); } }
   .icon-button:active:not(:disabled) { transform: scale(0.97); }
-  .icon-button:disabled { opacity: 0.5; }
+  .icon-button:disabled { color: var(--off); }
 </style>

@@ -46,8 +46,9 @@
 
 {#if startup.phase === 'failed'}
   <main class="failed">
-    <EmptyState title="Wishtory could not start">
-      {startup.error?.message}
+    <EmptyState level={1} title="Wishtory could not start">
+      <!-- It can name a file to look for: a long path breaks after a slash, and not in the middle of that name. -->
+      {#each startup.error?.message.match(/[^\\/]*[\\/]?/g) ?? [] as piece, i (i)}{piece}<wbr>{/each}
       {#snippet actions()}
         <Button kind="primary" onclick={() => location.reload()}>Try again</Button>
         <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(startup.error)}>Copy error details</Button>
@@ -95,5 +96,5 @@
   .page:focus-visible { outline-offset: -2px; }
   @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
   @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
-  main.failed { position: relative; grid-template: none; place-content: center; height: 100%; padding: var(--gutter); }
+  main.failed { position: relative; grid-template: none; height: 100%; padding: 0 var(--gutter); }
 </style>

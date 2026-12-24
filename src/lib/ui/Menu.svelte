@@ -74,7 +74,7 @@
     open = false;
     if (returnFocus) opener.focus({ preventScroll: true });
   }
-  // It belongs to the page it was opened on, and to the place its button had then.
+  // It belongs to the page it was opened on, and to the place its button had then. Another box may scroll meanwhile.
   $effect(() => { void session.view; untrack(close); });
   function choose(item: MenuItem) {
     close(); // first, so that a dialog this opens hands focus back to the button when it closes
@@ -100,7 +100,7 @@
 </script>
 
 <svelte:window onblur={() => close()} onresize={() => close()} />
-<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} onscrollcapture={(e) => { if (open && e.target !== menu) close(); }} />
+<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} onscrollcapture={(e) => { if (open && (e.target as Node).contains(opener)) close(); }} />
 
 {@render trigger(triggerProps)}
 {#if open}

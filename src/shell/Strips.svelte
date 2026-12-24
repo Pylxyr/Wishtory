@@ -1,6 +1,7 @@
 <script lang="ts">
   // What concerns the whole app stands in one strip above the page: the most urgent message, and the others behind a button.
   import { copyErrorDetails } from '../lib/state';
+  import { giveBack } from '../lib/ui/hand-on';
   import { Button, IconButton, Notice } from '../lib/ui';
   import { messages, type Strip } from './messages.svelte';
 
@@ -10,13 +11,25 @@
   let now: HTMLElement;
   let open = $state(false);
 
-  /** Right under the first one and as wide, over the page, which stays where it is. */
+  /** Keeps the list right under the first one and as wide, also when another one comes first. The page stays where it is. */
   function below(node: HTMLElement) {
-    const { left, bottom, width } = now.getBoundingClientRect();
-    node.style.left = `${left}px`;
-    node.style.top = `${bottom}px`;
-    node.style.width = `${width}px`;
-    node.style.maxHeight = `calc(${innerHeight - bottom}px - var(--space-3))`;
+    const put = () => {
+      const { left, bottom, width } = now.getBoundingClientRect();
+      Object.assign(node.style, { left: `${left}px`, top: `${bottom}px`, width: `${width}px`, maxHeight: `calc(100vh - ${bottom}px - var(--space-3))` });
+    };
+    const size = new ResizeObserver(put);
+    size.observe(now);
+    node.addEventListener('beforetoggle', put);
+    return () => {
+      size.disconnect();
+      open = false; // the last of them is settled, and a list that is gone does not say that it has closed
+    };
+  }
+  function toggled(e: ToggleEvent & { currentTarget: HTMLElement }) {
+    open = e.newState === 'open';
+    // The browser gives focus back to the button that was pressed. That one is gone if another message has come first since.
+    const at = document.activeElement;
+    if (!open && (at === document.body || e.currentTarget.contains(at))) giveBack(e.currentTarget);
   }
 </script>
 
@@ -24,7 +37,7 @@
 
 {#snippet message({ kind, title, text, count, action, problem, close }: Strip, more: number)}
   <Notice strip {kind} {title} onclose={close}>
-    {text}{#if count}{' '}<span class="muted" aria-live="off">{count}</span>{/if}
+    {#if count}<span aria-live="off">{count}</span>{:else}{text}{/if}
     {#snippet actions()}
       {#if action}<Button small icon={action.icon} busy={action.busy} onclick={action.run}>{action.label}</Button>{/if}
       {#if problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(problem)} />{/if}
@@ -40,7 +53,7 @@
   <div aria-live="polite" bind:this={now}>{#key first?.id}{#if first}{@render message(first, others.length)}{/if}{/key}</div>
   {#if others.length}
     <!-- Read by whoever opens it, and not read out at once. That there is one more, the button above says. -->
-    <div class="others" {id} popover="auto" aria-live="off" ontoggle={(e) => { open = e.newState === 'open'; }} onbeforetoggle={(e) => { if (e.newState === 'open') below(e.currentTarget); }}>
+    <div class="others" {id} popover="auto" aria-live="off" ontoggle={toggled} {@attach below}>
       {#each others as strip (strip.id)}{@render message(strip, 0)}{/each}
     </div>
   {/if}
@@ -53,7 +66,10 @@
     background: var(--panel-2); color: var(--text); box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
   }
   /* Rows of one list, not boxes in a box; the sign in front says which one is a problem. */
-  .others > :global(.notice) { --surface: transparent; --edge: transparent; }
+  .others > :global(.notice) {
+    --surface: transparent; --edge: transparent; border-radius: 0;
+    padding-inline: calc(var(--space-4) - var(--stroke)) calc(var(--space-3) - var(--stroke)); /* on the edges of the first one, which has no box around it */
+  }
   .others > :global(.notice + .notice) { border-top: 1px solid var(--line); }
   @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
   .strips:has(:global([aria-expanded='true']:focus-visible)) > .others { animation: none; } /* opened by a key, it is simply there */

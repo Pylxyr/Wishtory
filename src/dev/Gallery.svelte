@@ -10,7 +10,7 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Art, Button, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
+    Art, Button, Checkbox, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
     Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
@@ -18,6 +18,7 @@
   let nickname = $state('Lumine'), passphrase = $state('four words of mine'), copies = $state<number | null>(1), wrong = $state('http://example.com'), search = $state('');
   const address = (v: string) => (v.startsWith('https://') ? null : 'This does not begin with https://. Paste the whole address.');
   let problem = $state<string | null>(address(''));
+  let again = $state(false);
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -81,7 +82,9 @@
       <p class="muted">With <PullsSaved hideLabel /> pulls saved, <b>91% chance</b></p>
       <PullsSaved slider={180} />
       <Switch label="Show animations" hint="Off also stops the backdrop." bind:checked={prefs.motion} />
-      <Switch label="Not available" checked={false} disabled />
+      <Switch label="Not available" checked={false} disabled /><Switch label="Not available, and on" checked disabled />
+      <Checkbox label="Count everything again" hint="Takes a minute." bind:checked={again} />
+      <Checkbox label="Not possible now" checked disabled />
     </div>
     <Tabs label="Example tabs" controls="gallery-tab" selected={tab} onselect={(id) => { tab = id; }}
       tabs={[{ id: 'one', label: 'Character' }, { id: 'two', label: 'Weapon', note: 'Something waits here' }, { id: 'three', label: 'Standard' }]} />
@@ -172,9 +175,9 @@
 
   <Panel title="Notices">
     <div class="stack">
-      <Notice strip>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}{#snippet end()}<Button small kind="quiet" icon="down">2 more</Button>{/snippet}</Notice>
+      <Notice strip title="Reading Character event wish…">Pool 1 of 4, 60 pulls read{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}{#snippet end()}<Button small kind="quiet" icon="down">2 more</Button>{/snippet}</Notice>
       <Notice kind="ok" onclose={() => {}}>10 new pulls saved.</Notice>
-      <Notice kind="error" title="Genshin could not be refreshed" onclose={() => {}}>The sign-in in the history link has ended.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
+      <Notice kind="error" title="Genshin could not be refreshed: the sign-in has ended" onclose={() => {}}>In Genshin, open Wish, then History. Refresh once it loads.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
       <Skeleton height={3} />
       <EmptyState title="No pulls yet">Refresh to read them from the game.{#snippet actions()}<Button kind="primary">Refresh</Button>{/snippet}</EmptyState>
     </div>

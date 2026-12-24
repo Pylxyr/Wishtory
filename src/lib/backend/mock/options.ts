@@ -6,6 +6,8 @@ export interface MockOptions {
   pulls: number;
   /** Answers arrive late and out of order, the way a busy PC gives them. */
   slow: boolean;
+  /** `fails` once, with the longest thing the Rust side can have to say; trying again works. */
+  start: 'works' | 'fails';
   /** `none` is the first start: no account at all. */
   accounts: 'some' | 'none';
   /** Which state of cloud backup to begin in. */
@@ -27,7 +29,7 @@ export function readOptions(search: string): MockOptions {
   const cloud = q.get('cloud'), day = q.get('day') ?? '';
   return {
     seed: count('seed', 7), pulls: count('pulls', 1200), slow: q.get('slow') === '1',
-    accounts: q.get('accounts') === '0' ? 'none' : 'some',
+    start: q.get('start') === 'fails' ? 'fails' : 'works', accounts: q.get('accounts') === '0' ? 'none' : 'some',
     cloud: cloud === 'ready' || cloud === 'expired' || cloud === 'passphrase_mismatch' ? cloud : 'signed_out',
     day: /^\d{4}-\d\d-\d\d$/.test(day) ? day : '2026-12-21', upgraded: count('upgraded', 0), repeats: count('repeats', 0)
   };

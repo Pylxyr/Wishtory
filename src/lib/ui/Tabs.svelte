@@ -65,7 +65,7 @@
   }
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
-  .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
+  .rich { gap: var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
   .rich button[aria-selected='true'] { background: var(--hover); }
   @media (hover: hover) and (pointer: fine) { .rich button:hover { background: var(--hover); } }

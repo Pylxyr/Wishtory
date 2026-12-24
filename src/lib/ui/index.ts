@@ -1,5 +1,6 @@
 export { default as Art } from './Art.svelte';
 export { default as Button } from './Button.svelte';
+export { default as Checkbox } from './Checkbox.svelte';
 export { default as Choice } from './Choice.svelte';
 export { default as Dial } from './Dial.svelte';
 export { default as Dialog } from './Dialog.svelte';

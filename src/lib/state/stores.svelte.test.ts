@@ -57,6 +57,18 @@ describe('toasts', () => {
     expect(toasts.list).toHaveLength(0);
   });
 
+  it('stays as well when it comes while the others are being read', () => {
+    vi.useFakeTimers();
+    toasts.info('One');
+    toasts.hold();
+    toasts.info('Two');
+    vi.advanceTimersByTime(60_000);
+    expect(toasts.list.map((t) => t.text)).toEqual(['One', 'Two']);
+    toasts.release();
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list).toHaveLength(0);
+  });
+
   it('does not repeat itself, and lets the oldest go when there are many', () => {
     toasts.ok('Same');
     toasts.ok('Same');
@@ -174,12 +186,18 @@ describe('catalog', () => {
     const broken = () => { throw { code: 'other', message: 'Not there.' }; };
     hooks.__wishtoryMock = { get_catalog_status: broken };
     await catalog.load();
-    expect(catalog.error?.message).toBe('Not there.');
+    expect([catalog.statusError?.message, catalog.error], 'items and banners are there').toEqual(['Not there.', null]);
+    hooks.__wishtoryMock = {};
+    await catalog.reloadStatus();
+    expect(catalog.statusError).toBeNull();
     hooks.__wishtoryMock = { get_catalog: broken };
     await expect(catalog.load()).rejects.toMatchObject({ message: 'Not there.' });
     hooks.__wishtoryMock = {};
     await catalog.reload();
     expect(catalog.error).toBeNull();
+    hooks.__wishtoryMock = { get_catalog: broken };
+    await catalog.reload();
+    expect(catalog.trouble).toMatchObject({ what: 'items', error: { message: 'Not there.' } });
   });
 });
 

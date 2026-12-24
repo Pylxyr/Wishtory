@@ -2,7 +2,7 @@
   // For when Wishtory cannot find the history page by itself. Task U7 builds on this.
   import { INFO } from '../../lib/domain/games';
   import { refresh } from '../../lib/state';
-  import { Button, Dialog, Switch, TextField } from '../../lib/ui';
+  import { Button, Checkbox, Dialog, TextField } from '../../lib/ui';
 
   let link = $state('');
   let full = $state(false);
@@ -30,7 +30,7 @@
   </p>
   <TextField label="Address" hint="Starts with https://" bind:value={link} bind:error check={wrong} bind:this={field}
     onkeydown={(e) => { if (e.key === 'Enter') use(); }} />
-  <Switch label="Download all pulls again" bind:checked={full} />
+  <Checkbox label="Download all pulls again" bind:checked={full} />
   {#snippet actions()}
     <Button onclick={() => refresh.closeLink()}>Cancel</Button>
     <Button kind="primary" onclick={use}>Read pulls</Button>

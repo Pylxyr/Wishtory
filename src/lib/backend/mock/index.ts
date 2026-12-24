@@ -30,6 +30,8 @@ const delay = (args: unknown) => {
   const first = !uid || world.accounts.find((a) => a.summary.game === game)?.summary.uid === uid;
   return first ? SLOW[game] : SLOW[game] / 2;
 };
+const DATA = 'C:\\Users\\Lumine\\AppData\\Roaming\\app.wishtory.desktop';
+const DAMAGED = `Your saved history cannot be read because its file is damaged: ${DATA}\\wishtory.sqlite. Nothing was changed. To go back to the newest safety copy, move that file somewhere else, copy "2026-12-23-1830.db" from ${DATA}\\safety to its place and give it the name "wishtory.sqlite".`;
 const refuse = (message: string, code: T.ErrorCode = 'other'): never => { throw { code, message } satisfies T.ApiError; };
 
 /** The account a command is about. */
@@ -97,7 +99,11 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
 
 const handlers: Handlers = {
   window_ready: () => {},
-  startup_error: () => null,
+  startup_error: () => {
+    if (options.start === 'works' || sessionStorage.getItem('wishtory.mock.started')) return null;
+    sessionStorage.setItem('wishtory.mock.started', '1'); // the next start in this window works
+    return { code: 'database', message: DAMAGED };
+  },
   game_meta: () => (Object.keys(pools) as T.GameId[]).map((game) => ({ game, pools: pools[game].map(({ key, label }) => ({ key, label })) })),
 
   list_accounts: () => world.accounts.map((a) => a.summary),

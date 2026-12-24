@@ -15,8 +15,8 @@ import { session } from './session.svelte';
  */
 class Library {
   #answers = new Answers();
-  /** Why the list of accounts could not be read the last time. */
-  #listError = $state.raw<ApiError | null>(null);
+  /** Why the list of accounts could not be read the last time, so that it is from before the last change. */
+  accountsError = $state.raw<ApiError | null>(null);
 
   get accounts(): readonly Account[] { return accounts.list; }
 
@@ -42,7 +42,7 @@ class Library {
 
   /** What this page asked for and did not get: whether older figures stand in its place, and why. */
   #trouble = $derived.by((): Trouble | null => {
-    if (this.#listError) return { error: this.#listError, outdated: true };
+    if (this.accountsError) return { error: this.accountsError, outdated: true };
     if (!session.account) return null;
     const mine = `${accountKey(session.account)}|`;
     return this.#answers.trouble((key) => key.startsWith(mine));
@@ -61,7 +61,7 @@ class Library {
     let listError: ApiError | null = null;
     try { await accounts.load(); } catch (e) { listError = asError(e); }
     const saved = accounts.list.map((a) => `${accountKey(a)}|`);
-    if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.#listError = listError;
+    if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.accountsError = listError;
   }
 
   #read<T>(what: string, get: (account: Account) => Promise<T>): T | null {

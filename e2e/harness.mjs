@@ -76,15 +76,16 @@ export const SIZES = [
 
 /**
  * What does not fit on the screen as it is now, in words; nothing when all is well. It finds what reaches out of the window
- * or needs scrolling sideways, text that is cut off, and text that lies over other text (a menu, a dialog or a message may
- * lie over the page). `oneScreen` also reports a page that has to be scrolled.
+ * or needs scrolling sideways, text that is cut off, text that lies over other text (a menu, a dialog or a message may
+ * lie over the page), and text that is hard to read: in lines far longer than the measure, or centred over several.
+ * `oneScreen` also reports a page that has to be scrolled.
  */
 export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneScreen) => {
-  const found = [], area = document.querySelector('#page');
+  const found = [], area = document.querySelector('#page') ?? document.querySelector('main'); // the failed start has no page
   const say = (e) => `"${(e.ariaLabel || e.textContent || e.className || e.tagName).toString().trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
   for (const box of [document.documentElement, area]) if (box.scrollWidth > box.clientWidth) found.push(`${box.id || 'the window'} scrolls sideways, ${box.scrollWidth} in ${box.clientWidth}`);
   if (oneScreen && area.scrollHeight > area.clientHeight) found.push(`the page is ${area.scrollHeight} high and has ${area.clientHeight}`);
-  const texts = [];
+  const texts = [], blocks = new Map();
   const layer = (e) => e.closest('dialog, [popover]');
   /** Whether something that is not see-through lies over `e` here: the head of a list over its rows, a menu over the page. */
   const covered = (e, x, y) => {
@@ -109,14 +110,25 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
       if ((cutX || cutY) && !e.matches('input, select, .icon img')) { found.push(`${say(e)} is cut off`); break; } // a portrait may be larger than its tile, to fill it
       reachX ||= /auto|scroll/.test(overflowX); reachY ||= /auto|scroll/.test(overflowY);
     }
+    let block = e;
+    while (getComputedStyle(block).display === 'inline') block = block.parentElement;
+    const lines = blocks.get(block) ?? blocks.set(block, new Map()).get(block);
     for (const node of text) {
       const range = document.createRange();
       range.selectNodeContents(node);
+      const pieces = [...range.getClientRects()].filter((r) => r.width > 0), wide = pieces.reduce((sum, r) => sum + r.width, 0), signs = node.data.trim().replace(/\s+/g, ' ').length;
+      for (const { bottom, width } of pieces) lines.set(Math.round(bottom / 4), (lines.get(Math.round(bottom / 4)) ?? 0) + (signs * width) / wide);
       for (const { left, right, ...whole } of [...range.getClientRects()].map((r) => r.toJSON())) {
         const r = new DOMRect(left, Math.max(top, whole.top), right - left, Math.min(bottom, whole.bottom) - Math.max(top, whole.top)); // as much of it as a scrolling box shows
         if (r.height > 0 && !covered(e, r.x + r.width / 2, r.y + r.height / 2)) texts.push({ e, r, layer: layer(e) });
       }
     }
+  }
+  // About 65 signs a line are meant; words do not break evenly, and a few narrow letters more are no fault.
+  for (const [block, lines] of blocks) {
+    const longest = Math.round(Math.max(0, ...lines.values()));
+    if (longest > 80) found.push(`${say(block)} has ${longest} signs on a line`);
+    if (lines.size > 1 && getComputedStyle(block).textAlign === 'center' && !block.closest('button')) found.push(`${say(block)} is centred over ${lines.size} lines`);
   }
   texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => {
     const wide = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left), high = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
@@ -140,7 +152,7 @@ export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, a
     return (await Promise.all(sizes.map(async ([width, height]) => {
       const { page, errors } = await openWindow(browser, { still: true, ...options, width, height });
       await page.goto(`${url}/${query}`, { timeout: 90_000 });
-      await page.locator('#page[aria-busy=false]').waitFor({ timeout: 90_000 });
+      await page.locator('#page[aria-busy=false], main.failed').waitFor({ timeout: 90_000 });
       await page.waitForTimeout(300); // until fonts and first answers are there
       await act?.(page, [width, height]);
       if (shots) await page.screenshot({ path: `${shots}-${width}x${height}.png` });

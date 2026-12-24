@@ -34,8 +34,9 @@
   --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem; --space-4: 1rem; --space-5: 1.5rem; --space-6: 2rem; --space-7: 3rem;
   /* Left and right edge of every page. */
   --gutter: 2.5rem;
-  /* Running text is never wider than this, however wide the window is. */
-  --measure: 70ch;
+  /* Running text is never wider than this, however wide the window is. A `ch` is the width of a 0, which is wide in this face:
+     47 of them hold about 65 letters. */
+  --measure: 47ch;
   /* The most a page of text or fields takes, and one of lists or panels: classes `column` and `wide`. */
   --column: 64rem; --wide: 144rem;
 
