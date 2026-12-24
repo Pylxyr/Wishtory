@@ -52,6 +52,7 @@
   .dial { position: relative; width: 100%; aspect-ratio: 1; container-type: inline-size; }
   svg { display: block; width: 100%; height: 100%; overflow: visible; }
   path { fill: var(--track); }
+  /* The gold of `--gold-wash`, but strong enough for a thin tick; `--gold` itself would be brown here in light looks. */
   .soft { fill: color-mix(in srgb, #f2bd4b 42%, transparent); }
   :global([data-mode='light']) .soft { fill: color-mix(in srgb, #d99a1c 55%, transparent); }
   .lit { fill: var(--accent); }

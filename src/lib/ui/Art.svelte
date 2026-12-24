@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
@@ -43,11 +44,16 @@
     return () => clearTimeout(timer);
   });
 
+  /** What is there when the page opens and was seen before does not fade in again. */
+  const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
+
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
     pictures.loaded(url);
     if (url === wanted) shown = { url, who };
   }
+  /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
+  const wantedAgain = (url: string) => (img: HTMLImageElement) => { if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url); };
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'} style:--reach="{reach * 100}cqw">
@@ -55,8 +61,8 @@
     <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}><ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} /></div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current }]} out:fade={{ duration: motionOn() ? 200 : 0 }}>
-      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false"
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known }]} out:fade={{ duration: motionOn() ? 200 : 0 }}>
+      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
         onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
     </div>
   {/each}
@@ -67,6 +73,7 @@
   .art { position: relative; width: 100%; height: 100%; container-type: size; }
   .picture { position: absolute; inset: 0; opacity: 0; transition: opacity var(--calm) var(--ease-out); }
   .visible { opacity: 1; }
+  .known { transition: none; }
   img { position: absolute; max-width: none; user-select: none; }
 
   /*
