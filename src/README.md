@@ -171,6 +171,9 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known" -->
 <Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
 <Explain>Only pulls made since March are saved.</Explain>            <!-- "Why?" with a short answer; `ask` for another question -->
+<Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} />   <!-- one tick per pull, as wide as its place -->
+<MiniDial {...counterOf(pool)} hard={pool.hard_pity} soft={pool.soft_pity} size={3} />           <!-- the same in 3 rem, for a strip or a row -->
+<Art id={item.id} name={item.name} reach={0.14} />                 <!-- the large picture; fills its place, which needs a width and a height -->
 <Panel title="Backups">…</Panel>
 <Facts facts={[{ name: 'Version', value: '0.9.0' }, { name: 'New version', value: link }]} />   <!-- a value may be a snippet; null leaves it out -->
 <Notice kind="ok" onclose={hide}>120 pulls added.</Notice>
@@ -198,6 +201,8 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 
 Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
 
+- **Dials.** `counterOf(pool)` in `lib/domain/dial` gives `pity` and `atLeast`, and says no more than the saved pulls prove: "at least 12" where the run began before them, "?" where pulls are missing after the last one, and a plain empty dial for a pool without a pull. Never hand on `pool.pity` by itself. `fours` are the pulls of the run that gave a 4★. The dial does not say whether the next 5★ is guaranteed; that stands next to it, in words.
+- **Art.** `reach` lets painted scenery spill over each side, as a share of the width of its place; leave it out where nothing may lie under it. A small picture or none at all stands in the game's emblem, so there is never a hole to fill. A change keeps the old picture until the new one can be drawn. `alone` where no name stands next to it. `game` on all three is only for something of another game than the open one.
 - **Fields.** `check` is asked when the person leaves the field and answers what is wrong and how to put it right, or `null`. The message goes away as soon as they type. Keep the send button enabled: when it is pressed, set `error` and call `field.focus()` (`bind:this={field}`) on the first field that is wrong. `hideLabel` is only for a field that takes the place of the text it changes, as when renaming in a list.
 - **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done. `onclose` runs once each time it closes, also when a button only set `open` to false: forget there what was typed.
 - **Tabs.** The element they change has `id={controls}`, `role="tabpanel"` and `aria-labelledby="{controls}-tab-{selected}"`.
