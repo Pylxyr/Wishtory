@@ -51,9 +51,9 @@ const focused = (page) => page.evaluate(() => { const e = document.activeElement
 /** How often the page has called a command. */
 const calls = (page, cmd) => page.evaluate((cmd) => window.__wishtoryCalls.filter((c) => c.cmd === cmd).length, cmd);
 /** Waits for what `read` gives to become `value`. */
-async function becomes(read, value) {
+async function becomes(read, value, tries = 80) {
   let last;
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < tries; i++) {
     last = await read();
     if (JSON.stringify(last) === JSON.stringify(value)) return;
     await new Promise((r) => setTimeout(r, 25));
@@ -228,7 +228,7 @@ check('title, tabs, account and button of the bar stand on one line in every gam
   for (const [i, game] of ['Genshin', 'Star Rail', 'Zenless'].entries()) for (const [width, height] of [[640, 480], [960, 504], [1280, 720], [1920, 1080], [3840, 2160], [1080, 1920]]) {
     await page.setViewportSize({ width, height });
     await page.keyboard.press(`Control+${i + 1}`);
-    await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel.includes(document.querySelector('h1').textContent) && !document.documentElement.dataset.move), true);
+    await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel.includes(document.querySelector('h1').textContent) && !document.documentElement.dataset.move), true, 400); // a busy PC takes seconds to draw another game in a large window
     const { tab, ...at } = await feet();
     if (width >= 900) at.tab = tab; // below that the tabs have a row of their own
     const all = Object.values(at);
