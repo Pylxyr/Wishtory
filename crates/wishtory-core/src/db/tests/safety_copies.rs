@@ -242,17 +242,22 @@ fn a_file_that_is_in_use_is_not_called_damaged() {
 fn what_a_run_that_was_cut_short_left_behind_is_in_nobodys_way() {
     let folder = Folder::new("leftover");
     let db = folder.open();
-    save(&db, 0, 3000);
-    db.clear_all_history().unwrap();
+    for count in [5000, 3000] {
+        save(&db, 0, count);
+        db.clear_all_history().unwrap();
+    }
     let backups = folder.0.join("backups");
-    let copy = db.list_safety_copies().remove(0);
-    // A restore that ended while it changed its working copy: the journal would undo a change nobody made.
+    let copies = db.list_safety_copies();
+    let (copy, other) = (&copies[0], &copies[1]);
+    // A restore of the other copy that ended while it changed its working copy. The journal would write pages of that
+    // one into this one.
     let working = backups.join("restoring.part");
-    std::fs::copy(copy_file(&folder, &copy), &working).unwrap();
+    std::fs::copy(copy_file(&folder, other), &working).unwrap();
     let conn = Connection::open(&working).unwrap();
     conn.execute_batch("PRAGMA cache_size = 1; BEGIN; UPDATE pulls SET count = 2;")
         .unwrap();
     let journal = std::fs::read(backups.join("restoring.part-journal")).unwrap();
+    assert!(journal.len() > 100_000, "{}", journal.len());
     drop(conn);
     let _ = std::fs::remove_file(&working);
     std::fs::write(backups.join("restoring.part-journal"), &journal).unwrap();
@@ -275,9 +280,9 @@ fn what_a_run_that_was_cut_short_left_behind_is_in_nobodys_way() {
         .map(|entry| entry.file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(
-        left,
-        ["my notes.part".to_owned(), format!("{}.db", copy.id)]
-    );
+    assert_eq!(left[0], "my notes.part");
+    let mut kept = [other, copy].map(|copy| format!("{}.db", copy.id));
+    kept.sort();
+    assert_eq!(left[1..], kept);
     assert_eq!(ids(&db, "hk4e", "1").len(), 3000);
 }
