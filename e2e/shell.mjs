@@ -291,6 +291,9 @@ check('what is on can be told from what is off in the contrast themes of Windows
   }
   await fields[0].setChecked(false, { force: true });
   assert.equal(await fields[0].locator('xpath=following-sibling::*[1]').locator('svg').isVisible(), false, 'a box that is not ticked has no tick');
+  const slider = area.locator('.slider').first(), places = [];
+  for (const key of ['Home', 'End']) { await slider.focus(); await page.keyboard.press(key); await settle(); places.push(await slider.screenshot()); }
+  assert.ok(await differs(page, places) > 0.05, 'where a slider stands');
   // One of several: a page, a tab, an option.
   const mark = (tab) => tab.evaluate((e) => { const canvas = document.createElement('i'); canvas.style.background = 'Canvas'; e.append(canvas); const [a, b] = [getComputedStyle(e, '::after').backgroundColor, getComputedStyle(canvas).backgroundColor]; canvas.remove(); return a !== b; });
   assert.equal(await mark(area.getByRole('tab', { selected: true })), true, 'the mark of a tab');

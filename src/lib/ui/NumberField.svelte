@@ -64,5 +64,6 @@
   }
   .slider::-webkit-slider-thumb { appearance: none; width: 1.25rem; height: 1.25rem; margin-top: -0.5rem; border-radius: min(var(--radius-control), 50%); background: var(--accent); }
   .slider:focus-visible { outline: none; }
+  @media (forced-colors: active) { .slider { forced-color-adjust: none; --accent: Highlight; --track: GrayText; } } /* it is made of surfaces only */
   .slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
