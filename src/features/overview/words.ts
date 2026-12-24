@@ -29,6 +29,12 @@ export function softPityWords(pool: PoolPity): string | null {
   return `Soft pity in ${pool.soft_pity - pity}${atLeast ? ' at most' : ''}`;
 }
 
+/** Why a counter is only a minimum, and null where it is right. */
+export function missingWords(pool: PoolPity): string | null {
+  if (!pool.at_least || pool.total === 0) return null;
+  return pool.incomplete ? 'Some of your pulls here are missing. Only the ones after them are counted.' : 'Your saved pulls begin in the middle of this run, so you may be further.';
+}
+
 const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** Who comes next in a pool, from its banners that open together. `nameOf` knows the items of the catalog. */

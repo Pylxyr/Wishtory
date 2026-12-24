@@ -1,0 +1,31 @@
+<script lang="ts">
+  // Stands where the dial will be, for somebody without a saved pull: what this page will show, and every way to begin.
+  import { refresh, session } from '../../lib/state';
+  import { Button } from '../../lib/ui';
+
+  const { short, wish, r5, howTo } = $derived(session.info);
+</script>
+
+<div class="begin">
+  <h2>{session.account ? `${session.accountName} has no saved pulls yet` : `See how close your next ${r5} is`}</h2>
+  <p>Wishtory reads your {wish} history from {short} on this PC, keeps it, and shows how far you are on every banner.</p>
+  <ol>
+    <li>{howTo}</li>
+    <li>Come back here and refresh.</li>
+  </ol>
+  <div class="ways">
+    <Button kind="primary" busy={refresh.running} onclick={() => refresh.start()}>Refresh from {short}</Button>
+    <Button icon="link" onclick={() => refresh.openLink()}>Use a history link</Button>
+  </div>
+  <p class="other muted">Pulls you kept in another tracker can come along. <button type="button" onclick={() => session.openPage('transfer')}>Import a file</button></p>
+</div>
+
+<style>
+  .begin { display: grid; align-content: center; justify-items: start; gap: var(--space-4); height: 100%; max-width: 30rem; }
+  h2 { font-size: var(--size-h1); }
+  ol { display: grid; gap: var(--space-2); counter-reset: step; }
+  li { counter-increment: step; display: grid; grid-template-columns: 1.75rem 1fr; align-items: baseline; }
+  li::before { content: counter(step); font: var(--display-weight) var(--size-h3) / 1 var(--font-display); color: var(--gold); }
+  .ways { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  .other button { font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
+</style>

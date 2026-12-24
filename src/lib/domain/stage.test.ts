@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { PoolKey } from '../backend/types.gen';
 import { upcomingAt, type TimedBanner } from './banners';
-import { alwaysOpen, beside, groupsOf, roomOf, stagesOf, type Stage } from './stage';
+import { alwaysOpen, beside, castOf, groupsOf, openPools, roomOf, stagesOf, type Stage } from './stage';
 
 const banner = (id: string, pool: PoolKey, featured5: string[], start = 0, end = 100, featured4: string[] = []): TimedBanner =>
   ({ id, pool, name: id, start, end, featured5, featured4 });
@@ -52,6 +52,20 @@ test('faces of one banner stand together under its name', () => {
 
 test('a pool that never closes is told from one that has no banner now', () => {
   expect((['standard', 'bangboo', 'chronicled', 'collab', 'character'] as const).map(alwaysOpen)).toEqual([true, true, false, false, false]);
+});
+
+test('without an account the strip has the pools that are open to everybody now', () => {
+  const all = (['character', 'weapon', 'standard', 'collab', 'collab_weapon', 'beginner'] as const).map((key) => ({ key }));
+  expect(openPools(all, []).map((p) => p.key)).toEqual(['character', 'weapon', 'standard']);
+  expect(openPools(all, [banner('c', 'collab', ['1'])]).map((p) => p.key)).toEqual(['character', 'weapon', 'standard', 'collab']);
+});
+
+test('what stands on a stage: a painting, a cutout or a thing, and one face where no banner runs', () => {
+  const [characters, weapons, chronicled] = stagesOf(pools, [banner('c', 'character', ['1', '2']), banner('w', 'weapon', ['5'])], []);
+  expect(castOf('genshin', characters)).toEqual({ faces: 2, kind: 'character' });
+  expect(castOf('zenless', characters)).toEqual({ faces: 2, kind: 'cutout' });
+  expect(castOf('zenless', weapons)).toEqual({ faces: 1, kind: 'weapon' });
+  expect(castOf('genshin', chronicled)).toEqual({ faces: 1, kind: 'character' });
 });
 
 // ---- How many fit. Sizes are in rem, as the page has them. ----

@@ -6,6 +6,7 @@
   import { artUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
   import { motionOn } from '../motion/preference';
+import { measureArt } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
@@ -44,11 +45,22 @@
     return () => clearTimeout(timer);
   });
 
+  /** How long a picture waits to be measured before it is shown as it is. */
+  const MEASURING = 500;
+  /** Files of weapons are mostly empty around a narrow blade, so the blade is measured and that fills the place. */
+  async function frame(img: HTMLImageElement, url: string) {
+    const measured = await Promise.race([measureArt(url), new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
+    const { x0, y0, x1, y1 } = measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const sizes = { wide: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    for (const [name, size] of Object.entries(sizes)) img.style.setProperty(`--${name}`, String(size));
+  }
+
   /** What is there when the page opens and was seen before does not fade in again. */
   const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
 
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
+    if (artShape(url) === 'thing') await frame(img, url);
     pictures.loaded(url);
     if (url === wanted) shown = { url, who };
   }
@@ -100,7 +112,7 @@
 
   .figure { inset: 0 calc(-1 * var(--reach)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
-  .thing img { inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .thing img { left: 50%; top: 50%; height: min(100cqh / var(--high, 1), 100cqw / var(--wide, 1)); translate: calc(-100% * var(--x, 0.5)) calc(-100% * var(--y, 0.5)); }
 
   /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. */
   .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }

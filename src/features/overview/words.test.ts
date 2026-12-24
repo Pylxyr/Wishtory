@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { PoolPity, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
-import { chanceWords, fourWords, nextWords, shortPool, softPityWords, timeLeft } from './words';
+import { chanceWords, fourWords, missingWords, nextWords, shortPool, softPityWords, timeLeft } from './words';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const pool = (p: Partial<PoolPity>): PoolPity => ({
@@ -34,6 +34,14 @@ test('how far soft pity is, and no more than the saved pulls prove', () => {
   expect(softPityWords(pool({ pity: 0, at_least: true }))).toBe('Soft pity from pull 74'); // pulls are missing right after the last one
   expect(softPityWords(pool({ pity: 0, at_least: true, total: 0 }))).toBe('Soft pity from pull 74');
   expect(softPityWords(pool({ soft_pity: null }))).toBeNull();
+});
+
+test('a counter that is only a minimum says why', () => {
+  expect(missingWords(pool({}))).toBeNull();
+  expect(missingWords(pool({ incomplete: true }))).toBeNull(); // pulls are missing long ago, and this run is whole
+  expect(missingWords(pool({ at_least: true, total: 0 }))).toBeNull();
+  expect(missingWords(pool({ at_least: true }))).toMatch(/begin in the middle/);
+  expect(missingWords(pool({ at_least: true, incomplete: true }))).toMatch(/missing/);
 });
 
 const banner = (start: number, featured5: string[], name = 'A banner'): TimedBanner => ({ id: name, pool: 'character', name, start, end: start + DAY, featured5, featured4: [] });

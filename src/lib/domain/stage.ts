@@ -1,4 +1,4 @@
-import type { PoolKey } from '../backend/types.gen';
+import type { GameId, PoolKey } from '../backend/types.gen';
 import type { TimedBanner } from './banners';
 
 /** A featured 5★ with the banner that brings it. */
@@ -40,6 +40,12 @@ export function stagesOf(pools: readonly { pool: PoolKey }[], running: readonly 
 /** Pools that never close. The others are open only while something runs in them. */
 export const alwaysOpen = (pool: PoolKey): boolean => pool === 'standard' || pool === 'bangboo';
 
+/** The pools a game has at the moment, for somebody whose own are not known: without an account, or until they are loaded. */
+export function openPools<P extends { key: PoolKey }>(pools: readonly P[], running: readonly TimedBanner[]): P[] {
+  const comesAndGoes = (pool: PoolKey) => pool.startsWith('collab') || pool === 'rescreening' || pool === 'reverberation';
+  return pools.filter(({ key }) => key !== 'beginner' && (!comesAndGoes(key) || running.some((b) => b.pool === key)));
+}
+
 /** The faces of one banner: which one of the stage's is the first, and how many there are. They always stand together. */
 export interface Group { banner: TimedBanner; from: number; count: number }
 
@@ -54,6 +60,11 @@ export function groupsOf(featured: readonly Featured[]): Group[] {
 
 /** What a stage has to show: how many faces, and of what sort. A painting brings its scenery, a cutout only the figure. */
 export interface Cast { faces: number; kind: 'character' | 'cutout' | 'weapon' }
+
+const THINGS: readonly PoolKey[] = ['weapon', 'collab_weapon', 'reverberation', 'bangboo'];
+/** Without a banner a stage shows one face: the last one that came out of the pool. */
+export const castOf = (game: GameId, { pool, featured }: Pick<Stage, 'pool' | 'featured'>): Cast =>
+  ({ faces: Math.max(1, featured.length), kind: THINGS.includes(pool) ? 'weapon' : game === 'zenless' ? 'cutout' : 'character' });
 
 /** How wide one face stands on a stage that is 1 high: enough to be large, and for its neighbour not to reach its figure. */
 const FACE = { character: 0.8, cutout: 0.6, weapon: 0.5 };

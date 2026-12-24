@@ -1,6 +1,77 @@
 <script lang="ts">
-  import { EmptyState } from '../../lib/ui';
+  // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
+  import { artUrls } from '../../lib/domain/art';
+  import { beside, castOf, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
+  import type { PoolKey } from '../../lib/backend/types.gen';
+  import { measureArt } from '../../lib/scene';
+  import { catalog, library, pictures, prefs, rem, scenery, session } from '../../lib/state';
+  import { Tabs } from '../../lib/ui';
+  import Begin from './Begin.svelte';
+  import PoolStage from './PoolStage.svelte';
+  import PoolTab from './PoolTab.svelte';
+
+  const running = $derived(catalog.running ?? []);
+  /** Somebody without a saved pull sees who is on, and how to begin. */
+  const fresh = $derived(!session.account?.pull_count);
+  const known = $derived(fresh ? null : library.pity);
+  const pools = $derived(known ?? openPools(catalog.pools, running).map(({ key, label }) => ({ pool: key, label })));
+  const stages = $derived(stagesOf(pools, running, catalog.upcoming ?? []));
+  const tabs = $derived(pools.map(({ pool, label }, i) => ({ id: pool, label, stage: stages[i], pity: known?.[i] ?? null })));
+
+  const chosen = $derived.by(() => {
+    const at = (pool: PoolKey | undefined) => pools.findIndex((p) => p.pool === pool);
+    return Math.max(0, at(prefs.poolOf[session.game]) < 0 ? at('character') : at(prefs.poolOf[session.game]));
+  });
+  const choose = (pool: PoolKey) => { prefs.poolOf[session.game] = pool; };
+
+  let width = $state(0), height = $state(0);
+  const casts = $derived(stages.map((stage) => castOf(session.game, stage)));
+  const tall = $derived(height / rem.px);
+  const row = $derived(stages.length ? beside(casts, chosen, { width: width / rem.px, height: tall }) : []);
+
+  /** The light on the stage has the colours of who stands on it: of the first two, or both of the one that is there. */
+  const onStage = $derived.by(() => {
+    const tab = tabs[chosen];
+    const ids = tab?.stage.featured.map((f) => f.id) ?? [], last = tab?.pity?.recent_fives[0];
+    return (ids.length ? ids : last ? [last.item_id] : []).slice(0, 2).map((id) => pictures.best(artUrls(catalog.itemById(id)))).filter((url) => url !== null).join(' ');
+  });
+  $effect(() => {
+    if (!tabs.length || !catalog.running) return;
+    const game = session.game, urls = onStage.split(' ').filter(Boolean);
+    let left = false;
+    void Promise.all(urls.map(measureArt)).then((all) => {
+      if (left) return;
+      const [one, two] = all.filter((art) => art !== null);
+      scenery.light(game, one ? [one.hues[0], (two ?? { hues: [one.hues[1]] }).hues[0]] : null);
+    });
+    return () => { left = true; };
+  });
 </script>
 
-<!-- Task U3 fills this page in. -->
-<EmptyState title="Overview">Nothing is shown here yet.</EmptyState>
+<div class="overview">
+  {#if tabs.length}
+    <div class="strip">
+      <Tabs label="Banners of {session.info.name}" {tabs} selected={tabs[chosen].id} onselect={choose} controls="pool-stage">
+        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh} />{/snippet}
+      </Tabs>
+    </div>
+    <div class="stages" bind:clientWidth={width} bind:clientHeight={height}>
+      <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
+      <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={roomOf(casts[chosen], tall)}>
+        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />
+      </div>
+      {#each row.slice(1) as i (tabs[i].id)}
+        <section aria-label={tabs[i].label} style:--room={roomOf(casts[i], tall, true)}>
+          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => choose(tabs[i].id) }} />
+        </section>
+      {/each}
+    </div>
+  {/if}
+</div>
+{#snippet begin()}<Begin />{/snippet}
+
+<style>
+  .overview { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); height: 100%; }
+  .stages { display: flex; gap: var(--space-6); min-height: 21rem; }
+  .chosen, section { flex: var(--room) 1 0; min-width: 0; }
+</style>

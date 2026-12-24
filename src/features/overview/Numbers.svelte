@@ -1,0 +1,74 @@
+<script lang="ts">
+  // The dial of a pool and what it means, in the order a player asks: is the next one guaranteed, how far is soft pity, are my
+  // saved pulls enough, and how did the last ones go. A stage that stands aside has only the first two.
+  import type { PoolPity } from '../../lib/backend/types.gen';
+  import { counterOf } from '../../lib/domain/dial';
+  import { inSoftPity } from '../../lib/domain/pity';
+  import { planNotes } from '../../lib/domain/plan';
+  import { accountKey, library, prefs, session } from '../../lib/state';
+  import { Dial, Explain, Guarantee, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
+  import { chanceWords, fourWords, missingWords, softPityWords } from './words';
+
+  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; aside: boolean; nameOf: (id: string) => string | undefined }
+  let { pool, fours, aside, nameOf }: Props = $props();
+
+  const star = $derived(session.info.r5);
+  const soft = $derived(softPityWords(pool)), missing = $derived(missingWords(pool)), four = $derived(fourWords(session.game, pool));
+  const saved = $derived(session.account ? prefs.pullsToSpend[accountKey(session.account)] ?? null : null);
+  const plan = $derived(aside ? null : library.plan(pool.pool, 1));
+  const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
+  const notes = $derived(plan ? planNotes(session.game, plan) : []);
+  const last = $derived(pool.recent_fives.slice(0, 5));
+</script>
+
+<div class={['numbers', { aside }]}>
+  <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} /></div></div>
+  <div class="words">
+    <div class="says">
+      {#if pool.featured_odds !== null}<p class={['headline', { gold: pool.guaranteed }]}><Guarantee {pool} /></p>{/if}
+      {#if soft}<p class={[pool.featured_odds === null ? 'headline' : 'soft', { gold: inSoftPity(pool) }]}>{soft}</p>{/if}
+      {#if missing}<p class="muted small">{missing} <button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button></p>{/if}
+    </div>
+    {#if !aside}
+      <div class="saved">
+        <p>With <PullsSaved hideLabel /> pulls saved</p>
+        <p class="chance" aria-live="polite">
+          {#if chance}<b>{chance.chance}</b> <span class="of">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
+          {:else}<span class="muted">How many have you saved?</span>{/if}
+        </p>
+      </div>
+      {#if last.length}
+        <div class="last">
+          <div class="row">{#each last as item, i (pool.five_stars - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
+          <p class="note">Your last {star} here and the pulls they took</p>
+        </div>
+      {:else}<p class="muted small">No {star} from here is saved yet.</p>{/if}
+      {#if four || fours.length}
+        <div class="fours">
+          {#if four}<span class="small">{four}</span>{/if}
+          {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id) ?? ''} rank={4} size={2} alone />{/each}</span>{/if}
+        </div>
+      {/if}
+    {/if}
+  </div>
+</div>
+
+<style>
+  .numbers { display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; text-align: center; }
+  /* The dial takes the height its words leave, up to the size it has on this stage. */
+  .dial { container-type: size; display: grid; place-items: center; }
+  .dial > div { width: min(100cqw, 100cqh); }
+  .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
+  .says { display: grid; justify-items: center; gap: var(--space-1); }
+  p { text-wrap: balance; }
+  .headline { font-size: var(--size-h2); line-height: 1.25; }
+  .headline.gold { font-weight: 600; }
+  .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
+  .chance b { font-size: var(--size-h3); }
+  .reason { display: block; }
+  .reason + .reason { margin-top: var(--space-2); }
+  .last { display: grid; justify-items: center; gap: var(--space-1); }
+  .row { display: flex; justify-content: center; gap: var(--space-3); }
+  .fours { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
+  .fours .row { gap: var(--space-1); }
+</style>
