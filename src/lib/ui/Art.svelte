@@ -1,0 +1,94 @@
+<script lang="ts">
+  import { fade } from 'svelte/transition';
+  import { artSrc } from '../backend/client';
+  import type { GameId } from '../backend/types.gen';
+  import { artUrls } from '../domain/art';
+  import { artShape } from '../domain/art-shape';
+  import { motionOn } from '../motion/preference';
+  import { catalog } from '../state/catalog.svelte';
+  import { pictures } from '../state/pictures.svelte';
+  import { session } from '../state/session.svelte';
+  import ArtEmblem from './ArtEmblem.svelte';
+
+  interface Props {
+    /** The item's catalog id; "" when it is not known, then the name is looked up. */
+    id: string; name: string;
+    /** How far painted scenery may reach over each side of the place it is given, as a share of its width. The figure never does. */
+    reach?: number;
+    /** Set where no name stands next to it: the picture then says it to a screen reader. */
+    alone?: boolean;
+    /** Only for an item of another game than the open one. */
+    game?: GameId;
+  }
+  let { id, name, reach = 0, alone = false, game = session.game }: Props = $props();
+
+  /** A picture of somebody else is not left standing longer than this while the right one is on its way. */
+  const PATIENCE = 800;
+
+  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
+  const who = $derived(`${game}|${item?.id ?? name}`);
+  const wanted = $derived(pictures.best(artUrls(item)));
+  /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
+  let shown = $state.raw<{ url: string; who: string } | null>(null);
+  /** Whose picture is taking longer than a person should look at the wrong one, or at nothing. */
+  let lateFor = $state('');
+  const late = $derived(lateFor === who);
+
+  const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
+  const layers = $derived([...new Set([current, wanted])].filter((url) => url !== null));
+  const bare = $derived(!current && (!wanted || late));
+
+  $effect(() => {
+    const waitingFor = who, timer = setTimeout(() => { lateFor = waitingFor; }, PATIENCE);
+    return () => clearTimeout(timer);
+  });
+
+  async function arrived(img: HTMLImageElement, url: string) {
+    try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
+    pictures.loaded(url);
+    if (url === wanted) shown = { url, who };
+  }
+</script>
+
+<div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'} style:--reach="{reach * 100}cqw">
+  {#if bare || (current && artShape(current) === 'small')}
+    <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}><ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} /></div>
+  {/if}
+  {#each layers as url (url)}
+    <div class={['picture', artShape(url), game, { visible: url === current }]} out:fade={{ duration: motionOn() ? 200 : 0 }}>
+      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false"
+        onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
+    </div>
+  {/each}
+</div>
+
+<style>
+  /* Fills the place it is given; every size below is a share of that. */
+  .art { position: relative; width: 100%; height: 100%; container-type: size; }
+  .picture { position: absolute; inset: 0; opacity: 0; transition: opacity var(--calm) var(--ease-out); }
+  .visible { opacity: 1; }
+  img { position: absolute; max-width: none; user-select: none; }
+
+  /*
+   * A painting ends in its own brush strokes, which look right on a dark scene and on a light one, so they are left alone. It
+   * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
+   * is a grey smudge: there it is short.
+   */
+  .painting { inset: 0 calc(-1 * var(--reach)); mask-image: radial-gradient(ellipse 50% 88%, #000 76%, transparent 100%); }
+  :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 88%, #000 88%, transparent 100%); }
+  /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
+  .painting img { left: 50%; bottom: 0; height: min(100cqh, 180cqw); translate: -50%; }
+  /* Genshin's files are cut off flat below the ground the figure stands on. */
+  .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
+
+  .figure { inset: 0 calc(-1 * var(--reach)); }
+  .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
+  .thing img { inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
+  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. */
+  .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
+  .emblem { position: absolute; inset: 0; margin: auto; width: var(--emblem); aspect-ratio: 1; }
+  .small img { inset: 0; margin: auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  /* Some of Genshin's icons are cut off square in the file, so the ring of the emblem holds them. */
+  .genshin.small img { border-radius: 50%; }
+</style>
