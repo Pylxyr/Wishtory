@@ -27,8 +27,9 @@ export function refreshFailure({ code, message }: ApiError, game: GameId): { tit
 export function refreshWarning(warning: string, game: GameId): { title: string; text?: string } {
   if (warning.startsWith('An older link')) return { title: 'These pulls may belong to another account', text: warning.replace(', which may be of another account,', '') };
   if (/Saved \d+ of \d+ (wishes|banners)/.test(warning)) return { title: 'Not all pulls could be read', text: warning };
-  if (warning.includes('could not be told apart')) return { title: 'One pool was not saved', text: warning };
+  const [, apart] = warning.match(/(?:^|\. )([^.]+) could not be told apart from/) ?? [], [, unread] = warning.match(/(?:^|\. )([^.]+) could not be read \(/) ?? [];
+  if (apart) return { title: `${apart} was not saved`, text: warning };
   if (/^[^.]{1,60}\.$/.test(warning)) return { title: warning.slice(0, -1) }; // one short sentence says it all
-  if (warning.includes('could not be read (')) return { title: 'One pool could not be read', text: warning };
+  if (unread) return { title: `${unread} could not be read`, text: warning };
   return { title: `${INFO[game].short} was refreshed, but not everything went well`, text: warning };
 }
