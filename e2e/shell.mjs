@@ -264,21 +264,30 @@ check('what cannot be used has lost its colour and its line, whichever part it i
 });
 
 check('what is on can be told from what is off in the contrast themes of Windows', { query: '?gallery', width: 1280, height: 900 }, async (page) => {
+  const settle = async () => { await page.mouse.move(0, 0); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(250); };
   const area = page.getByRole('region', { name: 'Fields' }), fields = [area.getByRole('checkbox', { name: 'Count everything again' }), area.getByRole('switch', { name: 'Show animations' })];
   for (const colorScheme of ['dark', 'light']) for (const field of fields) {
     await page.emulateMedia({ forcedColors: 'active', colorScheme });
     const drawn = field.locator('xpath=following-sibling::*[1]'), looks = [];
     for (const on of [false, true]) {
       await field.setChecked(on, { force: true });
-      await page.mouse.move(0, 0);
-      await page.evaluate(() => document.activeElement.blur());
-      await page.waitForTimeout(250);
+      await settle();
       looks.push((await drawn.screenshot()).toString('base64'));
     }
     assert.notEqual(looks[0], looks[1], `${await field.getAttribute('role') ?? 'checkbox'}, ${colorScheme}`);
   }
   await fields[0].setChecked(false, { force: true });
   assert.equal(await fields[0].locator('xpath=following-sibling::*[1]').locator('svg').isVisible(), false, 'a box that is not ticked has no tick');
+  // One of several: a page, a tab, an option.
+  const mark = (tab) => tab.evaluate((e) => { const canvas = document.createElement('i'); canvas.style.background = 'Canvas'; e.append(canvas); const [a, b] = [getComputedStyle(e, '::after').backgroundColor, getComputedStyle(canvas).backgroundColor]; canvas.remove(); return a !== b; });
+  assert.equal(await mark(area.getByRole('tab', { selected: true })), true, 'the mark of a tab');
+  const tile = page.getByRole('navigation', { name: 'Games and settings' }).getByRole('button', { name: 'Star Rail' }), tiles = [];
+  for (const key of ['Control+1', 'Control+2']) { await page.keyboard.press(key); await settle(); tiles.push((await tile.screenshot()).toString('base64')); }
+  assert.notEqual(tiles[0], tiles[1], 'the open game');
+  await page.getByRole('button', { name: 'Open a form', exact: true }).click();
+  const option = page.getByRole('dialog').locator('label', { hasText: 'UIGF' }), options = [];
+  for (const name of ['CSV', 'UIGF']) { await page.getByRole('radio', { name }).check({ force: true }); await settle(); options.push((await option.screenshot()).toString('base64')); }
+  assert.notEqual(options[0], options[1], 'the chosen option');
 });
 
 check('a hint is read out after the name of its field, and not in it as well', { query: '?gallery' }, async (page) => {

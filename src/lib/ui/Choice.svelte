@@ -30,5 +30,6 @@
   }
   @media (hover: hover) and (pointer: fine) { label:hover { color: var(--text); } }
   label.on { background: var(--accent); color: var(--accent-ink); }
+  @media (forced-colors: active) { label.on { forced-color-adjust: none; --accent: Highlight; --accent-ink: HighlightText; } } /* contrast themes take every surface away */
   label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

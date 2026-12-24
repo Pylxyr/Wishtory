@@ -64,6 +64,7 @@
     clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
   }
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
+  @media (forced-colors: active) { button::after { forced-color-adjust: none; --accent: Highlight; } }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { gap: var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
