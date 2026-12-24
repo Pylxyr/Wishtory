@@ -146,7 +146,7 @@ running, and the time left. It is a row of tabs with a fixed order, permanent po
 
 **Three worlds, not three colour themes.** Also on the pages without a stage each game has its own hand: its tile in the rail always in its own face, corner and colour; its own mark under the
 chosen tab (Genshin a small four-point star, Star Rail a thin line with an end tick, Zenless a thick slab); Star Rail's cut corner on panels and buttons; stronger lines in Zenless; a size correction per
-display face, so that they look equally large; and the game's own words: Wish, Warp, Signal Search; Constellation, Eidolon, Mindscape; 5★ and 4★, in Zenless S-Rank and A-Rank.
+display face, so that they look equally large; and the game's own words: Wish, Warp, Signal Search; Constellation, Eidolon, Mindscape; Refinement, Superimposition, Overclock; 5★ and 4★, in Zenless S-Rank and A-Rank.
 
 Body text is Onest everywhere, with tabular figures; no second monospace face. All fonts are bundled (SIL OFL).
 Gold means 5★, purple 4★, in every game and theme. Sentence case everywhere: no all-caps labels, no eyebrow labels,

@@ -246,7 +246,7 @@ tick lengths and lit ticks for pity 0, soft pity and hard pity.
   several words all match), only 50/50 results. Sticky day headings with the day's count. 5★ rows are taller, with face, pity and result.
 - Filtering 50,000 pulls takes under 16 ms per key; scrolling keeps the display rate; no task over 50 ms.
 - "Copy as CSV" copies the filtered rows; cells that begin with `= + - @` are quoted so a spreadsheet does not run them.
-- Collection: a wall of owned 5★ and 4★ with copies (Genshin and Zenless C0 to C6 and M0 to M6, Star Rail E0 to E6; weapons R1 to R5, more copies as a plain count),
+- Collection: a wall of owned 5★ and 4★ with copies (Genshin and Zenless C0 to C6 and M0 to M6, Star Rail E0 to E6; weapons 1 to 5: Refinement, Superimposition, and in Zenless Overclock, drawn as stars out of five like in the game; more copies as a plain count),
   filter by kind and rank, sort by newest, most copies, name. An item opens a small panel with every time it was pulled.
 - No results says which filters are on and offers to clear them.
 
