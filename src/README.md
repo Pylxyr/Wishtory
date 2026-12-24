@@ -128,7 +128,8 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 | :--- | :--- |
 | What a rank is called | `session.info.r5`, `.r4`, `.r3`, or `rankLabel(game, rank)`: S-Rank, A-Rank and B-Rank in Zenless, 5★, 4★ and 3★ in the other two. **No text names a rank by itself**, not even "5★" |
 | What the game calls things | `session.info.wish` (Wish, Warp, Signal Search), `.currency`, `.pullCost`, `.historyPage`; a pool's name comes with it, as `label`. One pull is a pull in every game |
-| What copies are worth | `copyLabel(game, kind, 3)`: `{ short: 'C2', name: 'Constellation 2', spare: 0 }`, `null` for a Bangboo |
+| What copies are worth | `copyLabel(game, kind, 3)`: `{ short: 'C2', name: 'Constellation 2', level: 2, most: 6, spare: 0 }`, `null` for a Bangboo. A W-Engine has no letter: `short` is "Overclock 2", and the game draws it as stars out of five, which mean copies and no rank |
+| What a kind of item is called | `session.info.kinds.weapon`: weapons, Light Cones, W-Engines |
 | What a 5★ was | `Outcome`, or `outcomeWords(outcome, odds)` for its text and colour |
 | Whether the next one is guaranteed | `Guarantee`, or `guaranteeWords(game, pool)` for its short form in a tab or a table |
 | Counted pulls | `pullsTaken(star.pity, star.at_least)`: "12 pulls" or "at least 12 pulls"; "12+" where there is no room, as under `ItemPity` |

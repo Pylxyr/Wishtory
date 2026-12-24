@@ -9,9 +9,14 @@ test('each game speaks its own words', () => {
 });
 
 test('copies become the level they are worth, and what is left over', () => {
-  expect(copyLabel('genshin', 'character', 1)).toEqual({ short: 'C0', name: 'Constellation 0', spare: 0 });
-  expect(copyLabel('star_rail', 'character', 9)).toEqual({ short: 'E6', name: 'Eidolon 6', spare: 2 });
-  expect(copyLabel('star_rail', 'weapon', 1)).toEqual({ short: 'S1', name: 'Superimposition 1', spare: 0 });
-  expect(copyLabel('genshin', 'weapon', 6)).toEqual({ short: 'R5', name: 'Refinement 5', spare: 1 });
+  expect(copyLabel('genshin', 'character', 1)).toEqual({ short: 'C0', name: 'Constellation 0', level: 0, most: 6, spare: 0 });
+  expect(copyLabel('star_rail', 'character', 9)).toEqual({ short: 'E6', name: 'Eidolon 6', level: 6, most: 6, spare: 2 });
+  expect(copyLabel('star_rail', 'weapon', 1)).toEqual({ short: 'S1', name: 'Superimposition 1', level: 1, most: 5, spare: 0 });
+  expect(copyLabel('genshin', 'weapon', 6)).toEqual({ short: 'R5', name: 'Refinement 5', level: 5, most: 5, spare: 1 });
   expect(copyLabel('zenless', 'bangboo', 4)).toBeNull();
+});
+
+test('a W-Engine has Overclock and no letter: one copy is the first of five', () => {
+  expect(copyLabel('zenless', 'weapon', 1)).toEqual({ short: 'Overclock 1', name: 'Overclock 1', level: 1, most: 5, spare: 0 });
+  expect(copyLabel('zenless', 'weapon', 7)).toMatchObject({ name: 'Overclock 5', spare: 2 });
 });
