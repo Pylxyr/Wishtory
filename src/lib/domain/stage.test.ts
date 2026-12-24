@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { PoolKey } from '../backend/types.gen';
 import { upcomingAt, type TimedBanner } from './banners';
-import { alwaysOpen, beside, castOf, groupsOf, openPools, roomOf, stagesOf, type Stage } from './stage';
+import { alwaysOpen, below, beside, castOf, groupsOf, inLines, openPools, roomOf, stagesOf, type Cast, type Stage } from './stage';
 
 const banner = (id: string, pool: PoolKey, featured5: string[], start = 0, end = 100, featured4: string[] = []): TimedBanner =>
   ({ id, pool, name: id, start, end, featured5, featured4 });
@@ -62,15 +62,17 @@ test('without an account the strip has the pools that are open to everybody now'
 
 test('what stands on a stage: a painting, a cutout or a thing, and one face where no banner runs', () => {
   const [characters, weapons, chronicled] = stagesOf(pools, [banner('c', 'character', ['1', '2']), banner('w', 'weapon', ['5'])], []);
-  expect(castOf('genshin', characters)).toEqual({ faces: 2, kind: 'character' });
-  expect(castOf('zenless', characters)).toEqual({ faces: 2, kind: 'cutout' });
-  expect(castOf('zenless', weapons)).toEqual({ faces: 1, kind: 'weapon' });
-  expect(castOf('genshin', chronicled)).toEqual({ faces: 1, kind: 'character' });
+  expect(castOf('genshin', characters)).toEqual({ faces: 2, kind: 'character', banners: [2] });
+  expect(castOf('zenless', characters)).toEqual({ faces: 2, kind: 'cutout', banners: [2] });
+  expect(castOf('zenless', weapons)).toEqual({ faces: 1, kind: 'weapon', banners: [1] });
+  expect(castOf('genshin', chronicled)).toEqual({ faces: 1, kind: 'character', banners: [1] });
+  const [two] = stagesOf(pools, [banner('main', 'character', ['1'], 0, 50), banner('phase', 'character', ['2', '3', '4'], 0, 50)], []);
+  expect(castOf('star_rail', two).banners).toEqual([1, 3]);
 });
 
 // ---- How many fit. Sizes are in rem, as the page has them. ----
 
-const room = (faces: number, kind: 'character' | 'weapon' | 'cutout' = 'character') => ({ faces, kind });
+const room = (faces: number, kind: Cast['kind'] = 'character', banners = [faces]): Cast => ({ faces, kind, banners });
 const genshin = [room(2), room(2, 'weapon'), room(1), room(1)];
 const zenless = [room(2, 'cutout'), room(2, 'weapon'), room(1, 'cutout'), room(1, 'weapon')];
 /** The space of the stages in a window, in rem. */
@@ -108,4 +110,51 @@ test('a stage needs more room for more faces, less for a weapon than for a paint
   expect(roomOf(room(2), 50)).toBeGreaterThan(roomOf(room(1), 50));
   expect(roomOf(room(1), 50)).toBeGreaterThan(roomOf(room(1, 'weapon'), 50));
   expect(roomOf(room(2), 50, true)).toBeLessThan(roomOf(room(2), 50));
+});
+
+test('the chosen stage keeps its dial beside the art, whoever stands next to it', () => {
+  // A stage less wide than 1.2 times its height puts the dial under the art, and would be the smaller-looking one of two.
+  const pools = [room(2, 'cutout'), room(2, 'weapon'), room(1, 'cutout'), room(1, 'weapon')];
+  for (const size of [[1920, 1080], [2560, 1080], [2560, 1440], [3440, 1440], [3840, 1600], [3840, 2160], [5120, 1440]] as const) {
+    const { width, height } = space(size);
+    for (let chosen = 0; chosen < pools.length; chosen++) {
+      const row = beside(pools, chosen, { width, height });
+      const share = roomOf(pools[chosen], height) / row.reduce((all, i, n) => all + roomOf(pools[i], height, n > 0), 0);
+      if (row.length > 1) expect(share * (width - 2 * (row.length - 1)), `${size}, pool ${chosen}`).toBeGreaterThanOrEqual(1.2 * height);
+    }
+  }
+});
+
+// ---- An upright window has its room above and below. ----
+
+test('two paintings of two banners stand one over the other in an upright window, and two figures beside each other', () => {
+  expect(inLines(room(2, 'character', [1, 1]))).toBe(true); // they are wider than high
+  expect(inLines(room(2, 'cutout', [1, 1]))).toBe(false); // people who stand are not
+  expect(inLines(room(2, 'weapon', [1, 1]))).toBe(false);
+  expect(inLines(room(4, 'weapon', [1, 3]))).toBe(true); // four in one row would be small
+  expect(inLines(room(2, 'character', [2]))).toBe(false); // one banner is one line
+  expect(inLines(room(4, 'cutout', [4]))).toBe(false);
+});
+
+const upright = [[1080, 1920], [1440, 2560], [2160, 3840]] as const;
+
+test('an upright window shows the next pool under a stage that does not fill it', () => {
+  const pools = [room(2, 'cutout'), room(2, 'weapon'), room(1, 'cutout'), room(1, 'weapon')];
+  for (const size of upright) {
+    expect(below(pools, 0, space(size)).slice(0, 2), String(size)).toEqual([0, 1]);
+    expect(below(pools, 1, space(size)).slice(0, 2), String(size)).toEqual([1, 2]);
+    expect(below(pools, 3, space(size)).slice(0, 2), String(size)).toEqual([3, 0]); // after the last comes the first
+    expect(below(pools, 2, space(size)), String(size)).toEqual([2]); // one person alone fills it
+  }
+});
+
+test('a stage that fills an upright window has it to itself', () => {
+  const pools = [room(2, 'character', [1, 1]), room(4, 'character', [1, 3]), room(1)];
+  for (const size of upright) for (let i = 0; i < pools.length; i++) expect(below(pools, i, space(size)), `${size}, pool ${i}`).toEqual([i]);
+  expect(below([room(4, 'weapon', [1, 3]), room(1)], 0, space([1080, 1920]))).toEqual([0]);
+});
+
+test('a window that is not much higher than wide shows one stage', () => {
+  expect(below([room(2, 'cutout'), room(2, 'weapon')], 0, space([960, 1008]))).toEqual([0]);
+  expect(below([room(2, 'weapon'), room(1)], 0, { width: 0, height: 0 })).toEqual([0]); // a window that is not shown yet
 });

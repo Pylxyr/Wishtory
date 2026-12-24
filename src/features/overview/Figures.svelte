@@ -3,7 +3,7 @@
   // banner it is the last 5★ that came out of this pool, and before the banners are known the emblem of the game.
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
-  import { alwaysOpen, groupsOf, type Stage } from '../../lib/domain/stage';
+  import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
   import { duration } from '../../lib/domain/time';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
@@ -17,13 +17,13 @@
   const nameOf = (id: string) => catalog.itemById(id)?.name;
   const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) ?? `New ${session.info.r5}` }))
     : [{ id: last?.item_id ?? '', name: last?.name ?? '' }]);
-  const groups = $derived(groupsOf(stage.featured));
+  const groups = $derived(groupsOf(stage.featured)), cast = $derived(castOf(session.game, stage));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
   const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
   const next = $derived(nextWords(stage.next, clock.now, nameOf));
 </script>
 
-<div class={['figures', { crowd: faces.length > 2, split: faces.length > 2 && groups.length > 1 }]} style:--faces={faces.length} style:--groups={groups.length}>
+<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} style:--faces={faces.length} style:--groups={groups.length}>
   {#each faces as face, i (i)}
     <div class="face" style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
@@ -52,6 +52,7 @@
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   /* The art leans toward the pointer, at most six pixels. */
   .place { min-width: 0; min-height: 0; translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
+  .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
   .who { position: relative; top: var(--display-shift); padding: 0 var(--space-1); font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); text-wrap: balance; }
   p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); text-wrap: balance; }
   .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
@@ -62,7 +63,7 @@
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container stage (aspect-ratio < 0.8) {
-    .figures { --stretch: 2; --reach: 0.04; }
+    .figures { --stretch: 2; --reach: 0.016; } /* with the lean it stays inside the gutter of every window */
     .split { --stretch: 1.8; --reach: 0; grid-template: repeat(var(--groups), minmax(0, 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
     .split .face { grid-area: var(--line) / var(--col) / span 2 / span var(--span); }
     .split .banner { grid-area: var(--line) / 1 / auto / -1; margin-bottom: var(--space-3); }

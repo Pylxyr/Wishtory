@@ -38,6 +38,7 @@
     --dial: min(56cqh, 28cqw, 36rem); --least: 16.5rem;
     display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), var(--least)); column-gap: var(--space-5); height: 100%;
   }
+  .aside .inside { grid-template-rows: auto minmax(0, 1fr); row-gap: var(--space-2); }
   .instead .inside { --least: min(40cqw, 22rem); }
   .alone .inside { grid-template-columns: minmax(0, 1fr); }
   .wait { display: grid; align-content: center; justify-items: center; gap: var(--space-3); }
@@ -48,7 +49,7 @@
   }
   /* Where the page scrolls, how to begin comes before who is on. */
   @container page (width < 46rem) { .instead .inside { grid-template-rows: auto minmax(0, 1fr); } }
-  h2 { justify-self: center; }
+  h2 { grid-column: 1 / -1; justify-self: center; }
   h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
   h2 button:hover { background: var(--hover); }
 </style>

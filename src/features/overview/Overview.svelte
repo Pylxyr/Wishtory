@@ -1,7 +1,7 @@
 <script lang="ts">
   // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
   import { artUrls } from '../../lib/domain/art';
-  import { beside, castOf, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
+  import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { motionOn } from '../../lib/motion';
   import { measureArt } from '../../lib/scene';
@@ -25,10 +25,14 @@
   });
   const choose = (pool: PoolKey) => { prefs.poolOf[session.game] = pool; };
 
-  let width = $state(0), height = $state(0);
+  let clientWidth = $state(0), clientHeight = $state(0);
   const casts = $derived(stages.map((stage) => castOf(session.game, stage)));
-  const tall = $derived(height / rem.px);
-  const row = $derived(stages.length ? beside(casts, chosen, { width: width / rem.px, height: tall }) : []);
+  /** The room of the stages, in rem. Where it is much higher than wide they stand under each other. */
+  const room = $derived({ width: clientWidth / rem.px, height: clientHeight / rem.px });
+  const upright = $derived(isUpright(room));
+  const row = $derived(stages.length ? (upright ? below : beside)(casts, chosen, room) : []);
+  /** What a stage takes of that room, next to the others. */
+  const share = (i: number, aside = false) => (upright ? heightOf(casts[i], room.width, aside) : roomOf(casts[i], room.height, aside));
 
   /** Where the pointer is, from -1 to 1 across the window. The art leans that way. */
   let lean = $state.raw({ x: 0, y: 0 });
@@ -65,13 +69,13 @@
         {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh && !library.error} />{/snippet}
       </Tabs>
     </div>
-    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth={width} bind:clientHeight={height}>
+    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { upright, crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth bind:clientHeight>
       <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
-      <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={roomOf(casts[chosen], tall)}>
+      <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
         <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />
       </div>
       {#each row.slice(1) as i (tabs[i].id)}
-        <section aria-label={tabs[i].label} style:--room={roomOf(casts[i], tall, true)} style:max-width="{tall * 1.15}rem">
+        <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
           <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => choose(tabs[i].id) }} />
         </section>
       {/each}
@@ -93,5 +97,6 @@
   @container page (width < 46rem) { .crowd { min-height: 36rem; } }
   @container page (width < 33rem) { .stages { min-height: 38rem; } }
   @container page (width < 46rem) { .fresh { min-height: 48rem; } }
-  .chosen, section { flex: var(--room) 1 0; min-width: 0; }
+  .chosen, section { flex: var(--room) 1 0; min-width: 0; min-height: 0; }
+  .upright { flex-direction: column; }
 </style>

@@ -6,7 +6,7 @@
   import { artUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
   import { motionOn } from '../motion/preference';
-import { measureArt } from '../scene/measure';
+  import { measureArt } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
@@ -103,7 +103,7 @@ import { measureArt } from '../scene/measure';
    */
   .painting {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
-    inset: auto calc(var(--reach, 0) * -100cqw) 0; height: var(--tall);
+    inset: auto calc(var(--reach, 0) * -100cqw) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
     mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
   }
   :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
