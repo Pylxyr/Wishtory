@@ -16,7 +16,8 @@
 
   let dialog = $state(false), closed = $state(0), long = $state(false), locked = $state(false);
   let nickname = $state('Lumine'), passphrase = $state('four words of mine'), copies = $state<number | null>(1), wrong = $state('http://example.com'), search = $state('');
-  let problem = $state<string | null>('Paste the whole address, starting with https://.');
+  const address = (v: string) => (v.startsWith('https://') ? null : 'This does not begin with https://. Paste the whole address.');
+  let problem = $state<string | null>(address(''));
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -51,7 +52,7 @@
     <div class="row">
       <Menu label="Example" items={[
         { label: 'Furina', checked: picked === 'Furina', onselect: () => { picked = 'Furina'; } },
-        { label: 'Raiden Shogun', detail: 'With a second line', checked: picked === 'Raiden Shogun', onselect: () => { picked = 'Raiden Shogun'; } },
+        { label: 'Raiden Shogun', value: '1,200 pulls', detail: 'With a second line', checked: picked === 'Raiden Shogun', onselect: () => { picked = 'Raiden Shogun'; } },
         { label: 'Not possible now', detail: 'After the refresh that is running', disabled: true, onselect: () => {} },
         { label: 'Open a dialog', icon: 'info', separate: true, onselect: () => { dialog = true; } }
       ]}>
@@ -71,7 +72,7 @@
   <Panel title="Fields">
     <div class="row">
       <TextField label="Nickname" hint="Up to 40 characters." maxlength={40} bind:value={nickname} />
-      <TextField label="History link" bind:error={problem} bind:value={wrong} check={(v) => (v.startsWith('https://') ? null : 'Paste the whole address, starting with https://.')} />
+      <TextField label="Address" bind:error={problem} bind:value={wrong} check={address} />
       <TextField label="Search" type="search" bind:value={search} />
       <TextField label="Passphrase" type="password" hint="At least 12 characters." bind:value={passphrase} />
       <NumberField label="Copies" max={7} bind:value={copies} />
@@ -171,7 +172,7 @@
 
   <Panel title="Notices">
     <div class="stack">
-      <Notice>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}</Notice>
+      <Notice strip>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}{#snippet end()}<Button small kind="quiet" icon="down">2 more</Button>{/snippet}</Notice>
       <Notice kind="ok" onclose={() => {}}>10 new pulls saved.</Notice>
       <Notice kind="error" title="Genshin could not be refreshed" onclose={() => {}}>The sign-in in the history link has ended.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
       <Skeleton height={3} />

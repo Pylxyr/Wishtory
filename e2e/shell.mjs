@@ -274,7 +274,8 @@ check('a switch and the buttons of a message stand at the edge of their box', { 
     const right = (e) => e.getBoundingClientRect().right;
     return [
       ...[...document.querySelectorAll('.switch')].map((s) => inner(s.closest('.panel')) - right(s.querySelector('.track'))),
-      ...[...document.querySelectorAll('.notice .actions')].map((a) => right(a.closest('.content')) - right(a))
+      // In a strip the buttons follow the words, and what opens the others stands at the edge.
+      ...[...document.querySelectorAll('.notice:not(.strip) .actions, .notice.strip .end')].map((a) => right(a.closest('.content')) - right(a))
     ].map(Math.round);
   });
   assert.ok(gaps.length >= 5, String(gaps));

@@ -6,8 +6,8 @@ Svelte 5 with runes, TypeScript and plain CSS. No router, no component library, 
 
 | Folder | What is in it |
 | :--- | :--- |
-| `App.svelte`, `shell/` | The frame around every page: game rail, page bar, account menu, messages above the page, shortcuts |
-| `features/<page>/` | One folder per page, and `refresh/` for the refresh strip and the link dialog. Parts only one page needs stay in its folder |
+| `App.svelte`, `shell/` | The frame around every page: game rail, page bar, account menu, the message above the page, the outline while a page loads, shortcuts |
+| `features/<page>/` | One folder per page, and `refresh/` for the link dialog. Parts only one page needs stay in its folder |
 | `lib/ui/` | Primitives every page shares |
 | `lib/state/` | Stores: what the app knows and which page is open |
 | `lib/domain/` | Rules without a screen: pity, banner times, search, CSV, themes, picture addresses. Pure functions with tests |
@@ -90,14 +90,14 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | Store | For example |
 | :--- | :--- |
 | `session`: the open game, page and account | `session.info.name`, `session.accountName`, `session.openPage('history')`, `session.pickAccount(uid)` |
-| `library`: what is saved about the open account | `library.pity`, `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
+| `library`: what is saved about the open account | `library.pity`, `library.pool` (the pool that is looked at), `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
 | `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status`. The two lists of banners are `null` until they are there, which does not mean that no banner runs |
 | `clock`: the time to count from | `duration(banner.end - clock.now)` moves by itself; never use `Date.now()` in a template |
 | `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.openLink()`, `refresh.state.phase`, `refresh.highlights` |
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
 | `toasts`: short messages | `toasts.ok('Nickname saved.')`, `catch (e) { toasts.error(e); }` |
 | `theme`: the colours in use, where CSS cannot reach | `theme.colours.accent`, `theme.dark` |
-| `scenery`: what the backdrop takes from the page | `scenery.light(session.game, hues)` |
+| `scenery`: what the backdrop takes from the page | `$effect(() => scenery.stage(ids))` lights the scene in the colours of who is on stage. Its warmth follows `library.pool` by itself |
 | `pictures`: which picture addresses work | `pictures.best(artUrls(item))`, then tell it `loaded(url)` or `failed(url)` |
 
 `library` asks for a field when it is first read and answers `null` until it is there. It keeps answers under the account they belong to, so a page never has to check whether an answer is still wanted:
@@ -118,7 +118,7 @@ What the backend sends is held raw: replace it, never change it in place.
 
 A 5★ or 4★ in these answers has no id, and one ten-pull can bring the same one twice in the same second. A list keyed by name and time then breaks the page. Number them instead: `{#each pool.recent_fives as star, i (pool.five_stars - i)}`, which also stays the same when a new one comes in front. A row of the history has its `id`.
 
-`prefs.poolOf` is the pool last looked at, which the game may not have any more: use it only if `library.pity` lists it. `prefs.pullsToSpend` is how many pulls a person says they could make now, and is missing until they typed it in. `PullsSaved` below asks for it.
+`prefs.poolOf` is the pool last looked at: set it when another one is chosen. To read it use `library.pool`, because the game may not have that pool any more. `prefs.pullsToSpend` is how many pulls a person says they could make now, and is missing until they typed it in. `PullsSaved` below asks for it.
 
 ## Words and figures
 
@@ -151,7 +151,7 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svelte`, uses each one. Every size they take is in `rem`, so `height={2.75}` is the 44 pixels of a control and grows with the window.
 
 ```svelte
-<Button kind="primary" onclick={save}>Save nickname</Button>       <!-- also plain, quiet, danger; small, icon, busy -->
+<Button kind="primary" onclick={save}>Save nickname</Button>       <!-- also plain, quiet, danger; small, icon, busy; icon="down" stands after the words -->
 <IconButton icon="copy" label="Copy the link" keys="Ctrl+C" onclick={copy} />   <!-- the label is also its tooltip -->
 <button {@attach tip('Honkai: Star Rail', { keys: 'Ctrl+2' })}>SR</button>      <!-- a tooltip for anything else; never `title` -->
 <TextField label="Nickname" hint="Shown in place of the UID." check={wrong} bind:error bind:value={name} />
@@ -176,11 +176,11 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Art id={item.id} name={item.name} reach={0.14} />                 <!-- the large picture; fills its place, which needs a width and a height -->
 <Panel title="Backups">…</Panel>
 <Facts facts={[{ name: 'Version', value: '0.9.0' }, { name: 'New version', value: link }]} />   <!-- a value may be a snippet; null leaves it out -->
-<Notice kind="ok" onclose={hide}>120 pulls added.</Notice>
+<Notice kind="error" title="The file could not be read" onclose={hide}>Check that it is still there.</Notice>   <!-- also info, ok -->
 <EmptyState title="No pulls yet">Refresh to read them from the game.</EmptyState>
 <Skeleton height={3} />
 
-<Menu label="Export" items={[{ label: 'UIGF', onselect: save }]}>
+<Menu label="Export" items={[{ label: 'UIGF', value: '1,200 pulls', detail: 'For other trackers', onselect: save }]}>
   {#snippet trigger(props)}<Button {...props} icon="down">Export</Button>{/snippet}
 </Menu>
 
@@ -199,7 +199,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 </SidePanel>
 ```
 
-Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
+Menu, tabs, tooltip, dialog and messages bring their keyboard handling and give focus back or hand it on. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
 
 - **Dials.** `counterOf(pool)` in `lib/domain/dial` gives `pity` and `atLeast`, and says no more than the saved pulls prove: "at least 12" where the run began before them, "?" where pulls are missing after the last one, and a plain empty dial for a pool without a pull. Never hand on `pool.pity` by itself. `fours` are the pulls of the run that gave a 4★. The dial does not say whether the next 5★ is guaranteed; that stands next to it, in words.
 - **Art.** `reach` lets painted scenery spill over each side, as a share of the width of its place; leave it out where nothing may lie under it. A small picture or none at all stands in the game's emblem, so there is never a hole to fill. A change keeps the old picture until the new one can be drawn. `alone` where no name stands next to it. `game` on all three is only for something of another game than the open one.
@@ -207,7 +207,15 @@ Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back
 - **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done. `onclose` runs once each time it closes, also when a button only set `open` to false: forget there what was typed.
 - **Tabs.** The element they change has `id={controls}`, `role="tabpanel"` and `aria-labelledby="{controls}-tab-{selected}"`.
 - **Side panel.** It fills the height it is given, so its parent needs one: `height: 100%` on a page. Opening it makes the list narrower; bring the chosen item back into view if it moved. In little room it covers the list.
-- **Errors.** `toasts.error(e)` stays until it is closed, and offers "Copy error details" when the cause is not one the person can put right. For a button of your own there is `copyErrorDetails(problem)` in `lib/state`; it leaves out links and account numbers. Other toasts go after ten seconds, so nothing that must be read belongs in one.
+- **Messages.** Three places, by what a person has to do about it:
+
+  | What it is | Where |
+  | :--- | :--- |
+  | It went well, or is good to know | `toasts.ok(…)`, `toasts.info(…)`: in the corner, gone after ten seconds. Nothing that must be read belongs there |
+  | Something the person just did went wrong | `toasts.error(e)`, or a `Notice` next to the thing itself, such as in its panel. Both stay until they are closed. A toast offers "Copy error details" when the cause is not one the person can put right; for a button of your own there is `copyErrorDetails(problem)` in `lib/state`, which leaves out links and account numbers |
+  | It concerns the whole app: figures that cannot be read, a refresh that runs or failed | The strip above the page, from the list in `shell/messages.svelte.ts`. One at a time, the most urgent first, the others behind "2 more". A page adds nothing there |
+
+  A `Notice` is read out by itself. Where several can come and go, give their box `aria-live="polite"` and keep the box when it is empty: the box then does the reading, and the notices in it know that they must not. Never put `role="alert"` or `role="status"` around or inside one.
 - **Waiting.** `Skeleton` and the `busy` button show themselves only after 100 ms. Use a `Skeleton` as large as what will stand there, never a spinner for a page.
 
 ## How a page is laid out
