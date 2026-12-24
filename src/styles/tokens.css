@@ -18,8 +18,8 @@
 
   /* What lies behind a 5★ and a 4★. In light looks `--gold` is dark enough to read, and a wash of it would be brown. */
   --gold-wash: color-mix(in srgb, #f2bd4b 22%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 22%, transparent);
-  /* The same gold, strong enough for a thin line: the ticks of a dial that lie in soft pity. */
-  --gold-soft: color-mix(in srgb, #f2bd4b 42%, transparent);
+  /* The ticks of a dial that lie in soft pity, which must be seen coming: 3:1 on the bare backdrop. */
+  --gold-soft: color-mix(in srgb, #f2bd4b 46%, transparent);
 
   /* Type. Three sizes for text: what a page says is 16 or 14, never 12, which is for times, notes and keys. Titles grow from
      16 in steps of 1.2. Three weights: 400 for text, 500 for what can be chosen, 600 for labels and what is chosen.
@@ -56,7 +56,7 @@
 :root[data-mode='light'] {
   --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07);
   --gold-wash: color-mix(in srgb, #f2bd4b 50%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 38%, transparent);
-  --gold-soft: color-mix(in srgb, #d99a1c 55%, transparent);
+  --gold-soft: #ad7000;
 }
 
 /* The frame has three widths: wide from 1280, medium, and narrow below 900. The smallest window is 640 by 480; below that it
