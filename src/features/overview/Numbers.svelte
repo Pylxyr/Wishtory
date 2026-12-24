@@ -7,10 +7,11 @@
   import { planNotes } from '../../lib/domain/plan';
   import { accountKey, library, prefs, session } from '../../lib/state';
   import { Dial, Explain, Guarantee, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
+  import { nameOf } from './names';
   import { chanceWords, fourWords, missingWords, softPityWords } from './words';
 
-  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; aside: boolean; nameOf: (id: string) => string | undefined }
-  let { pool, fours, lastShown, aside, nameOf }: Props = $props();
+  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; aside: boolean }
+  let { pool, fours, lastShown, aside }: Props = $props();
 
   const star = $derived(session.info.r5);
   const soft = $derived(softPityWords(pool)), missing = $derived(missingWords(pool)), four = $derived(fourWords(session.game, pool));
@@ -31,7 +32,8 @@
     </div>
     {#if !aside}
       <div class="saved">
-        <p>With <PullsSaved hideLabel /> pulls saved</p>
+        <!-- The field says "Pulls saved" by itself to who hears it. -->
+        <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
         <p class="chance" aria-live="polite">
           {#if chance}<b>{chance.chance}</b> <span class="of">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
@@ -46,7 +48,7 @@
       {#if four || fours.length}
         <div class="fours">
           {#if four}<span class="small">{four}</span>{/if}
-          {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id) ?? ''} rank={4} size={2} alone />{/each}</span>{/if}
+          {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id, 4)} rank={4} size={2} alone />{/each}</span>{/if}
         </div>
       {/if}
     {/if}
@@ -60,6 +62,7 @@
   .dial > div { width: min(100cqw, 100cqh); }
   .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
   .says { display: grid; justify-items: center; gap: var(--space-1); }
+  .says :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
   p { text-wrap: balance; }
   .headline { font-size: var(--size-h2); line-height: 1.25; }
   .headline.gold { font-weight: 600; }
@@ -84,9 +87,15 @@
   @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container stage (aspect-ratio < 1.2) {
-    .numbers { grid-template: auto / var(--dial) minmax(0, max-content); justify-content: center; align-items: center; gap: var(--space-6); height: auto; text-align: left; }
+    .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; text-align: left; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
     .row, .fours { justify-content: start; }
+  }
+  /* Too narrow for both, as in a small window that was zoomed in: the page scrolls there, so the words go below. */
+  @container stage (width < 30rem) {
+    .numbers { --dial: min(60cqw, 14rem); grid-template: auto auto / minmax(0, 1fr); gap: var(--space-4); text-align: center; }
+    .words, .says, .last { justify-items: center; }
+    .row, .fours { flex-wrap: wrap; justify-content: center; }
   }
 </style>

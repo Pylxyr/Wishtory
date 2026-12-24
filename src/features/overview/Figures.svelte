@@ -7,6 +7,7 @@
   import { duration } from '../../lib/domain/time';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
+  import { nameOf } from './names';
   import { nextWords } from './words';
 
   interface Props { stage: Stage; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
@@ -14,13 +15,12 @@
 
   const last = $derived(catalog.running || catalog.error ? newest : null);
   const poolName = $derived(catalog.pools.find((pool) => pool.key === stage.pool)?.label);
-  const nameOf = (id: string) => catalog.itemById(id)?.name;
-  const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) ?? `New ${session.info.r5}` }))
+  const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) }))
     : [{ id: last?.item_id ?? '', name: last?.name ?? '' }]);
   const groups = $derived(groupsOf(stage.featured)), cast = $derived(castOf(session.game, stage));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
   const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
-  const next = $derived(nextWords(stage.next, clock.now, nameOf));
+  const next = $derived(nextWords(stage.next, clock.now, (id) => catalog.itemById(id)?.name));
 </script>
 
 <div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} style:--faces={faces.length} style:--groups={groups.length}>
@@ -60,6 +60,7 @@
   .time { color: var(--text); font-size: var(--size-h3); }
   .next { color: var(--muted); font-size: var(--size-small); }
   @container stage (width < 60rem) or (height < 40rem) { .crowd .who { font-size: var(--size-h3); } }
+  @container stage (width < 20rem) { .who { font-size: var(--size-h3); } .crowd .who { font-size: var(--size-small); } }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container stage (aspect-ratio < 0.8) {

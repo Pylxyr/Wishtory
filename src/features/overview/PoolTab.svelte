@@ -6,6 +6,7 @@
   import { alwaysOpen, type Stage } from '../../lib/domain/stage';
   import { catalog, clock, session } from '../../lib/state';
   import { ItemIcon, MiniDial, Skeleton } from '../../lib/ui';
+  import { nameOf } from './names';
   import { shortPool, timeLeft } from './words';
 
   interface Props {
@@ -30,7 +31,7 @@
 </span>
 {#if stage.featured.length}
   <span class="faces">
-    {#each stage.featured as { id } (id)}<ItemIcon {id} name={catalog.itemById(id)?.name ?? ''} rank={5} size={2} alone />{/each}
+    {#each stage.featured as { id } (id)}<ItemIcon {id} name={nameOf(id)} rank={5} size={2} alone />{/each}
   </span>
 {/if}
 

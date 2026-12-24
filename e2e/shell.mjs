@@ -1,70 +1,21 @@
 // Checks what every page stands on, in a real browser on the mock: moving between games, accounts and pages, the
-// keyboard, and focus. Run `npm run e2e:shell`; words after `--` run only the checks whose name has them, and E2E_URL
-// uses a server that is already running. E2E_SLOTS=4 leaves more of the PC to others.
+// keyboard, and focus. Run `npm run e2e:shell`; checks.mjs says what else it understands.
 import assert from 'node:assert/strict';
-import { availableParallelism } from 'node:os';
-import { atEverySize, misfits, openBrowser, startApp } from './harness.mjs';
-
-const app = await startApp();
-let failed = 0;
-
-const queue = [];
-/** Puts a check in line. Each opens a browser of its own, so they run side by side; `slots` is how much of the PC one takes. */
-const later = (name, slots, run) => queue.push({ name, slots, run });
-
-/** A check in a window of its own. */
-const check = (name, { query = '', mock, ...options }, run) => later(name, 1, async (shot) => {
-  const { browser, page, errors } = await openBrowser({ init: mock, ...options });
-  try {
-    await page.goto(`${app.url}/${query}`);
-    await page.locator('#page h2').first().waitFor();
-    await run(page);
-    assert.deepEqual(errors, []);
-  } catch (e) {
-    await page.screenshot({ path: shot }).catch(() => {});
-    throw e;
-  } finally { await browser.close(); }
-});
-
-/** Runs what is in line, the large ones first so that none is left over at the end. */
-async function runAll(only) {
-  const waiting = queue.filter(({ name }) => name.includes(only)).sort((a, b) => b.slots - a.slots);
-  const running = new Set();
-  let free = Math.max(3, Number(process.env.E2E_SLOTS) || Math.min(8, availableParallelism() >> 1));
-  while (waiting.length || running.size) {
-    const next = waiting.findIndex(({ slots }) => slots <= free);
-    if (next < 0) { await Promise.race(running); continue; }
-    const [{ name, slots, run }] = waiting.splice(next, 1);
-    free -= slots;
-    const done = run(`e2e/out/failed-${queue.findIndex((q) => q.name === name) + 1}.png`).then(
-      () => console.log(`ok   ${name}`),
-      (e) => { failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 20).join('\n     ')}`); }
-    ).then(() => { free += slots; running.delete(done); });
-    running.add(done);
-  }
-}
+import { app, becomes, check, finish, later } from './checks.mjs';
+import { atEverySize, misfits } from './harness.mjs';
 
 const tab = (page, name) => page.getByRole('tablist').first().getByRole('tab', { name });
 const heading = (page) => page.locator('main h1').first();
 const focused = (page) => page.evaluate(() => { const e = document.activeElement; return e.id || e.getAttribute('aria-label') || e.textContent.trim(); });
 /** How often the page has called a command. */
 const calls = (page, cmd) => page.evaluate((cmd) => window.__wishtoryCalls.filter((c) => c.cmd === cmd).length, cmd);
-/** Waits for what `read` gives to become `value`. */
-async function becomes(read, value) {
-  let last;
-  for (let i = 0; i < 80; i++) {
-    last = await read();
-    if (JSON.stringify(last) === JSON.stringify(value)) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  assert.deepEqual(last, value);
-}
-
 check('every page can be reached and shows itself', {}, async (page) => {
-  for (const name of ['History', 'Insights', 'Collection', 'Overview']) {
+  for (const name of ['History', 'Insights', 'Collection']) {
     await tab(page, name).click();
     await becomes(() => page.locator('#page h2').first().textContent(), name);
   }
+  await tab(page, 'Overview').click();
+  await page.getByRole('tablist', { name: 'Banners of Genshin Impact' }).waitFor();
   await page.getByRole('button', { name: /^Open settings/ }).click();
   await becomes(() => heading(page).textContent(), 'Wishtory');
   for (const [name, title = name] of [['Import and export'], ['Accounts'], ['Settings', 'Look'], ['About']]) {
@@ -291,8 +242,9 @@ check('tabs work with the keyboard', {}, async (page) => {
   await page.keyboard.press('ArrowRight');
   await becomes(() => focused(page), 'page-tab-overview');
   await becomes(() => tab(page, 'Overview').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.getByRole('tab', { selected: true }).count(), 1);
-  assert.equal(await page.locator('[role=tab][tabindex="0"]').count(), 1);
+  const pages = page.getByRole('tablist').first();
+  assert.equal(await pages.getByRole('tab', { selected: true }).count(), 1);
+  assert.equal(await pages.locator('[role=tab][tabindex="0"]').count(), 1);
   assert.equal(await page.locator('#page').getAttribute('aria-labelledby'), 'page-tab-overview');
 });
 
@@ -793,7 +745,4 @@ check('numbers count to the right end', { query: '?gallery' }, async (page) => {
   await becomes(() => number.textContent(), '1,234');
 });
 
-await runAll(process.argv.slice(2).join(' '));
-app.stop();
-console.log(failed ? `${failed} failed` : 'all passed');
-process.exit(failed ? 1 : 0);
+await finish();

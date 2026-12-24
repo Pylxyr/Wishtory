@@ -1,5 +1,6 @@
 <script lang="ts">
   // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
+  import { tick } from 'svelte';
   import { artUrls } from '../../lib/domain/art';
   import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
@@ -24,6 +25,12 @@
     return Math.max(0, at(prefs.poolOf[session.game]) < 0 ? at('character') : at(prefs.poolOf[session.game]));
   });
   const choose = (pool: PoolKey) => { prefs.poolOf[session.game] = pool; };
+  /** Chooses a stage beside the chosen one. It leaves its place then, and focus with it goes to its tab. */
+  async function bring(pool: PoolKey) {
+    choose(pool);
+    await tick();
+    document.getElementById(`pool-stage-tab-${pool}`)?.focus();
+  }
 
   let clientWidth = $state(0), clientHeight = $state(0);
   const casts = $derived(stages.map((stage) => castOf(session.game, stage)));
@@ -76,7 +83,7 @@
       </div>
       {#each row.slice(1) as i (tabs[i].id)}
         <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
-          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => choose(tabs[i].id) }} />
+          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
         </section>
       {/each}
     </div>
@@ -95,7 +102,7 @@
   .stages { display: flex; gap: var(--space-6); min-height: 21rem; }
   @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
   @container page (width < 46rem) { .crowd { min-height: 36rem; } }
-  @container page (width < 33rem) { .stages { min-height: 38rem; } }
+  @container page (width < 33rem) { .stages { min-height: 58rem; } }
   @container page (width < 46rem) { .fresh { min-height: 48rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; min-height: 0; }
   .upright { flex-direction: column; }

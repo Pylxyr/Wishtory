@@ -52,8 +52,8 @@
   async function frame(img: HTMLImageElement, url: string) {
     const measured = await Promise.race([measureArt(url), new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
     const { x0, y0, x1, y1 } = measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
-    const sizes = { wide: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-    for (const [name, size] of Object.entries(sizes)) img.style.setProperty(`--${name}`, String(size));
+    const box = { ratio: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, bottom: y1 };
+    for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
   }
 
   /** What is there when the page opens and was seen before does not fade in again. */
@@ -63,7 +63,7 @@
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
     if (artShape(url) === 'thing') await frame(img, url);
     pictures.loaded(url);
-    if (url === wanted) shown = { url, who };
+    if (img.isConnected && url === wanted) shown = { url, who }; // the place itself can be gone by now
   }
   /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
   const wantedAgain = (url: string) => (img: HTMLImageElement) => {
@@ -114,16 +114,18 @@
 
   .figure { inset: 0 calc(var(--reach, 0) * -100cqw); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
-  /* What is measured of it stands on the ground too, close to its name. */
+  /* What is measured of it stands on the ground too, close to its name. The empty rest of the file must not make a page scroll. */
+  .thing { overflow: clip; overflow-clip-margin: var(--space-4); }
   .thing img {
-    left: 50%; top: 100%; height: min(100cqh / var(--high, 1), 100cqw / var(--wide, 1));
-    translate: calc(-100% * var(--x, 0.5)) calc(-100% * (var(--y, 0.5) + var(--high, 1) / 2));
+    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), 100cqw / var(--box-ratio, 1));
+    translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
   }
 
-  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. */
+  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. Both stand on the
+     ground as well: in a high place a picture in the middle would leave its name far below. */
   .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
-  .emblem { position: absolute; inset: 0; margin: auto; width: var(--emblem); aspect-ratio: 1; }
-  .small img { inset: 0; margin: auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  .emblem { position: absolute; inset: auto 0 0; margin: 0 auto; width: var(--emblem); aspect-ratio: 1; }
+  .small img { inset: auto 0 calc(var(--emblem) * 0.19); margin: 0 auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
   /* Some of Genshin's icons are cut off square in the file, so the ring of the emblem holds them. */
   .genshin.small img { border-radius: 50%; }
 </style>

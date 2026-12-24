@@ -1,0 +1,370 @@
+// Checks the Overview in a real browser on the mock: what it says of every account, pictures that come late or never, a
+// banner that ends, the keyboard, and one screen without scrolling in every window. Run `npm run e2e:overview`; checks.mjs
+// says what else it understands.
+import assert from 'node:assert/strict';
+import { app, becomes, check, finish, later } from './checks.mjs';
+import { atEverySize, misfits, SIZES, sleep } from './harness.mjs';
+
+const GAMES = ['genshin', 'star_rail', 'zenless'];
+const at = (game, more = {}) => ({ store: { 'wishtory.game': game }, ...more });
+
+const strip = (page) => page.getByRole('tablist', { name: /^Banners of/ });
+const pool = (page, name) => strip(page).getByRole('tab', { name: new RegExp(` ${name} `) });
+const stage = (page) => page.getByRole('tabpanel').last();
+/** Who stands on the chosen stage, by name. */
+const who = (page) => stage(page).getByRole('heading', { level: 2 }).allTextContents();
+/** What stands in each place of the chosen stage: the picture that is seen ("full/danica.png"), or the letter of the emblem. */
+const seen = (page) => stage(page).locator('.art').evaluateAll((all) => all.map((art) =>
+  art.querySelector('.picture.visible img')?.src.split('/').slice(-2).join('/') ?? art.querySelector('.emblem')?.textContent.trim() ?? null));
+const PEOPLE = ['full/anastasya.png', 'full/danica.png'], THINGS = ['weapons/silverdawn.png', 'weapons/torrents_of_spring.png'];
+const words = (page) => stage(page).innerText();
+const says = async (page, text) => { await stage(page).getByText(text).first().waitFor(); };
+const saysNot = async (page, text) => assert.doesNotMatch(await words(page), text);
+/** The numbers are there, so what is not on the page will not come either. */
+const ready = (page) => stage(page).getByRole('img', { name: /pulls/ }).first().waitFor();
+const openAccount = async (page, name) => {
+  await page.getByRole('button', { name: 'Account', exact: false }).first().click();
+  await page.getByRole('menuitemradio', { name: new RegExp(name) }).click();
+};
+
+check('the strip tells of every pool how far it is, whether the next one is guaranteed, and for how long it is on', { width: 1920, height: 1080 }, async (page) => {
+  const tabs = () => strip(page).getByRole('tab').evaluateAll((all) => all.map((tab) => [
+    tab.querySelector('[role=img]')?.getAttribute('aria-label'), ...tab.querySelector('.words').innerText.split('\n')].join(' | ').replace(/\d+ d (\d+ h )?left/, 'N left')));
+  const told = {
+    'Genshin Impact': ['61 of 90 pulls | Character | Guaranteed | N left', '33 of 80 pulls | Weapon | 75/25 | N left', '45 of 90 pulls | Standard | Always open', '12 of 90 pulls | Chronicled | No banner now'],
+    'Honkai: Star Rail': ['78 of 90 pulls, in soft pity | Character | 50/50 | N left', '29 of 80 pulls | Light Cone | Guaranteed | N left', '7 of 90 pulls | Stellar | Always open'],
+    'Zenless Zone Zero': ['12 of 90 pulls | Exclusive | 50/50 | N left', '51 of 80 pulls | W-Engine | 75/25 | N left', '30 of 90 pulls | Standard | Always open', '8 of 80 pulls | Bangboo | Always open']
+  };
+  for (const [game, lines] of Object.entries(told)) {
+    await page.getByRole('button', { name: game }).click();
+    await becomes(tabs, lines);
+  }
+});
+
+check('a pool that is chosen takes the stage, for each game its own, and is there again the next day', { width: 1360, pictures: true }, async (page) => {
+  assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
+  await pool(page, 'Weapon').click();
+  await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
+  await says(page, 'Next 5★ is a 75/25');
+  await page.keyboard.press('Control+3');
+  await becomes(() => who(page), ['Sunbringer', 'Robin']);
+  await page.reload();
+  await becomes(() => who(page), ['Sunbringer', 'Robin']);
+  await page.keyboard.press('Control+1');
+  await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
+});
+
+check('the saved pulls of an account give its chance, and only its own', { width: 1360 }, async (page) => {
+  const field = stage(page).getByRole('spinbutton', { name: 'Pulls saved' });
+  await says(page, 'Enter yours to see your chance');
+  await field.fill('62');
+  await says(page, '100% chance'); // it is guaranteed and soft pity is 13 pulls away
+  await saysNot(page, /Enter yours/);
+  await pool(page, 'Weapon').click();
+  await says(page, 'of the 5★ you chose');
+  await openAccount(page, 'Aether');
+  await says(page, 'Enter yours to see your chance');
+  await openAccount(page, 'Lumine');
+  await becomes(() => field.inputValue(), '62');
+});
+
+// ---- Pictures ----
+
+/** Notes at every frame which places on the stage show neither a picture nor an emblem, and any picture of a wrong person. */
+const watch = (page) => page.evaluate(() => {
+  const holes = window.__holes = [];
+  const look = () => {
+    for (const art of document.querySelectorAll('#pool-stage .art')) {
+      const most = Math.max(0, ...[...art.querySelectorAll('.picture, .emblem')].map((one) => Number(getComputedStyle(one).opacity)));
+      if (most < 0.4) holes.push(`${art.closest('.face').textContent.trim()} at ${Math.round(performance.now())}: ${most.toFixed(2)}`);
+    }
+    if (window.__holes === holes) requestAnimationFrame(look);
+  };
+  look();
+});
+const holes = (page) => page.evaluate(() => { const all = window.__holes; window.__holes = null; return all; });
+
+for (const [how, wait] of [['before the next one has come', 0], ['while the next one fades in', 420]]) {
+  check(`a picture that changes back ${how} is the right one and leaves no hole`, { width: 1360, pictures: async () => { await sleep(300); return true; } }, async (page) => {
+    await becomes(() => seen(page), PEOPLE);
+    await sleep(400); // they have faded in
+    await watch(page);
+    await pool(page, 'Weapon').click();
+    await sleep(wait);
+    await pool(page, 'Character').click();
+    await becomes(() => seen(page), PEOPLE);
+    await becomes(() => stage(page).locator('.picture').count(), 2);
+    await becomes(() => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => getComputedStyle(one).opacity)), ['1', '1']);
+    assert.deepEqual(await holes(page), []);
+  });
+}
+
+let late = true;
+const slow = async (url) => { while (late && /full/.test(url)) await sleep(20); return true; };
+check('nobody stands under the name of somebody else for long', { width: 1360, pictures: slow, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
+  await becomes(() => seen(page), THINGS);
+  await pool(page, 'Character').click();
+  await becomes(() => who(page), ['Anastasya', 'Danica']);
+  await becomes(() => seen(page), ['A', 'D']);
+  late = false;
+  await becomes(() => seen(page), PEOPLE);
+});
+
+check('without the picture host the page stands on initials, and asks nobody twice', { width: 1360 }, async (page) => {
+  await becomes(() => seen(page), ['A', 'D']);
+  assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+  const asked = [];
+  page.on('request', (request) => { if (/enka|githubusercontent/.test(request.url())) asked.push(request.url()); });
+  await pool(page, 'Standard').click();
+  await becomes(() => seen(page), ['M']);
+  asked.length = 0;
+  await pool(page, 'Character').click();
+  await becomes(() => seen(page), ['A', 'D']);
+  assert.deepEqual(asked, []);
+});
+
+check('one picture that is refused gives way to the next best, and no others to it', { width: 1360, pictures: (url) => !/full\/danica/.test(url) }, async (page) => {
+  await becomes(() => seen(page), [PEOPLE[0], 'characters/danica.png']);
+  assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+});
+
+// ---- Time ----
+
+check('a banner that ends while the page is open leaves the stage, and the next one takes it', {
+  width: 1920, height: 1080, pictures: true,
+  mock: () => {
+    // Everything on for characters ends six seconds after the page opened. Somebody follows, and two seconds later is over too.
+    const second = (from) => new Date(Math.ceil((window.__opened + from) / 1000) * 1000).toISOString();
+    window.__opened = Date.now();
+    window.__wishtoryMock = { get_banners: async (args, real) => {
+      const list = await real(), now = Date.now(), [next] = list.banners.filter((b) => b.pool === 'character' && Date.parse(b.start) > now);
+      const last = list.banners.filter((b) => b.pool === 'character' && b !== next).at(-1);
+      list.banners = list.banners.filter((b) => b.pool !== 'character' || (Date.parse(b.start) <= now && now < Date.parse(b.end)));
+      for (const b of list.banners) if (b.pool === 'character') b.end = second(5000);
+      list.banners.push({ ...last, id: 'follows', name: 'Follows', featured_5: last.featured_5.slice(0, 1), start: second(6000), end: second(9000) });
+      return list;
+    } };
+  }
+}, async (page) => {
+  assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
+  await says(page, /^under a minute left|^1 m left|^0 m left/);
+  await says(page, /^Next comes .*, in under a minute$/);
+  await becomes(async () => (await who(page)).length, 1); // the one who follows
+  await says(page, 'Follows');
+  await pool(page, 'Character').getByText('No banner now').waitFor();
+  await says(page, 'Your last 5★ here, after 67 pulls');
+  await says(page, 'The ones before it, newest first');
+  await saysNot(page, / left$/m);
+});
+
+// ---- Late, wrong and missing answers ----
+
+/** Notes every state in which the page mixes one game with another. */
+const watchGames = (page) => page.evaluate(() => {
+  const pools = { 'Genshin Impact': 'Weapon', 'Honkai: Star Rail': 'Light Cone', 'Zenless Zone Zero': 'W-Engine' };
+  const people = { 'Genshin Impact': ['Anastasya', 'Danica'], 'Honkai: Star Rail': ['Aeon ★ Aha', 'Acheron', 'Dan Heng • Imbibitor Lunae', 'Jing Yuan'], 'Zenless Zone Zero': ['Sunbringer', 'Robin'] };
+  const counts = { 'Genshin Impact': '61', 'Honkai: Star Rail': '78', 'Zenless Zone Zero': '12' };
+  const mixed = window.__mixed = [];
+  const look = () => {
+    const list = document.querySelector('#page [role=tablist]'), game = list?.getAttribute('aria-label').replace('Banners of ', '');
+    if (game) {
+      const second = list.querySelectorAll('[role=tab]')[1]?.querySelector('b')?.textContent;
+      if (second && second !== pools[game]) mixed.push(`${game} has the pool ${second}`);
+      for (const name of document.querySelectorAll('#pool-stage h2')) {
+        const text = name.textContent.replaceAll('\u00a0', ' ');
+        if (!people[game].includes(text)) mixed.push(`${text} stands on the stage of ${game}`);
+      }
+      const dial = document.querySelector('#pool-stage [role=img][aria-label*=": "]')?.getAttribute('aria-label').match(/: (\d+) of/)?.[1];
+      if (dial && dial !== counts[game]) mixed.push(`${game} has the dial at ${dial}`);
+    }
+    if (window.__mixed === mixed) requestAnimationFrame(look);
+  };
+  look();
+});
+
+check('games that are changed quickly while everything is late never mix', { width: 1360, query: '?slow=1', pictures: async () => { await sleep(400); return true; } }, async (page) => {
+  await watchGames(page);
+  for (const [key, wait] of [[2, 60], [3, 40], [1, 250], [3, 600], [2, 20], [1, 700], [2, 100], [3, 0]]) { await page.keyboard.press(`Control+${key}`); await sleep(wait); }
+  await becomes(() => who(page), ['Sunbringer', 'Robin']);
+  await says(page, 'Next S-Rank is a 50/50');
+  await becomes(async () => (await seen(page)).every((one) => /^zzz\/IconRole\d+\.png$/.test(one)), true);
+  assert.deepEqual([...new Set(await page.evaluate(() => { const all = window.__mixed; window.__mixed = null; return all; }))], []);
+});
+
+const broken = (cmd) => `window.__wishtoryMock = { ${cmd}: () => { throw { code: 'database', message: 'The database is locked.' }; } };`;
+
+check('when the numbers cannot be read, who is on has the stage, and trying again brings them', { width: 1360, mock: broken('get_pity'), pictures: true }, async (page) => {
+  await page.getByRole('alert').getByText('The database is locked.').waitFor();
+  assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
+  assert.equal(await stage(page).locator('.skeleton').count(), 0); // nothing is on its way
+  assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await says(page, 'Next 5★ is guaranteed');
+});
+
+check('when the banners cannot be read, the last ones that came stand on the stage', { width: 1360, mock: broken('get_banners'), pictures: true }, async (page) => {
+  await page.getByRole('alert').getByText('The database is locked.').waitFor();
+  await says(page, 'Your last 5★ here, after 67 pulls');
+  await saysNot(page, /No banner now| left/); // that is not known
+  assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+});
+
+// ---- No more than the saved pulls prove ----
+
+check('an account that begins in the middle of a run says so and promises nothing', { width: 1360 }, async (page) => {
+  await openAccount(page, 'Aether');
+  await pool(page, 'Weapon').click();
+  await says(page, 'Not known yet if the next 5★ is guaranteed');
+  await stage(page).getByRole('img', { name: /at least 14 of 80 pulls/i }).waitFor();
+  await says(page, 'Soft pity in 49 at most');
+  await says(page, 'Your saved pulls begin in the middle of this run, so you may be further.');
+  await says(page, 'No 5★ from here is saved yet.');
+  await pool(page, 'Weapon').getByText('Not known yet').waitFor();
+  await stage(page).getByRole('spinbutton').fill('60');
+  await stage(page).getByText(/chance$/).waitFor();
+  await stage(page).getByRole('button', { name: 'How sure?' }).click(); // the chance says what it stands on
+  await page.getByText(/at least|may|not known/i).first().waitFor();
+});
+
+check('an account with missing pulls says that they are missing', { width: 1360, ...at('zenless') }, async (page) => {
+  await openAccount(page, 'Wise');
+  await says(page, 'Not known yet if the next S-Rank is guaranteed');
+  await says(page, 'Some of your pulls here are missing. Only the ones after them are counted.');
+  await saysNot(page, /Next S-Rank is/);
+  await stage(page).getByRole('button', { name: 'Import a file' }).click();
+  await becomes(() => page.locator('#page h2').first().textContent(), 'Import and export');
+});
+
+check('somebody without an account sees who is on and how to begin', { width: 1360, query: '?accounts=0' }, async (page) => {
+  await says(page, 'See how close your next 5★ is');
+  assert.deepEqual((await who(page)).slice(0, 2), ['Anastasya', 'Danica']);
+  assert.equal(await strip(page).getByRole('img', { name: /pulls/ }).count(), 0); // no counter for nobody
+  await saysNot(page, /guaranteed|pity|chance/i);
+  await stage(page).getByRole('button', { name: 'Refresh from Genshin' }).waitFor();
+  await stage(page).getByRole('button', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').waitFor();
+});
+
+check('an account without a pull is told so by its name', { width: 1360, query: '?pulls=0' }, async (page) => {
+  await says(page, 'Lumine has no saved pulls yet');
+  await saysNot(page, /guaranteed|soft pity/i);
+});
+
+check('one pull is one pull', { width: 1360, query: '?pulls=1' }, async (page) => {
+  await stage(page).getByRole('img', { name: /1 of 90 pulls/ }).waitFor();
+  await says(page, 'No 5★ from here is saved yet.');
+  await saysNot(page, /undefined|NaN|null/);
+});
+
+check('fifty thousand pulls are there at once', { width: 1920, height: 1080, query: '?pulls=50000' }, async (page) => {
+  await ready(page);
+  await stage(page).getByRole('spinbutton').fill('80');
+  await stage(page).getByText(/chance$/).waitFor();
+  for (const name of ['Weapon', 'Standard', 'Chronicled', 'Character']) {
+    await pool(page, name).click();
+    await becomes(() => pool(page, name).getAttribute('aria-selected'), 'true');
+    await ready(page);
+  }
+  assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+});
+
+// ---- Keyboard, screen reader, no animations ----
+
+const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim() || document.activeElement.tagName);
+const ring = (page) => page.evaluate(() => { const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(document.activeElement); return (outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2) || boxShadow !== 'none'; });
+
+check('the keyboard alone reaches every pool, the chance and the stages beside', { width: 2560, height: 1080 }, async (page) => {
+  await becomes(() => page.locator('#page section').count(), 1);
+  for (let i = 0; i < 30 && await focused(page) !== 'pool-stage-tab-character'; i++) await page.keyboard.press('Tab');
+  assert.equal(await focused(page), 'pool-stage-tab-character');
+  assert.ok(await ring(page), 'the tab that has focus shows it');
+  await page.keyboard.press('ArrowRight');
+  await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
+  assert.equal(await focused(page), 'pool-stage-tab-weapon');
+  await page.keyboard.press('End');
+  await pool(page, 'Chronicled').and(page.locator('[aria-selected=true]')).waitFor();
+  await page.keyboard.press('Home');
+  await becomes(() => who(page), ['Anastasya', 'Danica']);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('62');
+  assert.ok(await ring(page), 'the number that has focus shows it');
+  await says(page, '100% chance');
+  // On from there to the stage beside. Choosing it takes its place away, so focus goes to its tab.
+  for (let i = 0; i < 10 && await focused(page) !== 'Weapon Event Wish'; i++) await page.keyboard.press('Tab');
+  assert.ok(await ring(page), 'the name of the stage beside shows focus');
+  await page.keyboard.press('Enter');
+  await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
+  await becomes(() => focused(page), 'pool-stage-tab-weapon');
+});
+
+check('a stage beside the chosen one is chosen by clicking anywhere on it', { width: 2560, height: 1080, pictures: true }, async (page) => {
+  const beside = page.getByRole('region', { name: 'Weapon Event Wish' });
+  const { x, y, width, height } = await beside.boundingBox();
+  await page.mouse.click(x + width / 2, y + height * 0.4); // on its pictures
+  await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
+  // Whatever answers for itself there still does.
+  await openAccount(page, 'Aether');
+  await pool(page, 'Character').click();
+  await beside.getByRole('button', { name: 'Why?' }).click();
+  await page.getByText(/No 5★ is saved here yet/).waitFor();
+  assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
+});
+
+check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  await pool(page, 'Weapon').click();
+  await becomes(() => seen(page), THINGS);
+  assert.deepEqual(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.transitionProperty ?? a.animationName)), []);
+  await page.mouse.move(1300, 800);
+  assert.equal(await page.locator('.stages').evaluate((e) => getComputedStyle(e).getPropertyValue('--lean-x').trim()), '0');
+});
+
+// ---- Every window ----
+
+/** Also turned screens of 1440p and 4K, and small windows that were zoomed in. */
+const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [490, 800], [320, 240]];
+const oneScreen = ([width, height]) => width >= 960 && height >= 504;
+
+for (const game of GAMES) {
+  later(`every pool of ${game} fits every window`, 3, async () => {
+    const wrong = [];
+    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, pictures: true, act: async (page, size) => {
+      const tabs = strip(page).getByRole('tab');
+      for (let i = 0; i < await tabs.count(); i++) {
+        await tabs.nth(i).click();
+        await becomes(async () => (await seen(page)).every((one) => one?.length), true);
+        wrong.push(...(await misfits(page, { oneScreen: oneScreen(size) })).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
+      }
+    } }));
+    assert.deepEqual(wrong, []);
+  });
+}
+
+const STATES = [
+  ['somebody without an account', { ...at('genshin'), query: '?accounts=0' }], ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
+  ['a counter that is only a minimum', { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' }, pullsToSpend: { 'genshin|700246813': 9999 } } }],
+  ['pictures that are not there', at('star_rail', { pictures: false })]
+];
+for (const [name, options] of STATES) {
+  later(`${name}: fits every window`, 3, async () => {
+    const wrong = [];
+    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
+      await becomes(async () => (await seen(page)).every((one) => one?.length), true);
+      wrong.push(...(await misfits(page, { oneScreen: oneScreen(size) })).map((line) => `${size.join('x')}: ${line}`));
+    } }));
+    assert.deepEqual([...new Set(wrong)], []);
+  });
+}
+
+check('a window that is dragged fits at every step', { width: 640, height: 480, pictures: true }, async (page) => {
+  const steps = [[640, 480], [820, 560], [960, 504], [1100, 700], [1280, 720], [1500, 800], [1920, 1080], [2560, 1080], [1700, 1300], [1200, 1300], [1080, 1920], [960, 1500], [960, 1008]];
+  for (const [width, height] of steps) {
+    await page.setViewportSize({ width, height });
+    // The stage says which others stand beside it only after it was measured.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    await becomes(() => misfits(page, { oneScreen: oneScreen([width, height]) }), []);
+  }
+});
+
+await finish();

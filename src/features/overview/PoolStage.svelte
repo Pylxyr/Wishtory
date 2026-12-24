@@ -4,7 +4,7 @@
   import type { Snippet } from 'svelte';
   import type { PoolPity } from '../../lib/backend/types.gen';
   import type { Stage } from '../../lib/domain/stage';
-  import { catalog, library } from '../../lib/state';
+  import { library } from '../../lib/state';
   import { Skeleton } from '../../lib/ui';
   import Figures from './Figures.svelte';
   import Numbers from './Numbers.svelte';
@@ -22,10 +22,10 @@
 <!-- Without an answer the shell says why, and who is on has the stage alone. -->
 <div class={['stage', { aside, instead, alone: !instead && !pity && library.error }]}>
   <div class="inside">
-    {#if aside}<h2><button type="button" onclick={aside.choose}>{aside.title}</button></h2>{/if}
+    {#if aside}<h2><button type="button" onclick={aside.choose}><span>{aside.title}</span></button></h2>{/if}
     <Figures {stage} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
     {#if instead}{@render instead()}
-    {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={!stage.featured.length} aside={!!aside} nameOf={(id) => catalog.itemById(id)?.name} />
+    {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={!stage.featured.length} aside={!!aside} />
     {:else if !library.error}
       <div class="wait"><div class="ring"><Skeleton height="100%" /></div><Skeleton height={1.5} width={12} /><Skeleton width={8} /></div>
     {/if}
@@ -49,7 +49,11 @@
   }
   /* Where the page scrolls, how to begin comes before who is on. */
   @container page (width < 46rem) { .instead .inside { grid-template-rows: auto minmax(0, 1fr); } }
-  h2 { grid-column: 1 / -1; justify-self: center; }
+  h2 { position: static; grid-column: 1 / -1; justify-self: center; }
+  h2 span { position: relative; top: var(--display-shift); }
   h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
   h2 button:hover { background: var(--hover); }
+  /* The name of the pool is the button, and all of its stage is where it can be clicked. */
+  .aside { position: relative; }
+  h2 button::after { content: ''; position: absolute; z-index: 1; inset: 0; }
 </style>
