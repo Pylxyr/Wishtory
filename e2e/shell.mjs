@@ -628,6 +628,47 @@ check('scroll comes back where it was left', { query: '?gallery', height: 700 },
   await becomes(() => page.locator('#page').evaluate((e) => e.scrollTop), 400);
 });
 
+// What a page does whose figures come after it: the box is there first, and what it scrolls arrives later.
+check('scroll comes back also when the content arrives after its page', {}, async (page) => {
+  await page.evaluate(async () => {
+    const { rememberScroll } = await import('/src/lib/state/scroll.ts');
+    window.open_ = (height) => {
+      document.querySelector('#box')?.remove();
+      window.leave?.();
+      document.body.insertAdjacentHTML('beforeend', '<div id="box" style="position:fixed;inset:0 auto auto 0;z-index:9;width:200px;height:100px;overflow:auto"></div>');
+      const box = document.querySelector('#box');
+      if (height) grow(height);
+      window.leave = rememberScroll('late')(box);
+    };
+    window.grow = (height) => { document.querySelector('#box').innerHTML = `<div style="height:${height}px"></div>`; };
+  });
+  const at = () => page.locator('#box').evaluate((e) => e.scrollTop);
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.evaluate(() => { open_(900); document.querySelector('#box').scrollTop = 500; });
+  await frames();
+  await page.evaluate(() => open_(0));
+  assert.equal(await at(), 0);
+  await page.evaluate(() => grow(300)); // the first part of it
+  await becomes(at, 200);
+  await page.evaluate(() => grow(900));
+  await becomes(at, 500);
+
+  await page.evaluate(() => open_(300));
+  await frames();
+  assert.equal(await at(), 200);
+  await page.evaluate(() => open_(900));
+  assert.equal(await at(), 500, 'a page that never became long enough forgets nothing');
+
+  await page.evaluate(() => open_(300));
+  await frames();
+  await page.locator('#box').hover();
+  await page.mouse.wheel(0, -120);
+  await becomes(at, 80);
+  await page.evaluate(() => grow(900));
+  await frames();
+  assert.equal(await at(), 80, 'somebody who has begun to scroll is left alone');
+});
+
 check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, async (page) => {
   const list = page.getByRole('list', { name: 'Example rows' });
   assert.ok((await list.getByRole('listitem').count()) < 40);
