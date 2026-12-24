@@ -13,7 +13,8 @@
   import { motionOn } from './lib/motion';
   import Backdrop from './lib/scene/Backdrop.svelte';
   import { catalog, clock, copyErrorDetails, rememberScroll, scenery, session, startup, theme } from './lib/state';
-  import { Button, EmptyState, Skeleton, Toasts, Tooltip } from './lib/ui';
+  import { Button, EmptyState, Toasts, Tooltip } from './lib/ui';
+  import Outline from './shell/Outline.svelte';
   import PageBar from './shell/PageBar.svelte';
   import Rail from './shell/Rail.svelte';
   import { onShortcut } from './shell/shortcuts';
@@ -74,7 +75,7 @@
                 </EmptyState>
               {/snippet}
             </svelte:boundary>
-          {:else}<Skeleton height={20} />{/if}
+          {:else}<Outline page={session.page} />{/if}
         </div>
       {/key}
     </main>

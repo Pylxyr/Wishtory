@@ -775,6 +775,23 @@ check('the hidden window is shown once, in the colour of its page, with the page
   assert.equal(await calls(page, 'window_ready'), 1);
 });
 
+check('while the first answers are on their way, a page shows its own outline, and it fits', { width: 960, height: 504 }, async (page) => {
+  await page.addInitScript(() => { window.__wishtoryMock = { list_accounts: () => new Promise(() => {}) }; });
+  const outlines = [];
+  for (const name of ['overview', 'history', 'insights', 'collection', 'transfer', 'settings']) {
+    await page.evaluate((name) => localStorage.setItem('wishtory.page', name), name);
+    await page.reload();
+    await page.locator('#page .skeleton').first().waitFor();
+    for (const [width, height] of [[640, 480], [1920, 1080]]) {
+      await page.setViewportSize({ width, height });
+      assert.deepEqual(await misfits(page, { oneScreen: true }), [], `${name} at ${width}x${height}`);
+    }
+    outlines.push(await page.locator('#page .skeleton').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(' ')));
+  }
+  assert.equal(new Set(outlines.slice(0, 5)).size, 5, 'none looks like another');
+  assert.equal(outlines[4], outlines[5], 'the pages of the app are alike');
+});
+
 check('a window that had no size at the start is laid out by its first one', { query: '?gallery', width: 1, height: 1 }, async (page) => {
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
   for (const [width, height, root] of [[3840, 2160, '25.6px'], [640, 480, '16px']]) {
