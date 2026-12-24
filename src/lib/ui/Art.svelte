@@ -74,10 +74,10 @@
    * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
    * is a grey smudge: there it is short.
    */
-  .painting { inset: 0 calc(-1 * var(--reach)); mask-image: radial-gradient(ellipse 50% 88%, #000 76%, transparent 100%); }
-  :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 88%, #000 88%, transparent 100%); }
+  .painting { --tall: min(100cqh, 180cqw); inset: auto calc(-1 * var(--reach)) 0; height: var(--tall); mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%); }
+  :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
-  .painting img { left: 50%; bottom: 0; height: min(100cqh, 180cqw); translate: -50%; }
+  .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
   /* Genshin's files are cut off flat below the ground the figure stands on. */
   .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
 
