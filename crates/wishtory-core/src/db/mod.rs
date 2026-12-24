@@ -21,6 +21,7 @@ use crate::{
     clock,
     error::AppError,
     identity::{Item, Names},
+    logging::Level,
     models::{Account, Game, Kind, Pull},
     nickname::clean_nickname,
 };
@@ -144,9 +145,9 @@ type Removed = Option<(Game, String)>;
 /// What a person can do about a file `SQLite` cannot read.
 fn damaged(path: &Path) -> AppError {
     let folder = safety::folder(path);
-    let advice = match safety::list(&folder).first() {
+    let advice = match safety::newest_sound(&folder) {
         Some(copy) => format!(
-            "To go back to the newest safety copy, move that file somewhere else, copy \"{}.db\" from {} to its place and give it the name \"{}\".",
+            "To go back to the newest safety copy that is in order, move that file somewhere else, copy \"{}.db\" from {} to its place and give it the name \"{}\".",
             copy.id,
             folder.display(),
             path.file_name().unwrap_or_default().to_string_lossy()
@@ -159,13 +160,6 @@ fn damaged(path: &Path) -> AppError {
     ))
 }
 
-fn is_damage(e: &rusqlite::Error) -> bool {
-    matches!(
-        e.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt)
-    )
-}
-
 impl Db {
     /// Opens the history with the catalog this version came with; see [`Db::open_with`].
     pub fn open(path: &Path) -> Result<Db, AppError> {
@@ -175,26 +169,34 @@ impl Db {
     /// Opens the history, creating it when there is none, and brings one from an older version up to date after
     /// copying it. `catalog` tells which item each record means.
     pub fn open_with(path: &Path, catalog: Arc<Catalog>) -> Result<Db, AppError> {
+        Self::prepare(path, catalog).map_err(|e| {
+            // Whatever failed: when the file is damaged, that is what the person has to know. The app does not open
+            // then, so the way back is described for doing it by hand.
+            let is_history = path.metadata().is_ok_and(|file| file.len() > 0);
+            let is_damaged = || {
+                Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .is_ok_and(|conn| safety::is_sound(&conn) == Some(false))
+            };
+            if matches!(e, AppError::Db(_)) && is_history && is_damaged() {
+                damaged(path)
+            } else {
+                e
+            }
+        })
+    }
+
+    fn prepare(path: &Path, catalog: Arc<Catalog>) -> Result<Db, AppError> {
         let names = Arc::new(Names::new(catalog));
+        safety::clean_up(&safety::folder(path));
         let mut conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         // The first reads find out whether the file is a database at all. Nothing is written before it is known that
         // it is sound and that this version understands it.
-        let readable = |e: rusqlite::Error| {
-            if is_damage(&e) {
-                damaged(path)
-            } else {
-                e.into()
-            }
-        };
-        let old = schema::has_old_history(&conn).map_err(readable)?;
+        let old = schema::has_old_history(&conn)?;
         schema::check_not_newer(&conn)?;
         let mut safety_copy = None;
         if old {
-            let sound: String = conn
-                .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
-                .map_err(readable)?;
-            if sound != "ok" {
+            if safety::is_sound(&conn) == Some(false) {
                 return Err(damaged(path));
             }
             let id = safety::create(&conn, &safety::folder(path), SafetyReason::Upgrade, None)?;
@@ -677,6 +679,10 @@ impl Db {
         restored?;
         self.removed().push(None);
         items::identify(&mut conn, &names)?;
+        // Without the note the next restore only makes one copy more than needed.
+        if let Err(e) = safety::note_restored(&conn, id) {
+            wlog!(Level::Warn, "the restored copy was not written down: {e}");
+        }
         Ok(())
     }
 }

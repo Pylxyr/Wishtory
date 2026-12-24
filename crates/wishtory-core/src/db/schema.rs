@@ -32,7 +32,8 @@ pub const VERSION: u32 = 6;
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
 //
 // `upgrade_notice` holds at most one row, written with the upgrade that dropped second copies of pulls and removed
-// when the person has read about it.
+// when the person has read about it. `restored` holds at most one row too: the safety copy that was brought back last,
+// and what the accounts looked like right after.
 const TABLES: &str = "
     CREATE TABLE accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,7 +65,10 @@ const TABLES: &str = "
         PRIMARY KEY (account_id, wish_type, from_at)) STRICT, WITHOUT ROWID;
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        pulls_saved_twice INTEGER NOT NULL, safety_copy_id TEXT NOT NULL) STRICT;";
+        pulls_saved_twice INTEGER NOT NULL, safety_copy_id TEXT NOT NULL) STRICT;
+    CREATE TABLE restored (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        safety_copy_id TEXT NOT NULL, state TEXT NOT NULL) STRICT;";
 
 pub fn version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))

@@ -982,14 +982,20 @@ fn what_cannot_be_undone_is_copied_first_and_can_be_brought_back() {
         before,
         "an account that came back is worked out again"
     );
-    // Going back can be undone as well.
-    let newest = db.list_safety_copies();
-    let undo = newest
-        .iter()
-        .find(|c| c.reason == SafetyReason::Restore)
-        .unwrap();
-    db.restore_safety_copy(&undo.id).unwrap();
-    assert!(db.list_accounts().unwrap().is_empty());
+    // There was nothing to copy before that. Going back from a history with pulls can be undone.
+    let undo = |db: &Db| {
+        let copies = db.list_safety_copies();
+        let undo = copies
+            .into_iter()
+            .find(|c| c.reason == SafetyReason::Restore);
+        undo.map(|copy| copy.id)
+    };
+    assert_eq!(undo(&db), None);
+    db.merge("hk4e", "1", 8, &[pull("3", "Diluc")]).unwrap();
+    db.restore_safety_copy(&of(SafetyReason::Clear)).unwrap();
+    assert_eq!(db.list_accounts().unwrap().len(), 1);
+    db.restore_safety_copy(&undo(&db).unwrap()).unwrap();
+    assert_eq!(ids(&db, "hk4e", "1"), ["1", "3"]);
 
     for wrong in ["", "../wishtory", "wishtory-20260101T000000Z-clear"] {
         assert!(db.restore_safety_copy(wrong).is_err(), "{wrong}");
@@ -1136,8 +1142,9 @@ fn the_copy_made_before_an_upgrade_is_never_pushed_out() {
         db.clear_all_history().unwrap();
     }
     let copies = db.list_safety_copies();
+    // The first clear took the whole upgraded history away, so its copy stays beside the newest five.
     let clears = copies.iter().filter(|c| c.reason == SafetyReason::Clear);
-    assert_eq!((clears.count(), copies.len()), (5, 6));
+    assert_eq!((clears.count(), copies.len()), (6, 7));
     assert!(copies.iter().any(|c| c.id == id));
     db.restore_safety_copy(&id).unwrap();
     assert_eq!(ids(&db, "hk4e", "600000001").len(), 6);
@@ -1182,4 +1189,5 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
 
+mod safety_copies;
 mod upgrade;

@@ -96,7 +96,7 @@ impl From<rusqlite::Error> for AppError {
         use rusqlite::ErrorCode as Sql;
         let advice = match e.sqlite_error_code() {
             Some(Sql::DatabaseCorrupt | Sql::NotADatabase) => {
-                "The file of your saved history is damaged. Close Wishtory and open it again: it will tell you how to go back to a safety copy."
+                "The file of your saved history is damaged. Bring back a safety copy in Settings; the damaged file is kept beside the copies. If there is none that helps, a file you exported or a cloud backup brings your pulls back: close Wishtory, move the damaged file somewhere else, and import them."
             }
             Some(Sql::DiskFull) => {
                 "The disk is full, so nothing was changed. Free some space, then try again."
