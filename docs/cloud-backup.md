@@ -9,7 +9,7 @@ Back up your history to **your own Google Drive**: sign in once in **Settings, t
 - **Your Google password never reaches Wishtory**, and the sign-in and passphrase are kept in Windows Credential Manager or the Linux Secret Service, never in a file.
 - **Use the same passphrase on every PC.** Wishtory tries it on your newest backup and uploads nothing until it opens that one, so a typing mistake is noticed at once.
 - **Old backups are tidied.** Each PC keeps its latest 5, the last one of each of its 4 latest weeks and 6 latest months with a backup, and every backup that holds more pulls than each later one. It never deletes a backup of another PC.
-- **Update Wishtory on every PC.** A PC that still runs 0.8.1 does not see the backups of newer versions. It cannot delete them, but it goes on making its own and tidies those by its old rules.
+- **Update Wishtory on every PC.** A PC that still runs 0.8.1 neither sees nor deletes the backups of newer versions. It still deletes the oldest of the earlier ones, whichever PC made them.
 - **Restoring only adds.** It never removes a pull. **Disconnect** ends the access and removes the saved passphrase from this PC, so write it down first. Your other PCs may have to sign in again. **Disconnect and delete backups** also deletes every backup in your Drive, after asking once more.
 
 Cloud backup needs a build that includes a Google client ID. If your copy has none, Settings says so and nothing is sent. The rest of this page is for developers.
@@ -45,8 +45,9 @@ For what users are told, see the "For users" section above.
    background while the app is closed.
 7. **Disconnect.** `cloud_sign_out` revokes the sign-in and removes both secrets from this PC. According to
    [Google](https://developers.google.com/identity/protocols/oauth2/native-app), a revocation ends the tokens of the
-   whole project, so expect the other PCs to go to the state `expired` and ask to sign in again. With `delete_backups`, Rust asks
-   in a dialog of the system that names the account and the number of backups; the page must not ask as well.
+   whole project, so expect the other PCs to go to the state `expired` and ask to sign in again. With
+   `delete_backups`, Rust asks in a dialog of the system that names the account and the number of backups; the page
+   must not ask as well.
 
 What a file says about itself is not encrypted (Drive's `appProperties`, listed in `drive::property`): the random id of
 the PC (`device`), its name (`device_name`), the number of the passphrase set (`set`) and the number of pulls (`pulls`).
@@ -54,7 +55,7 @@ The checksum that shows whether anything changed stays in the settings file of t
 
 **Names.** Release 0.8.1 called its files `wishtory-backup-…` and deleted the oldest files with that name, whoever made
 them. The new name keeps the new backups out of its reach. Files with the old name are still listed and restored, and
-no PC deletes them by itself.
+since then no version deletes them by itself.
 
 **The id of a PC.** It is random, stays after Disconnect, and lies in `settings.json` with a sign of the machine
 (`cloud/device.rs`). When the settings are copied to another machine the sign does not fit, and that PC gets an id of
@@ -135,4 +136,5 @@ new `version` byte; older files stay readable.
 parameters), the PKCE example from RFC 7636, the loopback listener (strays, forged state, wrong host, timeout), the
 token exchange, and the whole backup / restore / prune / sign-out flow against a fake Google server that runs in the
 test. It also covers two PCs with different passphrases, an expired sign-in, a slow credential store, which backups are
-deleted, and an app that stops at any moment of a backup, a sign-in, a sign-out or a change of the passphrase. Nothing in the tests talks to Google or to a real credential store.
+deleted, and an app that stops at any moment of a backup, a sign-in, a sign-out or a change of the passphrase.
+Nothing in the tests talks to Google or to a real credential store.

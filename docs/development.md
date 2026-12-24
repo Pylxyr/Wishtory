@@ -18,7 +18,7 @@ npm run tauri build       # an installer for this system
 
 ### Keeping your own history out of it
 
-A build made for development never opens the data of an installed Wishtory. A debug build uses the folder `app.wishtory.desktop.dev` next to it. To choose the folder yourself, name it in `WISHTORY_DATA_DIR`, which works for a release build too:
+A debug build never opens the data of an installed Wishtory. It uses the folder `app.wishtory.desktop.dev` next to it. To choose the folder yourself, name it in `WISHTORY_DATA_DIR`, which works for a release build too:
 
 ```sh
 WISHTORY_DATA_DIR=/tmp/wishtory-test npm run tauri dev
