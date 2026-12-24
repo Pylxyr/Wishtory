@@ -16,6 +16,16 @@ npm run tauri dev         # the app, with hot reload
 npm run tauri build       # an installer for this system
 ```
 
+### Keeping your own history out of it
+
+A build made for development never opens the data of an installed Wishtory. A debug build uses the folder `app.wishtory.desktop.dev` next to it. To choose the folder yourself, name it in `WISHTORY_DATA_DIR`, which works for a release build too:
+
+```sh
+WISHTORY_DATA_DIR=/tmp/wishtory-test npm run tauri dev
+```
+
+Such a copy keeps its history, settings, pictures and window data in that folder, has its own entries in the system's password storage, and can run beside the installed one. Its window title names the folder (`crates/wishtory-core/src/place.rs`). A release build without the variable is the installed Wishtory, whichever folder you start it from.
+
 ### Looking at the interface without the game
 
 The Svelte interface can run in a plain browser against a mock backend (`src/lib/mock.ts`: real catalog and banner data, a made-up wish history). `npm run shots` starts it, drives it with Playwright (Overview and History of every game, Settings, a refresh, light mode) and saves screenshots to `e2e/out/`. Run `npx playwright install chromium` once first. Set `PW_CHROMIUM` to use a browser you already have.
@@ -60,9 +70,10 @@ Wishtory is designed to be as safe as the well-known community tools: it uses a 
 - It only performs **read-only** file access (from Rust) to:
   - `Player.log` / `output_log.txt` (to find where the game is installed), and
   - the newest `webCaches/<version>/Cache/Cache_Data/data_2` (to find the history link the game already created). It is opened so that the running game can go on using it, and it is never copied: it holds your login key.
+  - on Linux, the settings files in which Lutris, Heroic, Bottles and the anime-game launchers say where their prefixes are.
 - The history link (authkey) is only ever sent to the official HoYoverse history API for the matching game. Redirects are not followed, so it cannot be forwarded elsewhere.
 
-This is the same approach used by Paimon.moe's PowerShell scripts and other community tools. The other network traffic is the signed catalog, banner list and pity rules and the release check, all from this repository's GitHub releases (`catalog/`, `update.rs`), the item pictures (`art.rs`) and the optional cloud backup (`cloud/`, encrypted). Nothing else carries an account or wish data. The page in the window reaches no server: it asks the core for pictures at `art://localhost/<host>/<path>`. Links the app opens in the browser are limited to a fixed list (`about.rs`).
+This is the same approach used by Paimon.moe's PowerShell scripts and other community tools. The other network traffic is the signed catalog, banner list and pity rules and the release check, all from this repository's GitHub releases (`catalog/`, `update.rs`), the item pictures (`art.rs`) and the optional cloud backup (`cloud/`, encrypted). Nothing else carries an account or wish data. The page in the window reaches no server: it asks the core for pictures at `art://localhost/<host>/<path>` (on Windows `http://art.localhost/<host>/<path>`), and the content policy refuses everything else. The window cannot leave its page. On Windows the web view also runs with switches that take the network away from it (`window.rs`), because it sends the request for another page before the app can refuse. With the development server it keeps the network. Links the app opens in the browser are limited to a fixed list and the release pages of this repository (`about.rs`).
 
 ## Game metadata updates
 

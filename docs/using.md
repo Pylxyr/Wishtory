@@ -24,7 +24,7 @@ That is the whole routine. The game only keeps about six months of history, so r
 
 **Colors.** Settings has color themes; Graphite is the original look. A theme tints the surfaces and sets the accent, and the gold of 5-star and purple of 4-star never change.
 
-Your history and catalog live in one folder: `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux. Preferences are kept next to the app's other user data (see [PRIVACY.md](../PRIVACY.md)).
+Your history, its safety copies, the catalog and the settings live in one folder: `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux. The theme and your view choices are kept with the window's own data (see [PRIVACY.md](../PRIVACY.md)). On Windows, leave the uninstaller's box for deleting the application data empty if you want to keep your history.
 
 **Zoom.** `Ctrl` + `+` and `Ctrl` + `-` make everything larger or smaller, `Ctrl` + `0` goes back.
 
