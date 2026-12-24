@@ -11,6 +11,8 @@
   import PoolTab from './PoolTab.svelte';
 
   const running = $derived(catalog.running ?? []);
+  /** Until it is known who is on nobody stands on the stage, so that nobody has to leave it again. */
+  const told = $derived(Boolean(catalog.running || catalog.error));
   /** Somebody without a saved pull sees who is on, and how to begin. */
   const fresh = $derived(!session.account?.pull_count);
   const known = $derived(fresh ? null : library.pity);
@@ -36,7 +38,7 @@
   /** The room of the stages, in rem. Where it is much higher than wide they stand under each other. */
   const room = $derived({ width: clientWidth / rem.px, height: clientHeight / rem.px });
   const upright = $derived(isUpright(room));
-  const row = $derived(stages.length ? (upright ? below : beside)(casts, chosen, room) : []);
+  const row = $derived(told && stages.length ? (upright ? below : beside)(casts, chosen, room) : []);
   /** What a stage takes of that room, next to the others. */
   const share = (i: number, aside = false) => (upright ? heightOf(casts[i], room.width, aside) : roomOf(casts[i], room.height, aside));
 
@@ -68,11 +70,11 @@
     <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { upright, crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth bind:clientHeight>
       <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
       <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
-        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {loading} instead={fresh ? begin : undefined} />
+        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {told} {loading} instead={fresh ? begin : undefined} />
       </div>
       {#each row.slice(1) as i (tabs[i].id)}
         <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
-          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} {loading} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
+          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} {told} {loading} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
         </section>
       {/each}
     </div>

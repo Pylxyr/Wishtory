@@ -10,6 +10,8 @@
 
   interface Props {
     stage: Stage; pity: PoolPity | null;
+    /** It is known who is on. */
+    told: boolean;
     /** Its numbers are on their way. Where they cannot be had the shell says why, and who is on has the stage alone. */
     loading: boolean;
     /** Set for a stage next to the chosen one: its pool's name, and what choosing it does. */
@@ -17,13 +19,13 @@
     /** Stands in the place of the dial. */
     instead?: Snippet;
   }
-  let { stage, pity, loading, aside, instead }: Props = $props();
+  let { stage, pity, told, loading, aside, instead }: Props = $props();
 </script>
 
 {#snippet title()}<h2><button type="button" onclick={aside?.choose}><span>{aside?.title}</span></button></h2>{/snippet}
 {#snippet numbers()}
   {#if instead}{@render instead()}
-  {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={!stage.featured.length} title={aside && title} />
+  {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
   {:else if loading}
     <div class="wait"><div class="ring"><Skeleton height="100%" /></div><Skeleton height={1.5} width={12} /><Skeleton width={8} />{@render (aside && title)?.()}</div>
   {:else if aside}<div class="named">{@render title()}</div>{/if}
@@ -33,7 +35,7 @@
 <div class={['stage', { aside, instead, alone: !instead && !pity && !loading }]}>
   <div class="inside">
     {#if aside}{@render numbers()}{/if}
-    <Figures {stage} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
+    <Figures {stage} {told} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
     {#if !aside}{@render numbers()}{/if}
   </div>
 </div>

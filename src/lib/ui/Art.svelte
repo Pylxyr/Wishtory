@@ -74,7 +74,7 @@
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
   style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
   {#if bare || (current && artShape(current) === 'small')}
-    <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}>
+    <div class="emblem" transition:fade={{ duration: motionOn() ? 200 : 0 }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}

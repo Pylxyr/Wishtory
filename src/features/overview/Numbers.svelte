@@ -39,7 +39,7 @@
         <!-- The field says "Pulls saved" by itself to who hears it. -->
         <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
         <p class="chance" aria-live="polite">
-          {#if chance}<b>{chance.chance}</b> <span class="of">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
+          {#if chance}<b>{chance.chance}</b> <span class="of small">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
         </p>
       </div>
@@ -88,7 +88,7 @@
   @container stage (height < 35rem) {
     .numbers, .words { gap: var(--space-2); }
     .headline { font-size: var(--size-h3); }
-    .soft, .chance { font-size: var(--size-small); }
+    .soft { font-size: var(--size-small); }
     .chance b { font-size: var(--size-body); }
     .last .note { display: none; }
   }
