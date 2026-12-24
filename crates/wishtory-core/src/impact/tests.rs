@@ -2,11 +2,20 @@ use super::*;
 use crate::{catalog::Catalog, models::Pull};
 use std::{path::PathBuf, sync::Arc};
 
-fn scratch(tag: &str) -> PathBuf {
+/// Removed when it is dropped.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(tag: &str) -> Folder {
     let dir = std::env::temp_dir().join(format!("wishtory-impact-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    Folder(dir)
 }
 
 fn pull(id: u32, gacha_type: &str, rank: u8, item: &str, time: &str) -> Pull {
@@ -41,7 +50,8 @@ fn event(id: &str, start: &str, end: &str, featured: &str) -> String {
 
 struct Rig {
     db: Db,
-    dir: PathBuf,
+    /// Behind the database, so that it goes when nothing in it is open any more.
+    _dir: Folder,
     names: Names,
     rules: RuleSet,
 }
@@ -53,11 +63,11 @@ impl Rig {
     )]
     fn new(tag: &str, pulls: Vec<Pull>) -> Rig {
         let dir = scratch(tag);
-        let db = Db::open(&dir.join("wishtory.db")).unwrap();
+        let db = Db::open(&dir.0.join("wishtory.db")).unwrap();
         db.merge("hk4e", "1", 8, &pulls).unwrap();
         Rig {
             db,
-            dir,
+            _dir: dir,
             names: Names::new(Arc::new(Catalog::bundled())),
             rules: RuleSet::bundled(),
         }
@@ -82,12 +92,6 @@ impl Rig {
 
     fn dump(&self) -> Vec<Pull> {
         self.db.pulls_for("hk4e", "1").unwrap()
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

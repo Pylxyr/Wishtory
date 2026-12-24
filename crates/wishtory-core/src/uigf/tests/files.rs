@@ -798,7 +798,7 @@ fn a_pull_our_own_file_has_under_two_names_is_saved_once() {
     (hero.id, hero.name) = ("10009998".into(), "Brand New Hero".into());
     (hero.aliases, hero.paimon_key) = (vec!["新しい英雄".into()], None);
     catalog.items.push(hero);
-    let b = Db::open_with(&path_of("two-names-b"), Arc::new(catalog.clone())).unwrap();
+    let b = temp_db_with("two-names-b", Arc::new(catalog.clone()));
     let summary = import(&b, &file).unwrap();
     assert_eq!((summary.added, summary.skipped), (3, 2));
     assert_eq!(

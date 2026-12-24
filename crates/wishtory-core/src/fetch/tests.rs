@@ -462,6 +462,7 @@ async fn pulls_known_only_from_a_file_do_not_end_a_download_early() {
     assert_eq!(db.pulls_for("hk4e", "800000009").unwrap().len(), 60);
     // Now it is complete, and only then a refresh is short.
     assert_eq!(download().await.pulls.len(), 20);
+    drop(db);
     let _ = std::fs::remove_dir_all(&folder);
 }
 

@@ -7,15 +7,38 @@ use crate::{
 use serde_json::json;
 use std::sync::Arc;
 
-fn path_of(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("wishtory-uigf-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.join("wishtory.db")
+/// A database in a folder of its own, which goes when the test is over.
+struct TempDb {
+    /// `None` only while the folder is removed.
+    db: Option<Db>,
+    folder: std::path::PathBuf,
 }
 
-fn temp_db(name: &str) -> Db {
-    Db::open(&path_of(name)).unwrap()
+impl std::ops::Deref for TempDb {
+    type Target = Db;
+
+    fn deref(&self) -> &Db {
+        self.db.as_ref().unwrap()
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        self.db = None; // Windows removes no file that is open
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn temp_db(name: &str) -> TempDb {
+    temp_db_with(name, Arc::new(Catalog::bundled()))
+}
+
+fn temp_db_with(name: &str, catalog: Arc<Catalog>) -> TempDb {
+    let folder = std::env::temp_dir().join(format!("wishtory-uigf-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let db = Some(Db::open_with(&folder.join("wishtory.db"), catalog).unwrap());
+    TempDb { db, folder }
 }
 
 fn pull(id: &str, gt: &str, rank: u8) -> Pull {
@@ -399,7 +422,7 @@ fn an_item_paimon_moe_cannot_name_does_not_stop_the_export() {
 #[test]
 fn a_newer_catalog_maps_new_paimon_keys_for_import_and_export() {
     let catalog = Catalog::parse_and_validate(br#"{"schema_version":1,"catalog_version":2,"generated_at":"2026-10-24T00:00:00Z","items":[{"game":"hk4e","id":"10000077","name":"Future Blade","aliases":[],"rarity":5,"kind":"weapon","traits":{},"paimon_key":"future_blade"}]}"#).unwrap();
-    let db = Db::open_with(&path_of("paimon-live-catalog"), Arc::new(catalog)).unwrap();
+    let db = temp_db_with("paimon-live-catalog", Arc::new(catalog));
     let source = r#"{"wish-uid":"800000011","wish-counter-standard":{"pulls":[{"type":"weapon","code":"200","id":"future_blade","time":"2024-01-05 03:04:05","pity":1}]}}"#;
     let summary = import(&db, source).unwrap();
     assert_eq!((summary.added, summary.warnings.len()), (1, 0));
