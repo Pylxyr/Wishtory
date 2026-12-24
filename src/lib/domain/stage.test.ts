@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { PoolKey } from '../backend/types.gen';
 import { upcomingAt, type TimedBanner } from './banners';
-import { beside, roomOf, stagesOf, type Stage } from './stage';
+import { alwaysOpen, beside, groupsOf, roomOf, stagesOf, type Stage } from './stage';
 
 const banner = (id: string, pool: PoolKey, featured5: string[], start = 0, end = 100, featured4: string[] = []): TimedBanner =>
   ({ id, pool, name: id, start, end, featured5, featured4 });
@@ -44,13 +44,22 @@ test('a pool whose banner has just ended keeps its stage and its dial', () => {
   expect(stagesOf(pools, [], [])[0]).toMatchObject({ pool: 'character', featured: [], ends: null });
 });
 
+test('faces of one banner stand together under its name', () => {
+  const [stage] = stagesOf(pools, [banner('main', 'character', ['1'], 0, 50), banner('phase', 'character', ['2', '3', '4'], 0, 50)], []);
+  expect(groupsOf(stage.featured).map((g) => [g.banner.name, g.from, g.count])).toEqual([['main', 0, 1], ['phase', 1, 3]]);
+  expect(groupsOf([])).toEqual([]);
+});
+
+test('a pool that never closes is told from one that has no banner now', () => {
+  expect((['standard', 'bangboo', 'chronicled', 'collab', 'character'] as const).map(alwaysOpen)).toEqual([true, true, false, false, false]);
+});
+
 // ---- How many fit. Sizes are in rem, as the page has them. ----
 
 const room = (faces: number, kind: 'character' | 'weapon' | 'cutout' = 'character') => ({ faces, kind });
-const genshin = [room(2), room(2, 'weapon'), room(0), room(0)];
-const starRail = [room(1), room(1, 'weapon'), room(0)];
-const zenless = [room(2, 'cutout'), room(2, 'weapon'), room(0), room(0)];
-/** The space of the stage in a window, in rem. */
+const genshin = [room(2), room(2, 'weapon'), room(1), room(1)];
+const zenless = [room(2, 'cutout'), room(2, 'weapon'), room(1, 'cutout'), room(1, 'weapon')];
+/** The space of the stages in a window, in rem. */
 const space = ([w, h]: readonly [number, number]) => {
   const rem = Math.min(25.6, Math.max(16, 6.4 + Math.min(w * 0.005, h * 0.008889)));
   return { width: w / rem - 10, height: h / rem - 11 };
@@ -62,27 +71,27 @@ test('the chosen stage is always there, however small the window', () => {
   expect(beside(genshin, 0, { width: 0, height: 0 })).toEqual([0]); // a window that is not shown yet
 });
 
-test('a common screen shows one stage, large', () => {
-  for (const size of [[1280, 720], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
-    expect(beside(genshin, 0, space(size))).toEqual([0]);
-    expect(beside(starRail, 0, space(size))).toEqual([0]);
-  }
+test('on a common screen two paintings and the dial have it to themselves', () => {
+  for (const size of [[1280, 720], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]] as const) expect(beside(genshin, 0, space(size))).toEqual([0]);
 });
 
-test('an ultrawide one is filled with the next pools', () => {
-  expect(beside(genshin, 0, space([5120, 1440])).slice(0, 2)).toEqual([0, 1]);
-  expect(beside(zenless, 0, space([5120, 1440])).slice(0, 2)).toEqual([0, 1]);
-  expect(beside(starRail, 0, space([3440, 1440])).slice(0, 2)).toEqual([0, 1]);
-  expect(beside(genshin, 0, space([3440, 1440]))).toEqual([0]); // two paintings and a dial fill it by themselves
+test('a wider one takes the next pools in as well, an ultrawide one all of them', () => {
+  const alone = [room(1), room(1, 'weapon'), room(1)]; // one character leaves room that two would need
+  for (const size of [[2560, 1080], [3440, 1440], [3840, 1600]] as const) expect(beside(alone, 0, space(size)).slice(0, 2)).toEqual([0, 1]);
+  expect(beside(genshin, 0, space([5120, 1440]))).toEqual([0, 1, 2, 3]);
+  expect(beside(zenless, 0, space([5120, 1440]))).toEqual([0, 1, 2, 3]);
 });
 
 test('after the last pool it goes on with the first, and no pool stands there twice', () => {
-  const all = beside(zenless, 2, { width: 900, height: 60 });
-  expect(all).toEqual([2, 3, 0, 1]);
+  expect(beside(zenless, 2, { width: 900, height: 60 })).toEqual([2, 3, 0, 1]);
 });
 
-test('a stage needs more room for more faces, and less for a weapon than for a painting', () => {
+test('a low window has no room for a second stage, however wide it is', () => {
+  expect(beside(genshin, 0, { width: 400, height: 25 })).toEqual([0]);
+});
+
+test('a stage needs more room for more faces, less for a weapon than for a painting, and less where it stands aside', () => {
   expect(roomOf(room(2), 50)).toBeGreaterThan(roomOf(room(1), 50));
   expect(roomOf(room(1), 50)).toBeGreaterThan(roomOf(room(1, 'weapon'), 50));
-  expect(roomOf(room(0), 50)).toBeGreaterThan(0);
+  expect(roomOf(room(2), 50, true)).toBeLessThan(roomOf(room(2), 50));
 });

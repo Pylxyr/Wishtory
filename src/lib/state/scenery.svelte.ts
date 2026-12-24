@@ -3,11 +3,12 @@ import type { GameId } from '../backend/types.gen';
 import { closeness } from '../domain/pity';
 import type Backdrop from '../scene/Backdrop.svelte';
 import { library } from './library.svelte';
+import { prefs } from './prefs.svelte';
 import { session } from './session.svelte';
 
 type Hues = ComponentProps<typeof Backdrop>['hues'];
 
-/** What the backdrop takes from the page: the colours of the art on stage and how warm the light is. */
+/** What the backdrop takes from the stage of the Overview: the colours of its art and how warm the light is. */
 class Scenery {
   #art = $state.raw<{ game: GameId; hues: Hues } | null>(null);
 
@@ -16,9 +17,10 @@ class Scenery {
   /** Lights the scene for a game. Late answers for a game that was left again change nothing. */
   light(game: GameId, hues: Hues): void { this.#art = { game, hues }; }
 
-  /** 0 to 1: rises slowly with the character pool's pity, then to full in soft pity. */
+  /** 0 to 1: rises slowly with the pity of the pool on stage, then to full in soft pity. */
   heat = $derived.by(() => {
-    const pool = library.pity?.find((p) => p.pool === 'character');
+    const pools = library.pity;
+    const pool = pools?.find((p) => p.pool === prefs.poolOf[session.game]) ?? pools?.find((p) => p.pool === 'character');
     const near = pool ? closeness(pool) : 0;
     return near < 1 ? near / 2 : 1;
   });

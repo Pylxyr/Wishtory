@@ -37,17 +37,40 @@ export function stagesOf(pools: readonly { pool: PoolKey }[], running: readonly 
   });
 }
 
+/** Pools that never close. The others are open only while something runs in them. */
+export const alwaysOpen = (pool: PoolKey): boolean => pool === 'standard' || pool === 'bangboo';
+
+/** The faces of one banner: which one of the stage's is the first, and how many there are. They always stand together. */
+export interface Group { banner: TimedBanner; from: number; count: number }
+
+export function groupsOf(featured: readonly Featured[]): Group[] {
+  const groups: Group[] = [];
+  featured.forEach(({ banner }, from) => {
+    const last = groups.at(-1);
+    if (last?.banner === banner) last.count++; else groups.push({ banner, from, count: 1 });
+  });
+  return groups;
+}
+
 /** What a stage has to show: how many faces, and of what sort. A painting brings its scenery, a cutout only the figure. */
 export interface Cast { faces: number; kind: 'character' | 'cutout' | 'weapon' }
 
 /** How wide one face stands on a stage that is 1 high: enough to be large, and for its neighbour not to reach its figure. */
 const FACE = { character: 0.8, cutout: 0.6, weapon: 0.5 };
 /** The dial with its words, and the least it takes to read them. */
-const DIAL = 0.42, DIAL_LEAST = 18, DIAL_MOST = 34;
+const DIAL = 0.5, DIAL_LEAST = 15, DIAL_MOST = 36;
+/** The share of the height that the art has where the dial stands under it, and the least width for a dial with its words. */
+const ASIDE_ART = 0.52, ASIDE_LEAST = 30;
+/** In rem: lower than this, an upright stage has no room for both. */
+const ASIDE_HEIGHT = 36;
 
-/** The width a stage takes to look right at a height, both in `rem`. Also the share it gets of a row of stages. */
-export const roomOf = ({ faces, kind }: Cast, height: number): number =>
-  faces * FACE[kind] * height + Math.min(DIAL_MOST, Math.max(DIAL_LEAST, DIAL * height));
+/**
+ * The width a stage takes to look right at a height, both in `rem`; also its share of a row of stages. The chosen one has its
+ * dial beside the art. One that stands `aside` is upright, with a smaller dial under smaller art.
+ */
+export const roomOf = ({ faces, kind }: Cast, height: number, aside = false): number => (aside
+  ? Math.max(ASIDE_LEAST, faces * FACE[kind] * ASIDE_ART * height)
+  : faces * FACE[kind] * height + Math.min(DIAL_MOST, Math.max(DIAL_LEAST, DIAL * height)));
 
 /**
  * Which stages stand side by side: the chosen one first, then the ones after it in the strip for as long as all of them have
@@ -56,9 +79,9 @@ export const roomOf = ({ faces, kind }: Cast, height: number): number =>
 export function beside(stages: readonly Cast[], chosen: number, room: { width: number; height: number }): number[] {
   const row = [chosen];
   let left = room.width - roomOf(stages[chosen], room.height);
-  for (let i = 1; i < stages.length && room.height > 0; i++) {
+  for (let i = 1; i < stages.length && room.height >= ASIDE_HEIGHT; i++) {
     const next = (chosen + i) % stages.length;
-    left -= roomOf(stages[next], room.height);
+    left -= roomOf(stages[next], room.height, true);
     if (left < 0) break;
     row.push(next);
   }
