@@ -137,7 +137,7 @@ fn a_paimon_file_read_again_brings_back_the_item_an_older_version_left_out() {
 fn a_number_of_our_own_that_begins_like_the_games_does_not_double_a_pull() {
     // Found by playing two thousand random histories: this happens to one second in twenty thousand.
     let db = temp_db("alike");
-    let uid = (800_000_000..)
+    let uid = (800_000_000..900_000_000)
         .map(|uid: u32| uid.to_string())
         .find(|uid| pull_id::own(Game::Hk4e, uid, "301", SECOND, 0).starts_with("17043"))
         .unwrap();
@@ -295,6 +295,66 @@ fn ids_that_fall_while_time_goes_on_do_not_turn_a_ten_pull_around() {
     let file = file_of("other", UID, &json!(turned));
     assert_eq!(import(&db, &file).unwrap().added, 2);
     assert_eq!(names(&db, UID), expected);
+    // The numbers of a shorter wish are all in the longer one too, except those of its first pulls.
+    let mut two_wishes = vec![
+        row("5", "Magic Guide", 3, "2024-01-03 03:04:05"),
+        row("4", "Slingshot", 3, "2024-01-03 03:04:05"),
+    ];
+    two_wishes.extend((1..=3).rev().map(|id| {
+        let day = format!("2024-01-{:02} 03:04:05", 10 - id);
+        row(&id.to_string(), "Cool Steel", 3, &day)
+    }));
+    two_wishes.extend((1..=3).rev().map(|id| {
+        let day = format!("2024-01-{:02} 03:04:05", 20 - id);
+        let mut row = row(&id.to_string(), "Raven Bow", 3, &day);
+        (row["gacha_type"], row["uigf_gacha_type"]) = ("302".into(), "302".into());
+        row
+    }));
+    let db = temp_db("falling-ids-3");
+    import(&db, &file_of("other", UID, &json!(two_wishes))).unwrap();
+    assert_eq!(names(&db, UID)[..2], ["Magic Guide", "Slingshot"]);
+}
+
+#[test]
+fn an_item_number_of_zero_is_none_and_the_name_counts() {
+    let db = temp_db("zero-item");
+    let mut jean = row("", "Jean", 5, SECOND);
+    jean["item_id"] = "0".into();
+    import(&db, &file_of("other", UID, &json!([jean]))).unwrap();
+    assert_eq!(db.pulls_for("hk4e", UID).unwrap()[0].item_id, "10000003");
+    // So the game's record of the same pull is not taken for another one.
+    let real = "1704394800000000101";
+    let of_the_game = from_the_game(real, "Jean", 5);
+    db.merge("hk4e", UID, 8, &[of_the_game]).unwrap();
+    let pulls = db.pulls_for("hk4e", UID).unwrap();
+    assert_eq!(pulls.iter().map(|p| &p.id).collect::<Vec<_>>(), [real]);
+}
+
+#[test]
+fn a_time_that_cannot_be_right_is_left_out_and_an_id_that_cannot_is_replaced() {
+    let db = temp_db("impossible");
+    let long = "7".repeat(100_000);
+    let rows = json!([
+        row("1", "Cool Steel", 3, SECOND),
+        row("2", "Cool Steel", 3, "0024-01-05 03:04:05"),
+        row("3", "Cool Steel", 3, "2124-01-05 03:04:05"),
+        // One that would have five digits in its year on the clock of the account.
+        row("4", "Cool Steel", 3, "9999-12-31T23:59:59Z"),
+        row(&long, "Raven Bow", 3, SECOND),
+    ]);
+    let summary = import(&db, &file_of("other", UID, &rows)).unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 3));
+    assert!(
+        summary.warnings[0].contains("cannot be right"),
+        "{:?}",
+        summary.warnings
+    );
+    assert_eq!(names(&db, UID), ["Cool Steel", "Raven Bow"]);
+    let pulls = db.pulls_for("hk4e", UID).unwrap();
+    assert!(pulls.iter().all(|p| p.id.len() <= 19 && p.time == SECOND));
+    // The same in a Paimon.moe file.
+    let paimon = paimon(&["cool_steel"]).replace("2024-", "2124-");
+    assert_eq!(import(&db, &paimon).unwrap().added, 0);
 }
 
 #[test]
@@ -348,6 +408,80 @@ fn a_file_that_does_not_name_its_clock_is_on_the_servers() {
 }
 
 #[test]
+fn the_times_of_a_file_are_on_the_clock_its_pulls_show_else_on_the_one_it_states() {
+    // Two pulls of a European account. The tool states Asia's clock, seven hours ahead: rightly, or because it always
+    // does.
+    let uid = "700000009";
+    let january = ("1704420000000000101", "2024-01-05 03:04:05");
+    let march = ("1709604000000000102", "2024-03-05 03:04:05");
+    let (on_asias, on_the_servers) = ("2024-01-05 10:04:05", january.1);
+    let of_the_game = |(id, time): (&str, &str)| {
+        let mut pull = from_the_game(id, "Cool Steel", 3);
+        (pull.uid, pull.time) = (uid.into(), time.into());
+        pull
+    };
+    let both = [january.1, march.1];
+    for (case, id, written, game, expected) in [
+        ("the game has the pull", "", on_asias, january, &both[..1]),
+        (
+            "the game has it on its own clock",
+            "",
+            on_the_servers,
+            january,
+            &both[..1],
+        ),
+        (
+            "the id begins with the hour",
+            january.0,
+            on_asias,
+            march,
+            &both[..],
+        ),
+        (
+            "the id begins with another hour",
+            january.0,
+            on_the_servers,
+            march,
+            &both[..],
+        ),
+        ("nothing shows it", "", on_asias, march, &both[..]),
+    ] {
+        for file_first in [true, false] {
+            let db = temp_db("clock-of-a-file");
+            let file = file_of("other", uid, &json!([row(id, "Cool Steel", 3, written)]));
+            if file_first {
+                import(&db, &file).unwrap();
+            }
+            db.merge("hk4e", uid, 1, &[of_the_game(game)]).unwrap();
+            import(&db, &file).unwrap();
+            let pulls = db.pulls_for("hk4e", uid).unwrap();
+            let times: Vec<&str> = pulls.iter().map(|p| p.time.as_str()).collect();
+            assert_eq!(times, expected, "{case}, the file first: {file_first}");
+        }
+    }
+    // Neither the stated clock nor the one the account is saved with, but the server's.
+    let db = temp_db("clock-of-a-third");
+    let honest = file_of("other", uid, &json!([row("", "Raven Bow", 3, on_asias)]));
+    import(&db, &honest).unwrap();
+    let mistaken = json!([row(march.0, "Cool Steel", 3, march.1)]);
+    import(&db, &file_of("other", uid, &mistaken)).unwrap();
+    db.merge("hk4e", uid, 1, &[of_the_game(march)]).unwrap();
+    let pulls = db.pulls_for("hk4e", uid).unwrap();
+    let times: Vec<&str> = pulls.iter().map(|p| p.time.as_str()).collect();
+    assert_eq!(times, both);
+    // The first file of an account already tells on which clock the account is.
+    let db = temp_db("clock-of-the-first-file");
+    let file = file_of(
+        "other",
+        uid,
+        &json!([row(january.0, "Cool Steel", 3, on_the_servers)]),
+    );
+    let summary = import(&db, &file).unwrap();
+    assert_eq!(db.timezone_of(Game::Hk4e, uid).unwrap(), Some(1));
+    assert_eq!(summary.warnings.len(), 1, "{:?}", summary.warnings);
+}
+
+#[test]
 fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
     let db = temp_db("both-names");
     let with_id = |mut row: Value| {
@@ -370,6 +504,19 @@ fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
     for row in [&first, &json!([second, second]), &json!([third, third])] {
         assert_eq!(import(&db, &file_of("again", UID, row)).unwrap().added, 0);
     }
+    assert_eq!(names(&db, UID).len(), 2);
+    // The same when both names are saved beside a third one, which the game gave with its own ids.
+    let db = temp_db("three-names");
+    let real = ["1704394800000000101", "1704394800000000102"];
+    let of_the_game = real.map(|id| from_the_game(id, "새로운 영웅", 5));
+    db.merge("hk4e", UID, 8, &of_the_game).unwrap();
+    let english = row("", "Brand New Hero", 5, SECOND);
+    let japanese = with_id(row("", "新しい英雄", 5, SECOND));
+    import(&db, &file_of("one", UID, &json!([english, english]))).unwrap();
+    import(&db, &file_of("two", UID, &json!([japanese, japanese]))).unwrap();
+    assert_eq!(names(&db, UID).len(), 6, "nobody can tell yet");
+    let all = real.map(|id| with_id(row(id, "Brand New Hero", 5, SECOND)));
+    import(&db, &file_of("three", UID, &json!(all))).unwrap();
     assert_eq!(names(&db, UID).len(), 2);
 }
 

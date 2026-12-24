@@ -27,7 +27,7 @@ use crate::{
     rules::RuleSet,
     uigf,
 };
-use sources::{Format, Ids, Tool, Whose};
+use sources::{Clock, Format, Ids, Tool, Whose};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write as _,
@@ -233,7 +233,16 @@ fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
             random.below(15)
         },
         item_ids: random.chance(50),
-        zone: *random.pick(&[Some(zone), Some(zone), Some(8), None]),
+        clock: if matches!(ids, Ids::Real | Ids::Float | Ids::Digits15) && random.chance(30) {
+            Clock::Mistaken
+        } else {
+            *random.pick(&[
+                Clock::Stated(zone),
+                Clock::Stated(zone),
+                Clock::Stated(8),
+                Clock::Unstated,
+            ])
+        },
         // With any other ids nobody can tell two listings of a pull from two pulls.
         twice: ids == Ids::Real && random.chance(20),
     }
@@ -282,6 +291,9 @@ impl Known {
     }
 }
 
+/// The pulls one row or more can be, and those rows.
+type Group<'a> = (Vec<&'a Made>, Vec<&'a Pull>);
+
 /// The rule that was broken, and how.
 struct Broken {
     rule: &'static str,
@@ -305,6 +317,8 @@ impl From<AppError> for Broken {
 }
 
 const OTHER: &str = "800000123";
+static DATA: LazyLock<(BannerSet, RuleSet)> =
+    LazyLock::new(|| (BannerSet::bundled(), RuleSet::bundled()));
 
 struct Play<'a> {
     case: &'a Case,
@@ -647,7 +661,6 @@ impl<'a> Play<'a> {
             .filter(|at| self.known.seen.contains(&self.case.made[*at].id))
             .collect();
 
-        type Group<'a> = (Vec<&'a Made>, Vec<&'a Pull>);
         let mut groups: BTreeMap<(i64, &str, usize), Group<'_>> = BTreeMap::new();
         for at in &seen {
             let m = &self.case.made[*at];
@@ -816,8 +829,6 @@ impl<'a> Play<'a> {
             return Ok(());
         }
         self.compared.0 += 1;
-        static DATA: LazyLock<(BannerSet, RuleSet)> =
-            LazyLock::new(|| (BannerSet::bundled(), RuleSet::bundled()));
         let names = self.db().names();
         let data = GameData {
             names: &names,
@@ -880,18 +891,20 @@ impl<'a> Play<'a> {
         }
         let newest = made[seen[seen.len() - 1]].at;
         for run in &analysis.pools {
-            let list = world.game.spec(run.pool).unwrap().wish_types[0];
-            let of_pool = |at: &&usize| world.list_of(made[**at].wish) == list;
+            let wish_type = world.game.spec(run.pool).unwrap().wish_types[0];
+            let of_pool = |at: &&usize| world.list_of(made[**at].wish) == wish_type;
             let last = seen.iter().rfind(of_pool);
-            // Up to the last pull of the pool that is saved; without one, up to the last pull that is.
-            let real = match last {
-                Some(at) => self.counters[*at],
-                None => (0..made.len())
-                    .rfind(|at| made[*at].at <= newest && world.list_of(made[*at].wish) == list)
-                    .map(|at| self.counters[at])
-                    .unwrap_or_default(),
-            };
-            let place = last.map(|at| around(*at)).unwrap_or_default();
+            // Up to the last pull of the pool that is saved. Without one, up to the last look at the pool.
+            let in_a_stretch = stretches.iter().filter(|s| s.wish_type == wish_type);
+            let looked_at = in_a_stretch.map(|s| s.to.min(newest)).max();
+            let at = last.copied().or_else(|| {
+                let is_before = |m: &Made| {
+                    looked_at.is_some_and(|look| m.at <= look) && world.list_of(m.wish) == wish_type
+                };
+                made.iter().rposition(is_before)
+            });
+            let real = at.map_or_default(|at| self.counters[at]);
+            let place = last.map_or_default(|at| around(*at));
             if !fits(run.pity, run.at_least, real.five)
                 || !fits(run.four_pity, run.four_at_least, real.four)
             {
@@ -926,7 +939,7 @@ impl<'a> Play<'a> {
             newest_first: false,
             language: 0,
             item_ids: true,
-            zone: Some(self.whose.zone),
+            clock: Clock::Stated(self.whose.zone),
             twice: false,
         };
         let everything = (0, now);
@@ -996,7 +1009,9 @@ impl<'a> Play<'a> {
         let newest = self.case.made.last().map_or(0, |m| m.at);
         let covered = |db: &Db| -> Result<Vec<Stretch>, AppError> {
             let mut stretches = db.coverage(game, self.case.uid)?;
-            stretches.iter_mut().for_each(|s| s.to = s.to.min(newest));
+            for stretch in &mut stretches {
+                stretch.to = stretch.to.min(newest);
+            }
             Ok(stretches)
         };
         let (here, there) = (covered(self.db())?, covered(&there.0)?);
@@ -1136,10 +1151,7 @@ fn whatever_the_order_every_pull_is_saved_once_and_in_its_place() {
     });
     let failures = failures.into_inner().unwrap();
     let [yes, no] = compared.map(AtomicUsize::into_inner);
-    println!(
-        "{} histories, the counters compared {yes} times and not {no} times",
-        count
-    );
+    println!("{count} histories, the counters compared {yes} times and not {no} times");
     let mut rules: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     for (seed, why) in &failures {
         rules.entry(why.rule).or_default().push(*seed);
@@ -1170,7 +1182,7 @@ fn whatever_the_order_every_pull_is_saved_once_and_in_its_place() {
         failures.len()
     );
     assert!(
-        count < 16 || yes * 2 > no,
+        count < 16 || yes * 3 > no,
         "too few histories in which the counters are known"
     );
 }

@@ -118,6 +118,40 @@ impl Start {
     }
 }
 
+/// For which times the pulls of a pool are complete, while its pulls are gone through.
+#[derive(Debug, Clone)]
+struct Covered {
+    /// Oldest first.
+    stretches: Vec<Stretch>,
+    /// The one the last pull is in or after, and whether it is in it.
+    current: usize,
+    holds_the_last: bool,
+}
+
+impl Covered {
+    /// Moves on to a pull. Returns whether some may be missing between the last one and this: one that is in no stretch
+    /// may have some on either side.
+    fn crosses_a_gap(&mut self, at: Option<i64>) -> bool {
+        let (before, held_the_last) = (self.current, self.holds_the_last);
+        while let Some(at) = at
+            && self.goes_on()
+            && self.stretches[self.current].to < at
+        {
+            self.current += 1;
+        }
+        self.holds_the_last = at.is_none_or(|at| {
+            let stretch = self.stretches.get(self.current);
+            stretch.is_some_and(|stretch| (stretch.from..=stretch.to).contains(&at))
+        });
+        !(held_the_last && self.holds_the_last && self.current == before)
+    }
+
+    /// Whether there is a stretch after the one of the last pull.
+    fn goes_on(&self) -> bool {
+        self.current + 1 < self.stretches.len()
+    }
+}
+
 /// One pity counter from its first saved pull to its last.
 #[derive(Debug, Clone)]
 pub struct PoolRun {
@@ -145,11 +179,7 @@ pub struct PoolRun {
     /// The part since the counter was last known to be empty, and the longest one before.
     since_known: Option<Whole>,
     longest_whole: Whole,
-    /// For which times the pulls are complete, oldest first, the one the last pull is in or after, and whether it is
-    /// in it.
-    stretches: Vec<Stretch>,
-    in_stretch: usize,
-    is_covered: bool,
+    covered: Covered,
     /// When the pool is open, on the account's server clock; `None` for one that always is.
     seasons: Option<Vec<Window>>,
 }
@@ -197,9 +227,11 @@ impl PoolRun {
             four_at_least: true,
             since_known: None,
             longest_whole: Whole::default(),
-            stretches,
-            in_stretch: 0,
-            is_covered: false,
+            covered: Covered {
+                stretches,
+                current: 0,
+                holds_the_last: false,
+            },
             seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
         }
     }
@@ -234,30 +266,12 @@ impl PoolRun {
 
     /// Before the first pull, or for a pool without any (`first` is `None`).
     fn begin(&mut self, first: Option<i64>, start: Start) {
-        if start.is_followed_to(first, &self.stretches) {
+        if start.is_followed_to(first, &self.covered.stretches) {
             self.at_least = false;
             self.four_at_least = false;
             self.since_known = Some(Whole::default());
             self.guaranteed = self.has_featured().then_some(false);
         }
-    }
-
-    /// Moves on to the stretch a moment is in. Returns whether pulls may be missing on the way there from the last pull:
-    /// a pull that is in no stretch may have some on either side.
-    fn crosses_a_gap(&mut self, at: Option<i64>) -> bool {
-        let before = self.in_stretch;
-        let was_covered = std::mem::replace(&mut self.is_covered, true);
-        while let Some(at) = at
-            && self.in_stretch + 1 < self.stretches.len()
-            && self.stretches[self.in_stretch].to < at
-        {
-            self.in_stretch += 1;
-        }
-        self.is_covered = at.is_none_or(|at| {
-            let stretch = self.stretches.get(self.in_stretch);
-            stretch.is_some_and(|stretch| (stretch.from..=stretch.to).contains(&at))
-        });
-        self.total > 0 && !(was_covered && self.is_covered && self.in_stretch == before)
     }
 
     /// Pulls are missing here, and a 5★ or a 4★ may be among them.
@@ -278,7 +292,7 @@ impl PoolRun {
         if self.total == 0 {
             self.begin(at, start);
         }
-        if self.crosses_a_gap(at) {
+        if self.covered.crosses_a_gap(at) && self.total > 0 {
             self.break_off();
         }
         let too_long = |odds: &PoolOdds| self.pity + u32::from(rank != 5) >= odds.hard;
@@ -299,7 +313,7 @@ impl PoolRun {
     fn finish(&mut self, start: Start) {
         if self.total == 0 {
             self.begin(None, start);
-        } else if self.in_stretch + 1 < self.stretches.len() && !self.is_over() {
+        } else if self.covered.goes_on() && !self.is_over() {
             self.break_off();
         }
     }

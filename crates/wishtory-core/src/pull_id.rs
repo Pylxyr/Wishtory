@@ -35,6 +35,17 @@ impl Owner<'_> {
         begins_like_the_games(id, time, self.zone).then(|| !is_rounded(id))
     }
 
+    /// Whether an id of the game says that `time` is right: it begins with the hour the pull was made in, and keeps that
+    /// even when a tool has rounded it.
+    pub fn is_of_the_hour(&self, id: &str, time: &str) -> bool {
+        begins_like_the_games(id, time, self.zone)
+            && begin_of(id)
+                .zip(clock::parse(time))
+                .is_some_and(|(hour, at)| {
+                    (0..3_600).contains(&(at - i64::from(self.zone) * 3_600 - hour))
+                })
+    }
+
     /// Whether only the game can have given this id to a pull made at `time`. Two records with such an id are one
     /// pull whatever else they say, and two such ids are two pulls.
     pub fn got_from_the_game(&self, id: &str, wish_type: &str, time: &str) -> bool {
@@ -56,15 +67,16 @@ fn is_rounded(id: &str) -> bool {
 }
 
 fn begins_like_the_games(id: &str, time: &str, zone: i32) -> bool {
-    let (Some(seconds), Some(at)) = (id.get(..10), clock::parse(time)) else {
+    let (Some(hour), Some(at)) = (begin_of(id), clock::parse(time)) else {
         return false;
     };
-    id.len() == 19
-        && is_usable(id)
-        && seconds.parse::<i64>().is_ok_and(|seconds| {
-            // The number is rounded to the minutes before the pull; a wrong zone is off by a day at most.
-            (seconds - (at - i64::from(zone) * 3_600)).abs() <= 2 * DAY
-        })
+    // The hour the pull was made in; a wrong zone is off by a day at most.
+    id.len() == 19 && is_usable(id) && (hour - (at - i64::from(zone) * 3_600)).abs() <= 2 * DAY
+}
+
+/// The first ten digits: in an id of the game, a moment in seconds of UTC.
+fn begin_of(id: &str) -> Option<i64> {
+    id.get(..10)?.parse().ok()
 }
 
 /// Paimon.moe's names for the wishes of Genshin. Ids made by older versions depend on them.

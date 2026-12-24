@@ -374,7 +374,19 @@ fn an_item_paimon_moe_cannot_name_does_not_stop_the_export() {
     odd.time = "2024-01-01 09:00:00".into();
     db.merge("hk4e", "800000001", 8, &[odd.clone(), pull("2", "301", 5)])
         .unwrap();
-    let out = exported(&db, ExportFormat::Paimon, Game::Hk4e, "800000001");
+    let (text, summary) = export(
+        &db,
+        ExportFormat::Paimon,
+        Some(Game::Hk4e),
+        Some("800000001"),
+    )
+    .unwrap();
+    assert_eq!(
+        (summary.pulls, summary.left_out),
+        (1, 1),
+        "the person is told"
+    );
+    let out: Value = serde_json::from_str(&text).unwrap();
     let wish = &out["wish-counter-character-event"];
     assert_eq!(wish["pulls"].as_array().unwrap().len(), 1);
     assert_eq!(wish["pulls"][0]["pity"], 2, "the pull before it is counted");

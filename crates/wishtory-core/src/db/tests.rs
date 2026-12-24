@@ -512,6 +512,33 @@ fn a_pull_saved_under_two_names_is_kept_once_when_the_catalog_learns_that_they_a
 }
 
 #[test]
+fn a_refresh_that_names_an_item_in_another_language_finds_the_copy_a_file_has() {
+    let named = |id: &str, item_id: &str, name: &str| {
+        let mut pull = pull(id, name);
+        (pull.item_id, pull.rank_type) = (item_id.into(), 5);
+        pull
+    };
+    let real = "1704038400000000101";
+    // A new item: once from a Paimon.moe file by its key, and from the game in Japanese. Then the game runs in English.
+    // Nothing says that these lists are complete, so of two copies in the file one is a pull of its own.
+    for (in_the_file, expected) in [(1, 1), (2, 2)] {
+        let folder = Folder::new("language-changes");
+        let db = folder.open();
+        let key = named("", "brand_new", "Brand New");
+        db.merge_many(&file("1", 8, vec![key; in_the_file]))
+            .unwrap();
+        db.merge("hk4e", "1", 8, &[named(real, "", "新しい")])
+            .unwrap();
+        assert_eq!(ids(&db, "hk4e", "1").len(), in_the_file + 1);
+        for _ in 0..2 {
+            db.merge("hk4e", "1", 8, &[named(real, "", "Brand New")])
+                .unwrap();
+            assert_eq!(ids(&db, "hk4e", "1").len(), expected);
+        }
+    }
+}
+
+#[test]
 fn an_item_of_three_names_is_counted_once_in_whatever_order_they_are_compared() {
     // One tool names it in English and in Japanese, each time with the item's id. The game sends the English name
     // alone, so it is clear at once which row is its January pull, but not which is its February one.
@@ -549,6 +576,40 @@ fn an_item_of_three_names_is_counted_once_in_whatever_order_they_are_compared() 
             ["1704038400000000101", "1706716800000000101"]
         );
     }
+}
+
+#[test]
+fn a_rarity_only_a_file_said_is_corrected_and_the_one_the_game_said_stays() {
+    let folder = Folder::new("guessed");
+    let db = folder.open();
+    // Read as a 4★ from the counters of a Paimon.moe file, long before the game said anything about another one.
+    db.merge_many(&file("1", 8, vec![pull("", "Brand New")]))
+        .unwrap();
+    let real = stamped("1706716800000000101", "Brand New", "2024-02-01 00:00:00");
+    db.merge("hk4e", "1", 8, &[real]).unwrap();
+    db.use_catalog(with_a_new_hero(&["Brand New"])).unwrap();
+    let pulls = db.pulls_for("hk4e", "1").unwrap();
+    let ranks: Vec<u8> = pulls.iter().map(|p| p.rank_type).collect();
+    assert_eq!(ranks, [5, 4]);
+    assert!(pulls.iter().all(|p| p.item_id == "10009999"));
+}
+
+#[test]
+fn an_account_that_loses_a_second_copy_to_a_new_name_is_worked_out_again() {
+    let folder = Folder::new("stamp-of-copies");
+    let db = folder.open();
+    db.use_catalog(with_a_new_hero(&["Brand New"])).unwrap();
+    // The game's name is known, that of a file is not yet.
+    db.merge_many(&file("1", 8, vec![pull("", "新しい")]))
+        .unwrap();
+    db.merge("hk4e", "1", 8, &[pull("1704038400000000101", "Brand New")])
+        .unwrap();
+    assert_eq!(ids(&db, "hk4e", "1").len(), 2);
+    let before = db.stamp(Game::Hk4e, "1").unwrap();
+    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
+        .unwrap();
+    assert_eq!(ids(&db, "hk4e", "1"), ["1704038400000000101"]);
+    assert_ne!(db.stamp(Game::Hk4e, "1").unwrap(), before);
 }
 
 // ---- Upgrades ----
@@ -1263,6 +1324,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
 
+mod at_once;
 mod gaps;
 mod random;
 mod safety_copies;

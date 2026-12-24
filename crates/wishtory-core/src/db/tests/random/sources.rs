@@ -41,6 +41,27 @@ pub enum Format {
     Older,
 }
 
+/// The clock a tool writes its times on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Clock {
+    /// The server's, without saying so.
+    Unstated,
+    /// This one, and it says so.
+    Stated(i32),
+    /// The server's, but it says that it is Asia's. Only the ids can show it.
+    Mistaken,
+}
+
+impl Clock {
+    fn stated(self) -> Option<i32> {
+        match self {
+            Self::Unstated => None,
+            Self::Stated(zone) => Some(zone),
+            Self::Mistaken => Some(8),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Tool {
     pub format: Format,
@@ -50,8 +71,7 @@ pub struct Tool {
     pub language: usize,
     /// Star Rail and Zenless always send them, Genshin never does; a tool may look them up.
     pub item_ids: bool,
-    /// The clock the times are written on and stated with. `None` for the server's, without saying so.
-    pub zone: Option<i32>,
+    pub clock: Clock,
     /// The tool put two of its own files together and has every row twice.
     pub twice: bool,
 }
@@ -65,9 +85,12 @@ fn shows_its_order(world: &World, made: &[Made]) -> bool {
 }
 
 impl Whose {
-    fn time(&self, made: &Made, zone: Option<i32>) -> String {
-        let moved = zone.map_or(0, |zone| i64::from(zone - self.zone) * 3_600);
-        clock::format(made.at + moved)
+    fn time(&self, made: &Made, clock: Clock) -> String {
+        let zone = match clock {
+            Clock::Stated(zone) => zone,
+            Clock::Unstated | Clock::Mistaken => self.zone,
+        };
+        clock::format(made.at + i64::from(zone - self.zone) * 3_600)
     }
 
     /// The pull as the game's server lists it for a refresh, or listed it for an older version in some language.
@@ -237,7 +260,7 @@ impl Whose {
                     "id": id, "uigf_gacha_type": shared, "name": thing.name(tool.language),
                     "gacha_type": if game == Game::Nap { shared } else { m.wish },
                     "item_type": thing.kind.game_word(game), "rank_type": self.written_rank(thing.rank),
-                    "time": self.time(m, tool.zone), "count": "1"
+                    "time": self.time(m, tool.clock), "count": "1"
                 });
                 if tool.item_ids || game != Game::Hk4e {
                     row["item_id"] = thing.id.clone().into();
@@ -256,7 +279,7 @@ impl Whose {
         let mut info =
             json!({"export_timestamp": 1, "export_app": "another", "export_app_version": "1"});
         if tool.format == Format::Uigf4 || game == Game::Nap {
-            if let Some(zone) = tool.zone {
+            if let Some(zone) = tool.clock.stated() {
                 account["timezone"] = zone.into();
             }
             account["list"] = rows.into();
@@ -266,7 +289,7 @@ impl Whose {
         for (key, value) in account.as_object().unwrap() {
             info[key] = value.clone();
         }
-        if let Some(zone) = tool.zone {
+        if let Some(zone) = tool.clock.stated() {
             info["region_time_zone"] = zone.into();
         }
         info[if game == Game::Hk4e {

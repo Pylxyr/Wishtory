@@ -14,6 +14,7 @@ use crate::{
     identity::Names,
     models::{Account, Game, Kind, Pull, is_uid},
     paimon_items,
+    pull_id::Owner,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -136,7 +137,12 @@ fn read_account(
     let mut read = read_pulls(db, root, prefix, &uid, (file_zone, zone));
     if file_zone != zone {
         let as_saved = read_pulls(db, root, prefix, &uid, (zone, zone));
-        let agreement = |read: &Reading| agreement(db, Game::Hk4e, &uid, read.pulls.iter());
+        let owner = Owner {
+            game: Game::Hk4e,
+            uid: &uid,
+            zone,
+        };
+        let agreement = |read: &Reading| agreement(db, owner, read.pulls.iter());
         if agreement(&as_saved)? > agreement(&read)? {
             read = as_saved;
         }

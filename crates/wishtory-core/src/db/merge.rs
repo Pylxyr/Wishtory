@@ -312,7 +312,15 @@ impl Merge<'_> {
             None
         };
         if let Some(row) = by_id {
-            return self.update(&row, pull, item);
+            self.update(&row, pull, item)?;
+            // By the name the game used before, a file's copy of this pull could not be found.
+            if !same_item(&row.item, item)
+                && let Some(repeat) = self.take_copy(pull, item)?
+            {
+                self.delete(&repeat)?;
+                saved.repeats_removed += 1;
+            }
+            return Ok(());
         }
         if self.look_for_copies
             && let Some(row) = self.take_copy(pull, item)?
@@ -460,8 +468,9 @@ impl Merge<'_> {
     }
 }
 
-/// For the first download of an account known from files: the clock the files were read with may have been a wrong
-/// one. When more of the saved pulls agree with the game after moving them to its clock, they are all moved.
+/// For the first download of an account known from files, whose times may be on another clock. They are moved to the
+/// server's when more pulls are right after that: by the ids the game gave them, and by the pulls it has now. When
+/// nothing tells, a clock other than that of the UID's region is one a file has stated, and that counts.
 fn move_to_the_servers_clock(
     tx: &Transaction<'_>,
     names: &Names,
@@ -485,7 +494,17 @@ fn move_to_the_servers_clock(
             )
         }),
     );
+    let owner = Owner {
+        game: download.game,
+        uid: &download.uid,
+        zone: download.tz,
+    };
     let (mut as_saved, mut if_moved) = (0, 0);
+    for row in &rows {
+        as_saved += usize::from(owner.is_of_the_hour(&row.id, &row.time));
+        let there = clock::parse(&row.time).map(|at| clock::format(at + moved));
+        if_moved += usize::from(there.is_some_and(|time| owner.is_of_the_hour(&row.id, &time)));
+    }
     for pull in &download.pulls {
         let item = names.describe(download.game, pull, true);
         as_saved += usize::from(said.agrees(&pull.time, pull, &item));
@@ -493,7 +512,8 @@ fn move_to_the_servers_clock(
         let there = clock::parse(&pull.time).map(|at| clock::format(at - moved));
         if_moved += usize::from(there.is_some_and(|time| said.agrees(&time, pull, &item)));
     }
-    if if_moved <= as_saved {
+    let was_stated = zone != download.game.server_zone(&download.uid);
+    if if_moved < as_saved || (if_moved == as_saved && !was_stated) {
         return Ok(());
     }
     for row in rows {

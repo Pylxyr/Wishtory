@@ -1,0 +1,153 @@
+//! What happens while something else is still running.
+
+use super::*;
+use std::{sync::atomic::AtomicBool, thread};
+
+fn text_of(db: &Db) -> String {
+    let pulls = db.pulls_for("hk4e", "1").unwrap();
+    format!("{pulls:?} {:?}", db.sync_marks(Game::Hk4e, "1").unwrap())
+}
+
+#[test]
+fn a_download_is_not_saved_when_its_history_was_taken_away_meanwhile() {
+    // It read back to the newest saved pull and no further. Without that pull it would leave a gap, and its mark would
+    // tell every later refresh that nothing is missing.
+    let removals: [(&str, bool, fn(&Db)); 4] = [
+        ("cleared", false, |db| {
+            db.clear_all_history().unwrap();
+        }),
+        ("deleted", false, |db| {
+            db.delete_account(Game::Hk4e, "1").unwrap();
+        }),
+        ("brought back", false, |db| {
+            let older = db.list_safety_copies().pop().unwrap();
+            db.restore_safety_copy(&older.id).unwrap();
+        }),
+        ("another deleted", true, |db| {
+            db.delete_account(Game::Hk4e, "2").unwrap();
+        }),
+    ];
+    for (what, is_saved, remove) in removals {
+        let folder = Folder::new("overtaken");
+        let db = folder.open();
+        for uid in ["1", "2", "3"] {
+            db.merge("hk4e", uid, 8, &[pull("10", "Jean")]).unwrap();
+        }
+        db.delete_account(Game::Hk4e, "3").unwrap(); // makes a safety copy
+        db.merge(
+            "hk4e",
+            "1",
+            8,
+            &[stamped("11", "Diluc", "2024-01-02 00:00:00")],
+        )
+        .unwrap();
+
+        let marks = SyncMarks::from([("301".to_owned(), "12".to_owned())]);
+        let [account] = file("1", 8, vec![stamped("12", "Mona", "2024-01-03 00:00:00")]);
+        let download = Download::of(&db, account, &marks);
+        remove(&db);
+        let before = text_of(&db);
+        let saved = db.save_download(&download);
+        if is_saved {
+            assert_eq!(saved.unwrap().added, ["12"], "{what}");
+            assert_eq!(db.sync_marks(Game::Hk4e, "1").unwrap(), marks, "{what}");
+        } else {
+            assert!(
+                matches!(saved, Err(AppError::Cancelled)),
+                "{what}: {saved:?}"
+            );
+            assert_eq!(text_of(&db), before, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_history_read_while_a_copy_is_brought_back_is_not_taken_for_the_new_one() {
+    let folder = Folder::new("read-meanwhile");
+    let db = folder.open();
+    let pulls: Vec<Pull> = (1..=3_000)
+        .map(|n| {
+            stamped(
+                &n.to_string(),
+                "Slingshot",
+                &clock::format(1_700_000_000 + n),
+            )
+        })
+        .collect();
+    let copy = || {
+        db.merge("hk4e", "2", 8, &pulls[..1]).unwrap();
+        db.delete_account(Game::Hk4e, "2").unwrap();
+        db.list_safety_copies().remove(0).id
+    };
+    db.merge("hk4e", "1", 8, &pulls).unwrap();
+    let base = copy();
+    // Two histories that went on from the same one, so that the number of the account and of its changes are the same.
+    let copies = ["Cool Steel", "Raven Bow"].map(|last| {
+        db.restore_safety_copy(&base).unwrap();
+        let last = stamped("3001", last, &clock::format(1_700_003_001));
+        db.merge("hk4e", "1", 8, &[last]).unwrap();
+        copy()
+    });
+
+    let read = || {
+        let account = db.load(Game::Hk4e, "1").unwrap().unwrap();
+        let last = account.pulls.last().unwrap().item;
+        (account.stamp, account.items[last].name.clone())
+    };
+    for round in 0..10 {
+        let is_done = AtomicBool::new(false);
+        let while_it_ran = thread::scope(|scope| {
+            let reads = scope.spawn(|| {
+                let mut reads = Vec::new();
+                while !is_done.load(Ordering::Acquire) {
+                    reads.push(read());
+                }
+                reads
+            });
+            let restored = db.restore_safety_copy(&copies[round % 2]);
+            is_done.store(true, Ordering::Release);
+            restored.unwrap();
+            reads.join().unwrap()
+        });
+        let (stamp, last) = read();
+        for (then, name) in while_it_ran {
+            assert!(
+                then != stamp || name == last,
+                "round {round}: what was worked out from the old history would stay"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pull_that_is_saved_while_the_catalog_changes_is_known_afterwards() {
+    for round in 0..8 {
+        let folder = Folder::new("catalog-meanwhile");
+        let db = folder.open();
+        db.merge("hk4e", "1", 8, &[pull("10", "Jean")]).unwrap();
+        // Both wait for the end of another write, and either may be the first after it.
+        let writer = db.conn();
+        thread::scope(|scope| {
+            let save = || db.clone().merge("hk4e", "1", 8, &[pull("11", "Brand New")]);
+            let learn = || {
+                db.clone()
+                    .use_catalog(with_a_new_hero(&["Brand New"]))
+                    .unwrap();
+            };
+            let pause = || thread::sleep(std::time::Duration::from_millis(20));
+            if round % 2 == 0 {
+                scope.spawn(learn);
+                pause();
+                scope.spawn(move || save().unwrap());
+            } else {
+                scope.spawn(move || save().unwrap());
+                pause();
+                scope.spawn(learn);
+            }
+            pause();
+            drop(writer);
+        });
+        let saved = db.pulls_for("hk4e", "1").unwrap();
+        assert_eq!(saved[1].item_id, "10009999", "round {round}");
+    }
+}

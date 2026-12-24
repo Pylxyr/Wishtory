@@ -83,11 +83,14 @@ pub fn save_file(
     };
     let saved = merge::all_stored(tx, account)?;
     let mut merge = FileMerge::new(names, file, zone, &saved);
-    let unclear = merge.compare_the_ids_in_the_file();
     // Our own files are in order, whatever tools their ids are from.
-    if from.coverage.is_empty() {
-        merge.forget_ids_that_fall();
-    }
+    let falling = if from.coverage.is_empty() {
+        merge.pools_with_falling_ids()
+    } else {
+        HashSet::new()
+    };
+    let unclear = merge.compare_the_ids_in_the_file();
+    merge.forget_falling_ids(&falling);
     let unclear = merge.find_by_id(unclear);
     merge.forget_the_ids_of(&unclear);
     merge.find_by_content();
@@ -216,13 +219,13 @@ impl<'a> FileMerge<'a> {
         unclear
     }
 
-    /// Some tools number their list from the newest pull on. Such ids would turn every ten-pull around, so the order of
-    /// the file counts, as if there were none.
-    fn forget_ids_that_fall(&mut self) {
+    /// The pools a tool has numbered from the newest pull on. Every id of the file counts for that, those that name
+    /// nothing too.
+    fn pools_with_falling_ids(&self) -> HashSet<&'a str> {
         // For each pool the last id with its time, and how often the ids went up and down from one second to another.
         let mut pools: HashMap<&str, (&str, i64, i64)> = HashMap::new();
         for row in &self.rows {
-            if row.fate != Fate::Open || row.id.is_empty() || self.is_the_games(row) {
+            if row.id.is_empty() || self.is_the_games(row) {
                 continue;
             }
             let (time, pool) = row.second;
@@ -233,10 +236,15 @@ impl<'a> FileMerge<'a> {
                 (*before, *last) = (time, id);
             }
         }
+        let falls = |(pool, (_, _, rises))| (rises < 0).then_some(pool);
+        pools.into_iter().filter_map(falls).collect()
+    }
+
+    /// Falling ids would turn every ten-pull around, so the order of the file counts, as if there were none.
+    fn forget_falling_ids(&mut self, pools: &HashSet<&str>) {
         for at in 0..self.rows.len() {
             let row = &self.rows[at];
-            let falls = pools.get(row.second.1).is_some_and(|pool| pool.2 < 0);
-            if falls && !self.is_the_games(row) {
+            if pools.contains(row.second.1) && !self.is_the_games(row) {
                 self.rows[at].id = "";
             }
         }
@@ -319,39 +327,41 @@ impl<'a> FileMerge<'a> {
         }
     }
 
-    /// Two sources with different names for an item nobody knows have saved a pull twice. A file that knows it by both
-    /// says so: its row is the one as well as the other.
+    /// Sources with different names for an item nobody knows have each saved a pull. A file that knows it by several
+    /// of them says so: its row is every one of these.
     fn join_rows_the_file_shows_to_be_one(&mut self) {
+        let trust = |row: &Stored| {
+            if row.source.is_official() {
+                Trust::Official
+            } else {
+                Trust::of(&row.id, &row.wish_type, &row.time, self.owner)
+            }
+        };
         for row in &mut self.rows {
-            let Fate::Known(known) = row.fate else {
+            let Fate::Known(mut best) = row.fate else {
                 continue;
             };
-            let of_second = self.seconds.get(&row.second).into_iter().flatten();
-            let other = of_second.copied().find(|other| {
-                !self.taken[*other]
-                    && is_one_item(&row.item, &self.saved[*other].item)
-                    && !is_one_item(&self.saved[known].item, &self.saved[*other].item)
-            });
-            let Some(other) = other else { continue };
-            let trust = |at: usize| {
-                let row = &self.saved[at];
-                if row.source.is_official() {
-                    Trust::Official
+            // The items the row stands for: one copy under each name.
+            let mut names = vec![&self.saved[best].item];
+            for other in self.seconds.get(&row.second).into_iter().flatten().copied() {
+                let item = &self.saved[other].item;
+                let is_another_name = !self.taken[other]
+                    && is_one_item(&row.item, item)
+                    && !names.iter().any(|name| is_one_item(name, item));
+                let (copy, better) = if trust(&self.saved[other]) < trust(&self.saved[best]) {
+                    (best, other)
                 } else {
-                    Trust::of(&row.id, &row.wish_type, &row.time, self.owner)
+                    (other, best)
+                };
+                // Two records or two ids of the game are two pulls.
+                if is_another_name && trust(&self.saved[copy]) > Trust::OfTheGame {
+                    names.push(item);
+                    self.taken[other] = true;
+                    self.copies.push(copy);
+                    best = better;
                 }
-            };
-            let (better, copy) = if trust(other) < trust(known) {
-                (other, known)
-            } else {
-                (known, other)
-            };
-            // Two records or two ids of the game are two pulls.
-            if trust(copy) > Trust::OfTheGame {
-                row.fate = Fate::Known(better);
-                self.taken[other] = true;
-                self.copies.push(copy);
             }
+            row.fate = Fate::Known(best);
         }
     }
 

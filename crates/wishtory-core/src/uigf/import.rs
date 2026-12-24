@@ -111,25 +111,28 @@ pub fn server_zone(db: &Db, game: Game, uid: &str) -> Result<i32, AppError> {
     })
 }
 
-/// How many pulls of a file agree with the ones that are saved.
+/// How many pulls of a file have the right time when it is on the clock of `zone`: by the id the game gave them, or
+/// because they agree with the ones that are saved.
 pub fn agreement<'a>(
     db: &Db,
-    game: Game,
-    uid: &str,
+    owner: Owner<'_>,
     pulls: impl Iterator<Item = &'a Pull>,
 ) -> Result<usize, AppError> {
-    let Some(saved) = db.load(game, uid)? else {
-        return Ok(0);
-    };
+    let saved = db.load(owner.game, owner.uid)?;
     let names = db.names();
     let said = Said::new(
-        game,
-        saved.pulls.iter().map(|p| {
-            let item = &saved.items[p.item];
-            (p.time.as_str(), p.wish_type.as_str(), p.id.as_str(), item)
+        owner.game,
+        saved.iter().flat_map(|saved| {
+            saved.pulls.iter().map(|p| {
+                let item = &saved.items[p.item];
+                (p.time.as_str(), p.wish_type.as_str(), p.id.as_str(), item)
+            })
         }),
     );
-    let agrees = |pull: &&Pull| said.agrees(&pull.time, pull, &names.describe(game, pull, false));
+    let agrees = |pull: &&Pull| {
+        owner.is_of_the_hour(&pull.id, &pull.time)
+            || said.agrees(&pull.time, pull, &names.describe(owner.game, pull, false))
+    };
     Ok(pulls.filter(agrees).count())
 }
 
@@ -168,40 +171,50 @@ impl FileReader<'_> {
         }
         let names = self.db.names();
         let stated = stated_zone(meta);
-        let file_zone = match stated {
-            Some(zone) => zone,
-            None => server_zone(self.db, game, &uid)?,
-        };
-        let zone = self.db.timezone_of(game, &uid)?.unwrap_or(file_zone);
+        let of_the_server = server_zone(self.db, game, &uid)?;
+        let file_zone = stated.unwrap_or(of_the_server);
+        let saved_zone = self.db.timezone_of(game, &uid)?;
+        // The clock the times are on: the first of these, unless more pulls are right on another one.
+        let mut clocks = vec![file_zone];
+        for clock in saved_zone.into_iter().chain([of_the_server]) {
+            if !clocks.contains(&clock) {
+                clocks.push(clock);
+            }
+        }
         let mut reader = RowReader {
             game,
             uid: &uid,
             lang: text_of(meta, "lang"),
-            zone,
+            zone: file_zone,
             file_zone,
             names: &names,
             shifted_ranks: game == Game::Nap && ranks_are_shifted(rows, &names),
         };
-        let mut read = reader.read_all(rows);
-        if file_zone != zone {
-            let agreement = |read: &Rows| {
-                let pulls = read.list.iter().map(|row| &row.pull);
-                agreement(self.db, game, &uid, pulls)
-            };
-            let as_stated = read;
-            reader.file_zone = zone;
-            let as_saved = reader.read_all(rows);
-            if agreement(&as_saved)? > agreement(&as_stated)? {
-                if stated.is_some() {
-                    self.file.summary.warnings.push(format!(
-                        "The file says its times are in UTC{file_zone:+}, but the pulls of UID {uid} that are saved already show that they are in UTC{zone:+}. They were read that way."
-                    ));
-                }
-                read = as_saved;
+        let mut best: Option<(usize, i32, Rows)> = None;
+        for clock in &clocks {
+            (reader.file_zone, reader.zone) = (*clock, saved_zone.unwrap_or(*clock));
+            let read = reader.read_all(rows);
+            let right = if clocks.len() > 1 {
+                let owner = Owner {
+                    game,
+                    uid: &uid,
+                    zone: reader.zone,
+                };
+                agreement(self.db, owner, read.list.iter().map(|row| &row.pull))?
             } else {
-                read = as_stated;
-                reader.file_zone = file_zone;
+                0
+            };
+            if best.as_ref().is_none_or(|(most, ..)| right > *most) {
+                best = Some((right, *clock, read));
             }
+        }
+        let (_, clock, mut read) = best.unwrap_or_default();
+        let zone = saved_zone.unwrap_or(clock);
+        (reader.file_zone, reader.zone) = (clock, zone);
+        if stated.is_some_and(|stated| stated != clock) {
+            self.file.summary.warnings.push(format!(
+                "The file says its times are in UTC{file_zone:+}, but the pulls of UID {uid} show that they are in UTC{clock:+}. They were read that way."
+            ));
         }
         let summary = &mut self.file.summary;
         summary.leave_out(
