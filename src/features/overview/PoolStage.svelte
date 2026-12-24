@@ -53,6 +53,7 @@
   .ring { width: min(var(--dial), 100%); aspect-ratio: 1; margin-bottom: var(--space-4); border-radius: 50%; overflow: hidden; mask: radial-gradient(closest-side, transparent 86%, black 86.5%); }
   @container stage (aspect-ratio < 1.2) {
     .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(36cqh, 42cqw, 28rem); }
+    .instead .inside { row-gap: var(--space-6); }
   }
   /* Where the page scrolls, how to begin comes before who is on. */
   @container page (width < 46rem) { .instead .inside { grid-template-rows: auto minmax(0, 1fr); } }

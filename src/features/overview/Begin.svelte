@@ -28,6 +28,7 @@
   li { counter-increment: step; display: grid; grid-template-columns: 1.75rem 1fr; align-items: baseline; }
   li::before { content: counter(step); font: var(--display-weight) var(--size-h3) / 1 var(--font-display); color: var(--gold); }
   .ways { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  @container stage (aspect-ratio < 1.2) { .begin { justify-self: center; } } /* under the art, as the dial would be */
   /* Low, but not narrow: everything stays in sight. */
   @container stage (height < 27rem) {
     .begin { gap: var(--space-2); font-size: var(--size-small); }
