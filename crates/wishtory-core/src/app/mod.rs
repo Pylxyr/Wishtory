@@ -26,7 +26,7 @@ use crate::{
         releases::{self, ApplyResult, CatalogCheck, CatalogCtx, CatalogReview, CatalogStatus},
     },
     rules::RulesStore,
-    settings::SettingsStore,
+    settings::{self, SettingsStore},
     uigf::{ExportFormat, ImportSummary},
 };
 use analyses::Analyses;
@@ -34,12 +34,16 @@ use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
 /// The identifier of Wishtory's data folder. It has not changed since the first release, so a person's
 /// saved history, cached catalog and settings are found again after every update.
 pub const APP_ID: &str = "app.wishtory.desktop";
+
+/// How long a folder may take to say that it is there.
+const FOLDER_ANSWERS: Duration = Duration::from_secs(10);
 
 /// `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux.
 pub fn default_data_dir() -> Result<PathBuf, AppError> {
@@ -151,17 +155,17 @@ impl App {
     // ---- Games on this PC ----
 
     pub async fn discover_games(&self) -> Result<Vec<GameInstall>, AppError> {
-        self.db.run(|_| Ok(discover::discover_all())).await
+        self.db.run(|_| discover::discover_all()).await
     }
 
     /// Where games are searched for: the extra folders the person added and, on Linux, the Wine and
     /// Proton prefixes found automatically. `supported` is false on Windows.
     pub async fn game_locations(&self) -> Result<GameLocations, AppError> {
-        let locations = self.settings.game_locations();
+        let locations = self.settings.game_locations()?;
         self.db
             .run(|_| {
                 Ok(GameLocations {
-                    supported: cfg!(unix),
+                    supported: settings::LOCATIONS_SUPPORTED,
                     locations,
                     detected: discover::detect_prefixes(),
                 })
@@ -173,7 +177,16 @@ impl App {
         &self,
         locations: Vec<String>,
     ) -> Result<GameLocations, AppError> {
-        self.settings.set_game_locations(locations)?;
+        let new = self.settings.new_locations(&locations)?;
+        let looked = self.db.run(move |_| settings::must_be_folders(&new));
+        tokio::time::timeout(FOLDER_ANSWERS, looked)
+            .await
+            .map_err(|_| {
+                AppError::Message(
+                    "That folder does not answer. Check that its drive is connected, then add it again.".into(),
+                )
+            })??;
+        self.settings.set_game_locations(&locations)?;
         self.game_locations().await
     }
 

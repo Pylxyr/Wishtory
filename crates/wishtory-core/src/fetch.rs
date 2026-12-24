@@ -274,6 +274,18 @@ impl Link {
     }
 }
 
+/// Whether `fetch_all` would take this link.
+pub fn is_history_link(game: Game, text: &str) -> bool {
+    Link::parse(game, text).is_ok()
+}
+
+/// The address the history behind a link is asked for at.
+pub fn server_of(game: Game, link: &str) -> Option<&'static str> {
+    Link::parse(game, link)
+        .ok()
+        .map(|link| api_base(game, link.cn))
+}
+
 /// Where the history is asked for.
 struct Server {
     /// It never follows a redirect of these hosts: the authkey must not go anywhere else.

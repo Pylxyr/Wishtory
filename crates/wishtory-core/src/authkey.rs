@@ -3,7 +3,7 @@
 //! a running game is never blocked. The link carries a login key, so the file is never copied and the link never
 //! leaves the memory of this process except in the request to the game's own server.
 
-use crate::{discover, error::AppError, fsutil, models::Game};
+use crate::{discover, error::AppError, fetch, fsutil, models::Game};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -32,7 +32,7 @@ const MAX_CACHES_PER_INSTALL: usize = 3;
 /// The newest link of each install comes before the second one of any: with a global and a Chinese install, or two
 /// copies of the game, a cache full of expired links must not keep the other install from being tried.
 pub fn extract_all(game: Game) -> Result<Vec<String>, AppError> {
-    let dirs = discover::find_data_dirs(game);
+    let dirs = discover::find_data_dirs(game)?;
     if dirs.is_empty() {
         return Err(AppError::GameNotFound(game.display()));
     }
@@ -108,8 +108,8 @@ fn data_2_candidates(data_dir: &Path) -> Vec<(std::time::SystemTime, PathBuf)> {
     caches
 }
 
-/// Heuristic scan: the cache stores request URLs as plain ASCII. Returns every URL that carries
-/// a non-empty authkey for this game, last occurrence in the file first, one per distinct authkey.
+/// Heuristic scan: the cache stores request URLs as plain ASCII. Returns every history link of
+/// this game, last occurrence in the file first, one per distinct authkey.
 /// The file position is only a hint for recency (the cache reuses blocks), so callers should be
 /// ready to try the next candidate when one has expired.
 fn find_history_urls(game: Game, bytes: &[u8]) -> Vec<String> {
@@ -122,17 +122,9 @@ fn find_history_urls(game: Game, bytes: &[u8]) -> Vec<String> {
         let Ok(text) = std::str::from_utf8(m.as_bytes()) else {
             continue;
         };
-        let Ok(url) = Url::parse(text) else { continue };
-        let mut authkey = None;
-        let mut biz_ok = false;
-        for (k, v) in url.query_pairs() {
-            match k.as_ref() {
-                "authkey" if !v.is_empty() => authkey = Some(v.into_owned()),
-                "game_biz" if v.starts_with(game.as_str()) => biz_ok = true,
-                _ => {}
-            }
-        }
-        if let (Some(key), true) = (authkey, biz_ok)
+        // The cache also holds what other sites were given: trackers and helper pages pass such links on.
+        if fetch::is_history_link(game, text)
+            && let Some(key) = authkey_of(text)
             && !seen.contains(&key)
         {
             seen.push(key);
@@ -239,6 +231,19 @@ mod tests {
         assert_eq!(keys(&links), ["same", "b", "c"]);
         let (none, error) = links_in(Game::Nap, &[dir.join("one")]);
         assert!(none.is_empty() && error.is_none());
+    }
+
+    #[test]
+    fn a_link_of_another_site_is_not_taken_for_a_history_link() {
+        // Trackers and helper sites pass such links on, so they can stand in the cache behind the real one.
+        let real = "https://gs.hoyoverse.com/x?authkey=GOOD&game_biz=hk4e_global";
+        let data = blob(&[
+            real,
+            "https://track.example/x?authkey=BAD&game_biz=hk4e_global",
+            "https://hoyoverse.com.example/x?authkey=BAD2&game_biz=hk4e_global",
+            "https://track.example/?to=https://gs.hoyoverse.com/x?authkey=BAD3&game_biz=hk4e_global",
+        ]);
+        assert_eq!(find_history_urls(Game::Hk4e, &data), [real]);
     }
 
     #[test]

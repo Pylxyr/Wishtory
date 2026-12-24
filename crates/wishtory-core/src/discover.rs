@@ -7,14 +7,17 @@
 //! what was found is remembered for a minute, which covers a visit to Settings followed by a refresh and an export.
 
 use crate::{
+    error::AppError,
     fsutil,
+    logging::Level,
     models::{DetectedPrefix, Game, GameInstall},
 };
 use regex::Regex;
 use std::{
     fs,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -22,6 +25,8 @@ use std::{
 const REMEMBERED: Duration = Duration::from_mins(1);
 /// A game that was not found is looked for again after this: the person may just have started it for the first time.
 const NOT_FOUND_REMEMBERED: Duration = Duration::from_secs(3);
+/// Even a large home folder on a slow disk is searched in less than this.
+const PATIENCE: Duration = Duration::from_secs(15);
 /// More prefixes than this are not listed in Settings.
 #[cfg(unix)]
 const MAX_PREFIXES_LISTED: usize = 50;
@@ -260,52 +265,150 @@ fn found_in(prefixes: &[crate::wine::Prefix]) -> Found {
     }
 }
 
-/// The last result, together with what it was the answer to.
-struct Remembered<Q, A>(Mutex<Option<(Instant, Q, Arc<A>)>>);
+/// Searches that run in a thread of their own, and the last answer. A folder on a network drive that does not answer
+/// can hold a search up for minutes. Then whoever needs the answer is told, instead of everybody waiting with it.
+struct Searches<Q, A> {
+    state: Mutex<State<Q, A>>,
+    finished: Condvar,
+}
 
-impl<Q: PartialEq, A> Remembered<Q, A> {
+struct State<Q, A> {
+    /// Oldest first.
+    running: Vec<Arc<Search<Q, A>>>,
+    /// The latest one that found something.
+    last: Option<Arc<Search<Q, A>>>,
+}
+
+struct Search<Q, A> {
+    question: Q,
+    started: Instant,
+    /// Empty while it runs; `None` when it broke.
+    answer: OnceLock<Option<Arc<A>>>,
+}
+
+impl<Q, A> Search<Q, A> {
+    fn found(&self) -> Option<Arc<A>> {
+        self.answer.get().cloned().flatten()
+    }
+}
+
+impl<Q: PartialEq + Send + Sync + 'static, A: Send + Sync + 'static> Searches<Q, A> {
     const fn new() -> Self {
-        Self(Mutex::new(None))
+        Self {
+            state: Mutex::new(State {
+                running: Vec::new(),
+                last: None,
+            }),
+            finished: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State<Q, A>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The last answer when it is to the same question and not older than `max_age`; otherwise a new one. Whoever
-    /// asks during a search waits for it instead of starting another.
-    fn get(&self, question: Q, max_age: Duration, answer: impl FnOnce(&Q) -> A) -> Arc<A> {
-        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((at, asked, known)) = &*last
-            && *asked == question
-            && at.elapsed() < max_age
+    /// asks during a search waits for it instead of starting another. `None` when it takes longer than `patience`: the
+    /// search goes on, and its answer is there for whoever asks later.
+    fn get(
+        &'static self,
+        question: Q,
+        max_age: Duration,
+        patience: Duration,
+        answer: impl FnOnce(&Q) -> A + Send + 'static,
+    ) -> Option<Arc<A>> {
+        let mut state = self.state();
+        let older = state.last.clone().filter(|s| s.question == question);
+        if let Some(known) = &older
+            && known.started.elapsed() < max_age
         {
-            return known.clone();
+            return known.found();
         }
-        let new = Arc::new(answer(&question));
-        *last = Some((Instant::now(), question, new.clone()));
-        new
+        let same = state.running.iter().find(|s| s.question == question);
+        let search = if let Some(search) = same {
+            search.clone()
+        } else {
+            let search = Arc::new(Search {
+                question,
+                started: Instant::now(),
+                answer: OnceLock::new(),
+            });
+            let ours = search.clone();
+            std::thread::Builder::new()
+                .name("search for games".into())
+                .spawn(move || {
+                    // One that breaks must not leave the others waiting for it.
+                    let found = catch_unwind(AssertUnwindSafe(|| answer(&ours.question)));
+                    self.finish(&ours, found.ok().map(Arc::new));
+                })
+                .ok()?;
+            state.running.push(search.clone());
+            search
+        };
+        let left = patience.saturating_sub(search.started.elapsed());
+        let _state = self
+            .finished
+            .wait_timeout_while(state, left, |_| search.answer.get().is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        // An older answer to the same question is better than none.
+        search.found().or_else(|| older?.found())
+    }
+
+    fn finish(&self, search: &Arc<Search<Q, A>>, found: Option<Arc<A>>) {
+        let mut state = self.state();
+        state.running.retain(|s| !Arc::ptr_eq(s, search));
+        let newer = |last: &Arc<Search<Q, A>>| last.started > search.started;
+        if found.is_some() && !state.last.as_ref().is_some_and(newer) {
+            state.last = Some(search.clone());
+        }
+        let _ = search.answer.set(found);
+        drop(state);
+        self.finished.notify_all();
     }
 }
 
-/// What is installed, not older than `max_age`. A change of the folders in Settings always starts a new search.
-fn found(max_age: Duration) -> Arc<Found> {
-    static LAST: Remembered<Vec<PathBuf>, Found> = Remembered::new();
-    LAST.get(crate::settings::game_locations(), max_age, |added| {
-        search(added)
-    })
+/// What is installed, not older than `max_age`, or `None` when the search does not come to an end. A change of the
+/// folders in Settings always starts a new one.
+fn found(max_age: Duration) -> Option<Arc<Found>> {
+    static SEARCHES: Searches<Vec<PathBuf>, Found> = Searches::new();
+    SEARCHES.get(
+        crate::settings::game_locations(),
+        max_age,
+        PATIENCE,
+        |added| search(added),
+    )
+}
+
+fn no_answer() -> AppError {
+    wlog!(
+        Level::Warn,
+        "search for games: no answer after {} seconds",
+        PATIENCE.as_secs()
+    );
+    AppError::Message(
+        "Looking for your games takes too long. A folder on a network or external drive may not be answering. Check \
+         that it is connected, then try again."
+            .into(),
+    )
 }
 
 /// The `*_Data` folders of every install of a game, the one played last first.
-pub fn find_data_dirs(game: Game) -> Vec<PathBuf> {
-    let known = found(REMEMBERED);
+pub fn find_data_dirs(game: Game) -> Result<Vec<PathBuf>, AppError> {
+    let known = found(REMEMBERED).ok_or_else(no_answer)?;
     if !known.data_dirs(game).is_empty() {
-        return known.data_dirs(game).to_vec();
+        return Ok(known.data_dirs(game).to_vec());
     }
-    found(NOT_FOUND_REMEMBERED).data_dirs(game).to_vec()
+    let again = found(NOT_FOUND_REMEMBERED).ok_or_else(no_answer)?;
+    Ok(again.data_dirs(game).to_vec())
 }
 
 /// Every discovered `*_Data` folder plus its parent (the install root that holds the game exe).
-/// Used only to refuse exports into a game folder.
+/// Used only to refuse exports into a game folder; none when the search does not come to an end.
 pub fn known_game_roots() -> Vec<PathBuf> {
-    let found = found(REMEMBERED);
     let mut roots = Vec::new();
+    let Some(found) = found(REMEMBERED) else {
+        return roots;
+    };
     for dir in found.games.iter().flat_map(|(_, _, dirs)| dirs) {
         if let Some(parent) = dir.parent().filter(|p| p.file_name().is_some()) {
             roots.push(parent.to_path_buf());
@@ -315,9 +418,10 @@ pub fn known_game_roots() -> Vec<PathBuf> {
     roots
 }
 
-pub fn discover_all() -> Vec<GameInstall> {
+pub fn discover_all() -> Result<Vec<GameInstall>, AppError> {
     let text = |path: &PathBuf| path.to_string_lossy().into_owned();
-    found(REMEMBERED)
+    Ok(found(REMEMBERED)
+        .ok_or_else(no_answer)?
         .games
         .iter()
         .map(|(game, logs, dirs)| GameInstall {
@@ -326,34 +430,85 @@ pub fn discover_all() -> Vec<GameInstall> {
             log_path: logs.first().map(text),
             data_dir: dirs.first().map(text),
         })
-        .collect()
+        .collect())
 }
 
-/// Wine and Proton prefixes found on this machine (Linux), and which games have a log in each.
-/// Shown in Settings so a missing game can be tracked down; always empty elsewhere.
+/// Wine and Proton prefixes found on this machine (Linux), and which games have a log in each. Shown in Settings so a
+/// missing game can be tracked down; always empty elsewhere. Settings must open even when the search does not come to
+/// an end: the folder to remove is listed there.
 pub fn detect_prefixes() -> Vec<DetectedPrefix> {
-    found(REMEMBERED).prefixes.clone()
+    found(REMEMBERED).map_or_default(|found| found.prefixes.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Longer than any test takes.
+    const LONG: Duration = Duration::from_secs(60);
 
     #[test]
     fn a_result_is_used_again_until_it_is_old_or_the_question_changes() {
-        let last = Remembered::new();
-        let searches = std::cell::Cell::new(0);
+        static SEARCHES: Searches<&str, usize> = Searches::new();
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
         let ask = |folder: &'static str, max_age| {
-            *last.get(folder, max_age, |_| {
-                searches.set(searches.get() + 1);
-                searches.get()
-            })
+            *SEARCHES
+                .get(folder, max_age, LONG, |_| {
+                    COUNT.fetch_add(1, Ordering::SeqCst) + 1
+                })
+                .unwrap()
         };
         assert_eq!(ask("a", REMEMBERED), 1);
         assert_eq!(ask("a", REMEMBERED), 1);
         assert_eq!(ask("b", REMEMBERED), 2, "the person added a folder");
         assert_eq!(ask("b", Duration::ZERO), 3, "too old");
         assert_eq!(ask("b", REMEMBERED), 3);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_holds_nobody_up() {
+        static SEARCHES: Searches<&str, &str> = Searches::new();
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        static DRIVE: Mutex<()> = Mutex::new(());
+        let away = DRIVE.lock().unwrap();
+        let hung = |_: &&'static str| {
+            COUNT.fetch_add(1, Ordering::SeqCst);
+            drop(DRIVE.lock());
+            "at last"
+        };
+        let short = Duration::from_millis(50);
+        assert!(SEARCHES.get("share", LONG, short, hung).is_none());
+        // Asking again neither waits again nor starts another search.
+        assert!(SEARCHES.get("share", LONG, short, hung).is_none());
+        assert_eq!(COUNT.load(Ordering::SeqCst), 1);
+        // The person takes the folder out: that search is another one.
+        let without = SEARCHES.get("no share", LONG, LONG, |_| "found").unwrap();
+        assert_eq!(*without, "found");
+        // An older answer is better than none.
+        let old = SEARCHES.get("no share", Duration::ZERO, short, hung);
+        assert_eq!(*old.unwrap(), "found");
+        // When the drive is back, the search that still waited for it is the answer.
+        drop(away);
+        let found = SEARCHES.get("share", LONG, LONG, hung).unwrap();
+        assert_eq!(*found, "at last");
+        // A search that breaks is not waited for.
+        let broken = SEARCHES.get("broken", LONG, LONG, |_| -> &str { panic!("on purpose") });
+        assert!(broken.is_none());
+    }
+
+    #[test]
+    fn a_folder_on_another_computer_is_never_taken_from_a_log() {
+        // Only looking at it would sign in to that computer with the person's Windows account.
+        let re = data_dir_pattern(Game::Hk4e);
+        for path in [
+            r"\\host\share\GenshinImpact_Data",
+            "//host/share/GenshinImpact_Data",
+            r"\\?\UNC\host\share\GenshinImpact_Data",
+        ] {
+            let log = format!("Subsystems at {path}/UnitySubsystems\n");
+            assert_eq!(last_data_dir_in(&log, &re), None, "{path}");
+        }
     }
 
     #[test]
