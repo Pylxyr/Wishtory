@@ -15,9 +15,9 @@
 
 <!-- For a choice that counts once the button of its form is pressed. What applies at once is a `Switch`. -->
 <label class={['checkbox', { disabled }]}>
-  <input type="checkbox" bind:checked {disabled} aria-describedby={hint ? `${id}-hint` : undefined} onchange={() => onchange?.(checked)} />
+  <input type="checkbox" bind:checked {disabled} aria-labelledby="{id}-label" aria-describedby={hint ? `${id}-hint` : undefined} onchange={() => onchange?.(checked)} />
   <span class="box" aria-hidden="true"><Icon name="check" size={1} /></span>
-  <span class="words"><span class="label">{label}</span>{#if hint}<span class="muted small" id="{id}-hint">{hint}</span>{/if}</span>
+  <span class="words"><span class="label" id="{id}-label">{label}</span>{#if hint}<span class="muted small" id="{id}-hint">{hint}</span>{/if}</span>
 </label>
 
 <style>
@@ -26,11 +26,13 @@
   /* On the first line of the words. */
   .box {
     display: grid; place-items: center; flex: none; width: 1.25rem; height: 1.25rem; margin-top: calc((1lh - 1.25rem) / 2);
-    border: var(--stroke) solid var(--control); border-radius: min(var(--radius-control), 0.25rem); background: var(--panel-2); color: transparent;
+    border: var(--stroke) solid var(--control); border-radius: min(var(--radius-control), 0.25rem); background: var(--panel-2); color: var(--accent-ink);
   }
+  .box > :global(svg) { visibility: hidden; }
+  input:checked + .box > :global(svg) { visibility: visible; }
   .words { display: grid; max-width: var(--measure); }
   .label { font-weight: 500; }
-  input:checked + .box { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+  input:checked + .box { background: var(--accent); border-color: transparent; }
   .disabled { cursor: default; }
   .disabled, .disabled .muted { color: var(--off); }
   .disabled input + .box { background: var(--track); border-color: transparent; }

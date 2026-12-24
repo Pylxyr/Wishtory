@@ -1,7 +1,7 @@
 <script lang="ts">
   // What concerns the whole app stands in one strip above the page: the most urgent message, and the others behind a button.
   import { copyErrorDetails } from '../lib/state';
-  import { giveBack } from '../lib/ui/hand-on';
+  import { giveBack, lastByKey } from '../lib/ui/hand-on';
   import { Button, IconButton, Notice } from '../lib/ui';
   import { messages, type Strip } from './messages.svelte';
 
@@ -28,8 +28,9 @@
   function toggled(e: ToggleEvent & { currentTarget: HTMLElement }) {
     open = e.newState === 'open';
     // The browser gives focus back to the button that was pressed. That one is gone if another message has come first since.
+    // A click beside the list says where somebody wants to go on, and that is not this button.
     const at = document.activeElement;
-    if (!open && (at === document.body || e.currentTarget.contains(at))) giveBack(e.currentTarget);
+    if (!open && lastByKey() && (at === document.body || e.currentTarget.contains(at))) giveBack(e.currentTarget);
   }
 </script>
 

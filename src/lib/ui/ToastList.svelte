@@ -12,6 +12,8 @@
   const errors = $derived(list.filter((t) => t.kind === 'error'));
 
   const hold = () => toasts.hold();
+  /** Focus that shows no ring came by a click or by itself: nobody is reading there. */
+  const read = (e: FocusEvent) => { if ((e.target as Element).matches(':focus-visible')) hold(); };
   /** Unless they are still being read: with the pointer on them, or by somebody who came with the keyboard. */
   function release(e: Event & { currentTarget: HTMLElement }) {
     if (!e.currentTarget.matches(':hover, :has(:focus-visible)')) toasts.release();
@@ -20,7 +22,7 @@
 </script>
 
 <!-- Both boxes are always there: a screen reader only announces what is added to a live region it already knows. -->
-<div data-messages role="presentation" onpointerenter={hold} onpointerleave={release} onfocusin={hold} onfocusout={release}>
+<div data-messages role="presentation" onpointerenter={hold} onpointerleave={release} onfocusin={read} onfocusout={release}>
   {#each [{ some: calm, live: 'polite' }, { some: errors, live: 'assertive' }] as const as box (box.live)}
     <div class="box" aria-live={box.live}>
       {#each box.some as toast (toast.id)}

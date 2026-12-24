@@ -10,7 +10,7 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Art, Button, Checkbox, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
+    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
     Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
@@ -19,6 +19,7 @@
   const address = (v: string) => (v.startsWith('https://') ? null : 'This does not begin with https://. Paste the whole address.');
   let problem = $state<string | null>(address(''));
   let again = $state(false);
+  let form = $state<'first' | 'named' | null>(null), format = $state<'json' | 'csv'>('csv'), file = $state(''), pictures = $state(false);
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -61,6 +62,7 @@
       </Menu>
       <Button onclick={() => { dialog = true; }} id="dialog-button">Open a dialog</Button>
       <Button onclick={() => { long = true; }}>Open a long dialog</Button>
+      <Button onclick={() => { form = 'first'; }}>Open a form</Button><Button onclick={() => { form = 'named'; }}>Open a form at its name</Button>
       <span class="note" data-closed={closed}>Dialog closed {closed} times</span>
     </div>
     <div class="row">
@@ -200,6 +202,15 @@
     <Button onclick={() => { dialog = false; }}>Keep them</Button>
     <Button kind="danger" onclick={() => { dialog = false; }}>Delete 1,200 pulls</Button>
   {/snippet}
+</Dialog>
+<!-- With all that a dialog must not start on: a link, a field that cannot be used, and an option that is not the chosen one. -->
+<Dialog bind:open={() => form !== null, (open) => { if (!open) form = null; }} title="Save the pulls as a file">
+  <p>Each account becomes a file of its own. <a href="#page">What is in it</a></p>
+  <TextField label="Folder" value="Documents" disabled />
+  <Choice label="Format" options={[{ id: 'json', label: 'UIGF' }, { id: 'csv', label: 'CSV' }]} bind:value={format} />
+  <TextField label="Name" hint="Without an ending." bind:value={file} check={(v) => (v.includes('.') ? 'This has an ending. Leave out the dot and what follows it.' : null)} data-autofocus={form === 'named' || undefined} />
+  <Checkbox label="Save the pictures too" hint="Takes a minute." bind:checked={pictures} />
+  {#snippet actions()}<Button onclick={() => { form = null; }}>Cancel</Button><Button kind="primary" onclick={() => { form = null; }}>Save file</Button>{/snippet}
 </Dialog>
 <Dialog bind:open={long} title="A long one">
   {#each { length: 40 }, i (i)}<p>Line {i + 1} of a text that does not fit on the screen.</p>{/each}

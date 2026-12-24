@@ -93,6 +93,30 @@ describe('toasts', () => {
     expect(where()).toEqual([['Inside', 'corner'], ['Before', 'corner']]);
   });
 
+  it('stands in a dialog one at a time, and its time runs only while it does', () => {
+    vi.useFakeTimers();
+    const dialog = {}, stands = () => toasts.inDialog(dialog)?.text, leave = toasts.enter(dialog);
+    toasts.info('First');
+    toasts.error('A problem');
+    toasts.ok('Saved');
+    expect(stands()).toBe('Saved');
+    vi.advanceTimersByTime(10_000);
+    expect([stands(), toasts.list.length], 'the first could not be read yet').toEqual(['A problem', 2]);
+    vi.advanceTimersByTime(60_000);
+    toasts.close(toasts.inDialog(dialog)!.id);
+    expect(stands()).toBe('First');
+    vi.advanceTimersByTime(9_000);
+    expect(stands()).toBe('First');
+    toasts.error('Another problem');
+    toasts.info('First');
+    expect([stands(), toasts.list.length], 'said again, it comes to the front').toEqual(['First', 2]);
+    toasts.error('The last one');
+    leave();
+    expect([stands(), toasts.list.map((t) => t.text)]).toEqual([undefined, ['Another problem', 'First', 'The last one']]);
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list.map((t) => t.text), 'in the corner all can be read').toEqual(['Another problem', 'The last one']);
+  });
+
   it('does not repeat itself, and lets the oldest go when there are many', () => {
     toasts.ok('Same');
     toasts.ok('Same');

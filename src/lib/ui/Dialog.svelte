@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { toasts } from '../state/toasts.svelte';
-  import { giveBack } from './hand-on';
+  import { fieldOf, giveBack } from './hand-on';
   import IconButton from './IconButton.svelte';
   import ToastList from './ToastList.svelte';
 
@@ -28,11 +28,47 @@
   const id = $props.id();
   /** Stands for this dialog among the places a short message can come to. */
   const place = {};
-  const said = $derived(toasts.list.filter((t) => t.place === place));
+  const said = $derived(toasts.inDialog(place));
 
-  /** Messages take room from what is above them. The field somebody is in stays in view all the same. */
+  /**
+   * The field somebody is in stays in view, with its name above it and the words below: also when a message takes room from
+   * the body, and when the words that say what is wrong only come now.
+   */
   function keepInView(body: HTMLElement) {
-    if (said.length && document.activeElement !== body && body.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: 'nearest' });
+    let field: HTMLElement | undefined, whole: Element | null | undefined, room = { width: 0, height: 0 };
+    const show = () => {
+      if (!field || field !== document.activeElement) return;
+      whole?.scrollIntoView({ block: 'nearest' });
+      field.scrollIntoView({ block: 'nearest' }); // the field itself, where there is no room for all of it
+    };
+    const words = new MutationObserver(show);
+    const size = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (width < room.width || height < room.height) show();
+      room = { width, height };
+    });
+    const came = ({ target }: FocusEvent) => {
+      if (!(target instanceof HTMLElement) || !target.matches('input, select, textarea')) return;
+      field = target;
+      fieldOf.set(body.closest('dialog')!, field);
+      whole = field.closest('.field, fieldset') ?? field.closest('label');
+      words.disconnect();
+      if (whole) words.observe(whole, { childList: true, characterData: true, subtree: true });
+      show();
+    };
+    size.observe(body);
+    body.addEventListener('focusin', came);
+    return () => { size.disconnect(); words.disconnect(); };
+  }
+
+  /**
+   * Where a dialog starts: on its first field. Not on a link in its words or on what cannot be used, and in a group of radios on
+   * the chosen one, because Space would change the choice. A page says otherwise with `data-autofocus`.
+   */
+  function start(node: HTMLElement): HTMLElement | null {
+    const usable = ':is(input, select, textarea, button):not(:disabled)';
+    const first = node.querySelector<HTMLElement>(`${usable}[data-autofocus], [data-autofocus] ${usable}`) ?? node.querySelector<HTMLElement>(confirm ? 'footer button' : `.body ${usable}`);
+    const chosen = first?.matches('[type=radio]') && first.closest('fieldset, .body')!.querySelector<HTMLElement>('[type=radio]:checked:not(:disabled)');
+    return chosen || first;
   }
 
   /** The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. */
@@ -41,8 +77,8 @@
     typed = false;
     node.showModal();
     const leave = toasts.enter(place);
-    // Not left to the browser, which would start on the box that scrolls when there is little room.
-    node.querySelector<HTMLElement>(confirm ? 'footer button' : '.body :is(input, select, textarea, button, a)')?.focus();
+    const first = start(node); // not left to the browser, which would start on the box that scrolls when there is little room
+    if (first) first.focus(); else if (document.activeElement?.matches('a')) node.focus();
     return () => {
       node.close();
       leave();
@@ -81,7 +117,7 @@
       <h2 {id}>{title}</h2>
       <div class="body" id="{id}-body" {@attach keepInView}>{@render children()}</div>
       <!-- Only what is in the dialog can be used, so what is said meanwhile stands here, and not over its buttons. -->
-      <div class="said" {@attach (box) => { if (said.length) box.scrollTop = box.scrollHeight; }}><ToastList list={said} /></div>
+      <div class="said" {@attach (box) => { if (said) box.scrollTop = 0; }}><ToastList list={said ? [said] : []} /></div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
       <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />

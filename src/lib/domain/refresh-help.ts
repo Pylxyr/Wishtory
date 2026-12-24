@@ -19,3 +19,16 @@ export function refreshFailure({ code, message }: ApiError, game: GameId): { tit
     default: return { title: failed, text: message };
   }
 }
+
+/**
+ * How a warning of a finished refresh is told. The core sends sentences and no code, so what they are about is found in
+ * their words; what is not known gets a title that is true of each. When several come, the first of these titles stands.
+ */
+export function refreshWarning(warning: string, game: GameId): { title: string; text?: string } {
+  if (warning.startsWith('An older link')) return { title: 'These pulls may belong to another account', text: warning.replace(', which may be of another account,', '') };
+  if (/Saved \d+ of \d+ (wishes|banners)/.test(warning)) return { title: 'Not all pulls could be read', text: warning };
+  if (warning.includes('could not be told apart')) return { title: 'One pool was not saved', text: warning };
+  if (/^[^.]{1,60}\.$/.test(warning)) return { title: warning.slice(0, -1) }; // one short sentence says it all
+  if (warning.includes('could not be read (')) return { title: 'One pool could not be read', text: warning };
+  return { title: `${INFO[game].short} was refreshed, but not everything went well`, text: warning };
+}

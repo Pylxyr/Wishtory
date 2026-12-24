@@ -95,7 +95,18 @@ describe('the strips above the page', () => {
     await refresh.start();
     await vi.waitFor(() => expect(refresh.state.phase).toBe('done'));
     expect(toasts.list.at(-1)!.text).toBe('No new pulls since the last refresh.');
-    expect(messages.list[0]).toMatchObject({ id: 'refreshed', title: 'Genshin was refreshed, with one thing to know', text: 'One banner could not be read.' });
+    expect(messages.list[0]).toMatchObject({ id: 'refreshed', title: 'One banner could not be read', text: undefined });
+  });
+
+  it('name what has gone and what is kept, and what is missing before that', () => {
+    const done = (now: Partial<FetchSummary>) => { refresh.state = { phase: 'done', game: 'genshin', summary: { ...summary, ...now } }; return messages.list[0]; };
+    expect(done({ repeats_removed: 12 })).toMatchObject({ title: '12 doubled pulls from a file were removed', text: 'Totals and pity may have changed.' });
+    expect(done({ repeats_removed: 1 }).title).toBe('1 doubled pull from a file was removed');
+    expect(done({ repeats_removed: 12, warning: '3 pulls could not be read and were not saved.' }))
+      .toMatchObject({ title: '3 pulls could not be read and were not saved', text: '12 doubled pulls from a file were removed. Totals and pity may have changed.' });
+    refresh.dismiss();
+    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    expect(messages.list[0]).toMatchObject({ title: '120 doubled pulls from a Paimon.moe file were removed', text: 'Totals and pity may have changed. A safety copy is kept.' });
   });
 
   it('names the game in that message when another one was opened meanwhile', async () => {

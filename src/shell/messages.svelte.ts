@@ -4,7 +4,7 @@ import type { ApiError } from '../lib/backend/types.gen';
 import { plural } from '../lib/domain/format';
 import { INFO } from '../lib/domain/games';
 import { isGamePage } from '../lib/domain/pages';
-import { refreshFailure } from '../lib/domain/refresh-help';
+import { refreshFailure, refreshWarning } from '../lib/domain/refresh-help';
 import { catalog, isUnexpected, library, refresh, session, startup, toasts } from '../lib/state';
 import type { IconName } from '../lib/ui';
 
@@ -27,7 +27,8 @@ export interface Strip {
   close?: () => unknown;
 }
 
-const DOUBLES_GONE = 'The doubles are gone, so totals and pity may have changed.';
+const removed = (doubles: number, file: string) => `${plural(doubles, 'doubled pull')} from a ${file} ${doubles === 1 ? 'was' : 'were'} removed`;
+const CHANGED = 'Totals and pity may have changed.';
 
 const failing = (what: () => Promise<void>) => () => what().catch((e) => toasts.error(e));
 
@@ -80,16 +81,16 @@ class Messages {
     if (now.phase !== 'done') return null;
     const { repeats_removed: doubles, warning } = now.summary;
     if (!doubles && !warning) return null;
-    return {
-      id: 'refreshed', kind: 'info', title: doubles ? `${plural(doubles, 'pull')} from a file had been saved twice` : `${INFO[now.game].short} was refreshed, with one thing to know`,
-      text: [doubles && DOUBLES_GONE, warning].filter(Boolean).join(' '), close: () => refresh.dismiss()
-    };
+    const gone = removed(doubles, 'file'), close = () => refresh.dismiss();
+    if (!warning) return { id: 'refreshed', kind: 'info', title: gone, text: CHANGED, close };
+    const { title, text } = refreshWarning(warning, now.game); // what is missing matters more than what was tidied up
+    return { id: 'refreshed', kind: 'info', title, text: [text, doubles && `${gone}. ${CHANGED}`].filter(Boolean).join(' ') || undefined, close };
   }
   /** There is no way back to offer: bringing the safety copy back would settle the same pulls again. */
   #upgrade(): Strip | null {
     const done = startup.upgrade;
     return done && {
-      id: 'upgrade', kind: 'info', title: `${plural(done.pulls_saved_twice, 'pull')} from a Paimon.moe file had been saved twice`, text: DOUBLES_GONE,
+      id: 'upgrade', kind: 'info', title: removed(done.pulls_saved_twice, 'Paimon.moe file'), text: `${CHANGED} A safety copy is kept.`,
       action: { label: 'Show the safety copy', run: failing(backend.openSafetyFolder) }, close: failing(() => startup.dismissUpgrade())
     };
   }

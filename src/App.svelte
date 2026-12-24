@@ -47,8 +47,9 @@
 {#if startup.phase === 'failed'}
   <main class="failed">
     <EmptyState level={1} title="Wishtory could not start">
-      <!-- It can name a file to look for: a long path breaks after a slash, and not in the middle of that name. -->
-      {#each startup.error?.message.match(/[^\\/]*[\\/]?/g) ?? [] as piece, i (i)}{piece}<wbr>{/each}
+      <!-- It can name files to look for: a long path breaks after a slash, and a name in quotes only where it does not fit on a
+           line. The characters stay as they are, for whoever copies them. -->
+      {#each startup.error?.message.match(/"[^"\\/]+"[.,]?|[^"\\/]+[\\/]?|["\\/]/g) ?? [] as piece, i (i)}{#if /^"./.test(piece)}<span class="whole">{piece}</span>{:else}{piece}<wbr>{/if}{/each}
       {#snippet actions()}
         <Button kind="primary" onclick={() => location.reload()}>Try again</Button>
         <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(startup.error)}>Copy error details</Button>
@@ -97,4 +98,5 @@
   @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
   @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
   main.failed { position: relative; grid-template: none; height: 100%; padding: 0 var(--gutter); }
+  .whole { display: inline-block; max-width: 100%; }
 </style>

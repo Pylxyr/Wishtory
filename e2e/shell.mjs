@@ -263,6 +263,48 @@ check('what cannot be used has lost its colour and its line, whichever part it i
   }
 });
 
+check('what is on can be told from what is off in the contrast themes of Windows', { query: '?gallery', width: 1280, height: 900 }, async (page) => {
+  const area = page.getByRole('region', { name: 'Fields' }), fields = [area.getByRole('checkbox', { name: 'Count everything again' }), area.getByRole('switch', { name: 'Show animations' })];
+  for (const colorScheme of ['dark', 'light']) for (const field of fields) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    const drawn = field.locator('xpath=following-sibling::*[1]'), looks = [];
+    for (const on of [false, true]) {
+      await field.setChecked(on, { force: true });
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => document.activeElement.blur());
+      await page.waitForTimeout(250);
+      looks.push((await drawn.screenshot()).toString('base64'));
+    }
+    assert.notEqual(looks[0], looks[1], `${await field.getAttribute('role') ?? 'checkbox'}, ${colorScheme}`);
+  }
+  await fields[0].setChecked(false, { force: true });
+  assert.equal(await fields[0].locator('xpath=following-sibling::*[1]').locator('svg').isVisible(), false, 'a box that is not ticked has no tick');
+});
+
+check('a hint is read out after the name of its field, and not in it as well', { query: '?gallery' }, async (page) => {
+  for (const [role, name] of [['checkbox', 'Count everything again'], ['switch', 'Show animations']]) assert.equal(await page.getByRole('region', { name: 'Fields' }).getByRole(role, { name, exact: true }).count(), 1, name);
+});
+
+check('the size check sees a long or centred text however it is put together', { width: 1280, height: 720 }, async (page) => {
+  const words = 'These are the words of a text that nobody can read well in one line. '; // 69 letters
+  const found = async (html) => {
+    await page.locator('#page').evaluate((e, html) => { e.innerHTML = `<div style="width:60rem">${html}</div>`; for (const box of e.querySelectorAll('textarea')) box.value = box.textContent; }, html);
+    return (await misfits(page)).join();
+  };
+  for (const [what, html] of Object.entries({
+    'in one piece': `<p style="max-width:none">${words}${words}</p>`,
+    'in two sizes': `<p style="max-width:none"><b style="font-size:1.5rem">${words.slice(0, 40)}</b> <small>${words}</small></p>`,
+    'in boxes side by side': `<div style="display:flex;gap:0.25rem"><span>${words.slice(0, 50)}</span><span>${words.slice(0, 50)}</span></div>`,
+    'in a field': `<textarea style="width:58rem;font-size:0.875rem">${words}${words}</textarea>`
+  })) assert.match(await found(html), /signs on a line/, what);
+  for (const [what, html] of Object.entries({
+    'by its style': `<p style="width:20rem;text-align:center">${words}</p>`,
+    'by the box around it': `<div style="display:grid;justify-items:center"><span>${words.slice(0, 60)}</span><span>${words.slice(0, 40)}</span></div>`,
+    'in pieces that wrap': `<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:0.25rem;width:22rem">${(words + words).split(' ').map((w) => `<span>${w}</span>`).join('')}</div>`
+  })) assert.match(await found(html), /is centred over/, what);
+  assert.equal(await found(`<p>${words}${words}</p><div style="display:grid;justify-items:center"><b>78</b><span>of 90 pulls</span></div><div style="display:flex;gap:1.5rem"><span>${words.slice(0, 50)}</span><span>${words.slice(0, 50)}</span></div>`), '', 'what reads well is left alone');
+});
+
 check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
   const strip = page.getByRole('tablist', { name: 'Pools' });
   const first = strip.getByRole('tab', { selected: true });
@@ -544,26 +586,28 @@ check('what is said while a dialog is open stands in it, and can be read and clo
   const corner = page.getByRole('region', { name: 'Messages' }), dialog = page.getByRole('alertdialog'), count = (place) => place.locator('[data-message]').count();
   await say('error', 'From before');
   await page.locator('#dialog-button').click();
-  await say('error', { code: 'file', message: 'The first one' });
-  await say('error', { code: 'file', message: 'The second one' });
+  for (const words of ['The first one', 'The second one', 'The third one']) await say('error', { code: 'file', message: words });
   await say('ok', 'Saved');
-  await becomes(() => count(dialog), 3);
+  const stands = () => dialog.locator('[data-message]').allInnerTexts().then((all) => all.map((words) => words.trim()));
+  await becomes(stands, ['Saved']); // one at a time: the last one
   assert.equal(await count(corner), 1, 'what was said before stays where it is, like the rest of the page');
   assert.deepEqual(await misfits(page), []);
-  // By pointer: the message goes and the dialog stays.
-  await message(page, 'The first one').getByRole('button', { name: 'Close this message' }).click();
-  await becomes(() => count(dialog), 2);
+  // By pointer: the message goes, the one before it comes back, and the dialog stays.
+  await message(page, 'Saved').getByRole('button', { name: 'Close this message' }).click();
+  await becomes(stands, ['The third one']);
   assert.equal(await dialog.count(), 1);
-  // By key: Tab goes from the body over the messages to the buttons, and focus never leaves the dialog.
+  // By key: Tab goes from the body over the message to the buttons, and focus never leaves the dialog.
   await dialog.getByRole('switch').focus();
   await page.keyboard.press('Tab');
-  assert.match(await page.evaluate(() => document.activeElement.closest('[data-message]').textContent.trim()), /^Saved$/);
   await page.keyboard.press('Enter');
   await becomes(() => page.evaluate(() => document.activeElement.textContent.trim()), 'The second one');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  await becomes(() => count(dialog), 0);
-  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('dialog')), true, 'after the last one the dialog has it, not one of its buttons');
+  await becomes(stands, ['The first one']);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await becomes(stands, []);
+  assert.equal(await dialog.getByRole('switch').evaluate((e) => document.activeElement === e), true, 'after the last one it is back in the field somebody was in');
   // The same words again, which stand in the corner and cannot be reached there now.
   await say('error', 'From before');
   await becomes(async () => [await count(corner), await count(dialog)], [0, 1]);
@@ -579,7 +623,7 @@ checkSizes('a message in a dialog covers none of its buttons, in every window', 
   act: async (page, size) => {
     await page.locator('#dialog-button').click();
     await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.ok('10 new pulls saved.'); toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
-    await page.locator('dialog [data-message]').nth(1).waitFor();
+    await message(page, 'Your saved history').waitFor();
     await page.waitForTimeout(100);
     assert.deepEqual(await misfits(page), [], `${size}`);
     const under = await page.locator('dialog button').evaluateAll((all) => all.filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).map((b) => b.ariaLabel ?? b.textContent.trim()));
@@ -597,16 +641,99 @@ checkSizes('a dialog starts in its first field, also where all of it has to scro
     assert.ok(y >= 0 && y + height <= size[1], `${size}: it is in view`);
   }
 });
-checkSizes('the field somebody types in stays in view when a message takes room from it', {
+/** Two messages, the longest the core can have, and the field with focus is in view with its name and its words. */
+const twoSaid = async (page) => {
+  await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.ok('10 new pulls saved.'); toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
+  await message(page, 'Your saved history').waitFor();
+  await page.waitForTimeout(100);
+};
+const wholeInView = async (page, what) => {
+  await page.waitForTimeout(100);
+  const { over, ...at } = await page.evaluate(() => {
+    const box = (e) => { const { top, bottom } = e.getBoundingClientRect(); return { top: Math.round(top), bottom: Math.round(bottom) }; };
+    const now = document.activeElement, whole = now.closest('.field, fieldset') ?? now.closest('label'), { x, y, width, height } = whole.getBoundingClientRect();
+    return {
+      field: whole.textContent.trim().slice(0, 60), whole: box(whole), body: box(document.querySelector('dialog .body')), said: box(document.querySelector('dialog [data-message]')),
+      over: [y + 2, y + height - 2].every((y) => whole.contains(document.elementFromPoint(x + Math.min(width / 2, 20), y)))
+    };
+  });
+  assert.ok(over && at.whole.top >= at.body.top && at.whole.bottom <= at.body.bottom && at.said.top - at.whole.bottom >= 12, `${what}: ${JSON.stringify(at)}`);
+};
+const LOW = [[490, 480], [640, 480], [960, 504]];
+checkSizes('the field somebody is in stays in view with its name and what is wrong with it, whatever a message takes', {
+  sizes: [...LOW, ...SIZES.slice(2)],
   act: async (page, size) => {
     await page.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: 'Use a history link' }).click();
-    await page.getByRole('textbox', { name: 'Address' }).focus();
-    await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.ok('10 new pulls saved.'); toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
-    await page.locator('dialog [data-message]').nth(1).waitFor();
-    await page.waitForTimeout(100);
-    const [field, body, said] = await page.evaluate(() => [document.activeElement, document.querySelector('dialog .body'), document.querySelector('dialog [data-message]')].map((e) => { const { top, bottom } = e.getBoundingClientRect(); return { top, bottom }; }));
-    assert.ok(field.top >= body.top && field.bottom <= body.bottom && said.top - body.bottom >= 8, `${size}: ${JSON.stringify({ field, body, said })}`);
+    await page.getByRole('textbox', { name: 'Address' }).pressSequentially('http://wrong');
+    await twoSaid(page);
+    await wholeInView(page, `${size}, when they come`);
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog').getByText('This does not begin with').waitFor();
+    await wholeInView(page, `${size}, when it is wrong`);
+    await page.locator('dialog .body').evaluate((e) => { e.scrollTop = 0; });
+    await page.getByRole('button', { name: 'Read pulls' }).click();
+    await wholeInView(page, `${size}, when that is said again`);
+  }
+});
+checkSizes('every field of a dialog is in view with its words when it has focus, in low windows too', {
+  sizes: [...LOW, [1080, 1920]], query: '?gallery',
+  act: async (page, size) => {
+    await page.getByRole('button', { name: 'Open a form at its name' }).click();
+    await page.getByRole('textbox', { name: 'Name', exact: true }).pressSequentially('pulls.csv');
+    await twoSaid(page);
+    const seen = [];
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Shift+Tab');
+      if (!(await page.evaluate(() => document.activeElement.matches('dialog .body input')))) continue;
+      await wholeInView(page, `${size}`);
+      seen.push(await page.evaluate(() => document.activeElement.type));
+    }
+    assert.deepEqual([...new Set(seen)].sort(), ['checkbox', 'radio', 'text'], `${size}`);
+  }
+});
+check('a dialog starts where nothing is lost by the next key, or where its page says', { query: '?gallery' }, async (page) => {
+  const now = () => page.evaluate(() => { const e = document.activeElement; return [e.type, e.value]; });
+  await page.getByRole('button', { name: 'Open a form', exact: true }).click();
+  await becomes(now, ['radio', 'csv']); // not the link, not the field that cannot be used, and the option that is chosen
+  await page.keyboard.press('Space');
+  assert.equal(await page.getByRole('radio', { name: 'CSV' }).isChecked(), true);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Open a form at its name' }).click();
+  await becomes(now, ['text', '']);
+});
+check('a message closed by a click leaves focus on nothing a key would press, and none waits for ever', {}, async (page) => {
+  const say = (kind, words) => page.evaluate(async ([kind, words]) => (await import('/src/lib/state/index.ts')).toasts[kind](kind === 'error' ? { code: 'file', message: words } : words), [kind, words]);
+  const left = () => page.getByRole('region', { name: 'Messages' }).locator('[data-message]').count();
+  await page.clock.install();
+  await say('info', 'A note');
+  await say('error', 'An error');
+  await say('info', 'Another note');
+  await message(page, 'An error').getByRole('button', { name: 'Close this message' }).click();
+  await becomes(left, 2);
+  assert.equal(await page.evaluate(() => document.activeElement.id || document.activeElement.tagName), 'page');
+  await page.mouse.move(10, 10);
+  await page.clock.runFor(11_000);
+  await becomes(left, 0);
+  // Focus that somebody left behind with a click, and that the window gives back later, holds nothing either.
+  await say('error', { code: 'other', message: 'x' });
+  await say('info', 'A later note');
+  await page.mouse.click(700, 500);
+  await page.evaluate(() => { document.querySelector('.toasts [data-message] button').focus(); });
+  await page.clock.runFor(11_000);
+  await becomes(left, 1);
+});
+check('a click beside the list of messages closes it and leaves focus alone', { ...troubled, width: 1280, height: 720 }, async (page) => {
+  await page.keyboard.press('Control+r');
+  const more = page.getByRole('button', { name: '2 more messages' }), others = page.locator('#more-messages');
+  for (const [x, y] of [[700, 30], [40, 400]]) {
+    await more.click();
+    await others.waitFor();
+    await page.mouse.click(x, y);
+    await others.waitFor({ state: 'hidden' });
+    assert.equal(await more.evaluate((e) => document.activeElement === e), false);
+    await page.keyboard.press('Space');
+    assert.equal(await others.isVisible(), false);
   }
 });
 
@@ -654,7 +781,7 @@ checkSizes('every page, game and dialog fits every window, with the longest acco
   })
 });
 checkSizes('every part of the kit fits every window, with dialogs and messages', {
-  query: '?gallery',
+  sizes: [[375, 812], ...SIZES], query: '?gallery',
   act: looking({
     'Star Rail': press('Control+2'), Zenless: press('Control+3'), Genshin: press('Control+1'),
     details: async (page) => { await page.getByRole('button', { name: 'Show details' }).click(); await page.getByRole('complementary').waitFor(); },
@@ -921,6 +1048,9 @@ const failedStart = {
       return range.getClientRects().length;
     });
     assert.equal(name, 1, `${size}: the name of the file stands on one line`);
+    const quoted = await page.locator('main.failed .muted').evaluate((e) => [...e.querySelectorAll('.whole')].map((name) => [name.textContent, Math.round(name.getBoundingClientRect().height / parseFloat(getComputedStyle(name).lineHeight))]));
+    assert.deepEqual(quoted, [['"2026-12-23-1830.db"', 1], ['"wishtory.sqlite".', 1]], `${size}: names in quotes stay in one piece`);
+    assert.ok((await page.locator('main.failed .muted').innerText()).includes('copy "2026-12-23-1830.db" from C:\\Users\\Lumine'), 'and can be copied as they are');
   }
 };
 checkSizes('a start that fails fits every window, however much there is to say about it', failedStart);
@@ -986,7 +1116,7 @@ check('one message stands above the page, the most urgent one, and the others wa
   width: 1280, height: 720, query: '?upgraded=120',
   mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }) }; }
 }, async (page) => {
-  await message(page, 'had been saved twice').waitFor();
+  await message(page, 'doubled pulls from a Paimon.moe file').waitFor();
   assert.equal(await page.getByRole('button', { name: /more/ }).count(), 0);
   await page.keyboard.press('Control+r');
   await message(page, 'Genshin could not be refreshed').waitFor();
@@ -1002,7 +1132,7 @@ check('one message stands above the page, the most urgent one, and the others wa
   const more = page.getByRole('button', { name: '2 more messages' });
   await more.click();
   const others = page.locator('#more-messages');
-  assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed: the sign-in has ended', '120 pulls from a Paimon.moe file had been saved twice']);
+  assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed: the sign-in has ended', '120 doubled pulls from a Paimon.moe file were removed']);
   assert.equal(await pageTop(page), before, 'the page stays where it is');
   const [over, under] = [await others.boundingBox(), await first.boundingBox()];
   assert.ok(Math.abs(over.x - under.x) < 1 && Math.abs(over.width - under.width) < 1 && over.y >= under.y + under.height, 'below the first and as wide');
@@ -1105,7 +1235,7 @@ check('focus goes on when a message is closed: to the next one, then to the page
   const now = () => page.evaluate(() => { const e = document.activeElement; return e.id || e.querySelector('b')?.textContent || e.textContent.trim(); });
   await others.getByRole('group').nth(0).getByRole('button', { name: 'Close this message' }).focus();
   await page.keyboard.press('Enter');
-  await becomes(now, '120 pulls from a Paimon.moe file had been saved twice');
+  await becomes(now, '120 doubled pulls from a Paimon.moe file were removed');
   await page.keyboard.press('Enter'); // a key that is still held closes nothing that was not read
   assert.equal(await others.getByRole('group').count(), 1);
   await others.getByRole('button', { name: 'Close this message' }).focus();
@@ -1154,9 +1284,9 @@ checkSizes('messages leave room for the page, and stand on its edges, in every w
 });
 
 check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
-  const notice = message(page, '120 pulls from a Paimon.moe file had been saved twice');
+  const notice = message(page, '120 doubled pulls from a Paimon.moe file were removed');
   await notice.waitFor();
-  assert.match(await notice.innerText(), /The doubles are gone/);
+  assert.match(await notice.innerText(), /Totals and pity may have changed\. A safety copy is kept\./);
   assert.deepEqual(await notice.getByRole('button').evaluateAll((all) => all.map((b) => b.ariaLabel ?? b.textContent.trim())), ['Show the safety copy', 'Close this message']);
   await page.keyboard.press('Control+,'); // it stands above every page
   await notice.getByRole('button', { name: 'Show the safety copy' }).click();
@@ -1184,7 +1314,7 @@ check('a number that is a minimum says so, and a plan says what it counts on', {
 
 check('a refresh tells about doubles it removed', { query: '?repeats=12' }, async (page) => {
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await message(page, '12 pulls from a file had been saved twice').waitFor();
+  await message(page, '12 doubled pulls from a file were removed').waitFor();
   await page.getByText('10 new pulls saved.').waitFor();
 });
 

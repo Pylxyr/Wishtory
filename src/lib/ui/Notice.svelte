@@ -46,7 +46,7 @@
 <style>
   .notice {
     --surface: var(--panel); --edge: var(--line); --cut: var(--cut-control);
-    display: flex; align-items: center; gap: var(--space-3); min-height: 3.5rem; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+    display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 3.5rem; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
     border-radius: var(--radius-control);
   }
   .mark { position: absolute; right: calc(100% + var(--space-3)); display: inline-flex; align-items: center; height: 1lh; color: var(--accent); } /* before the first line of the words */

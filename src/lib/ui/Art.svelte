@@ -88,7 +88,7 @@
    * is a grey smudge: there it is short.
    */
   .painting {
-    --tall: min(100cqh, 180cqw);
+    --tall: min(100cqh, 180cqw); overflow: clip; /* the mask hides what lies outside, and nobody should be able to scroll to it */
     inset: auto calc(-1 * var(--reach)) 0; height: var(--tall);
     mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
   }
