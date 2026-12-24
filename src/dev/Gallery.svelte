@@ -20,6 +20,12 @@
   let problem = $state<string | null>(address(''));
   let again = $state(false);
   let form = $state<'first' | 'named' | null>(null), format = $state<'json' | 'csv'>('csv'), file = $state(''), pictures = $state(false);
+  let unnamed = $state<string | null>(null), nameField = $state<TextField>();
+  const ending = (v: string) => (v.includes('.') ? 'This has an ending. Leave out the dot and what follows it.' : null);
+  function saveFile() {
+    unnamed = file.trim() ? ending(file) : 'Give the file a name first.';
+    if (unnamed) nameField?.focus(); else form = null;
+  }
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -208,9 +214,9 @@
   <p>Each account becomes a file of its own. <a href="#page">What is in it</a></p>
   <TextField label="Folder" value="Documents" disabled />
   <Choice label="Format" options={[{ id: 'json', label: 'UIGF' }, { id: 'csv', label: 'CSV' }]} bind:value={format} />
-  <TextField label="Name" hint="Without an ending." bind:value={file} check={(v) => (v.includes('.') ? 'This has an ending. Leave out the dot and what follows it.' : null)} data-autofocus={form === 'named' || undefined} />
+  <TextField label="Name" bind:value={file} bind:error={unnamed} check={ending} bind:this={nameField} data-autofocus={form === 'named' || undefined} />
   <Checkbox label="Save the pictures too" hint="Takes a minute." bind:checked={pictures} />
-  {#snippet actions()}<Button onclick={() => { form = null; }}>Cancel</Button><Button kind="primary" onclick={() => { form = null; }}>Save file</Button>{/snippet}
+  {#snippet actions()}<Button onclick={() => { form = null; }}>Cancel</Button><Button kind="primary" onclick={saveFile}>Save file</Button>{/snippet}
 </Dialog>
 <Dialog bind:open={long} title="A long one">
   {#each { length: 40 }, i (i)}<p>Line {i + 1} of a text that does not fit on the screen.</p>{/each}

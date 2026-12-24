@@ -35,7 +35,6 @@
   input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
   /* Windows paints every surface in one colour in its contrast themes, so the knob and what is on need theirs by name. */
   @media (forced-colors: active) {
-    .track, .track::after { forced-color-adjust: none; }
     .track { background: Canvas; border-color: ButtonText; }
     .track::after { background: ButtonText; }
     input:checked + .track { background: Highlight; border-color: Highlight; }

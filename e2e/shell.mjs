@@ -263,6 +263,18 @@ check('what cannot be used has lost its colour and its line, whichever part it i
   }
 });
 
+/** How much of two pictures of the same thing is clearly different, from 0 to 1. */
+const differs = (page, [a, b]) => page.evaluate(async (pictures) => {
+  const [one, two] = await Promise.all(pictures.map(async (png) => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob()), pen = new OffscreenCanvas(picture.width, picture.height).getContext('2d');
+    pen.drawImage(picture, 0, 0);
+    return pen.getImageData(0, 0, picture.width, picture.height).data;
+  }));
+  let much = 0;
+  for (let i = 0; i < one.length; i += 4) if (Math.abs(one[i] - two[i]) + Math.abs(one[i + 1] - two[i + 1]) + Math.abs(one[i + 2] - two[i + 2]) > 150) much++;
+  return much / (one.length / 4);
+}, [a, b].map((png) => png.toString('base64')));
+
 check('what is on can be told from what is off in the contrast themes of Windows', { query: '?gallery', width: 1280, height: 900 }, async (page) => {
   const settle = async () => { await page.mouse.move(0, 0); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(250); };
   const area = page.getByRole('region', { name: 'Fields' }), fields = [area.getByRole('checkbox', { name: 'Count everything again' }), area.getByRole('switch', { name: 'Show animations' })];
@@ -272,9 +284,10 @@ check('what is on can be told from what is off in the contrast themes of Windows
     for (const on of [false, true]) {
       await field.setChecked(on, { force: true });
       await settle();
-      looks.push((await drawn.screenshot()).toString('base64'));
+      looks.push(await drawn.screenshot());
     }
-    assert.notEqual(looks[0], looks[1], `${await field.getAttribute('role') ?? 'checkbox'}, ${colorScheme}`);
+    const much = await differs(page, looks);
+    assert.ok(much > 0.05, `${await field.getAttribute('role') ?? 'checkbox'}, ${colorScheme}: ${much}`);
   }
   await fields[0].setChecked(false, { force: true });
   assert.equal(await fields[0].locator('xpath=following-sibling::*[1]').locator('svg').isVisible(), false, 'a box that is not ticked has no tick');
@@ -282,12 +295,12 @@ check('what is on can be told from what is off in the contrast themes of Windows
   const mark = (tab) => tab.evaluate((e) => { const canvas = document.createElement('i'); canvas.style.background = 'Canvas'; e.append(canvas); const [a, b] = [getComputedStyle(e, '::after').backgroundColor, getComputedStyle(canvas).backgroundColor]; canvas.remove(); return a !== b; });
   assert.equal(await mark(area.getByRole('tab', { selected: true })), true, 'the mark of a tab');
   const tile = page.getByRole('navigation', { name: 'Games and settings' }).getByRole('button', { name: 'Star Rail' }), tiles = [];
-  for (const key of ['Control+1', 'Control+2']) { await page.keyboard.press(key); await settle(); tiles.push((await tile.screenshot()).toString('base64')); }
-  assert.notEqual(tiles[0], tiles[1], 'the open game');
+  for (const key of ['Control+1', 'Control+2']) { await page.keyboard.press(key); await settle(); tiles.push(await tile.screenshot()); }
+  assert.ok(await differs(page, tiles) > 0.3, 'the open game');
   await page.getByRole('button', { name: 'Open a form', exact: true }).click();
   const option = page.getByRole('dialog').locator('label', { hasText: 'UIGF' }), options = [];
-  for (const name of ['CSV', 'UIGF']) { await page.getByRole('radio', { name }).check({ force: true }); await settle(); options.push((await option.screenshot()).toString('base64')); }
-  assert.notEqual(options[0], options[1], 'the chosen option');
+  for (const name of ['CSV', 'UIGF']) { await page.getByRole('radio', { name }).check({ force: true }); await settle(); options.push(await option.screenshot()); }
+  assert.ok(await differs(page, options) > 0.3, 'the chosen option');
 });
 
 check('a hint is read out after the name of its field, and not in it as well', { query: '?gallery' }, async (page) => {
@@ -691,6 +704,10 @@ checkSizes('every field of a dialog is in view with its words when it has focus,
     await page.getByRole('button', { name: 'Open a form at its name' }).click();
     await page.getByRole('textbox', { name: 'Name', exact: true }).pressSequentially('pulls.csv');
     await twoSaid(page);
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('');
+    await page.getByRole('button', { name: 'Save file' }).click();
+    await page.getByRole('dialog').getByText('Give the file a name first.').waitFor();
+    await wholeInView(page, `${size}, with words that were not there before`);
     const seen = [];
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press('Shift+Tab');
@@ -1010,6 +1027,17 @@ check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, as
   await list.evaluate((e) => { e.scrollTop = e.scrollHeight; });
   await list.getByText('Row 49,999', { exact: true }).waitFor();
   assert.ok((await list.getByRole('listitem').count()) < 40);
+});
+
+check('a painting wider than its place does not make the page wider', { query: '?gallery', width: 375, height: 812 }, async (page) => {
+  await page.unroute(/enka\.network|githubusercontent/);
+  await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"><rect width="2048" height="1024" fill="teal"/></svg>' }));
+  await page.reload();
+  const painting = page.locator('.painting.visible img').first();
+  await painting.waitFor();
+  await painting.scrollIntoViewIfNeeded();
+  assert.ok(await painting.evaluate((e) => e.getBoundingClientRect().width > innerWidth), 'the picture is wider than the window');
+  assert.deepEqual(await misfits(page), []);
 });
 
 check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
