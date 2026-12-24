@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { lastUpTo } from '../domain/rising';
   import { rem } from '../state/rem';
   import { rememberScroll } from '../state/scroll';
 
@@ -19,8 +20,14 @@
     remember?: string;
     /** Rows drawn beyond each edge, so fast scrolling does not outrun them. */
     spare?: number;
+    /** The rows that begin a group, such as a day, in rising order. */
+    groups?: ArrayLike<number>;
+    /** Stands over the left end of a group's rows and stays in view as long as one of them does. Only the eye gets it: name the group in its first row too. */
+    group?: Snippet<[group: number]>;
+    /** Read it with `bind:top`: the first row in view. */
+    top?: number;
   }
-  let { label, count, height, row, header, kind = 'list', remember, spare = 8 }: Props = $props();
+  let { label, count, height, row, header, kind = 'list', remember, spare = 8, groups, group, top: firstInView = $bindable(0) }: Props = $props();
   const id = $props.id();
 
   let box: HTMLElement;
@@ -48,9 +55,18 @@
     return low;
   }
 
+  const over = $derived(Math.max(0, Math.min(rowAt(top), count - 1)));
+  $effect.pre(() => { firstInView = over; });
   const first = $derived(Math.max(0, Math.min(rowAt(top), count) - spare));
   const last = $derived(Math.min(count, rowAt(top + viewport) + 1 + spare));
   const visible = $derived(Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i));
+
+  /** The groups that `visible` is part of. */
+  const inView = $derived.by(() => {
+    if (!groups?.length || last <= first) return [];
+    const from = Math.max(0, lastUpTo(groups, first)), to = lastUpTo(groups, last - 1);
+    return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
+  });
 
   /** Without `remember` the place is still kept while the list is there, under a name nobody else has. */
   const key = $derived(remember ?? id);
@@ -78,6 +94,9 @@
         </div>
       {/each}
     </div>
+    {#each inView as g (g)}
+      <div class="group" aria-hidden="true" style:top="{startOf(groups![g])}rem" style:height="{startOf(g + 1 < groups!.length ? groups![g + 1] : count) - startOf(groups![g])}rem"><div>{@render group?.(g)}</div></div>
+    {/each}
   </div>
 </div>
 
@@ -88,4 +107,6 @@
   .all { position: relative; contain: strict; }
   .window { will-change: transform; }
   .row { overflow: hidden; }
+  .group { position: absolute; left: 0; pointer-events: none; }
+  .group > div { position: sticky; top: 0; }
 </style>

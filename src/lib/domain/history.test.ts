@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { HistoryItem, HistoryTable, PullOutcome } from '../backend/types.gen';
-import { bannerTitle, indexHistory, lastUpTo, layOut, ROW, type HistoryChoice, type HistoryLayout } from './history';
+import { bannerTitle, indexHistory, layOut, ROW, type HistoryChoice, type HistoryLayout } from './history';
 
 const ITEMS: HistoryItem[] = [
   { item_id: '1', name: 'Furina', kind: 'character', rank: 5 }, { item_id: '2', name: 'Bennett', kind: 'character', rank: 4 },
@@ -24,12 +24,13 @@ function history(pulls: Pull[]): HistoryTable {
 }
 const ALL: HistoryChoice = { ranks: 'all', tossed: false, pool: null, query: '' };
 const KIND = Object.fromEntries(Object.entries(ROW).map(([name, kind]) => [kind, name]));
-/** The rows as words: "day 2026-12-15", "five Furina", "gap weapon". */
+/** The rows as words: "five Furina", "gap weapon", with "2026-12-15: " before the first one of a day. */
 function rows(table: HistoryTable, layout: HistoryLayout, index = indexHistory(table)): string[] {
   return [...layout.kinds].map((kind, r) => {
     const ref = layout.refs[r];
-    const what = kind === ROW.day ? index.days[ref] : kind === ROW.gap ? index.gaps[ref].pool : kind === ROW.start ? '' : table.items[table.item[ref]].name;
-    return `${KIND[kind]} ${what}`.trim();
+    const what = kind === ROW.gap ? index.gaps[ref].pool : kind === ROW.start ? '' : table.items[table.item[ref]].name;
+    const day = layout.opens[r] ? `${index.days[layout.dayRefs[layout.dayRows.indexOf(r)]]}: ` : '';
+    return `${day}${KIND[kind]} ${what}`.trim();
   });
 }
 const shown = (table: HistoryTable, choice: Partial<HistoryChoice> = {}, counters: Parameters<typeof indexHistory>[1] = []) => {
@@ -43,15 +44,15 @@ const TABLE = history([
   ['2026-11-30', 'Bennett', 0, { pity: 4 }], ['2026-11-30', 'Mona', 0, { pity: 80, outcome: 'loss' }], ['2026-11-30', 'Furina', 0, { pity: 12, outcome: 'guaranteed' }]
 ]);
 
-test('days head their pulls, and a day without a row has no heading', () => {
+test('a day begins with its newest pull that is listed, and one without any is not there', () => {
   expect(shown(TABLE)).toEqual([
-    'day 2026-12-15', 'three Debate Club', 'five Furina', 'four Lion’s Roar', 'day 2026-12-01', 'three Debate Club', 'day 2026-11-30', 'four Bennett', 'five Mona', 'five Furina'
+    '2026-12-15: three Debate Club', 'five Furina', 'four Lion’s Roar', '2026-12-01: three Debate Club', '2026-11-30: four Bennett', 'five Mona', 'five Furina'
   ]);
-  expect(shown(TABLE, { ranks: 'four' })).toEqual(['day 2026-12-15', 'five Furina', 'four Lion’s Roar', 'day 2026-11-30', 'four Bennett', 'five Mona', 'five Furina']);
-  expect(shown(TABLE, { ranks: 'five' })).toEqual(['day 2026-12-15', 'five Furina', 'day 2026-11-30', 'five Mona', 'five Furina']);
+  expect(shown(TABLE, { ranks: 'four' })).toEqual(['2026-12-15: five Furina', 'four Lion’s Roar', '2026-11-30: four Bennett', 'five Mona', 'five Furina']);
+  expect(shown(TABLE, { ranks: 'five' })).toEqual(['2026-12-15: five Furina', '2026-11-30: five Mona', 'five Furina']);
 });
 
-test('a heading counts what the day had, also what is not listed, in the chosen pool', () => {
+test('a day counts what it had, also what is not listed, in the chosen pool', () => {
   const index = indexHistory(TABLE);
   expect([...layOut(index, { ...ALL, ranks: 'five' }).dayTotals]).toEqual([3, 1, 3]);
   expect([...layOut(index, { ...ALL, ranks: 'five', query: 'furina' }).dayTotals]).toEqual([3, 1, 3]);
@@ -59,14 +60,14 @@ test('a heading counts what the day had, also what is not listed, in the chosen 
 });
 
 test('only what was won or lost leaves out the guaranteed ones', () => {
-  expect(shown(TABLE, { tossed: true })).toEqual(['day 2026-12-15', 'five Furina', 'day 2026-11-30', 'five Mona']);
+  expect(shown(TABLE, { tossed: true })).toEqual(['2026-12-15: five Furina', '2026-11-30: five Mona']);
 });
 
 test('every word has to occur, in the item or in the title of its banner, but not in who was featured', () => {
-  expect(shown(TABLE, { query: 'LIONS' })).toEqual(['day 2026-12-15', 'four Lion’s Roar']);
-  expect(shown(TABLE, { query: 'bloom mona' })).toEqual(['day 2026-11-30', 'five Mona']);
+  expect(shown(TABLE, { query: 'LIONS' })).toEqual(['2026-12-15: four Lion’s Roar']);
+  expect(shown(TABLE, { query: 'bloom mona' })).toEqual(['2026-11-30: five Mona']);
   expect(shown(TABLE, { query: 'furina mona' })).toEqual([]);
-  expect(shown(TABLE, { query: 'furina' })).toEqual(['day 2026-12-15', 'five Furina', 'day 2026-11-30', 'five Furina']);
+  expect(shown(TABLE, { query: 'furina' })).toEqual(['2026-12-15: five Furina', '2026-11-30: five Furina']);
   expect(bannerTitle('Moment of Bloom (Furina, Hu Tao)')).toBe('Moment of Bloom');
   expect(bannerTitle('Moment of Bloom')).toBe('Moment of Bloom');
 });
@@ -78,7 +79,7 @@ test('what the ranks hide is still counted as matching', () => {
 
 test('months know where they begin, what they had and which 5★ are listed', () => {
   expect(layOut(indexHistory(TABLE), { ...ALL, ranks: 'four' }).months).toEqual([
-    { month: '2026-12', row: 0, pulls: 4, fives: [1] }, { month: '2026-11', row: 3, pulls: 3, fives: [5, 6] }
+    { month: '2026-12', row: 0, pulls: 4, fives: [1] }, { month: '2026-11', row: 2, pulls: 3, fives: [5, 6] }
   ]);
 });
 
@@ -89,38 +90,34 @@ test('missing pulls have a line where the run that reaches into them began', () 
     ['2026-11-30', 'Debate Club', 1], ['2026-11-29', 'Mona', 0, { pity: 1 }]
   ]);
   expect(shown(table)).toEqual([
-    'day 2026-12-15', 'five Furina', 'four Lion’s Roar', 'day 2026-12-14', 'four Bennett', 'gap character', 'day 2026-11-30', 'three Debate Club', 'day 2026-11-29', 'five Mona'
+    '2026-12-15: five Furina', 'four Lion’s Roar', '2026-12-14: four Bennett', 'gap character', '2026-11-30: three Debate Club', '2026-11-29: five Mona'
   ]);
-  expect(shown(table, { ranks: 'five' })).toEqual(['day 2026-12-15', 'five Furina', 'gap character', 'day 2026-11-29', 'five Mona']);
+  expect(shown(table, { ranks: 'five' })).toEqual(['2026-12-15: five Furina', 'gap character', '2026-11-29: five Mona']);
   expect(shown(table, { pool: 'weapon' })).not.toContain('gap character');
-  expect(shown(table, { query: 'furina' })).toEqual(['day 2026-12-15', 'five Furina']);
+  expect(shown(table, { query: 'furina' })).toEqual(['2026-12-15: five Furina']);
+  expect(indexHistory(table).gaps).toEqual([{ after: 2, pool: 'character', label: 'Character', newer: '2026-12-14 12:00:00', older: '2026-11-29 12:00:00' }]);
 });
 
 test('a history that begins in the middle says so at its end, for the pools it is true of', () => {
   const table = history([['2026-12-15', 'Furina', 0, { pity: 2, atLeast: true }], ['2026-12-14', 'Debate Club'], ['2026-12-13', 'Debate Club', 1]]);
   expect(shown(table).at(-1)).toBe('start');
   expect(shown(table, { pool: 'character' }).at(-1)).toBe('start');
-  expect(shown(table, { pool: 'weapon' }).at(-1)).toBe('three Debate Club');
+  expect(shown(table, { pool: 'weapon' }).at(-1)).toBe('2026-12-13: three Debate Club');
 });
 
 test('missing pulls in a run that is still open are found by its counter', () => {
   const table = history([['2026-12-15', 'Debate Club', 1], ['2026-12-14', 'Debate Club'], ['2026-12-13', 'Debate Club'], ['2026-12-12', 'Furina', 0, { pity: 7 }]]);
   const open = (pity: number, incomplete = true) => [{ pool: 'character' as const, pity, at_least: true, incomplete, total: 3 }];
-  expect(shown(table, {}, open(2))).toEqual(['day 2026-12-15', 'three Debate Club', 'day 2026-12-14', 'three Debate Club', 'day 2026-12-13', 'three Debate Club', 'gap character', 'day 2026-12-12', 'five Furina']);
-  expect(shown(table, {}, open(0)).slice(0, 4)).toEqual(['day 2026-12-15', 'three Debate Club', 'gap character', 'day 2026-12-14']);
+  expect(shown(table, {}, open(2))).toEqual(['2026-12-15: three Debate Club', '2026-12-14: three Debate Club', '2026-12-13: three Debate Club', 'gap character', '2026-12-12: five Furina']);
+  expect(shown(table, {}, open(0)).slice(0, 3)).toEqual(['2026-12-15: three Debate Club', 'gap character', '2026-12-14: three Debate Club']);
   // Nothing was ever saved before the open run: it began before the first saved pull.
   const young = history([['2026-12-15', 'Debate Club'], ['2026-12-14', 'Debate Club']]);
   expect(shown(young, {}, [{ pool: 'character', pity: 2, at_least: true, incomplete: false, total: 2 }]).at(-1)).toBe('start');
-  expect(shown(young, {}, [{ pool: 'weapon', pity: 0, at_least: true, incomplete: false, total: 0 }]).at(-1)).toBe('three Debate Club');
+  expect(shown(young, {}, [{ pool: 'weapon', pity: 0, at_least: true, incomplete: false, total: 0 }])).toEqual(['2026-12-15: three Debate Club', '2026-12-14: three Debate Club']);
 });
 
 test('no pulls, and pulls of a wish nobody knows', () => {
   expect(shown(history([]))).toEqual([]);
   const strange = history([['2026-12-15', 'Furina', 2, { pity: 3, atLeast: true }]]);
-  expect(shown(strange)).toEqual(['day 2026-12-15', 'five Furina']);
-});
-
-test('finds the heading above a row', () => {
-  expect([-1, 0, 4, 5, 99].map((v) => lastUpTo([0, 5, 9], v))).toEqual([-1, 0, 0, 1, 2]);
-  expect(lastUpTo([], 3)).toBe(-1);
+  expect(shown(strange)).toEqual(['2026-12-15: five Furina']);
 });

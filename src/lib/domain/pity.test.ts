@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { PoolKey } from '../backend/types.gen';
-import { closeness, inSoftPity, pityBar } from './pity';
+import { closeness, inSoftPity, pityBar, fourWithin } from './pity';
 
 const pools = [
   { pool: 'character', hard_pity: 90, soft_pity: 74 }, { pool: 'weapon', hard_pity: 80, soft_pity: 63 }, { pool: 'beginner', hard_pity: 50, soft_pity: null }
@@ -32,4 +32,14 @@ test('closeness to soft pity, or to the guarantee where there is none', () => {
   expect(closeness({ pity: 80, soft_pity: 74, hard_pity: 90 })).toBe(1);
   expect(closeness({ pity: 25, soft_pity: null, hard_pity: 50 })).toBe(0.5);
   expect(inSoftPity({ pity: 74, soft_pity: 74 })).toBe(true);
+});
+
+test('says by when a 4★ is certain, and nothing where missing pulls can have had one', () => {
+  const pool = { four_pity: 3, four_at_least: false, incomplete: false, total: 40 };
+  expect(fourWithin('4★', pool)).toBe('4★ within 7 pulls');
+  expect(fourWithin('A-Rank', { ...pool, four_pity: 9 })).toBe('A-Rank on the next pull');
+  expect(fourWithin('4★', { ...pool, four_pity: 12 })).toBe('4★ on the next pull'); // a 5★ took the place of the tenth
+  expect(fourWithin('4★', { ...pool, four_at_least: true })).toBe('4★ within 7 pulls'); // the history begins in the middle: at most
+  expect(fourWithin('4★', { ...pool, four_at_least: true, incomplete: true })).toBeNull();
+  expect(fourWithin('4★', { ...pool, total: 0 })).toBeNull();
 });

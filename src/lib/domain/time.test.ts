@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ago, catalogLabel, dayLabel, duration, likelyServerZone, toMoment, toServerTime, utcLabel } from './time';
+import { ago, catalogLabel, dateLabel, dayLabel, duration, likelyServerZone, monthLabel, toMoment, toServerTime, utcLabel } from './time';
 
 test('a server time is a different moment on each server', () => {
   expect(toMoment('2026-12-15 15:00:00', 8)).toBe(Date.UTC(2026, 11, 15, 7));
@@ -25,6 +25,8 @@ test('how long ago', () => {
 
 test('labels', () => {
   expect(dayLabel('2026-12-05 03:00:00')).toBe('Dec 5');
+  expect(dateLabel('2026-12-05 03:00:00')).toBe('Dec 5, 2026');
+  expect(monthLabel('2024-05')).toBe('May 2024');
   expect([8, 0, -5].map(utcLabel)).toEqual(['UTC+8', 'UTC', 'UTC-5']);
   expect(catalogLabel('2026-12-04T03:33:41Z')).toBe('2026.12.04');
   expect(catalogLabel(null)).toBe('unknown date');

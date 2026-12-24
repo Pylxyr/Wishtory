@@ -2,7 +2,8 @@
 // or counts down is turned into a moment (milliseconds since 1970) first, so no time zone can be forgotten on the way.
 
 const HOUR = 3_600_000;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTHS = MONTH_NAMES.map((name) => name.slice(0, 3));
 
 /** The moment a server time stands for, on a server `timezone` hours ahead of UTC. */
 export const toMoment = (serverTime: string, timezone: number): number => Date.parse(`${serverTime.replace(' ', 'T')}Z`) - timezone * HOUR;
@@ -21,6 +22,12 @@ export function duration(ms: number): string {
 
 /** "2026-12-15 15:00:00" as "Dec 15", without moving it to another time zone. */
 export const dayLabel = (serverTime: string): string => `${MONTHS[Number(serverTime.slice(5, 7)) - 1]} ${Number(serverTime.slice(8, 10))}`;
+
+/** "Dec 15, 2026", for a history that goes back more than a year. */
+export const dateLabel = (serverTime: string): string => `${dayLabel(serverTime)}, ${serverTime.slice(0, 4)}`;
+
+/** "2026-12" as "December 2026". */
+export const monthLabel = (month: string): string => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
 
 /** A moment on this PC's own clock: "Jan 5, 03:59". */
 export const momentLabel = (moment: number): string =>

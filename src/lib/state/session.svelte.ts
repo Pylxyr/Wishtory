@@ -19,8 +19,9 @@ function savedPage(): PageId {
   return isPage(saved) ? saved : saved === 'import' ? 'transfer' : 'overview'; // "import" was the old name
 }
 
-/** What History is narrowed down to. How it is sorted and which ranks it shows is a lasting choice, in `prefs`. */
-export interface HistoryFilter { pool: PoolKey | null; query: string }
+/** What History is narrowed down to; `tossed` leaves only the 5★ that were won or lost. Which ranks it shows is a lasting choice, in `prefs`. */
+export interface HistoryFilter { pool: PoolKey | null; query: string; tossed: boolean }
+const noFilter = (): HistoryFilter => ({ pool: null, query: '', tossed: false });
 
 /** Where the person is: which game, page and account. Changing one plays a view transition. */
 class Session {
@@ -36,9 +37,7 @@ class Session {
   /** Where the games were left, so that their buttons lead back there. */
   #lastGamePage: GamePage = isGamePage(this.#page) ? this.#page : 'overview';
   #visit = $state(0);
-  #historyFilters = $state<Record<GameId, HistoryFilter>>({
-    genshin: { pool: null, query: '' }, star_rail: { pool: null, query: '' }, zenless: { pool: null, query: '' }
-  });
+  #historyFilters = $state<Record<GameId, HistoryFilter>>({ genshin: noFilter(), star_rail: noFilter(), zenless: noFilter() });
 
   get game(): GameId { return this.#game; }
   get page(): PageId { return this.#page; }

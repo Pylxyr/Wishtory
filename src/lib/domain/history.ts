@@ -2,10 +2,13 @@ import type { HistoryTable, PoolKey, PoolPity } from '../backend/types.gen';
 import { fold } from './search';
 
 /** What a row of the list is. A pull has its rank. */
-export const ROW = { day: 0, gap: 1, start: 2, three: 3, four: 4, five: 5 } as const;
+export const ROW = { gap: 1, start: 2, three: 3, four: 4, five: 5 } as const;
 
-/** A place where pulls of a pool are missing, right after (older than) the pull at `after`; -1 is above the newest one. */
-export interface Gap { after: number; pool: PoolKey; label: string }
+/**
+ * A place where pulls of a pool are missing, right after (older than) the pull at `after`; -1 is above the newest one.
+ * `older` and `newer` are the times of the saved pulls on both sides, `newer` null when none has been saved since.
+ */
+export interface Gap { after: number; pool: PoolKey; label: string; older: string; newer: string | null }
 
 /** What is worked out once for a history, so that a key in the search field only has to compare numbers. */
 export interface HistoryIndex {
@@ -14,6 +17,8 @@ export interface HistoryIndex {
   days: string[]; dayOf: Int32Array;
   /** Names as they are searched, by the numbers in `table.item` and `table.banner`. */
   itemNames: string[]; bannerNames: string[];
+  /** Pulls whose pity says "at least". */
+  minimum: ReadonlySet<number>;
   /** From the newest to the oldest. */
   gaps: Gap[];
   /** Pools whose first saved pull was not the first one made. */
@@ -31,11 +36,11 @@ export interface HistoryChoice {
 /** A month of the list: where it begins, how many pulls it had, and the 5★ among the rows that are shown. */
 export interface Month { month: string; row: number; pulls: number; fives: number[] }
 
-/** The list as it is drawn. Row `r` is a `kinds[r]` (see `ROW`) and `refs[r]` is the number of its pull, day or gap. */
+/** The list as it is drawn. Row `r` is a `kinds[r]` (see `ROW`) and `refs[r]` is the number of its pull or gap. */
 export interface HistoryLayout {
   kinds: Uint8Array; refs: Int32Array;
-  /** The rows that are day headings. */
-  headings: number[];
+  /** 1 for a row that begins a day. `dayRows` are those rows, and `dayRefs` the days they begin. */
+  opens: Uint8Array; dayRows: number[]; dayRefs: number[];
   /** Pulls of each day in the chosen pool, those that are not listed too. */
   dayTotals: Int32Array;
   months: Month[];
@@ -72,8 +77,8 @@ function findGaps(table: HistoryTable, counters: readonly Counter[]): Pick<Histo
     const list = pulls.get(pool);
     if (!list) return;
     if (last >= list.length - 1) { startsLate.add(pool); return; }
-    const after = last < 0 ? list[0] - 1 : list[last];
-    gaps.set(`${pool}|${after}`, { after, pool, label: table.banners[table.banner[list[0]]].pool_label });
+    const after = last < 0 ? list[0] - 1 : list[last], newer = last < 0 ? null : table.time[list[last]];
+    gaps.set(`${pool}|${after}`, { after, pool, label: table.banners[table.banner[list[0]]].pool_label, older: table.time[list[last + 1]], newer });
   };
   for (const { pool, pity } of open) begins(pool, pity - 1);
   for (const i of table.pity_at_least) {
@@ -92,7 +97,7 @@ export function indexHistory(table: HistoryTable, counters: readonly Counter[] =
   }
   return {
     table, days, dayOf, itemNames: table.items.map((i) => fold(i.name)), bannerNames: table.banners.map((b) => fold(bannerTitle(b.name ?? ''))),
-    ...findGaps(table, counters)
+    minimum: new Set(table.pity_at_least), ...findGaps(table, counters)
   };
 }
 
@@ -111,9 +116,9 @@ export function layOut(index: HistoryIndex, { ranks, tossed, pool, query }: Hist
   // Between the results of a search a gap says nothing.
   const missing = words.length || tossed ? [] : gaps.filter((g) => pool === null || g.pool === pool);
 
-  const most = count + days.length + missing.length + 1;
-  const kinds = new Uint8Array(most), refs = new Int32Array(most), dayTotals = new Int32Array(days.length);
-  const headings: number[] = [], months: Month[] = [];
+  const most = count + missing.length + 1;
+  const kinds = new Uint8Array(most), refs = new Int32Array(most), opens = new Uint8Array(most), dayTotals = new Int32Array(days.length);
+  const dayRows: number[] = [], dayRefs: number[] = [], months: Month[] = [];
   let rows = 0, day = -1, gap = 0, shown = 0, matching = 0;
   const add = (kind: number, ref: number) => { kinds[rows] = kind; refs[rows] = ref; rows++; };
   for (let i = 0; i < count; i++) {
@@ -127,8 +132,9 @@ export function layOut(index: HistoryIndex, { ranks, tossed, pool, query }: Hist
       day = dayOf[i];
       const month = days[day].slice(0, 7);
       if (months[months.length - 1]?.month !== month) months.push({ month, row: rows, pulls: 0, fives: [] });
-      headings.push(rows);
-      add(ROW.day, day);
+      opens[rows] = 1;
+      dayRows.push(rows);
+      dayRefs.push(day);
     }
     if (rank[item[i]] === 5) months[months.length - 1].fives.push(i);
     add(rank[item[i]], i);
@@ -141,15 +147,5 @@ export function layOut(index: HistoryIndex, { ranks, tossed, pool, query }: Hist
   }
   const byMonth = new Map(months.map((m) => [m.month, m]));
   days.forEach((d, at) => { const m = byMonth.get(d.slice(0, 7)); if (m) m.pulls += dayTotals[at]; });
-  return { kinds: kinds.subarray(0, rows), refs: refs.subarray(0, rows), headings, dayTotals, months, shown, matching };
-}
-
-/** The last of some rising numbers that is not above `value`, as its place among them; -1 when all are. */
-export function lastUpTo(rising: ArrayLike<number>, value: number): number {
-  let low = 0, high = rising.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (rising[mid] <= value) low = mid + 1; else high = mid;
-  }
-  return low - 1;
+  return { kinds: kinds.subarray(0, rows), refs: refs.subarray(0, rows), opens, dayRows, dayRefs, dayTotals, months, shown, matching };
 }
