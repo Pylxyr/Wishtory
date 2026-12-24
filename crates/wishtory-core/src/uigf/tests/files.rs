@@ -610,6 +610,26 @@ fn two_pulls_two_sources_have_one_of_each_stay_two_when_a_file_has_both() {
 }
 
 #[test]
+fn an_id_of_the_game_that_happens_to_look_rounded_is_still_the_games() {
+    // One in a hundred ends in zeros. The other ids of the file show that nothing was rounded.
+    let db = temp_db("looks-rounded");
+    let file = |hero: &str, item_id: &str| {
+        let mut new = row("1704394800000000300", hero, 5, SECOND);
+        new["item_id"] = item_id.into();
+        let bow = |id: &str| row(id, "Raven Bow", 3, SECOND);
+        let bows = [bow("1704394800000000291"), bow("1704394800000000298")];
+        file_of("one", UID, &json!([bows[0], bows[1], new]))
+    };
+    import(&db, &file("Brand New Hero", "")).unwrap();
+    let in_another_language = import(&db, &file("新しい英雄", "10009998")).unwrap();
+    assert_eq!(in_another_language.added, 0);
+    assert_eq!(
+        names(&db, UID),
+        ["Raven Bow", "Raven Bow", "Brand New Hero"]
+    );
+}
+
+#[test]
 fn a_file_with_two_names_for_one_saved_pull_adds_nothing() {
     // Our own file, from before anybody could tell that these are one pull.
     let db = temp_db("two-names-for-one");

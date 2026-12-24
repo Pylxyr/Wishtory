@@ -54,11 +54,13 @@ struct FileMerge<'a> {
     file: &'a AccountPulls,
     owner: Owner<'a>,
     rows: Vec<Incoming<'a>>,
+    /// Whether the file has the ids of the game without their last digits. Two pulls a few places apart then have one
+    /// id, even when both are the same weapon.
+    are_rounded: bool,
     /// The pulls of the account as they are, oldest first, and where to find them.
     saved: &'a [Stored],
     seconds: HashMap<Second<'a>, Vec<usize>>,
-    /// Seconds in which the file has the ids of the game. One in a hundred of those looks like a rounded number, which
-    /// proves nothing alone.
+    /// Seconds in which the file has the ids of the game.
     with_real_ids: HashSet<Second<'a>>,
     /// The rows of the file that are each saved pull. There are several when the file has it under several names.
     rows_of: Vec<Vec<usize>>,
@@ -133,30 +135,40 @@ impl<'a> FileMerge<'a> {
             zone,
         };
         let rows: Vec<Incoming<'_>> = file.pulls.iter().map(incoming).collect();
-        let with_real_ids = rows
-            .iter()
-            .filter(|row| owner.got_from_the_game(row.id, &row.pull.gacha_type, &row.pull.time))
-            .map(|row| row.second)
-            .collect();
-        Self {
+        let is_whole = |row: &Incoming<'_>| owner.is_whole(row.id, &row.pull.time);
+        let (whole, rounded): (Vec<bool>, Vec<bool>) =
+            rows.iter().filter_map(is_whole).partition(|whole| *whole);
+        let mut merge = Self {
             names,
             file,
             owner,
             rows,
-            with_real_ids,
+            // One in a hundred ids of the game looks rounded, which proves nothing alone.
+            are_rounded: !rounded.is_empty() && rounded.len() >= whole.len(),
+            with_real_ids: HashSet::new(),
             rows_of: vec![Vec::new(); saved.len()],
             copies: HashMap::new(),
             saved,
             seconds,
             done: Saved::default(),
-        }
+        };
+        merge.with_real_ids = merge
+            .rows
+            .iter()
+            .filter(|row| merge.is_the_games(row))
+            .map(|row| row.second)
+            .collect();
+        merge
     }
 
     /// Whether the id of a row in the file is one only the game gives.
     fn is_the_games(&self, row: &Incoming<'_>) -> bool {
-        let pull = row.pull;
-        self.owner
-            .got_from_the_game(row.id, &pull.gacha_type, &pull.time)
+        let (wish_type, time) = (&row.pull.gacha_type, &row.pull.time);
+        if self.are_rounded {
+            self.owner.got_from_the_game(row.id, wish_type, time)
+        } else {
+            self.owner.began_as_the_games(row.id, wish_type, time)
+        }
     }
 
     /// The same for a saved pull.
@@ -169,22 +181,9 @@ impl<'a> FileMerge<'a> {
         self.names.get(self.file.game, &item.item_id).is_some()
     }
 
-    /// Whether the file has the ids of the game without their last digits. Two pulls a few places apart then have one
-    /// id, even when both are the same weapon.
-    fn has_rounded_ids(&self) -> bool {
-        let is_whole = |row: &Incoming<'_>| self.owner.is_whole(row.id, &row.pull.time);
-        let (whole, rounded): (Vec<bool>, Vec<bool>) = self
-            .rows
-            .iter()
-            .filter_map(is_whole)
-            .partition(|whole| *whole);
-        rounded.len() > whole.len()
-    }
-
     /// Rows that share an id are one pull that is listed twice, or show that the id names nothing. Returns the seconds
     /// such an id is in.
     fn compare_the_ids_in_the_file(&mut self) -> HashSet<Second<'a>> {
-        let are_rounded = self.has_rounded_ids();
         let mut first: HashMap<&str, usize> = HashMap::new();
         let mut again: Vec<usize> = Vec::new();
         let mut names_nothing: HashSet<&str> = HashSet::new();
@@ -202,7 +201,7 @@ impl<'a> FileMerge<'a> {
                 // Under an id of the game, an item nobody knows may be the known one in another language.
                 || (self.is_the_games(row)
                     && !(self.is_known(&row.item) && self.is_known(&known.item)));
-            if are_rounded || row.second != known.second || !one_item {
+            if self.are_rounded || row.second != known.second || !one_item {
                 names_nothing.insert(row.id);
             }
         }

@@ -490,6 +490,18 @@ fn with_a_new_hero(names: &[&str]) -> Arc<Catalog> {
 }
 
 #[test]
+fn an_item_the_catalog_learned_between_two_starts_is_identified_at_the_next() {
+    // A new version of the app brings a newer catalog with it.
+    let folder = Folder::new("next-start");
+    folder
+        .open()
+        .merge("hk4e", "1", 8, &[pull("1", "Brand New")])
+        .unwrap();
+    let db = Db::open_with(&folder.file(), with_a_new_hero(&["Brand New"])).unwrap();
+    assert_eq!(db.pulls_for("hk4e", "1").unwrap()[0].item_id, "10009999");
+}
+
+#[test]
 fn a_pull_saved_under_two_names_is_kept_once_when_the_catalog_learns_that_they_are_one_item() {
     // A Paimon.moe file calls the item by a key, the game in Japanese by its name there: two of it in one second.
     let folder = Folder::new("two-names");

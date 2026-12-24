@@ -49,12 +49,18 @@ impl Owner<'_> {
     /// Whether only the game can have given this id to a pull made at `time`. Two records with such an id are one
     /// pull whatever else they say, and two such ids are two pulls.
     pub fn got_from_the_game(&self, id: &str, wish_type: &str, time: &str) -> bool {
+        !is_rounded(id) && self.began_as_the_games(id, wish_type, time)
+    }
+
+    /// The same whatever its last digits are. They only count where the source may have rounded its ids.
+    pub fn began_as_the_games(&self, id: &str, wish_type: &str, time: &str) -> bool {
         // One in twenty thousand of the numbers Wishtory makes begins like one of the game's.
-        looks_like_the_games(id, time, self.zone)
+        begins_like_the_games(id, time, self.zone)
             && !is_own(id, self.game, self.uid, wish_type, time)
     }
 }
 
+#[cfg(test)]
 /// Whether an id has the form of the game's for a pull made at `time` on the clock of a server in `zone`.
 fn looks_like_the_games(id: &str, time: &str, zone: i32) -> bool {
     begins_like_the_games(id, time, zone) && !is_rounded(id)
