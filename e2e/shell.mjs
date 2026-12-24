@@ -120,19 +120,104 @@ await check('nobody is told that there is no account while the accounts are stil
   assert.deepEqual(said.filter((text) => text.includes('No account')), []);
 });
 
+await check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
+  const strip = page.getByRole('tablist', { name: 'Pools' });
+  const first = strip.getByRole('tab', { selected: true });
+  await becomes(() => first.textContent().then((t) => /61.*Character Event Wish.*Guaranteed/.test(t)), true);
+  await first.focus();
+  await page.keyboard.press('ArrowRight');
+  await becomes(() => strip.getByRole('tab', { selected: true }).textContent().then((t) => /Weapon Event Wish.*75\/25/.test(t)), true);
+  assert.equal(await focused(page), 'gallery-pool-tab-weapon');
+  assert.equal(await page.getByRole('tabpanel', { name: /Weapon Event Wish/ }).count(), 1);
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i)), []);
+});
+
+await check('the pulls somebody saved are one number per account, typed, stepped or dragged', { query: '?gallery' }, async (page) => {
+  const [inline, field] = [page.getByRole('spinbutton', { name: 'Pulls saved' }).nth(0), page.getByRole('spinbutton', { name: 'Pulls saved' }).nth(1)];
+  const slider = page.getByRole('slider', { name: 'Pulls saved' });
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('wishtory.prefs.v1') ?? '{}').pullsToSpend);
+  assert.equal(await field.inputValue(), '');
+  await field.pressSequentially('1,2x0-');
+  assert.deepEqual([await field.inputValue(), await inline.inputValue(), await slider.inputValue()], ['120', '120', '120']);
+  await field.press('ArrowUp'); await field.press('PageUp'); await field.press('ArrowDown');
+  await slider.press('ArrowRight');
+  await becomes(saved, { 'genshin|812345678': 131 });
+  await inline.fill('99999');
+  assert.deepEqual([await field.inputValue(), await slider.inputValue()], ['9999', '180'], 'no more than fits, and the slider stops at its end');
+  await inline.fill('');
+  await becomes(saved, {});
+  await inline.fill('62');
+  await page.keyboard.press('Control+3');
+  await becomes(() => page.getByRole('spinbutton', { name: 'Pulls saved' }).first().inputValue(), '');
+  await page.keyboard.press('Control+1');
+  await becomes(() => page.getByRole('spinbutton', { name: 'Pulls saved' }).first().inputValue(), '62');
+});
+
+await check('what is not known about the next one says why when asked', { query: '?gallery' }, async (page) => {
+  await page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813'));
+  await page.getByRole('tab', { name: /Weapon Event Wish.*Not known yet/ }).click();
+  await page.getByText('Not known yet if the next 5★ is guaranteed').waitFor();
+  const why = page.getByRole('button', { name: 'Why?' }), answer = page.getByText(/^No 5★ is saved here yet/);
+  assert.equal(await answer.isVisible(), false);
+  await why.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await answer.isVisible(), true);
+  assert.deepEqual(await misfits(page), []);
+  await page.keyboard.press('Escape');
+  await becomes(() => answer.isVisible(), false);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Why?');
+});
+
+for (const [width, room] of [[1600, 'beside'], [700, 'over']]) await check(`details open ${room} their list and hand focus back, ${width} wide`, { width, query: '?gallery' }, async (page) => {
+  const list = page.locator('.beside');
+  const opener = page.getByRole('button', { name: 'Show details' });
+  await opener.click();
+  const details = page.getByRole('complementary', { name: 'Raiden Shogun' });
+  await details.waitFor();
+  assert.equal(await details.evaluate((e) => e === document.activeElement), true);
+  assert.equal(await list.evaluate((e) => getComputedStyle(e).visibility), room === 'beside' ? 'visible' : 'hidden');
+  const [a, b] = [await list.locator('dl').boundingBox(), await details.boundingBox()];
+  if (room === 'beside') assert.ok(a.x + a.width <= b.x, 'neither lies on the other');
+  await page.keyboard.press('Escape');
+  await becomes(() => details.count(), 0);
+  assert.equal(await opener.evaluate((e) => e === document.activeElement), true);
+});
+
+await check('a passphrase can be looked at while it is typed', { query: '?gallery' }, async (page) => {
+  const field = page.getByLabel('Passphrase');
+  assert.equal(await field.getAttribute('type'), 'password');
+  await page.getByRole('button', { name: 'Show what is typed' }).click();
+  assert.deepEqual([await field.getAttribute('type'), await field.inputValue()], ['text', 'four words of mine']);
+  await page.getByRole('button', { name: 'Hide what is typed' }).click();
+  assert.equal(await field.getAttribute('type'), 'password');
+});
+
+await check('a switch and the buttons of a message stand at the edge of their box', { width: 1920, height: 1080, query: '?gallery' }, async (page) => {
+  const gaps = await page.evaluate(() => {
+    const inner = (e) => e.getBoundingClientRect().right - parseFloat(getComputedStyle(e).paddingRight) - parseFloat(getComputedStyle(e).borderRightWidth);
+    const right = (e) => e.getBoundingClientRect().right;
+    return [
+      ...[...document.querySelectorAll('.switch')].map((s) => inner(s.closest('.panel')) - right(s.querySelector('.track'))),
+      ...[...document.querySelectorAll('.notice .actions')].map((a) => right(a.closest('.content')) - right(a))
+    ].map(Math.round);
+  });
+  assert.ok(gaps.length >= 5, String(gaps));
+  assert.deepEqual(gaps.filter((g) => g !== 0), []);
+});
+
 await check('tabs work with the keyboard', {}, async (page) => {
   await tab(page, 'Overview').focus();
   await page.keyboard.press('ArrowRight');
   await becomes(() => tab(page, 'History').getAttribute('aria-selected'), 'true');
-  assert.equal(await focused(page), 'tab-history');
+  assert.equal(await focused(page), 'page-tab-history');
   await page.keyboard.press('End');
-  await becomes(() => focused(page), 'tab-collection');
+  await becomes(() => focused(page), 'page-tab-collection');
   await page.keyboard.press('ArrowRight');
-  await becomes(() => focused(page), 'tab-overview');
+  await becomes(() => focused(page), 'page-tab-overview');
   await becomes(() => tab(page, 'Overview').getAttribute('aria-selected'), 'true');
   assert.equal(await page.getByRole('tab', { selected: true }).count(), 1);
   assert.equal(await page.locator('[role=tab][tabindex="0"]').count(), 1);
-  assert.equal(await page.locator('#page').getAttribute('aria-labelledby'), 'tab-overview');
+  assert.equal(await page.locator('#page').getAttribute('aria-labelledby'), 'page-tab-overview');
 });
 
 await check('the account menu works with the keyboard and gives focus back', {}, async (page) => {
@@ -307,6 +392,8 @@ await checkSizes('every page, game and dialog fits every window, with the longes
 await checkSizes('every part of the kit fits every window, with dialogs and messages', {
   query: '?gallery',
   act: looking({
+    'Star Rail': press('Control+2'), Zenless: press('Control+3'), Genshin: press('Control+1'),
+    details: async (page) => { await page.getByRole('button', { name: 'Show details' }).click(); await page.getByRole('complementary').waitFor(); },
     messages: async (page) => { for (const name of ['Show a success', 'Show a note', 'Show an error']) await page.getByRole('button', { name }).click(); },
     'a long dialog': async (page) => { await page.getByRole('button', { name: 'Open a long dialog' }).click(); await page.getByRole('button', { name: 'Close it' }).hover(); }
   })

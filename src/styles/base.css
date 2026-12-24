@@ -41,7 +41,8 @@ img { display: block; max-width: 100%; }
 /* How a page uses a very wide window. Put one of these on its root; a page without either fills the whole width. */
 .column { width: 100%; max-width: var(--column); margin-inline: auto; } /* text, forms, settings: one column that stays readable */
 .wide { width: 100%; max-width: var(--wide); margin-inline: auto; } /* lists and panels: every common screen in full, an ultrawide one up to here */
-.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: var(--space-4); align-items: start; } /* as many panels in a row as fit */
+/* Panels side by side, as many as fit, and never more than `--columns` when the page names a number. Those in one row end together. */
+.panels { --share: calc((100% + var(--space-4)) / var(--columns, 99) - var(--space-4) - 1px); display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(26rem, 100%), var(--share)), 1fr)); gap: var(--space-4); }
 
 /* Read out by a screen reader, but not shown. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

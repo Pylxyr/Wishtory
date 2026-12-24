@@ -1,9 +1,13 @@
 import type { PoolKey, PoolPity } from '../backend/types.gen';
+import { plural } from './format';
 
 /** The guaranteed 4★ comes by the tenth pull in every pool of every game. */
 export const FOUR_STAR_PITY = 10;
 /** Used only when a pull's pool is not known, so its bar still shows something sensible. */
 const UNKNOWN_POOL = { hard_pity: 90, soft_pity: 74 };
+
+/** "12 pulls", or "at least 12 pulls" where the counting began before the saved history does. */
+export const pullsTaken = (pulls: number, atLeast = false): string => `${atLeast ? 'at least ' : ''}${plural(pulls, 'pull')}`;
 
 export const inSoftPity = (p: Pick<PoolPity, 'pity' | 'soft_pity'>): boolean => p.soft_pity != null && p.pity >= p.soft_pity;
 

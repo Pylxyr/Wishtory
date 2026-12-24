@@ -1,38 +1,41 @@
-<script lang="ts" generics="Id extends string">
+<script lang="ts" generics="Id extends string, Tab extends { id: Id; label: string; note?: string | null }">
+  import type { Snippet } from 'svelte';
   import { tip } from './tip.svelte';
 
   interface Props {
     /** What the tabs switch between, for a screen reader: "Pages of Genshin Impact". */
     label: string;
     /** `note` marks a tab with a dot and says why: "An update is waiting". */
-    tabs: readonly { id: Id; label: string; note?: string | null }[];
+    tabs: readonly Tab[];
     selected: Id;
     onselect: (id: Id) => void;
-    /** Id of the element the tabs change. Give that element `role="tabpanel"` and `aria-labelledby="tab-…"`. */
+    /** Id of the element the tabs change. Give it `role="tabpanel"` and `aria-labelledby="{id}-tab-{selected}"`. */
     controls: string;
+    /** Draws a tab that is more than a word: `{#snippet tab(pool, selected)}…{/snippet}`. What it says is the tab's name. */
+    tab?: Snippet<[tab: Tab, selected: boolean]>;
   }
-  let { label, tabs, selected, onselect, controls }: Props = $props();
-  let list: HTMLElement;
+  let { label, tabs, selected, onselect, controls, tab: content }: Props = $props();
+  const idOf = (tab: { id: Id }) => `${controls}-tab-${tab.id}`;
 
   // Arrow keys move and select at once, as in every tab strip whose panels are there immediately.
   function onkeydown(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     // Counted from the tab that has focus: `selected` may only follow after a view transition has begun.
-    const at = tabs.findIndex((t) => `tab-${t.id}` === (e.target as HTMLElement).id);
+    const at = tabs.findIndex((t) => idOf(t) === (e.target as HTMLElement).id);
     const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();
     const tab = tabs[(next + tabs.length) % tabs.length];
     onselect(tab.id);
-    list.querySelector<HTMLElement>(`#tab-${tab.id}`)?.focus();
+    document.getElementById(idOf(tab))?.focus();
   }
 </script>
 
-<div class="tabs" role="tablist" tabindex="-1" aria-label={label} bind:this={list} {onkeydown}>
+<div class={['tabs', { rich: content }]} role="tablist" tabindex="-1" aria-label={label} {onkeydown}>
   {#each tabs as tab (tab.id)}
-    <button type="button" role="tab" id="tab-{tab.id}" aria-controls={controls} aria-selected={tab.id === selected} tabindex={tab.id === selected ? 0 : -1}
+    <button type="button" role="tab" id={idOf(tab)} aria-controls={controls} aria-selected={tab.id === selected} tabindex={tab.id === selected ? 0 : -1}
       {@attach tip(tab.note)} onclick={() => onselect(tab.id)}>
-      <span class="label" data-label={tab.label}>{tab.label}</span>
+      {#if content}{@render content(tab, tab.id === selected)}{:else}<span class="label" data-label={tab.label}>{tab.label}</span>{/if}
       {#if tab.note}<span class="dot"></span><span class="visually-hidden">({tab.note})</span>{/if}
     </button>
   {/each}
@@ -51,5 +54,10 @@
     transition: transform var(--calm) var(--ease-out);
   }
   button[aria-selected='true']::after { transform: none; }
+  /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
+  .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
+  .rich button { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
+  .rich button:hover, .rich button[aria-selected='true'] { background: var(--hover); }
+  .rich button::after { bottom: -1px; }
   .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--gold); }
 </style>

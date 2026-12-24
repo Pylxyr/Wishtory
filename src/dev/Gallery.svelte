@@ -1,26 +1,35 @@
 <script lang="ts">
   // Every primitive in every state, in the look of the open game: start the mock and add ?gallery to the address.
   import Look from '../features/settings/Look.svelte';
+  import type { PoolKey } from '../lib/backend/types.gen';
   import { groupDigits } from '../lib/domain/format';
+  import { guaranteeWords } from '../lib/domain/outcome';
   import { duration } from '../lib/domain/time';
   import { countUp } from '../lib/motion';
-  import { catalog, clock, library, session, toasts } from '../lib/state';
+  import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, tip, VirtualList
+    Button, Dialog, EmptyState, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton, Switch, Tabs, TextField, tip,
+    VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), closed = $state(0), long = $state(false), locked = $state(false);
-  let nickname = $state('Lumine'), wrong = $state('http://example.com'), search = $state('');
+  let nickname = $state('Lumine'), passphrase = $state('four words of mine'), copies = $state<number | null>(1), wrong = $state('http://example.com'), search = $state('');
   let problem = $state<string | null>('Paste the whole address, starting with https://.');
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
   let list = $state<VirtualList>();
   const rowHeight = (i: number) => (i % 25 === 0 ? 2.125 : 3);
+  let side = $state(false);
+  let chosen = $state<PoolKey>('character');
+  const pool = $derived(library.pity?.find((p) => p.pool === chosen) ?? library.pity?.[0]);
   const shown = $derived(catalog.items.filter((i) => i.game === session.info.key && i.rarity > 3).slice(0, 14));
 </script>
 
 <div class="wide panels">
+  {#snippet link()}<a href="#page">Open the download page</a>{/snippet}
+  {#snippet facts()}<Facts facts={[{ name: 'Copies', value: '3, worth Constellation 2' }, { name: 'First', value: 'Dec 15' }, { name: 'Version', value: '0.9.0' }, { name: 'New version', value: link }, { name: 'Not known', value: null }]} />{/snippet}
+
   <Look />
 
   <Panel title="Buttons">
@@ -54,14 +63,48 @@
 
   <Panel title="Fields">
     <div class="row">
-      <TextField label="Nickname" hint="Shown in place of the UID." maxlength={40} bind:value={nickname} />
+      <TextField label="Nickname" hint="Up to 40 characters." maxlength={40} bind:value={nickname} />
       <TextField label="History link" bind:error={problem} bind:value={wrong} check={(v) => (v.startsWith('https://') ? null : 'Paste the whole address, starting with https://.')} />
       <TextField label="Search" type="search" bind:value={search} />
+      <TextField label="Passphrase" type="password" hint="At least 12 characters." bind:value={passphrase} />
+      <NumberField label="Copies" max={7} bind:value={copies} />
     </div>
-    <Switch label="Not available" checked={false} disabled />
+    <div class="stack">
+      <p class="muted">With <PullsSaved hideLabel /> pulls saved, <b>91% chance</b></p>
+      <PullsSaved slider={180} />
+      <Switch label="Show animations" hint="Off also stops the backdrop." bind:checked={prefs.motion} />
+      <Switch label="Not available" checked={false} disabled />
+    </div>
     <Tabs label="Example tabs" controls="gallery-tab" selected={tab} onselect={(id) => { tab = id; }}
       tabs={[{ id: 'one', label: 'Character' }, { id: 'two', label: 'Weapon', note: 'Something waits here' }, { id: 'three', label: 'Standard' }]} />
-    <div id="gallery-tab" role="tabpanel" aria-labelledby="tab-{tab}">Tab {tab} is open.</div>
+    <div id="gallery-tab" role="tabpanel" aria-labelledby="gallery-tab-tab-{tab}">Tab {tab} is open.</div>
+  </Panel>
+
+  <Panel title="Pools as tabs">
+    {#if library.pity && pool}
+      <Tabs label="Pools" controls="gallery-pool" tabs={library.pity.map((p) => ({ id: p.pool, label: p.label, pity: p }))} selected={pool.pool} onselect={(id) => { chosen = id; }}>
+        {#snippet tab({ label, pity }, on)}
+          {const words = $derived(guaranteeWords(session.game, pity))}
+          <span class="count" {@attach countUp(() => pity.pity)}></span>
+          <span class="two"><b>{label}</b><span class={['small', on ? words?.tone : 'muted']}>{words?.short ?? 'Nothing featured'}</span></span>
+        {/snippet}
+      </Tabs>
+      <div class="stack stage" id="gallery-pool" role="tabpanel" aria-labelledby="gallery-pool-tab-{pool.pool}">
+        <p><Guarantee {pool} /></p>
+        <div class="row">{#each pool.recent_fives.slice(0, 5) as star (star.time + star.name)}<ItemPity item={star} odds={pool.featured_odds} />{/each}</div>
+        <ul>{#each pool.recent_fives.slice(0, 4) as star (star.time + star.name)}<li class="result">{star.name}<Outcome outcome={star.outcome} odds={pool.featured_odds} /></li>{/each}</ul>
+      </div>
+    {:else if session.account}<Skeleton height={12} />{/if}
+  </Panel>
+
+  <Panel title="Names and values" class="whole">
+    {#snippet actions()}<Button small onclick={() => { side = !side; }}>Show details</Button>{/snippet}
+    <div style:height="17.5rem">
+      <SidePanel open={side} title="Raiden Shogun" onclose={() => { side = false; }}>
+        {#snippet beside()}{@render facts()}{/snippet}
+        {@render facts()}
+      </SidePanel>
+    </div>
   </Panel>
 
   <Panel title="Type and numbers">
@@ -129,6 +172,12 @@
   .number { max-width: none; font: var(--display-weight) var(--size-number) / 1 var(--font-display); }
   h1 { font-size: var(--size-h1); }
   h1, h2, h3, h3 + p { margin-bottom: var(--space-2); }
+  .panels > :global(.whole) { grid-column: 1 / -1; }
+  .two { display: grid; line-height: 1.35; }
+  .count { min-width: 2ch; font: var(--display-weight) var(--size-h2) / 1 var(--font-display); text-align: center; }
+  .stage { padding-top: var(--space-4); }
+  .stage .row { margin: 0; }
+  .result { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--space-1) 0; }
   .line { display: flex; align-items: center; height: 100%; padding: 0 var(--space-5); border-bottom: 1px solid var(--line); }
   .day { font-weight: 600; background: var(--hover); }
 </style>

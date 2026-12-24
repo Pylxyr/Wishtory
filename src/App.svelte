@@ -63,7 +63,7 @@
       <!-- Always there, so that a screen reader hears what is added to it. -->
       <div class="status" aria-live="polite"><RefreshStatus /><LoadError /><UpgradeNotice /></div>
       {#key session.view}
-        <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="tab-{session.page}" aria-busy={startup.phase === 'loading'} {@attach rememberScroll(session.view)}>
+        <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="page-tab-{session.page}" aria-busy={startup.phase === 'loading'} {@attach rememberScroll(session.view)}>
           {#if startup.phase === 'ready'}
             <svelte:boundary onerror={(e) => console.error(e)}>
               <Page />

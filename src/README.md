@@ -102,7 +102,27 @@ After a command that changes what is saved, call `await library.reload()`; after
 
 What the backend sends is held raw: replace it, never change it in place.
 
-`prefs.poolOf` is the pool last looked at, which the game may not have any more: use it only if `library.pity` lists it. `prefs.pullsToSpend` is how many pulls a person says they could make now, and is missing until they typed it in.
+`prefs.poolOf` is the pool last looked at, which the game may not have any more: use it only if `library.pity` lists it. `prefs.pullsToSpend` is how many pulls a person says they could make now, and is missing until they typed it in. `PullsSaved` below asks for it.
+
+## Words and figures
+
+Do not write these yourself: they are in `lib/domain`, with tests, and every page then says the same.
+
+| For | Use |
+| :--- | :--- |
+| What a rank is called | `session.info.r5`, `.r4`, `.r3`, or `rankLabel(game, rank)`: S-Rank, A-Rank and B-Rank in Zenless, 5★, 4★ and 3★ in the other two. **No text names a rank by itself**, not even "5★" |
+| What the game calls things | `session.info.wish` (Wish, Warp, Signal Search), `.currency`, `.pullCost`, `.historyPage`; a pool's name comes with it, as `label`. One pull is a pull in every game |
+| What copies are worth | `copyLabel(game, kind, 3)`: `{ short: 'C2', name: 'Constellation 2', spare: 0 }`, `null` for a Bangboo |
+| What a 5★ was | `Outcome`, or `outcomeWords(outcome, odds)` for its text and colour |
+| Whether the next one is guaranteed | `Guarantee`, or `guaranteeWords(game, pool)` for its short form in a tab or a table |
+| Counted pulls | `pullsTaken(12)`: "12 pulls"; `pullsTaken(12, true)`: "at least 12 pulls" |
+| Soft pity | `inSoftPity(pool)`; `closeness(pool)` from 0 to 1; `pityBar(pull, pools)` for a bar in a list |
+| Numbers | `groupDigits(12345)`: "12,345"; `plural(2, 'pull')`: "2 pulls"; `percent(0.64)`: "64%", never 0% or 100% for what is only nearly so; `fileSize(bytes)` |
+| Times | `duration(ms)`: "13 d 11 h 24 m"; `ago(then, clock.now)`: "5 min ago"; `dayLabel(serverTime)`: "Dec 15"; `momentLabel(ms)` on this PC's clock; `utcLabel(8)`: "UTC+8" |
+| Search | `matcher(query)` once per query, asked with `fold(name)`: fold each distinct name once and keep it |
+| CSV | `csvRow(cells)`; it also stops a spreadsheet from running a cell |
+
+**Never say more than the saved pulls prove.** People spend money on these numbers. `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
 
 ## Primitives
 
@@ -118,8 +138,19 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Switch label="Show animations" bind:checked={prefs.motion} />
 <Choice label="Brightness" options={[{ id: 'dark', label: 'Dark' }]} bind:value={prefs.mode} />   <!-- one of a few, all in view -->
 <Tabs label="Pools" tabs={[{ id: 'character', label: 'Character' }]} selected={pool} onselect={(id) => { pool = id; }} controls="pool" />
+<Tabs label="Pools" {tabs} {selected} {onselect} controls="pool">               <!-- a tab that is more than a word; its text is its name -->
+  {#snippet tab(pool, chosen)}<MiniDial … /> {pool.label}{/snippet}
+</Tabs>
+<TextField label="Passphrase" type="password" bind:value={passphrase} />        <!-- brings the button that shows what is typed -->
+<NumberField label="Copies" max={7} bind:value={copies} />                      <!-- a whole number, or null while it is empty; `slider={180}` -->
+<PullsSaved />                                                                  <!-- the same for the pulls the open account could make now -->
 <ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
+<ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, for a row of the last ones -->
+<Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known" -->
+<Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
+<Explain>Only pulls made since March are saved.</Explain>            <!-- "Why?" with a short answer; `ask` for another question -->
 <Panel title="Backups">…</Panel>
+<Facts facts={[{ name: 'Version', value: '0.9.0' }, { name: 'New version', value: link }]} />   <!-- a value may be a snippet; null leaves it out -->
 <Notice kind="ok" onclose={hide}>120 pulls added.</Notice>
 <EmptyState title="No pulls yet">Refresh to read them from the game.</EmptyState>
 <Skeleton height={3} />
@@ -136,12 +167,19 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <VirtualList label="Pulls" count={rows.length} height={2.75} remember="history|{session.view}">
   {#snippet row(i)}{rows[i].name}{/snippet}
 </VirtualList>
+
+<SidePanel open={item !== null} title={item?.name ?? ''} onclose={() => { item = null; }}>
+  {#snippet beside()}…the list, which stays usable{/snippet}
+  …the details
+</SidePanel>
 ```
 
 Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
 
 - **Fields.** `check` is asked when the person leaves the field and answers what is wrong and how to put it right, or `null`. The message goes away as soon as they type. Keep the send button enabled: when it is pressed, set `error` and call `field.focus()` (`bind:this={field}`) on the first field that is wrong. `hideLabel` is only for a field that takes the place of the text it changes, as when renaming in a list.
 - **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done. `onclose` runs once each time it closes, also when a button only set `open` to false: forget there what was typed.
+- **Tabs.** The element they change has `id={controls}`, `role="tabpanel"` and `aria-labelledby="{controls}-tab-{selected}"`.
+- **Side panel.** It fills the height it is given, so its parent needs one: `height: 100%` on a page. Opening it makes the list narrower; bring the chosen item back into view if it moved. In little room it covers the list.
 - **Errors.** `toasts.error(e)` stays until it is closed, and offers "Copy error details" when the cause is not one the person can put right. For a button of your own there is `copyErrorDetails(problem)` in `lib/state`; it leaves out links and account numbers. Other toasts go after ten seconds, so nothing that must be read belongs in one.
 - **Waiting.** `Skeleton` and the `busy` button show themselves only after 100 ms. Use a `Skeleton` as large as what will stand there, never a spinner for a page.
 
@@ -166,7 +204,7 @@ The shell gives a page the space under the bar, with the gutter around it, and s
   | `wide` | Lists and panels | Fills every common screen; ends at `--wide`, centred, on an ultrawide one |
   | `column` | Text, forms and settings | Ends at `--column`, centred |
 
-  `panels` lays `Panel`s side by side, as many as fit, with the right gap: `<div class="wide panels">`. Running text ends at `--measure` by itself.
+  `panels` lays `Panel`s side by side, as many as fit, with the right gap, and those in one row end together: `<div class="wide panels" style:--columns="2">`. Name the most columns the page is made for, so that a wide window does not deal them out anew. Running text ends at `--measure` by itself.
 - **Another layout** in less room asks the page's own box, not the window: `@container page (width < 50rem) { … }`, and `(height < 30rem)` for a low one. `cqw` and `cqh` are hundredths of it. Do not use a media query for this: a `rem` in one is always 16 pixels.
 - **Measured sizes** change. The window is hidden while the app starts and is 0 by 0 until it is shown, so never measure once: use CSS, `bind:clientWidth`, or something else that hears about every resize.
 - **Low windows** matter as much as narrow ones. Half of a 1080p screen is 960 wide and 1008 high, a quarter only 504 high.

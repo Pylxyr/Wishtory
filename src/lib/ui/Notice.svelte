@@ -36,5 +36,5 @@
   /* Without room for both, the buttons go below the words; the cross stays at the edge. */
   .content { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
   .words { flex: 1 1 16ch; min-width: 0; max-width: var(--measure); overflow-wrap: anywhere; text-wrap: pretty; }
-  .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .actions { display: flex; flex-wrap: wrap; margin-left: auto; gap: var(--space-2); }
 </style>

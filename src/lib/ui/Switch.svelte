@@ -20,9 +20,9 @@
 <style>
   .switch { position: relative; display: flex; align-items: center; gap: var(--space-5); min-height: var(--control-height); cursor: pointer; }
   .disabled { opacity: 0.5; cursor: default; }
-  .words { display: grid; flex: 1; max-width: var(--measure); }
+  .words { display: grid; max-width: var(--measure); }
   input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
-  .track { position: relative; flex: none; width: 2.75rem; height: 1.5rem; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--panel-2); }
+  .track { position: relative; flex: none; margin-left: auto; width: 2.75rem; height: 1.5rem; border: 1px solid var(--control); border-radius: var(--radius-control); background: var(--panel-2); }
   .track::after {
     content: ''; position: absolute; top: calc(0.25rem - 1px); left: calc(0.25rem - 1px); width: 1rem; height: 1rem; border-radius: calc(var(--radius-control) - var(--space-1)); background: var(--muted);
     transition: transform var(--quick) var(--ease-out);
