@@ -46,7 +46,9 @@ use crate::{
     error::AppError,
     logging::Level,
     net::{self, Backoff, CancellationToken},
-    ops, schedule,
+    ops,
+    place::Place,
+    schedule,
     settings::{CloudSettings, Doubt, SettingsStore, Uploaded},
     uigf::{self, ImportSummary},
 };
@@ -197,7 +199,7 @@ impl Drop for Running<'_> {
 
 impl Cloud {
     /// The real service. Without a Google client ID in this build it is present but unavailable.
-    pub fn new() -> Self {
+    pub fn new(place: &Place) -> Self {
         let parts = Credentials::built_in().map(|credentials| Parts {
             oauth: OAuth::new(
                 net::http().clone(),
@@ -208,7 +210,14 @@ impl Cloud {
             drive: Drive::new(net::http().clone()),
             open_browser: Box::new(about::open_in_browser),
         });
-        Self::with(parts, Arc::new(OsKeyring), device::machine())
+        let service = place.id();
+        // A copy with a data folder of its own counts as another PC: the two must not tidy each other's backups.
+        let machine = if place.is_separate() {
+            format!("{} {service}", device::machine())
+        } else {
+            device::machine()
+        };
+        Self::with(parts, Arc::new(OsKeyring { service }), machine)
     }
 
     fn with(parts: Option<Parts>, secrets: Arc<dyn SecretStore>, machine: String) -> Self {
@@ -978,12 +987,6 @@ impl Cloud {
             "Google Drive did not accept the sign-in. Try again, or disconnect and sign in again."
                 .into(),
         ))
-    }
-}
-
-impl Default for Cloud {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

@@ -4,6 +4,7 @@ use crate::{
     db::{AccountPulls, SyncMarks},
     models::Pull,
 };
+use std::path::PathBuf;
 
 struct Folder(PathBuf);
 

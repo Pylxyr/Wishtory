@@ -25,6 +25,7 @@ use crate::{
         refresh::{Refresh, Refreshed},
         releases::{self, ApplyResult, CatalogCheck, CatalogCtx, CatalogReview, CatalogStatus},
     },
+    place::Place,
     rules::RulesStore,
     settings::{self, SettingsStore},
     uigf::{ExportFormat, ImportSummary},
@@ -32,25 +33,14 @@ use crate::{
 use analyses::Analyses;
 use serde::Serialize;
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
-/// The identifier of Wishtory's data folder. It has not changed since the first release, so a person's
-/// saved history, cached catalog and settings are found again after every update.
-pub const APP_ID: &str = "app.wishtory.desktop";
-
 /// How long a folder may take to say that it is there.
 const FOLDER_ANSWERS: Duration = Duration::from_secs(10);
-
-/// `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux.
-pub fn default_data_dir() -> Result<PathBuf, AppError> {
-    dirs::data_dir()
-        .map(|d| d.join(APP_ID))
-        .ok_or_else(|| AppError::Io("Could not find a place to keep Wishtory's data.".into()))
-}
 
 /// What a finished refresh did.
 #[derive(Debug, Clone, Serialize)]
@@ -145,7 +135,7 @@ impl App {
             banners: Arc::new(feeds.banners),
             rules: Arc::new(feeds.rules),
             settings: SettingsStore::open(dir),
-            cloud: Cloud::new(),
+            cloud: Cloud::new(&Place::of(dir)),
             analyses: Arc::default(),
             running: Mutex::default(),
             _instance_lock: instance_lock,

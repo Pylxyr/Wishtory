@@ -11,32 +11,43 @@ use tauri::{AppHandle, State, WebviewWindow, async_runtime, ipc::Channel};
 use tokio::sync::OnceCell;
 use wishtory_core::{
     about::{self, About},
-    app::{App, Emit, RefreshEvent, default_data_dir},
+    app::{App, Emit, RefreshEvent},
     cloud::{CloudBackup, CloudStatus},
     contract::{self, BannerList, CatalogHistoryEntry, GameCatalog, GameMeta, LogEntry},
     db::{SafetyCopy, UpgradeNotice},
-    error::{ApiError, ErrorCode},
+    error::{ApiError, AppError, ErrorCode},
     impact::AffectedPull,
     insights::{HistoryTable, Insights, PoolPity, PoolStars, PullPlan},
     logging,
     models::{Account, Game, GameInstall, GameLocations, Pool},
     ops::releases::{ApplyResult, CatalogCheck, CatalogReview, CatalogStatus},
+    place::Place,
     uigf::{ExportFormat, ImportSummary},
     update::{self, AppUpdate},
 };
 
 /// The opened app, or the reason it could not open.
-#[derive(Default)]
-pub struct Shell(OnceCell<Result<App, ApiError>>);
+pub struct Shell {
+    place: Result<Place, ApiError>,
+    app: OnceCell<Result<App, ApiError>>,
+}
 
 impl Shell {
+    pub fn new(place: Result<Place, AppError>) -> Self {
+        Self {
+            place: place.map_err(Into::into),
+            app: OnceCell::new(),
+        }
+    }
+
     /// Opens the saved history on the first call; the others wait for it. A large history that a new version has to
     /// convert first takes a moment, and the window is drawn meanwhile.
     pub async fn app(&self) -> Result<&App, ApiError> {
-        let open = || default_data_dir().and_then(|dir| App::open(&dir));
-        self.0
+        let place = self.place.clone();
+        let open = move || Ok(App::open(place?.data())?);
+        self.app
             .get_or_init(async || match async_runtime::spawn_blocking(open).await {
-                Ok(opened) => opened.map_err(Into::into),
+                Ok(opened) => opened,
                 Err(_) => Err(ApiError {
                     code: ErrorCode::Other,
                     message: "Wishtory could not open its data. Start it again. If that does not help, the file \
@@ -409,9 +420,24 @@ pub async fn cloud_set_passphrase(
     Ok(status)
 }
 
+/// Disconnects from Google. With `delete_backups` the person is asked first, in a dialog the page has no part in.
+/// When the answer is no nothing changes: the status that is returned is the one from before, not `signed_out`.
 #[tauri::command]
-pub async fn cloud_sign_out(shell: State<'_, Shell>, delete_backups: bool) -> Reply<CloudStatus> {
-    Ok(shell.app().await?.cloud_sign_out(delete_backups).await?)
+pub async fn cloud_sign_out(
+    shell: State<'_, Shell>,
+    window: WebviewWindow,
+    delete_backups: bool,
+) -> Reply<CloudStatus> {
+    let app = shell.app().await?;
+    let mut delete = false;
+    if delete_backups {
+        let count = app.cloud_list_backups().await?.len();
+        delete = count > 0;
+        if delete && !dialogs::may_delete_backups(&window, count).await {
+            return Ok(app.cloud_status());
+        }
+    }
+    Ok(app.cloud_sign_out(delete).await?)
 }
 
 #[tauri::command]

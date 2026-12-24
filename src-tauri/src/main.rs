@@ -4,7 +4,8 @@
 // game files are only read, never written; nothing attaches to the game; no account or wish data is
 // ever sent anywhere except, encrypted, to the person's own Google Drive when they switch backup on.
 // This shell forwards calls from the window to `wishtory_core::app`, opens file dialogs, hands the window its
-// pictures (art.rs) and wakes the automatic backup (backup.rs). The page itself reaches no remote server.
+// pictures (art.rs) and wakes the automatic backup (backup.rs). The page itself reaches no remote server: its content
+// policy (tauri.conf.json) keeps it from loading anything there, and window.rs keeps the window from going there.
 // -----------------------------------------------------------------------------
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,11 +15,12 @@ mod commands;
 mod dialogs;
 mod window;
 
+use std::env;
 use tauri::{Manager, async_runtime};
 use wishtory_core::{
-    app::default_data_dir,
-    art::{self as pictures, ArtCache},
+    art::ArtCache,
     logging,
+    place::{APP_ID, Place},
 };
 
 /// `WebKitGTK`'s DMABUF renderer can leave the window blank on NVIDIA's proprietary driver (common on
@@ -26,18 +28,25 @@ use wishtory_core::{
 #[cfg(target_os = "linux")]
 fn tune_webkit() {
     let nvidia = std::path::Path::new("/proc/driver/nvidia").exists();
-    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+    if nvidia && env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         // SAFETY: called first thing in `main`, before any thread exists.
-        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+        unsafe { env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 }
 
 fn main() {
     #[cfg(target_os = "linux")]
     tune_webkit();
-    if let Ok(dir) = default_data_dir() {
-        logging::record_crashes(&dir);
+    let mut context = tauri::generate_context!();
+    let place = Place::find();
+    if let Ok(place) = &place {
+        logging::record_crashes(place.data());
+        window::keep_apart(context.config_mut(), place);
     }
+    let pictures = place.as_ref().map_or_else(
+        |_| env::temp_dir().join(APP_ID).join("pictures"),
+        Place::pictures,
+    );
     tauri::Builder::default()
         // First, so that a second start ends before it opens anything.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -48,12 +57,10 @@ fn main() {
                 .with_state_flags(window::remembered())
                 .build(),
         )
+        .plugin(window::stay_on_the_page())
         .plugin(tauri_plugin_dialog::init())
-        .register_asynchronous_uri_scheme_protocol(
-            "art",
-            art::scheme(ArtCache::open(&pictures::default_dir())),
-        )
-        .manage(commands::Shell::default())
+        .register_asynchronous_uri_scheme_protocol("art", art::scheme(ArtCache::open(&pictures)))
+        .manage(commands::Shell::new(place))
         .manage(backup::Changed::default())
         .setup(|app| {
             let app = app.handle().clone();
@@ -125,6 +132,6 @@ fn main() {
             commands::get_logs,
             commands::clear_logs,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Wishtory");
 }

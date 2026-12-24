@@ -7,7 +7,6 @@
 use crate::error::AppError;
 use zeroize::Zeroizing;
 
-pub const SERVICE: &str = "app.wishtory.desktop";
 pub const REFRESH_TOKEN: &str = "google-refresh-token";
 pub const PASSPHRASE: &str = "backup-passphrase";
 
@@ -19,7 +18,10 @@ pub trait SecretStore: Send + Sync {
 }
 
 /// The real thing.
-pub struct OsKeyring;
+pub struct OsKeyring {
+    /// What the entries are filed under: see [`Place::id`](crate::place::Place::id).
+    pub service: String,
+}
 
 fn unavailable(e: &keyring::Error) -> AppError {
     AppError::Message(format!(
@@ -29,13 +31,15 @@ fn unavailable(e: &keyring::Error) -> AppError {
     ))
 }
 
-fn entry(name: &str) -> Result<keyring::Entry, AppError> {
-    keyring::Entry::new(SERVICE, name).map_err(|e| unavailable(&e))
+impl OsKeyring {
+    fn entry(&self, name: &str) -> Result<keyring::Entry, AppError> {
+        keyring::Entry::new(&self.service, name).map_err(|e| unavailable(&e))
+    }
 }
 
 impl SecretStore for OsKeyring {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>, AppError> {
-        match entry(name)?.get_password() {
+        match self.entry(name)?.get_password() {
             Ok(value) => Ok(Some(Zeroizing::new(value))),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(unavailable(&e)),
@@ -43,13 +47,13 @@ impl SecretStore for OsKeyring {
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), AppError> {
-        entry(name)?
+        self.entry(name)?
             .set_password(value)
             .map_err(|e| unavailable(&e))
     }
 
     fn delete(&self, name: &str) -> Result<(), AppError> {
-        match entry(name)?.delete_credential() {
+        match self.entry(name)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(unavailable(&e)),
         }

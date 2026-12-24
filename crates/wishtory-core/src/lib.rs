@@ -44,6 +44,7 @@ pub mod nickname;
 pub mod odds;
 pub mod ops;
 pub mod paimon_items;
+pub mod place;
 pub mod rules;
 pub mod schedule;
 pub mod settings;

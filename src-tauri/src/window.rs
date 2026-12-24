@@ -1,8 +1,12 @@
-//! The one window: when it appears, and where.
+//! The one window: when it appears and where, what it may show, and where it keeps its own data.
 
-use std::time::Duration;
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, window::Color};
+use std::{fs, time::Duration};
+use tauri::{
+    AppHandle, Config, Manager, PhysicalPosition, PhysicalSize, Url, WebviewWindow, Wry, plugin,
+    utils::config::AppDirectoriesOverride, window::Color,
+};
 use tauri_plugin_window_state::StateFlags;
+use wishtory_core::place::Place;
 
 /// The page says when it has drawn itself. One that never does must not leave an app nobody can see.
 pub const SHOWN_AT_LATEST: Duration = Duration::from_secs(3);
@@ -10,6 +14,54 @@ pub const SHOWN_AT_LATEST: Duration = Duration::from_secs(3);
 /// What is remembered from the last time. Not whether the window is visible: that is up to [`show`].
 pub fn remembered() -> StateFlags {
     StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
+}
+
+/// A copy of Wishtory with a data folder of its own keeps the size of the window and the web view's data there too, and
+/// it is not taken for a second start of the installed one. Its window says which data it shows.
+pub fn keep_apart(config: &mut Config, place: &Place) {
+    let Some(folder) = place.window() else {
+        return;
+    };
+    // The sign that a copy already runs follows from the identifier.
+    config.identifier = place.id();
+    // A folder that cannot be used must not cost the window, which has to say so.
+    if fs::create_dir_all(&folder).is_ok() {
+        config.app.app_directories_override = Some(AppDirectoriesOverride::Root(folder));
+    }
+    for window in &mut config.app.windows {
+        window.title = format!("Wishtory, data in {}", place.data().display());
+    }
+}
+
+/// Keeps the window on its own page. The content policy does not cover where a page goes: a script that got into it
+/// could take the window to a server and hand over what it had read in the address. (New windows are refused by Tauri
+/// unless an app asks for them. Links are opened in the browser, by `open_external`.)
+pub fn stay_on_the_page() -> plugin::TauriPlugin<Wry> {
+    plugin::Builder::new("stay-on-the-page")
+        .on_navigation(|webview, to| {
+            let dev = tauri::is_dev()
+                .then(|| webview.config().build.dev_url.clone())
+                .flatten();
+            is_own(to, dev.as_ref())
+        })
+        .build()
+}
+
+/// The page's address on Linux and on Windows, and the development server while developing.
+fn is_own(to: &Url, dev: Option<&Url>) -> bool {
+    let place = |url: &Url| {
+        (
+            url.scheme().to_string(),
+            url.host_str().map(str::to_string),
+            url.port_or_known_default(),
+        )
+    };
+    let own = ["tauri://localhost", "http://tauri.localhost"];
+    let mut own = own.iter().filter_map(|own| Url::parse(own).ok());
+    let plain = to.username().is_empty() && to.password().is_none();
+    plain
+        && (own.any(|own| place(&own) == place(to))
+            || dev.is_some_and(|dev| place(dev) == place(to)))
 }
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -167,6 +219,43 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn the_window_stays_on_the_apps_own_page() {
+        let url = |text: &str| Url::parse(text).unwrap();
+        let dev = url("http://localhost:1420");
+        for own in [
+            "tauri://localhost",
+            "tauri://localhost/index.html?a=b#/history",
+            "http://tauri.localhost/",
+        ] {
+            assert!(is_own(&url(own), None), "{own}");
+        }
+        for other in [
+            "https://example.com/?data",
+            "http://127.0.0.1:18943/leak",
+            "http://localhost/",
+            "http://localhost:1420/",
+            "https://tauri.localhost/",
+            "http://tauri.localhost:8080/",
+            "http://tauri.localhost.example.com/",
+            "http://data@tauri.localhost/",
+            "tauri://example.com/",
+            "http://art.localhost/enka.network/ui/a.png",
+            "file:///etc/passwd",
+            "data:text/html,a",
+            "blob:tauri://localhost/1",
+            "about:blank",
+            "javascript:alert(1)",
+        ] {
+            assert!(!is_own(&url(other), None), "{other}");
+        }
+        assert!(is_own(
+            &url("http://localhost:1420/src/main.ts"),
+            Some(&dev)
+        ));
+        assert!(!is_own(&url("http://localhost:1421/"), Some(&dev)));
     }
 
     #[test]

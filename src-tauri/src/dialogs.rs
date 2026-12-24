@@ -1,9 +1,11 @@
-//! The two file dialogs. The page never names a file on this PC: it asks for one, and what the person picks here is
-//! all that is read or written.
+//! What the person is asked outside the page. The page never names a file on this PC: it asks for one, and what the
+//! person picks here is all that is read or written. Nor can it delete what cannot be brought back.
 
 use std::path::PathBuf;
 use tauri::WebviewWindow;
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
+use tauri_plugin_dialog::{
+    DialogExt, FileDialogBuilder, FilePath, MessageDialogButtons, MessageDialogKind,
+};
 use tokio::sync::oneshot;
 use wishtory_core::uigf::ExportFormat;
 
@@ -23,6 +25,48 @@ pub async fn place_for_export(window: &WebviewWindow, format: ExportFormat) -> O
     })
     .await
     .map(with_ending)
+}
+
+/// Whether all `count` backups in Google Drive may be deleted. Closing the dialog means no.
+pub async fn may_delete_backups(window: &WebviewWindow, count: usize) -> bool {
+    let (answer, answered) = oneshot::channel();
+    let (message, delete) = deleting(count);
+    window
+        .dialog()
+        .message(message)
+        .title("Delete cloud backups")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            delete,
+            "Cancel".into(),
+        ))
+        .parent(window)
+        .show(move |yes| {
+            let _ = answer.send(yes);
+        });
+    answered.await.unwrap_or_default()
+}
+
+/// The question, and the button that says yes.
+fn deleting(count: usize) -> (String, String) {
+    let (what, button) = if count == 1 {
+        (
+            "The one backup in your Google Drive will be deleted. It cannot be brought back."
+                .into(),
+            "Delete the backup".into(),
+        )
+    } else {
+        (
+            format!(
+                "All {count} backups in your Google Drive will be deleted, also those of your other PCs. They cannot \
+                 be brought back."
+            ),
+            format!("Delete {count} backups"),
+        )
+    };
+    let stays =
+        "The history saved on this PC stays. Wishtory disconnects from your Google account.";
+    (format!("{what}\n\n{stays}"), button)
 }
 
 async fn ask(
@@ -74,6 +118,18 @@ fn with_ending(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_says_how_many_backups_go() {
+        let (message, button) = deleting(12);
+        assert!(message.starts_with("All 12 backups in your Google Drive will be deleted, also"));
+        assert_eq!(button, "Delete 12 backups");
+        let (message, button) = deleting(1);
+        assert!(
+            message.starts_with("The one backup in your Google Drive will be deleted. It cannot")
+        );
+        assert_eq!(button, "Delete the backup");
+    }
 
     #[test]
     fn the_ending_is_added_but_never_onto_an_existing_file() {
