@@ -119,6 +119,9 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <Choice label="Brightness" options={[{ id: 'dark', label: 'Dark' }]} bind:value={prefs.mode} />   <!-- one of a few, all in view -->
 <Tabs label="Pools" tabs={[{ id: 'character', label: 'Character' }]} selected={pool} onselect={(id) => { pool = id; }} controls="pool" />
 <ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
+<Dial label={pool.label} rates={pool.rates} {...counterOf(pool, library.pity)} fours={pool.current_fours} />   <!-- one tick per pull, as wide as its place -->
+<MiniDial {...counterOf(pool, library.pity)} hard={pool.hard_pity} soft={pool.soft_pity} size={3} />           <!-- the same in 3 rem, for a strip or a row -->
+<Art id={item.id} name={item.name} reach={0.14} />                 <!-- the large picture; fills its place, which needs a width and a height -->
 <Panel title="Backups">…</Panel>
 <Notice kind="ok" onclose={hide}>120 pulls added.</Notice>
 <EmptyState title="No pulls yet">Refresh to read them from the game.</EmptyState>
@@ -140,6 +143,8 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 
 Menu, tabs, tooltip and dialog bring their keyboard handling and give focus back. `Toasts` and `Tooltip` are already on the page: use the store and `tip`.
 
+- **Dials.** `counterOf` in `lib/domain/dial` gives `pity` and `atLeast`: the counter is `null` when a gap makes it unknown ("?"), and "at least 12" when the run began before the saved history. Never print `pool.pity` without asking it. `fours` are the pulls of the run that gave a 4★. What a dial says to a screen reader is all it shows; whether the next 5★ is guaranteed stands next to it, in words.
+- **Art.** `reach` lets painted scenery spill over each side, as a share of the width of its place; leave it out where nothing may lie under it. A small picture or none at all stands in the game's emblem, so there is never a hole to fill. A change keeps the old picture until the new one can be drawn. `alone` where no name stands next to it. `game` on all three is only for something of another game than the open one.
 - **Fields.** `check` is asked when the person leaves the field and answers what is wrong and how to put it right, or `null`. The message goes away as soon as they type. Keep the send button enabled: when it is pressed, set `error` and call `field.focus()` (`bind:this={field}`) on the first field that is wrong. `hideLabel` is only for a field that takes the place of the text it changes, as when renaming in a list.
 - **Dialogs.** `confirm` is for a question before something is lost or overwritten: focus starts on the first button, which must be the safe one. A dialog in which something was typed does not close on a click beside it. `locked` keeps it open while something is being done.
 - **Errors.** `toasts.error(e)` stays until it is closed, and offers "Copy error details" when the cause is not one the person can put right. For a button of your own there is `copyErrorDetails(problem)` in `lib/state`; it leaves out links and account numbers. Other toasts go after ten seconds, so nothing that must be read belongs in one.

@@ -1,12 +1,13 @@
 <script lang="ts">
   // Every primitive in every state, in the look of the open game: start the mock and add ?gallery to the address.
   import Look from '../features/settings/Look.svelte';
+  import { counterOf } from '../lib/domain/dial';
   import { groupDigits } from '../lib/domain/format';
   import { duration } from '../lib/domain/time';
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, session, toasts } from '../lib/state';
   import {
-    Button, Dialog, EmptyState, IconButton, ItemIcon, Menu, Notice, Panel, Skeleton, Switch, Tabs, TextField, tip, VirtualList
+    Art, Button, Dial, Dialog, EmptyState, IconButton, ItemIcon, Menu, MiniDial, Notice, Panel, Skeleton, Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), long = $state(false), locked = $state(false);
@@ -18,6 +19,10 @@
   let list = $state<VirtualList>();
   const rowHeight = (i: number) => (i % 25 === 0 ? 2.125 : 3);
   const shown = $derived(catalog.items.filter((i) => i.game === session.info.key && i.rarity > 3).slice(0, 14));
+  const pools = $derived(library.pity ?? []);
+  const five = $derived(catalog.items.filter((i) => i.game === session.info.key && i.rarity === 5));
+  const people = $derived(five.filter((i) => i.kind === 'character')), things = $derived(five.filter((i) => i.kind !== 'character'));
+  let who = $state(0);
 </script>
 
 <div class="wide panels">
@@ -89,6 +94,31 @@
     </div>
   </Panel>
 
+  <Panel title="Dials">
+    {#each pools.slice(0, 1) as pool (pool.pool)}
+      <div class="dials">
+        <Dial label={pool.label} rates={pool.rates} {...counterOf(pool, pools)} fours={pool.current_fours} />
+        <Dial label="In soft pity" rates={pool.rates} pity={78} fours={[4, 13, 22, 31, 40, 49, 58, 67, 76]} />
+        <Dial label="Began before the saved history" rates={pool.rates} pity={12} fours={[3]} atLeast />
+        <Dial label="With a gap" rates={pool.rates} pity={null} />
+        <Dial label="Without soft pity" rates={[...Array(49).fill(0.006), 1]} pity={7} />
+      </div>
+    {/each}
+    <div class="row">
+      {#each pools as pool (pool.pool)}<MiniDial {...counterOf(pool, pools)} hard={pool.hard_pity} soft={pool.soft_pity} />{/each}
+      <MiniDial pity={78} hard={90} soft={74} /><MiniDial pity={12} hard={80} soft={63} atLeast /><MiniDial pity={null} hard={90} soft={74} /><MiniDial pity={7} hard={50} /><MiniDial pity={61} hard={90} soft={74} size={5} />
+    </div>
+  </Panel>
+
+  <Panel title="Art">
+    {#snippet actions()}<Button small onclick={() => { who = (who + 1) % people.length; }}>Show the next one</Button>{/snippet}
+    <div class="arts">
+      {#if people.length}<Art id={people[who].id} name={people[who].name} alone />{/if}
+      {#if things.length}<Art id={things[0].id} name={things[0].name} alone />{/if}
+      <Art id="" name="Without a picture" alone />
+    </div>
+  </Panel>
+
   <Panel title="Notices">
     <div class="stack">
       <Notice>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}</Notice>
@@ -124,6 +154,8 @@
 
 <style>
   .row { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); margin-bottom: var(--space-4); }
+  .dials { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--space-4); margin-bottom: var(--space-4); }
+  .arts { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); grid-auto-rows: 16rem; gap: var(--space-3); }
   .stack { display: grid; gap: var(--space-3); }
   .number { max-width: none; font: var(--display-weight) var(--size-number) / 1 var(--font-display); }
   h1 { font-size: var(--size-h1); }
