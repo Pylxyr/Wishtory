@@ -89,7 +89,7 @@
       <div class="arts">
         {#each g.art as u, n (u)}
           <div class="unit">
-            <img class:painting={found[n]?.kind !== 'cutout'} src={ART + u} alt="" />
+            <img class={{ painting: found[n]?.kind !== 'cutout' }} src={ART + u} alt="" />
             <h2>{g.names[n]}</h2>
             <p>Darkest Night Turns to Dawn<br /><b>13 d 11 h 24 m left</b></p>
           </div>
