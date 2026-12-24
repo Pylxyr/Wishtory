@@ -43,6 +43,9 @@ fn from_the_game(id: &str, name: &str, rank: u8) -> Pull {
 #[test]
 fn a_file_of_an_older_version_that_has_every_pull_twice_adds_each_once() {
     // Saved from a Paimon.moe file, and again from a game that ran in Japanese.
+    let mut on_the_second_banner =
+        row("1672945200000000104", "Slingshot", 3, "2023-01-06 03:04:05");
+    on_the_second_banner["gacha_type"] = "400".into();
     let older = file_of(
         "Wishtory",
         UID,
@@ -53,14 +56,22 @@ fn a_file_of_an_older_version_that_has_every_pull_twice_adds_each_once() {
             row("1704394800000000102", "鴉羽の弓", 3, SECOND),
             row("pmoe-weapon-event-1", "Raven Bow", 3, "2023-01-05 03:04:05"),
             row("1672858800000000103", "鴉羽の弓", 3, "2023-01-05 03:04:05"),
+            // The second character banner, which it did not know to be the same wish.
+            row(
+                "pmoe-character-event-2",
+                "Slingshot",
+                3,
+                "2023-01-06 03:04:05"
+            ),
+            on_the_second_banner,
         ]),
     );
-    let expected = ["Raven Bow", "Cool Steel", "Raven Bow"];
+    let expected = ["Raven Bow", "Slingshot", "Cool Steel", "Raven Bow"];
 
     // On a new PC, where nothing is saved yet.
     let empty = temp_db("twice-empty");
     let summary = import(&empty, &older).unwrap();
-    assert_eq!((summary.added, summary.skipped), (3, 3));
+    assert_eq!((summary.added, summary.skipped), (4, 4));
     assert!(
         summary.warnings.iter().any(|w| w.contains("twice")),
         "{:?}",
@@ -86,7 +97,7 @@ fn a_file_of_an_older_version_that_has_every_pull_twice_adds_each_once() {
         from_the_game("1704394800000000101", "Cool Steel", 3),
     ];
     refreshed.merge("hk4e", UID, 8, &real).unwrap();
-    assert_eq!(import(&refreshed, &older).unwrap().added, 1);
+    assert_eq!(import(&refreshed, &older).unwrap().added, 2);
     assert_eq!(names(&refreshed, UID), expected);
 }
 

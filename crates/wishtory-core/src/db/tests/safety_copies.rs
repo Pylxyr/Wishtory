@@ -68,6 +68,28 @@ fn bringing_a_copy_back_pushes_no_other_out() {
 }
 
 #[test]
+fn a_copy_made_before_a_restore_pushes_out_none_made_before_a_deletion() {
+    // The oldest copy holds the least, so nothing but its kind keeps it.
+    let folder = Folder::new("kinds");
+    let db = folder.open();
+    for count in 1..=5 {
+        save(&db, 0, count);
+        db.clear_all_history().unwrap();
+    }
+    let copies = db.list_safety_copies();
+    assert_eq!(held(&db), [5, 4, 3, 2, 1].map(Some));
+    // Every time the history has changed before the next copy is brought back.
+    for (copy, at) in copies.iter().zip(600..) {
+        save(&db, at, 1);
+        db.restore_safety_copy(&copy.id).unwrap();
+    }
+    let now = db.list_safety_copies();
+    for copy in &copies {
+        assert!(now.iter().any(|c| c.id == copy.id), "{}", copy.id);
+    }
+}
+
+#[test]
 fn a_changed_history_is_copied_before_another_takes_its_place() {
     let folder = Folder::new("changed");
     let db = folder.open();

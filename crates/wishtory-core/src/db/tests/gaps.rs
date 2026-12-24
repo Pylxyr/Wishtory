@@ -129,6 +129,20 @@ fn two_refreshes_further_apart_than_the_server_remembers_leave_a_gap() {
 }
 
 #[test]
+fn a_gap_counts_when_the_game_has_nothing_after_it() {
+    // A year without a refresh, and since then only pulls of another wish.
+    let folder = Folder::new("nothing-after");
+    let db = folder.open();
+    let early = pulls("301", day("2025-01-10"), 40, &[5]);
+    refresh(&db, day("2025-01-20"), early, &ALL);
+    assert_eq!(state(&db, Pool::Character), (35, false, Some(true)));
+    let late = pulls("200", day("2026-06-10"), 3, &[]);
+    refresh(&db, day("2026-06-20"), late, &ALL);
+    assert_eq!(state(&db, Pool::Character), (0, true, None));
+    assert!(run(&db, Pool::Character).incomplete);
+}
+
+#[test]
 fn a_wish_that_was_not_read_is_not_called_empty() {
     // A new account: its first pulls are here, so whatever was read completely is known from the start.
     let first = pulls("100", day("2026-05-01"), 10, &[]);

@@ -596,6 +596,22 @@ fn the_servers_words_are_shown_without_the_key_and_not_at_any_length() {
 }
 
 #[tokio::test]
+async fn an_error_that_repeats_the_key_is_shown_without_it() {
+    let every_wish = ["301", "302", "200", "500", "100"];
+    let (server, _) = serve(Pretend {
+        refuse: every_wish
+            .map(|wish| (wish, "broken for secretkey123"))
+            .to_vec(),
+        ..Pretend::default()
+    })
+    .await;
+    let error = read(&server, SyncMarks::new()).await.err().unwrap();
+    let text = error.to_string();
+    assert!(!text.contains("secretkey123"), "{text}");
+    assert!(text.contains("no details given (code -1)"), "{text}");
+}
+
+#[tokio::test]
 async fn a_wish_with_an_unreadable_record_is_read_again_next_time() {
     let (server, _) = serve(Pretend {
         records: weapons(1..=5),
