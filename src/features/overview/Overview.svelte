@@ -14,6 +14,7 @@
   /** Somebody without a saved pull sees who is on, and how to begin. */
   const fresh = $derived(!session.account?.pull_count);
   const known = $derived(fresh ? null : library.pity);
+  const loading = $derived(!fresh && !library.pity && !library.error);
   const pools = $derived(known ?? openPools(catalog.pools, running).map(({ key, label }) => ({ pool: key, label })));
   const stages = $derived(stagesOf(pools, running, catalog.upcoming ?? []));
   const tabs = $derived(pools.map(({ pool, label }, i) => ({ id: pool, label, stage: stages[i], pity: known?.[i] ?? null })));
@@ -31,7 +32,7 @@
   }
 
   let clientWidth = $state(0), clientHeight = $state(0);
-  const casts = $derived(stages.map((stage) => castOf(session.game, stage)));
+  const casts = $derived(stages.map((stage, i) => castOf(session.game, stage, !known || known[i].recent_fives.length > 0)));
   /** The room of the stages, in rem. Where it is much higher than wide they stand under each other. */
   const room = $derived({ width: clientWidth / rem.px, height: clientHeight / rem.px });
   const upright = $derived(isUpright(room));
@@ -61,17 +62,17 @@
   {#if tabs.length}
     <div class={['strip', { many: tabs.length > 4 }]}>
       <Tabs label="Banners of {session.info.name}" {tabs} selected={tabs[chosen].id} onselect={choose} controls="pool-stage">
-        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh && !library.error} />{/snippet}
+        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} {loading} />{/snippet}
       </Tabs>
     </div>
     <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { upright, crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth bind:clientHeight>
       <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
       <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
-        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />
+        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {loading} instead={fresh ? begin : undefined} />
       </div>
       {#each row.slice(1) as i (tabs[i].id)}
         <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
-          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
+          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} {loading} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
         </section>
       {/each}
     </div>

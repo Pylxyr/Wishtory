@@ -62,10 +62,11 @@ test('without an account the strip has the pools that are open to everybody now'
 
 test('what stands on a stage: a painting, a cutout or a thing, and one face where no banner runs', () => {
   const [characters, weapons, chronicled] = stagesOf(pools, [banner('c', 'character', ['1', '2']), banner('w', 'weapon', ['5'])], []);
-  expect(castOf('genshin', characters)).toEqual({ faces: 2, kind: 'character', banners: [2] });
-  expect(castOf('zenless', characters)).toEqual({ faces: 2, kind: 'cutout', banners: [2] });
-  expect(castOf('zenless', weapons)).toEqual({ faces: 1, kind: 'weapon', banners: [1] });
-  expect(castOf('genshin', chronicled)).toEqual({ faces: 1, kind: 'character', banners: [1] });
+  expect(castOf('genshin', characters)).toEqual({ faces: 2, kind: 'character', banners: [2], bare: false });
+  expect(castOf('zenless', characters)).toEqual({ faces: 2, kind: 'cutout', banners: [2], bare: false });
+  expect(castOf('zenless', weapons, false)).toEqual({ faces: 1, kind: 'weapon', banners: [1], bare: false });
+  expect(castOf('genshin', chronicled)).toEqual({ faces: 1, kind: 'character', banners: [1], bare: false });
+  expect(castOf('genshin', chronicled, false).bare).toBe(true); // no banner, and never a 5★ either
   const [two] = stagesOf(pools, [banner('main', 'character', ['1'], 0, 50), banner('phase', 'character', ['2', '3', '4'], 0, 50)], []);
   expect(castOf('star_rail', two).banners).toEqual([1, 3]);
 });
@@ -100,6 +101,13 @@ test('a wider one takes the next pools in as well, an ultrawide one all of them'
 
 test('after the last pool it goes on with the first, and no pool stands there twice', () => {
   expect(beside(zenless, 2, { width: 900, height: 60 })).toEqual([2, 3, 0, 1]);
+});
+
+test('a pool with nothing to show stands beside no other, and only on the stage where it was chosen', () => {
+  const pools = [room(1), { ...room(1), bare: true }, room(1, 'weapon')];
+  expect(beside(pools, 0, { width: 900, height: 60 })).toEqual([0, 2]);
+  expect(beside(pools, 1, { width: 900, height: 60 })).toEqual([1, 2, 0]);
+  expect(below([room(1, 'weapon'), { ...room(1), bare: true }, room(1, 'weapon')], 0, { width: 100, height: 300 })).toEqual([0, 2]);
 });
 
 test('a low window has no room for a second stage, however wide it is', () => {

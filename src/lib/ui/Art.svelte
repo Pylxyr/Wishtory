@@ -16,7 +16,7 @@
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string;
     /** How far the picture may reach over each side of the place it is given, as a share of its width. A page whose layout
-        changes with its room says it in CSS instead, with `--reach`. */
+        changes with its room says it in CSS instead: `--reach`, a length, in which 1cqw is a hundredth of that width. */
     reach?: number;
     /** Set where no name stands next to it: the picture then says it to a screen reader. */
     alone?: boolean;
@@ -72,7 +72,7 @@
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
-  style:--reach={reach}>
+  style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
   {#if bare || (current && artShape(current) === 'small')}
     <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
@@ -103,7 +103,7 @@
    */
   .painting {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
-    inset: auto calc(var(--reach, 0) * -100cqw) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
+    inset: auto calc(-1 * var(--reach, 0px)) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
     mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
   }
   :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
@@ -112,7 +112,7 @@
   /* Genshin's files are cut off flat below the ground the figure stands on. */
   .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
 
-  .figure { inset: 0 calc(var(--reach, 0) * -100cqw); }
+  .figure { inset: 0 calc(-1 * var(--reach, 0px)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
   /* What is measured of it stands on the ground too, close to its name. The empty rest of the file must not make a page scroll. */
   .thing { overflow: clip; overflow-clip-margin: var(--space-4); }

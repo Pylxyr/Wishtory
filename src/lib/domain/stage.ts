@@ -59,13 +59,13 @@ export function groupsOf(featured: readonly Featured[]): Group[] {
 }
 
 /** What a stage has to show: how many faces, and of what sort. A painting brings its scenery, a cutout only the figure. */
-export interface Cast { faces: number; kind: 'character' | 'cutout' | 'weapon'; /** How many of the faces each banner brings. */ banners: number[] }
+export interface Cast { faces: number; kind: 'character' | 'cutout' | 'weapon'; /** How many of the faces each banner brings. */ banners: number[]; /** Nobody is on and nobody ever came. */ bare?: boolean }
 
 const THINGS: readonly PoolKey[] = ['weapon', 'collab_weapon', 'reverberation', 'bangboo'];
-/** Without a banner a stage shows one face: the last one that came out of the pool. */
-export const castOf = (game: GameId, { pool, featured }: Pick<Stage, 'pool' | 'featured'>): Cast => ({
+/** Without a banner a stage shows one face: the last one that came out of the pool, if `came` says that there is one. */
+export const castOf = (game: GameId, { pool, featured }: Pick<Stage, 'pool' | 'featured'>, came = true): Cast => ({
   faces: Math.max(1, featured.length), kind: THINGS.includes(pool) ? 'weapon' : game === 'zenless' ? 'cutout' : 'character',
-  banners: featured.length ? groupsOf(featured).map((group) => group.count) : [1]
+  banners: featured.length ? groupsOf(featured).map((group) => group.count) : [1], bare: !featured.length && !came
 });
 
 /** How wide one face stands on a stage that is 1 high: enough to be large, and for its neighbour not to reach its figure. */
@@ -87,11 +87,12 @@ export const roomOf = ({ faces, kind }: Cast, height: number, aside = false): nu
   ? Math.max(ASIDE_LEAST, faces * FACE[kind] * ASIDE_ART * height)
   : Math.max(DIAL_BESIDE * height, faces * FACE[kind] * height + Math.min(DIAL_MOST, Math.max(DIAL_LEAST, DIAL * height))));
 
-/** The chosen stage first, then the ones after it in the strip for as long as there is room left for them. */
+/** The chosen stage first, then the ones after it in the strip that have something to show, for as long as there is room left for them. */
 function andNext(stages: readonly Cast[], chosen: number, left: number, need: (stage: Cast) => number): number[] {
   const row = [chosen];
   for (let i = 1; i < stages.length; i++) {
     const next = (chosen + i) % stages.length;
+    if (stages[next].bare) continue;
     left -= need(stages[next]);
     if (left < 0) break;
     row.push(next);

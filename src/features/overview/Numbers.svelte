@@ -1,6 +1,7 @@
 <script lang="ts">
   // The dial of a pool and what it means, in the order a player asks: is the next one guaranteed, how far is soft pity, are my
   // saved pulls enough, and how did the last ones go. A stage that stands aside has only the first two.
+  import type { Snippet } from 'svelte';
   import type { PoolPity } from '../../lib/backend/types.gen';
   import { counterOf } from '../../lib/domain/dial';
   import { inSoftPity } from '../../lib/domain/pity';
@@ -10,27 +11,30 @@
   import { nameOf } from './names';
   import { chanceWords, fourWords, missingWords, softPityWords } from './words';
 
-  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; aside: boolean }
-  let { pool, fours, lastShown, aside }: Props = $props();
+  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
+  let { pool, fours, lastShown, title }: Props = $props();
 
   const star = $derived(session.info.r5);
+  /** What cannot be known is said in whole sentences. */
+  const unsure = $derived(pool.featured_odds !== null && pool.guaranteed === null);
   const soft = $derived(softPityWords(pool)), missing = $derived(missingWords(pool)), four = $derived(fourWords(session.game, pool));
   const saved = $derived(session.account ? prefs.pullsToSpend[accountKey(session.account)] ?? null : null);
-  const plan = $derived(aside ? null : library.plan(pool.pool, 1));
+  const plan = $derived(title ? null : library.plan(pool.pool, 1));
   const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
   const notes = $derived(plan ? planNotes(session.game, plan) : []);
   const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5));
 </script>
 
-<div class={['numbers', { gap: missing }]}>
+<div class={['numbers', { gap: missing, prose: missing || unsure }]}>
   <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} /></div></div>
   <div class="words">
     <div class="says">
+      {@render title?.()}
       {#if pool.featured_odds !== null}<p class={['headline', { gold: pool.guaranteed }]}><Guarantee {pool} /></p>{/if}
       {#if soft}<p class={[pool.featured_odds === null ? 'headline' : 'soft', { gold: inSoftPity(pool) }]}>{soft}</p>{/if}
       {#if missing}<p class="muted small">{missing} <button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button></p>{/if}
     </div>
-    {#if !aside}
+    {#if !title}
       <div class="saved">
         <!-- The field says "Pulls saved" by itself to who hears it. -->
         <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
@@ -56,14 +60,18 @@
 </div>
 
 <style>
-  .numbers { display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; text-align: center; }
+  .numbers { display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
   /* The dial takes the height its words leave, up to the size it has on this stage. */
   .dial { container-type: size; display: grid; place-items: center; }
   .dial > div { width: min(100cqw, 100cqh); }
   .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
   .says { display: grid; justify-items: center; gap: var(--space-1); }
-  .says :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
-  p { text-wrap: balance; }
+  .says p :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
+  /* Sentences begin at one edge, all of them together under the middle of the dial. */
+  .prose .words { justify-self: center; max-width: 23rem; }
+  .prose .headline { text-wrap: balance; }
+  .prose :is(.words, .says, .last) { justify-items: start; }
+  .prose .fours { justify-content: start; }
   .headline { font-size: var(--size-h2); line-height: 1.25; }
   .headline.gold { font-weight: 600; }
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
@@ -87,14 +95,14 @@
   @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container stage (aspect-ratio < 1.2) {
-    .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; text-align: left; }
+    .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
     .row, .fours { justify-content: start; }
   }
   /* Too narrow for both, as in a small window that was zoomed in: the page scrolls there, so the words go below. */
   @container stage (width < 30rem) {
-    .numbers { --dial: min(60cqw, 14rem); grid-template: auto auto / minmax(0, 1fr); gap: var(--space-4); text-align: center; }
+    .numbers { --dial: min(60cqw, 14rem); grid-template: auto auto / minmax(0, 1fr); gap: var(--space-4); }
     .words, .says, .last { justify-items: center; }
     .row, .fours { flex-wrap: wrap; justify-content: center; }
   }

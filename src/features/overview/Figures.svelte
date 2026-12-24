@@ -5,8 +5,9 @@
   import { pullsTaken } from '../../lib/domain/pity';
   import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
   import { duration } from '../../lib/domain/time';
-  import { catalog, clock, session } from '../../lib/state';
+  import { catalog, clock, rem, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
+  import { setNames } from './fit';
   import { nameOf } from './names';
   import { nextWords } from './words';
 
@@ -20,14 +21,18 @@
   const groups = $derived(groupsOf(stage.featured)), cast = $derived(castOf(session.game, stage));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
   const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
+  /** The names are as large as the narrowest place allows, or as the height does. */
+  let height = $state(0), rooms = $state<number[]>([]);
+  const names = $derived(setNames(session.game, faces.map((face) => face.name), faces.map((_, i) => (rooms[i] || Infinity) / rem.px), height && height < 24 * rem.px ? 'h3' : 'h2'));
   const next = $derived(nextWords(stage.next, clock.now, (id) => catalog.itemById(id)?.name));
 </script>
 
-<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} style:--faces={faces.length} style:--groups={groups.length}>
+<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} bind:clientHeight={height}
+  style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
   {#each faces as face, i (i)}
-    <div class="face" style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
+    <div class="face" bind:clientWidth={rooms[i]} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
-      {#if face.name}<svelte:element this={`h${level}`} class="who">{face.name.replaceAll(' •', '\u00a0•')}</svelte:element>{/if}
+      {#if face.name}<svelte:element this={`h${level}`} class="who">{#each names.lines[i] as line, l (l)}{l ? ' ' : ''}<span>{line}</span>{/each}</svelte:element>{/if}
     </div>
   {/each}
   {#each groups as { banner, from, count }, line (banner.id)}
@@ -46,30 +51,32 @@
 
 <style>
   .figures {
+    --reach: min(12cqw, var(--gutter) - 6px); /* into the edge of the page, as far as the lean leaves it */
     display: grid; grid-template: minmax(0, 1fr) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
-    text-align: center;
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   /* The art leans toward the pointer, at most six pixels. */
   .place { min-width: 0; min-height: 0; translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
+  .crowd { --stretch: 2.3; } /* many stand close, like on a poster, and as high as there is room */
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
-  .who { position: relative; top: var(--display-shift); padding: 0 var(--space-1); font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); text-wrap: balance; }
-  p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); text-wrap: balance; }
+  /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */
+  .who { position: relative; top: var(--display-shift); place-self: end center; padding: 0 var(--space-1); font: var(--display-weight) var(--name-size) / 1.2 var(--font-display); }
+  .who span { display: block; }
+  p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); }
   .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
   .below { grid-row: 4; grid-column: 1 / -1; }
   .time { color: var(--text); font-size: var(--size-h3); }
   .next { color: var(--muted); font-size: var(--size-small); }
-  @container stage (width < 60rem) or (height < 40rem) { .crowd .who { font-size: var(--size-h3); } }
-  @container stage (width < 20rem) { .who { font-size: var(--size-h3); } .crowd .who { font-size: var(--size-small); } }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container stage (aspect-ratio < 0.8) {
-    .figures { --stretch: 2; --reach: 0.016; } /* with the lean it stays inside the gutter of every window */
-    .split { --stretch: 1.8; --reach: 0; grid-template: repeat(var(--groups), minmax(0, 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
+    .figures { --stretch: 2; }
+    .split { --stretch: 1.8; grid-template: repeat(var(--groups), minmax(0, 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
     .split .face { grid-area: var(--line) / var(--col) / span 2 / span var(--span); }
     .split .banner { grid-area: var(--line) / 1 / auto / -1; margin-bottom: var(--space-3); }
     .split .below { grid-row: auto; }
   }
-  /* Captions go first where it is low. */
-  @container stage (height < 27rem) { .name, .next { display: none; } .who { font-size: var(--size-h3); } .crowd .who { font-size: var(--size-body); } }
+  /* Captions go first where it is low, or where many share a narrow line. */
+  @container stage (width < 40rem) { .crowd .name { display: none; } }
+  @container stage (height < 27rem) { .name, .next { display: none; } }
 </style>

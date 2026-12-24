@@ -194,7 +194,7 @@ check('games that are changed quickly while everything is late never mix', { wid
 const broken = (cmd) => `window.__wishtoryMock = { ${cmd}: () => { throw { code: 'database', message: 'The database is locked.' }; } };`;
 
 check('when the numbers cannot be read, who is on has the stage, and trying again brings them', { width: 1360, mock: broken('get_pity'), pictures: true }, async (page) => {
-  await page.getByRole('alert').getByText('The database is locked.').waitFor();
+  await page.getByRole('group').getByText('The database is locked.').waitFor();
   assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
   assert.equal(await stage(page).locator('.skeleton').count(), 0); // nothing is on its way
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
@@ -204,7 +204,7 @@ check('when the numbers cannot be read, who is on has the stage, and trying agai
 });
 
 check('when the banners cannot be read, the last ones that came stand on the stage', { width: 1360, mock: broken('get_banners'), pictures: true }, async (page) => {
-  await page.getByRole('alert').getByText('The database is locked.').waitFor();
+  await page.getByRole('group').getByText('The database is locked.').waitFor();
   await says(page, 'Your last 5★ here, after 67 pulls');
   await saysNot(page, /No banner now| left/); // that is not known
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
