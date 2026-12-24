@@ -2,7 +2,6 @@
 import bannerFile from '../../../../catalog/banners.json';
 import catalogFile from '../../../../catalog/catalog.json';
 import ruleFile from '../../../../catalog/rules.json';
-import { poolOf } from '../../domain/banners';
 import { GAMES, INFO } from '../../domain/games';
 import { toMoment, toServerTime } from '../../domain/time';
 import type { BannerEntry, CatalogItem, GameCatalog, GameId, ItemKind, PoolKey } from '../types.gen';
@@ -17,6 +16,13 @@ export const itemKind = (item: CatalogItem): ItemKind => (item.kind === 'charact
 export const findItem = (game: GameId, id: string): CatalogItem | undefined => indexOf[game].get(id);
 export const itemsWhere = (game: GameId, rank: number, character?: boolean): CatalogItem[] =>
   itemsOf[game].filter((i) => i.rarity === rank && (character === undefined || (i.kind === 'character') === character));
+
+/** The catalog does not have the Bangboo, so they come without an id or a picture, as everything newer than it does. */
+const bangboo = Object.entries({ 5: ['Sharkboo', 'Butler', 'Plugboo', 'Safety', 'Rocketboo'], 4: ['Penguinboo', 'Luckyboo', 'Paperboo', 'Cryboo', 'Magnetiboo'] })
+  .flatMap(([rarity, names]) => names.map((name): CatalogItem => ({ ...itemsOf.zenless[0], id: '', name, kind: 'bangboo', rarity: Number(rarity), aliases: [] })));
+/** What the 4★ of a pool can be. */
+export const fourStars = (game: GameId, pool: PoolKey, character: boolean): CatalogItem[] =>
+  (pool === 'bangboo' ? bangboo.filter((i) => i.rarity === 4) : itemsWhere(game, 4, character));
 
 // ---- Pools ----
 
@@ -68,32 +74,53 @@ const SHORT: Record<PoolKey, string> = {
 export const shortPoolLabel = (game: GameId, pool: PoolKey): string =>
   pool === 'weapon' && game !== 'genshin' ? (game === 'star_rail' ? 'Light Cone' : 'W-Engine') : SHORT[pool];
 
-/** What a lost 50/50 gives. */
-export const lossItems = (game: GameId, pool: PoolKey): CatalogItem[] =>
-  rulesOf(game).standard[pool === 'weapon' ? 'weapon' : 'character'].ids.map((id) => findItem(game, id)).filter((i) => i !== undefined);
+/** Whether the 5★ of a pool are characters. */
+export const givesCharacters = (pool: PoolKey): boolean => !['weapon', 'collab_weapon', 'reverberation', 'bangboo'].includes(pool);
+
+/** What a lost 50/50 gives, or any 5★ of a pool in which nothing is featured. */
+export const lossItems = (game: GameId, pool: PoolKey): CatalogItem[] => (pool === 'bangboo' ? bangboo.filter((i) => i.rarity === 5)
+  : rulesOf(game).standard[givesCharacters(pool) ? 'character' : 'weapon'].ids.map((id) => findItem(game, id)).filter((i) => i !== undefined));
 
 // ---- Banners ----
 
 const GAME_OF: Record<string, GameId> = Object.fromEntries(GAMES.map((g) => [INFO[g].key, g]));
 
+/** A banner with its times as they are published: on the clock of each server, or at one instant for all (then in UTC+8). */
+export interface PublishedBanner extends BannerEntry { atOnce: { start: boolean; end: boolean } }
+type InFile = Omit<BannerEntry, 'game' | 'gacha_ids' | 'featured_4'> & { game: string; featured_4?: string[] };
+
+/** Zenless rerun periods are published under the character and weapon pools and told apart by their id only. */
+const poolOf = ({ id, pool }: Pick<BannerEntry, 'id' | 'pool'>): PoolKey =>
+  id.endsWith('-rescreening') ? 'rescreening' : id.endsWith('-reverberation') ? 'reverberation' : pool;
+
 /**
  * The published schedule moved so that the morning of this day of it is now. On 2026-12-21 Star Rail has two character
  * banners in their last two days with the next phase announced; every "time left" is the same on every run.
  */
-export function bannersAround(now: number, day: string): BannerEntry[] {
+export function bannersAround(now: number, day: string): PublishedBanner[] {
   const minutes = Math.round((now - toMoment(`${day} 09:36:00`, 8)) / 60_000);
   const move = (time: string) => toServerTime(toMoment(time, 0) + minutes * 60_000, 0);
-  return (bannerFile.banners as (Omit<BannerEntry, 'game' | 'gacha_ids' | 'featured_4'> & { game: string; featured_4?: string[] })[]).flatMap((b) => {
-    const entry: BannerEntry = { gacha_ids: [], ...b, featured_4: b.featured_4 ?? [], game: GAME_OF[b.game], start: move(b.start), end: move(b.end) };
+  return (bannerFile.banners as InFile[]).flatMap((b) => {
+    const entry: PublishedBanner = {
+      gacha_ids: [], ...b, pool: poolOf(b), featured_4: b.featured_4 ?? [], game: GAME_OF[b.game], start: move(b.start), end: move(b.end),
+      // A version of Star Rail opens everywhere at the same instant.
+      atOnce: { start: b.game === 'hkrpg' && b.start.endsWith('11:00:00'), end: b.game === 'hkrpg' && b.end.endsWith('10:59:59') }
+    };
     // The file joins Genshin's two parallel wishes into one entry. Two entries are the harder case for a page.
     if (b.id !== 'hk4e-character-2026-12-16') return [entry];
     return [{ ...entry, featured_5: [b.featured_5[0]] }, { ...entry, id: `${b.id}-2`, name: 'Ya-hoho! Compendium', featured_5: [b.featured_5[1]] }];
   });
 }
 
+/** The banners of one game as the Rust side sends them: with the moments they open and close on a server, in UTC. */
+export function bannersFor(banners: readonly PublishedBanner[], game: GameId, timezone: number): BannerEntry[] {
+  const moment = (time: string, atOnce: boolean) => `${new Date(toMoment(time, atOnce ? 8 : timezone)).toISOString().slice(0, 19)}Z`;
+  return banners.filter((b) => b.game === game).map(({ atOnce, ...b }) => ({ ...b, start: moment(b.start, atOnce.start), end: moment(b.end, atOnce.end) }));
+}
+
 /** The banners of a pool open at a server time. */
 export const openAt = (banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): BannerEntry[] =>
-  banners.filter((b) => b.game === game && poolOf(b) === pool && b.start <= time && time <= b.end);
+  banners.filter((b) => b.game === game && b.pool === pool && b.start <= time && time <= b.end);
 
 /** Whether a game has a pool at a server time. Nothing says who is a beginner, so that pool counts as closed. */
 export function isOpen(banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): boolean {

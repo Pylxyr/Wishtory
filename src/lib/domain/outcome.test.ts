@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { PoolPity } from '../backend/types.gen';
 import { guaranteeWords, oddsName, outcomeWords } from './outcome';
 
-const pool = (over: Partial<PoolPity>) => ({ pool: 'character', featured_odds: 50, guaranteed: false, incomplete: false, five_stars: 3, ...over }) as PoolPity;
+const pool = (over: Partial<PoolPity>) => ({ pool: 'character', featured_odds: 50, guaranteed: false, incomplete: false, at_least: false, five_stars: 3, ...over }) as PoolPity;
 
 test('odds have the name players use, also since Genshin raised them to 55', () => {
   expect([50, 55, 75, 60].map(oddsName)).toEqual(['50/50', '50/50', '75/25', '60/40']);
@@ -35,7 +35,8 @@ test('in the weapon pool of Genshin the guarantee is for one of two', () => {
 test('what is not known says so, and why', () => {
   const why = (over: Partial<PoolPity>) => guaranteeWords('genshin', pool({ guaranteed: null, ...over }));
   expect(why({})).toMatchObject({ short: 'Not known yet', sentence: 'Not known yet if the next 5★ is guaranteed', tone: 'muted' });
-  expect(why({})!.why).toMatch(/won or lost/);
-  expect(why({ incomplete: true })!.why).toMatch(/^Some pulls are missing/);
+  expect(why({})!.why).toMatch(/last 5★ here was the featured one\. Wishtory knows it again after your next 5★\.$/);
+  expect(why({ incomplete: true, at_least: true })!.why).toMatch(/^Some of your pulls here are missing/);
+  expect(why({ incomplete: true })!.why, 'pulls that went missing long ago are not the reason').not.toMatch(/missing/);
   expect(why({ five_stars: 0 })!.why).toMatch(/^No 5★ is saved/);
 });

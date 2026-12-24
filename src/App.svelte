@@ -30,7 +30,7 @@
   const Page = $derived(gallery ?? PAGES[session.page]);
 
   $effect.pre(() => theme.paint());
-  $effect(() => clock.run(catalog.edges));
+  $effect(() => clock.run(startup.phase === 'ready' ? catalog.edges : []));
   void startup.run();
   // With its content, or with the outline of it when that takes longer.
   $effect(() => {

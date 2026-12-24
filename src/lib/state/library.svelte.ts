@@ -1,15 +1,9 @@
-import { tick } from 'svelte';
 import { asError, backend } from '../backend/client';
 import type { Account, ApiError, HistoryTable, Insights, PoolKey, PoolPity, PoolStars, PullPlan } from '../backend/types.gen';
 import { accounts } from './accounts.svelte';
+import { Answers, type Trouble } from './answers.svelte';
 import { accountKey } from './prefs.svelte';
 import { session } from './session.svelte';
-
-/**
- * One answer about one account. `era` tells whether the saved history has changed since it was asked for. `visit` is when
- * it was asked: a failure is told on the page that wanted the answer, and asked about again when somebody comes back.
- */
-interface Entry { value: unknown; error: ApiError | null; era: number; visit: number }
 
 /**
  * What is saved about the open account. Reading a field asks for it the first time and answers null until it is there:
@@ -20,11 +14,9 @@ interface Entry { value: unknown; error: ApiError | null; era: number; visit: nu
  * numbers cannot be shown, however late or out of order the answers arrive.
  */
 class Library {
-  #entries = $state.raw<ReadonlyMap<string, Entry>>(new Map());
-  #era = $state(0);
+  #answers = new Answers();
   /** Why the list of accounts could not be read the last time. */
   #listError = $state.raw<ApiError | null>(null);
-  #asking = new Map<string, { era: number; done: Promise<void> }>();
 
   get accounts(): readonly Account[] { return accounts.list; }
 
@@ -44,12 +36,11 @@ class Library {
   }
 
   /** What this page asked for and did not get: whether older figures stand in its place, and why. */
-  #trouble = $derived.by((): { error: ApiError; outdated: boolean } | null => {
+  #trouble = $derived.by((): Trouble | null => {
     if (this.#listError) return { error: this.#listError, outdated: true };
     if (!session.account) return null;
     const mine = `${accountKey(session.account)}|`;
-    const failed = [...this.#entries].filter(([key, entry]) => entry.error && entry.visit === session.visit && key.startsWith(mine)).map(([, entry]) => entry);
-    return failed.length ? { error: failed[0].error!, outdated: failed.some((entry) => entry.value !== undefined) } : null;
+    return this.#answers.trouble((key) => key.startsWith(mine));
   });
   /** Why something this page shows could not be loaded, or null. The shell says so; `reload()` tries again. */
   error = $derived(this.#trouble?.error ?? null);
@@ -65,43 +56,13 @@ class Library {
     let listError: ApiError | null = null;
     try { await accounts.load(); } catch (e) { listError = asError(e); }
     const saved = accounts.list.map((a) => `${accountKey(a)}|`);
-    this.#entries = new Map([...this.#entries].filter(([key]) => saved.some((s) => key.startsWith(s))));
-    const era = ++this.#era;
-    await tick(); // everything on screen reads its fields again now, which asks for them; the rest waits until it is read
-    await Promise.all([...this.#asking.values()].map((asking) => asking.done));
-    if (era !== this.#era) return; // changed again meanwhile, and that reload goes on from here
-    this.#listError = listError;
-    // Nobody reads these any more, so nobody asked about them again. They are asked about when they are read.
-    const over = ([, entry]: [string, Entry]) => entry.error && entry.era !== era;
-    if ([...this.#entries].some(over)) this.#entries = new Map([...this.#entries].filter((e) => !over(e)));
+    if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.#listError = listError;
   }
 
   #read<T>(what: string, get: (account: Account) => Promise<T>): T | null {
     const account = session.account;
     if (!account) return null;
-    const key = `${accountKey(account)}|${what}`;
-    const entry = this.#entries.get(key);
-    if (entry?.era !== this.#era || (entry.error && entry.visit !== session.visit)) void this.#ask(key, () => get(account));
-    return (entry?.value as T | undefined) ?? null;
-  }
-
-  /** Asks once per era, however many places read the same field. Changes nothing before the answer is there. */
-  #ask(key: string, ask: () => Promise<unknown>): Promise<void> {
-    const era = this.#era, visit = session.visit;
-    const running = this.#asking.get(key);
-    if (running?.era === era) return running.done;
-    const done = this.#fetch(key, era, visit, ask);
-    this.#asking.set(key, { era, done });
-    return done;
-  }
-
-  async #fetch(key: string, era: number, visit: number, ask: () => Promise<unknown>): Promise<void> {
-    let value: unknown, error: ApiError | null = null;
-    try { value = await ask(); } catch (e) { error = asError(e); }
-    if (this.#asking.get(key)?.era === era) this.#asking.delete(key);
-    if (era !== this.#era) return; // the history changed meanwhile; whoever needs this has asked again
-    const before = this.#entries.get(key)?.value;
-    this.#entries = new Map(this.#entries).set(key, { value: error ? before : value, error, era, visit });
+    return this.#answers.read(`${accountKey(account)}|${what}`, () => get(account));
   }
 }
 export const library = new Library();

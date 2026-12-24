@@ -1,5 +1,4 @@
-import type { BannerEntry, GameId, PoolKey } from '../backend/types.gen';
-import { toMoment } from './time';
+import type { BannerEntry, PoolKey } from '../backend/types.gen';
 
 /** A banner with its window as moments. It runs while `start <= now < end`. */
 export interface TimedBanner { id: string; pool: PoolKey; name: string; start: number; end: number; featured5: string[]; featured4: string[] }
@@ -7,21 +6,11 @@ export interface TimedBanner { id: string; pool: PoolKey; name: string; start: n
 /** Character banners first, then weapons, then the rest; the same order everywhere. */
 const poolOrder = (pool: PoolKey): number => (pool === 'character' ? 0 : pool === 'weapon' ? 1 : 2);
 
-/** Zenless rerun periods are published under the character and weapon pools and told apart by their id only. */
-export function poolOf(banner: Pick<BannerEntry, 'id' | 'pool'>): PoolKey {
-  if (banner.id.endsWith('-rescreening')) return 'rescreening';
-  if (banner.id.endsWith('-reverberation')) return 'reverberation';
-  return banner.pool;
-}
-
-/** Every banner of a game on the clock of a server in `timezone`. */
-export function schedule(banners: readonly BannerEntry[], game: GameId, timezone: number): TimedBanner[] {
-  return banners.filter((b) => b.game === game).map((b) => ({
-    id: b.id, pool: poolOf(b), name: b.name, featured5: b.featured_5, featured4: b.featured_4,
-    // The published end is the last second a banner is open.
-    start: toMoment(b.start, timezone), end: toMoment(b.end, timezone) + 1000
-  }));
-}
+/** The banners of a game, whose times are right for the server they were asked for and in UTC. */
+export const schedule = (banners: readonly BannerEntry[]): TimedBanner[] => banners.map((b) => ({
+  id: b.id, pool: b.pool, name: b.name, featured5: b.featured_5, featured4: b.featured_4,
+  start: Date.parse(b.start), end: Date.parse(b.end) + 1000 // `end` names the last second it is open
+}));
 
 /** The banners open at `now`: characters first, and within a pool the one that ends soonest first. */
 export const runningAt = (list: readonly TimedBanner[], now: number): TimedBanner[] =>

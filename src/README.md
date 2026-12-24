@@ -40,8 +40,22 @@ The mock answers every command from the real catalog and a made-up history. Choo
 | `?cloud=ready`, `expired`, `passphrase_mismatch` | The state cloud backup starts in |
 | `?day=2026-09-01` | The day of the banner schedule that is today. On this one a collaboration and a rerun period are open, so Star Rail and Zenless have two pools more |
 | `?upgraded=120` | The notice about pulls that had been saved twice |
+| `?repeats=12` | The next refresh finds out that a file had added 12 pulls twice, and removes them |
 
-Among its accounts are a guaranteed 5★, a pool in soft pity, one with a gap, one where nobody can say whether the next 5★ is guaranteed (`guaranteed` is `null` although `featured_odds` is not), an account without a nickname and one without a pull.
+A history does not always tell everything, and a page has to be right with all of these. Pick the account in the account menu:
+
+| To see | Open |
+| :--- | :--- |
+| A history from the first day on, with the next 5★ guaranteed | Genshin, Lumine |
+| A counter that is a minimum (`at_least`), and nobody knows if the next 5★ is guaranteed | Genshin, Aether, the weapon wish. The saved history begins in the middle of a run |
+| The first saved 5★ took "at least" so many, and has no result | Genshin, Aether, the character wish |
+| Soft pity | Star Rail, Stelle, the character warp |
+| An account without a nickname and without a pull | Star Rail, the second one |
+| Items that are not in the catalog yet, so without an id and a picture | Zenless, Belle, the Bangboo channel |
+| Pulls missing since the last 5★: the plan starts from 0 (`incomplete` and `at_least`) | Zenless, Wise, the exclusive channel |
+| Pulls missing long ago (`incomplete` alone): only averages, luck and one 5★ show it | Zenless, Wise, the W-Engine channel |
+| Safety copies: one with only 10 pulls, and one that cannot be read (`pulls` is `null`) | Accounts or Settings, the third and the last copy |
+| An export that leaves pulls out | Import and export, the Paimon.moe format: 3 are left out. Any other leaves out none |
 
 A test can replace one answer and see what was called:
 
@@ -77,7 +91,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | :--- | :--- |
 | `session`: the open game, page and account | `session.info.name`, `session.accountName`, `session.openPage('history')`, `session.pickAccount(uid)` |
 | `library`: what is saved about the open account | `library.pity`, `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
-| `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status` |
+| `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status`. The two lists of banners are `null` until they are there, which does not mean that no banner runs |
 | `clock`: the time to count from | `duration(banner.end - clock.now)` moves by itself; never use `Date.now()` in a template |
 | `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.openLink()`, `refresh.state.phase`, `refresh.highlights` |
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
@@ -96,11 +110,13 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 {/if}
 ```
 
-When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that. Older figures stay in their place, and the shell says that they are old.
+The banners work the same way. When an answer cannot be had, the shell says so above the page and offers to try again; a page does not handle that. Older figures stay in their place, and the shell says that they are old.
 
 After a command that changes what is saved, call `await library.reload()`; after a catalog update, `await catalog.reload()`. It never fails: what could not be read is told by the shell. Nothing else has to be told. After deleting an account also call `forgetAccounts([accountKey(account)])`.
 
 What the backend sends is held raw: replace it, never change it in place.
+
+A 5★ or 4★ in these answers has no id, and one ten-pull can bring the same one twice in the same second. A list keyed by name and time then breaks the page. Number them instead: `{#each pool.recent_fives as star, i (pool.five_stars - i)}`, which also stays the same when a new one comes in front. A row of the history has its `id`.
 
 `prefs.poolOf` is the pool last looked at, which the game may not have any more: use it only if `library.pity` lists it. `prefs.pullsToSpend` is how many pulls a person says they could make now, and is missing until they typed it in. `PullsSaved` below asks for it.
 
@@ -115,14 +131,20 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 | What copies are worth | `copyLabel(game, kind, 3)`: `{ short: 'C2', name: 'Constellation 2', spare: 0 }`, `null` for a Bangboo |
 | What a 5★ was | `Outcome`, or `outcomeWords(outcome, odds)` for its text and colour |
 | Whether the next one is guaranteed | `Guarantee`, or `guaranteeWords(game, pool)` for its short form in a tab or a table |
-| Counted pulls | `pullsTaken(12)`: "12 pulls"; `pullsTaken(12, true)`: "at least 12 pulls" |
+| Counted pulls | `pullsTaken(star.pity, star.at_least)`: "12 pulls" or "at least 12 pulls"; "12+" where there is no room, as under `ItemPity` |
+| What a plan counts on | `planNotes(game, plan)`: sentences for an `Explain`, such as that the weapon must be chosen on the Epitomized Path |
 | Soft pity | `inSoftPity(pool)`; `closeness(pool)` from 0 to 1; `pityBar(pull, pools)` for a bar in a list |
 | Numbers | `groupDigits(12345)`: "12,345"; `plural(2, 'pull')`: "2 pulls"; `percent(0.64)`: "64%", never 0% or 100% for what is only nearly so; `fileSize(bytes)` |
 | Times | `duration(ms)`: "13 d 11 h 24 m"; `ago(then, clock.now)`: "5 min ago"; `dayLabel(serverTime)`: "Dec 15"; `momentLabel(ms)` on this PC's clock; `utcLabel(8)`: "UTC+8" |
 | Search | `matcher(query)` once per query, asked with `fold(name)`: fold each distinct name once and keep it |
 | CSV | `csvRow(cells)`; it also stops a spreadsheet from running a cell |
 
-**Never say more than the saved pulls prove.** People spend money on these numbers. `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
+**Never say more than the saved pulls prove.** People spend money on these numbers.
+
+- `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
+- `at_least` means that a number is a minimum, and it always says so. In a history the rows in `pity_at_least` are the ones. A pool with a `total` of 0 has it too, but there is nothing to say "at least" about.
+- `incomplete` means that pulls are missing somewhere in the pool. It stays true for good; whether the open run is affected is `at_least`.
+- Luck names what it was measured on: "based on 110 pulls", from `luck.pulls`.
 
 ## Primitives
 
@@ -145,7 +167,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <NumberField label="Copies" max={7} bind:value={copies} />                      <!-- a whole number, or null while it is empty; `slider={180}` -->
 <PullsSaved />                                                                  <!-- the same for the pulls the open account could make now -->
 <ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
-<ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, for a row of the last ones -->
+<ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, "14+" for at least 14, for a row of the last ones -->
 <Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known" -->
 <Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
 <Explain>Only pulls made since March are saved.</Explain>            <!-- "Why?" with a short answer; `ask` for another question -->

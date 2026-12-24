@@ -39,7 +39,7 @@ export interface Commands {
   set_game_locations: { args: { locations: string[] }; result: T.GameLocations };
 
   get_catalog: { args: void; result: T.GameCatalog };
-  get_banners: { args: void; result: T.BannerList };
+  get_banners: { args: { game: T.GameId; timezone: number }; result: T.BannerList };
   get_catalog_status: { args: void; result: T.CatalogStatus };
   check_catalog: { args: { force: boolean }; result: T.CatalogCheck };
   get_catalog_review: { args: void; result: T.CatalogReview | null };
@@ -50,7 +50,7 @@ export interface Commands {
   set_catalog_auto_apply: { args: { enabled: boolean }; result: boolean };
 
   import_file: { args: void; result: T.ImportSummary | null };
-  export_file: { args: { format: T.ExportFormat; game: T.GameId | null; uid: string | null }; result: boolean };
+  export_file: { args: { format: T.ExportFormat; game: T.GameId | null; uid: string | null }; result: T.ExportSummary | null };
 
   cloud_status: { args: void; result: T.CloudStatus };
   cloud_sign_in: { args: { passphrase: string }; result: T.CloudStatus };

@@ -690,6 +690,34 @@ await check('what an upgrade did is told once and has no way back', { query: '?u
   assert.equal(await calls(page, 'dismiss_upgrade_notice'), 2);
 });
 
+await check('a number that is a minimum says so, and a plan says what it counts on', { query: '?gallery&pulls=220' }, async (page) => {
+  await page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813'));
+  const face = page.getByRole('img', { name: /, at least \d+ pulls/ });
+  await face.waitFor();
+  assert.match(await face.innerText(), /\d+\+$/);
+  await page.getByRole('tab', { name: /Weapon Event Wish/ }).click();
+  await page.getByRole('button', { name: 'What does this count on?' }).click();
+  await page.getByText(/may take fewer\. It is not known whether your next 5★ is guaranteed.*Epitomized Path/).waitFor();
+  assert.deepEqual(await misfits(page), []);
+});
+
+await check('a refresh tells about doubles it removed', { query: '?repeats=12' }, async (page) => {
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.getByText('12 pulls from a file had been saved twice.').waitFor();
+});
+
+await check('nobody is kept from their history by banners that cannot be read', {
+  query: '?gallery', mock: () => { window.__wishtoryMock = { get_banners: () => { throw { code: 'other', message: 'The banner list is damaged.' }; }, get_catalog_status: () => { throw { code: 'other', message: 'No status.' }; } }; }
+}, async (page) => {
+  const alert = page.getByRole('alert').filter({ hasText: 'The game catalog could not be loaded' });
+  await alert.waitFor();
+  await page.locator('[data-pity]').waitFor();
+  await page.evaluate(() => { window.__wishtoryMock = {}; });
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await becomes(() => alert.count(), 0);
+  await page.getByText(/ left$/).first().waitFor();
+});
+
 await check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {

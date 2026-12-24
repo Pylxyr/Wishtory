@@ -56,7 +56,8 @@ export const backend = {
   setGameLocations: (locations: string[]) => call('set_game_locations', { locations }),
 
   getCatalog: () => call('get_catalog'),
-  getBanners: () => call('get_banners'),
+  /** The banners of one game, with the moments they open and close for a server `timezone` hours ahead of UTC. Read them through `catalog`. */
+  getBanners: (game: GameId, timezone: number) => call('get_banners', { game, timezone }),
   getCatalogStatus: () => call('get_catalog_status'),
   /** Without `force` the core asks the network at most once a day. */
   checkCatalog: (force: boolean) => call('check_catalog', { force }),
@@ -69,7 +70,7 @@ export const backend = {
 
   /** Opens the file dialog. null when it was closed without choosing. */
   importFile: () => call('import_file'),
-  /** Opens the file dialog. false when it was closed without saving. Without an account every account is exported. */
+  /** Opens the file dialog. null when it was closed without saving. Without an account every account is exported. */
   exportFile: (format: ExportFormat, game: GameId | null = null, uid: string | null = null) => call('export_file', { format, game, uid }),
 
   cloudStatus: () => call('cloud_status'),

@@ -133,11 +133,41 @@ describe('catalog', () => {
 
   it('shows the banners of the open game that run now, and closes one by the clock', async () => {
     await session.openGame('star_rail');
-    const running = catalog.running.filter((b) => b.pool === 'character');
+    expect(catalog.running, 'not known yet, which is not the same as none').toBeNull();
+    await vi.waitFor(() => expect(catalog.running).not.toBeNull());
+    const running = catalog.running!.filter((b) => b.pool === 'character');
     expect(running).toHaveLength(2);
     vi.useFakeTimers({ now: Math.max(...running.map((b) => b.end)) + 1 });
     clock.run([])();
-    expect(catalog.running.filter((b) => running.includes(b))).toHaveLength(0);
+    expect(catalog.running!.filter((b) => running.includes(b))).toHaveLength(0);
+  });
+
+  it('asks about the banners once for each game and server, and says when it cannot have them', async () => {
+    hooks.__wishtoryMock = { get_banners: () => { throw { code: 'other', message: 'No banners.' }; } };
+    await session.openGame('zenless');
+    await session.pickAccount(session.gameAccounts[1].uid);
+    hooks.__wishtoryCalls = [];
+    const asked = () => hooks.__wishtoryCalls!.filter((c) => c.cmd === 'get_banners').map((c) => c.args);
+    expect([catalog.running, catalog.upcoming, catalog.edges]).toEqual([null, null, []]);
+    await vi.waitFor(() => expect(catalog.error?.message).toBe('No banners.'));
+    expect([catalog.running, asked()]).toEqual([null, [{ game: 'zenless', timezone: 1 }]]);
+    hooks.__wishtoryMock = {};
+    const stop = $effect.root(() => { $effect(() => { void catalog.running; }); });
+    await catalog.reload();
+    expect([catalog.error, catalog.running?.length]).toEqual([null, expect.any(Number)]);
+    stop();
+  });
+
+  it('opens without the state of the catalog, but not without its items', async () => {
+    const broken = () => { throw { code: 'other', message: 'Not there.' }; };
+    hooks.__wishtoryMock = { get_catalog_status: broken };
+    await catalog.load();
+    expect(catalog.error?.message).toBe('Not there.');
+    hooks.__wishtoryMock = { get_catalog: broken };
+    await expect(catalog.load()).rejects.toMatchObject({ message: 'Not there.' });
+    hooks.__wishtoryMock = {};
+    await catalog.reload();
+    expect(catalog.error).toBeNull();
   });
 });
 

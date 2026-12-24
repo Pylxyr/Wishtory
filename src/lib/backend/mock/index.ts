@@ -3,7 +3,8 @@
 // `options.ts` lists what can be chosen in the address.
 import type * as T from '../types.gen';
 import type { Args, Command, Commands, Invoke, Result } from '../commands';
-import { catalog, pools } from './game-data';
+import { mostCopies } from './analysis';
+import { bannersFor, catalog, pools } from './game-data';
 import { readOptions } from './options';
 import { World } from './world';
 
@@ -63,15 +64,19 @@ let backups: T.CloudBackup[] = [
   { id: 'backup-2', created: iso(8), size: 47_020, device: 'Laptop', this_device: false, pulls: 3410 },
   { id: 'backup-1', created: iso(190), size: 31_877, device: '', this_device: false, pulls: null }
 ];
-const safetyCopy = (created: string, size: number, reason: T.SafetyCopy['reason']): T.SafetyCopy =>
-  ({ id: `wishtory-${created.slice(0, 19).replace(/[-:]/g, '')}Z-${reason}`, created: `${created.slice(0, 19)}Z`, size, reason });
-let copies: T.SafetyCopy[] = [safetyCopy(iso(3), 1_482_752, 'delete_account'), safetyCopy(iso(30), 1_310_720, 'upgrade')];
+const safetyCopy = (created: string, size: number, reason: T.SafetyCopy['reason'], pulls: number | null): T.SafetyCopy =>
+  ({ id: `wishtory-${created.slice(0, 19).replace(/[-:]/g, '')}Z-${reason}`, created: `${created.slice(0, 19)}Z`, size, pulls, reason });
+// The second holds almost nothing, and the last cannot be read any more: both must be told from a good one.
+let copies: T.SafetyCopy[] = [
+  safetyCopy(iso(3), 1_482_752, 'delete_account', 3410), safetyCopy(iso(30), 1_310_720, 'upgrade', 3120), safetyCopy(iso(75), 24_576, 'clear', 10), safetyCopy(iso(120), 917_504, 'restore', null)
+];
 let notice: T.UpgradeNotice | null = options.upgraded ? { pulls_saved_twice: options.upgraded, safety_copy_id: copies[1].id } : null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
+const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
 
 const keepCopy = (reason: T.SafetyCopy['reason']) => {
-  copies = [safetyCopy(new Date().toISOString(), 1_482_752, reason), ...copies].slice(0, 5);
+  copies = [safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls()), ...copies].slice(0, 5);
 };
 
 /** The history link is checked but never repeated, logged or kept, like in the core. */
@@ -108,14 +113,15 @@ const handlers: Handlers = {
     world.accounts = world.accounts.filter((a) => a !== gone);
   },
   clear_all_history: () => {
-    const pulls = world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
+    const pulls = allPulls();
     keepCopy('clear');
     world.accounts = [];
     return pulls;
   },
   list_safety_copies: () => copies,
   restore_safety_copy: ({ id }) => {
-    if (!copies.some((c) => c.id === id)) refuse('That safety copy no longer exists.', 'file');
+    const copy = copies.find((c) => c.id === id) ?? refuse('That safety copy no longer exists.', 'file');
+    if (copy.pulls === null) refuse('That safety copy is damaged and cannot be read. Choose another one.', 'file');
     keepCopy('restore');
     world.accounts = new World({ ...options, accounts: 'some' }).accounts;
   },
@@ -127,7 +133,11 @@ const handlers: Handlers = {
   get_pool_stars: (args) => accountOf(args).analysis.stars(args.pool, args.rank),
   get_history: (args) => accountOf(args).analysis.history(),
   get_insights: (args) => accountOf(args).analysis.insights(),
-  plan_pulls: (args) => (args.copies < 1 || args.copies > 7 ? refuse('Choose between 1 and 7 copies.') : accountOf(args).analysis.plan(args.pool, args.copies)),
+  plan_pulls: ({ pool, copies: n, ...of }) => {
+    const most = mostCopies(pool);
+    if (n < 1 || n > most) refuse(most === 1 ? 'This warp makes only one 5★ certain. Choose 1 copy.' : `Choose between 1 and ${most} copies.`);
+    return accountOf(of).analysis.plan(pool, n);
+  },
 
   refresh_from_game: ({ game, onEvent }) => refresh(game, (e) => onEvent.onmessage(e)),
   fetch_history: ({ game, url, onEvent }) => (/^https:\/\/\S+authkey=/.test(url)
@@ -142,7 +152,7 @@ const handlers: Handlers = {
   set_game_locations: ({ locations: list }) => (locations = { ...locations, locations: list }),
 
   get_catalog: () => ({ ...catalog, catalog_version: status.components.catalog }),
-  get_banners: () => ({ banners_version: status.components.banners, generated_at: status.generated_at, banners: world.banners }),
+  get_banners: ({ game, timezone }) => ({ banners_version: status.components.banners, generated_at: status.generated_at, banners: bannersFor(world.banners, game, timezone) }),
   get_catalog_status: () => status,
   // The core asks the network at most once a day by itself, so the quiet check at start finds nothing; the button does.
   check_catalog: ({ force }) => {
@@ -170,7 +180,12 @@ const handlers: Handlers = {
   set_catalog_auto_apply: ({ enabled }) => { status = { ...status, auto_apply: enabled }; return enabled; },
 
   import_file: () => ({ format: 'UIGF v4.2', accounts: 1, added: 120, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'] }),
-  export_file: () => true,
+  // Paimon.moe does not know the newest items, so a file for it leaves their pulls out.
+  export_file: ({ format, game, uid }) => {
+    const pulls = world.accounts.filter((a) => (!game || a.game === game) && (!uid || a.uid === uid)).reduce((n, a) => n + a.summary.pull_count, 0);
+    const left_out = format === 'paimon' ? Math.min(3, pulls) : 0;
+    return { pulls: pulls - left_out, left_out };
+  },
 
   cloud_status: () => cloud,
   cloud_sign_in: ({ passphrase }) => {
@@ -188,8 +203,7 @@ const handlers: Handlers = {
   },
   cloud_set_auto_backup: ({ enabled }) => (cloud = { ...cloud, auto_backup: enabled }),
   cloud_backup_now: () => {
-    const pulls = world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
-    const backup: T.CloudBackup = { id: `backup-${backups.length + 1}`, created: new Date().toISOString(), size: 48_213, device: 'Living room PC', this_device: true, pulls };
+    const backup: T.CloudBackup = { id: `backup-${backups.length + 1}`, created: new Date().toISOString(), size: 48_213, device: 'Living room PC', this_device: true, pulls: allPulls() };
     backups = [backup, ...backups];
     cloud = { ...cloud, last_backup: backup.created, last_error: null };
     return backup;

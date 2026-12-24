@@ -21,6 +21,7 @@
 {:else if now.phase === 'done'}
   <Notice kind="ok" onclose={() => refresh.dismiss()}>
     {game}{now.summary.added ? `${plural(now.summary.added, 'new pull')} saved.` : 'No new pulls since the last refresh.'}
+    {#if now.summary.repeats_removed}<div class="muted">{plural(now.summary.repeats_removed, 'pull')} from a file had been saved twice. The doubles are gone, so totals and pity may have changed.</div>{/if}
     {#if now.summary.warning}<div class="muted">{now.summary.warning}</div>{/if}
   </Notice>
 {:else if now.phase === 'cancelled'}

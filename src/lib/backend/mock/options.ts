@@ -14,6 +14,8 @@ export interface MockOptions {
   day: string;
   /** Pulls an upgrade found saved twice, which the notice above the page tells about; 0 for no notice. */
   upgraded: number;
+  /** Pulls a file has added twice, which the next refresh removes. */
+  repeats: number;
 }
 
 export function readOptions(search: string): MockOptions {
@@ -27,6 +29,6 @@ export function readOptions(search: string): MockOptions {
     seed: count('seed', 7), pulls: count('pulls', 1200), slow: q.get('slow') === '1',
     accounts: q.get('accounts') === '0' ? 'none' : 'some',
     cloud: cloud === 'ready' || cloud === 'expired' || cloud === 'passphrase_mismatch' ? cloud : 'signed_out',
-    day: /^\d{4}-\d\d-\d\d$/.test(day) ? day : '2026-12-21', upgraded: count('upgraded', 0)
+    day: /^\d{4}-\d\d-\d\d$/.test(day) ? day : '2026-12-21', upgraded: count('upgraded', 0), repeats: count('repeats', 0)
   };
 }

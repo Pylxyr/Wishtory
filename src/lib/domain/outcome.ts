@@ -32,7 +32,7 @@ export interface GuaranteeWords {
  * Whether the next 5★ of a pool is the featured one. It never promises more than the saved pulls prove: people spend money
  * on this. null for a pool in which nothing is featured.
  */
-export function guaranteeWords(game: GameId, pool: Pick<PoolPity, 'pool' | 'featured_odds' | 'guaranteed' | 'incomplete' | 'five_stars'>): GuaranteeWords | null {
+export function guaranteeWords(game: GameId, pool: Pick<PoolPity, 'pool' | 'featured_odds' | 'guaranteed' | 'incomplete' | 'at_least' | 'five_stars'>): GuaranteeWords | null {
   if (pool.featured_odds === null) return null;
   const star = INFO[game].r5, odds = oddsName(pool.featured_odds);
   if (pool.guaranteed === false) return { short: odds, sentence: `Next ${star} is a ${odds}`, tone: '', why: null };
@@ -41,8 +41,9 @@ export function guaranteeWords(game: GameId, pool: Pick<PoolPity, 'pool' | 'feat
     if (game === 'genshin' && pool.pool === 'weapon') return { short: '1 of 2 guaranteed', sentence: 'One of the two is guaranteed', tone: 'gold', why: null };
     return { short: 'Guaranteed', sentence: `Next ${star} is guaranteed`, tone: 'gold', why: null };
   }
-  const reason = pool.incomplete ? `Some pulls are missing from this history, so it does not show whether your last ${star} here was won or lost.`
+  // `incomplete` stays true for good. Only together with `at_least` are the missing pulls the newest ones.
+  const reason = pool.incomplete && pool.at_least ? `Some of your pulls here are missing, and a ${star} may be among them.`
     : pool.five_stars === 0 ? `No ${star} is saved here yet, so nothing shows whether the one before was won or lost.`
-      : `The saved pulls do not show whether your last ${star} here was won or lost.`;
+      : `Nothing shows whether your last ${star} here was the featured one.`;
   return { short: 'Not known yet', sentence: `Not known yet if the next ${star} is guaranteed`, tone: 'muted', why: `${reason} Wishtory knows it again after your next ${star}.` };
 }

@@ -4,12 +4,13 @@
   import type { PoolKey } from '../lib/backend/types.gen';
   import { groupDigits } from '../lib/domain/format';
   import { guaranteeWords } from '../lib/domain/outcome';
+  import { planNotes } from '../lib/domain/plan';
   import { duration } from '../lib/domain/time';
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Button, Dialog, EmptyState, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton, Switch, Tabs, TextField, tip,
-    VirtualList
+    Button, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton, Switch, Tabs, TextField,
+    tip, VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), closed = $state(0), long = $state(false), locked = $state(false);
@@ -23,6 +24,7 @@
   let side = $state(false);
   let chosen = $state<PoolKey>('character');
   const pool = $derived(library.pity?.find((p) => p.pool === chosen) ?? library.pity?.[0]);
+  const plan = $derived(pool && library.plan(pool.pool, 1));
   const shown = $derived(catalog.items.filter((i) => i.game === session.info.key && i.rarity > 3).slice(0, 14));
 </script>
 
@@ -85,14 +87,18 @@
       <Tabs label="Pools" controls="gallery-pool" tabs={library.pity.map((p) => ({ id: p.pool, label: p.label, pity: p }))} selected={pool.pool} onselect={(id) => { chosen = id; }}>
         {#snippet tab({ label, pity }, on)}
           {const words = $derived(guaranteeWords(session.game, pity))}
-          <span class="count" {@attach countUp(() => pity.pity)}></span>
+          <span class="count"><span {@attach countUp(() => pity.pity)}></span>{pity.at_least && pity.total ? '+' : ''}</span>
           <span class="two"><b>{label}</b><span class={['small', on ? words?.tone : 'muted']}>{words?.short ?? 'Nothing featured'}</span></span>
         {/snippet}
       </Tabs>
       <div class="stack stage" id="gallery-pool" role="tabpanel" aria-labelledby="gallery-pool-tab-{pool.pool}">
         <p><Guarantee {pool} /></p>
-        <div class="row">{#each pool.recent_fives.slice(0, 5) as star (star.time + star.name)}<ItemPity item={star} odds={pool.featured_odds} />{/each}</div>
-        <ul>{#each pool.recent_fives.slice(0, 4) as star (star.time + star.name)}<li class="result">{star.name}<Outcome outcome={star.outcome} odds={pool.featured_odds} /></li>{/each}</ul>
+        {#if plan}
+          {const notes = $derived(planNotes(session.game, plan))}
+          <p class="small muted">Certain within {plan.cdf.length - 1} pulls.{#if notes.length}{' '}<Explain ask="What does this count on?">{notes.join(' ')}</Explain>{/if}</p>
+        {/if}
+        <div class="row">{#each pool.recent_fives.slice(0, 5) as star, i (pool.five_stars - i)}<ItemPity item={star} odds={pool.featured_odds} />{/each}</div>
+        <ul>{#each pool.recent_fives.slice(0, 4) as star, i (pool.five_stars - i)}<li class="result">{star.name}<Outcome outcome={star.outcome} odds={pool.featured_odds} /></li>{/each}</ul>
       </div>
     {:else if session.account}<Skeleton height={12} />{/if}
   </Panel>
@@ -123,7 +129,7 @@
     {#if library.pity}
       <ul data-pity>{#each library.pity as pool (pool.pool)}<li>{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
     {:else if session.account}<Skeleton height={5.625} />{/if}
-    {#each catalog.running as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
+    {#each catalog.running ?? [] as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
   </Panel>
 
   <Panel title="Items">

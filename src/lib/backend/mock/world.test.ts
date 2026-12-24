@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { PoolPity } from '../types.gen';
 import { runningAt, schedule } from '../../domain/banners';
-import { pools } from './game-data';
+import { bannersFor, pools } from './game-data';
 import { readOptions } from './options';
 import { World } from './world';
 
@@ -18,13 +18,68 @@ test('the mock covers the cases a page has to handle', () => {
   expect(all.some((p) => p.guaranteed), 'a guaranteed featured 5★').toBe(true);
   expect(all.some((p) => p.featured_odds != null && p.guaranteed === null), 'nobody knows whether it is guaranteed').toBe(true);
   expect(all.some((p) => p.featured_odds != null && p.recent_fives.some((f) => f.outcome === null)), 'a 5★ nobody can judge').toBe(true);
-  expect(all.some((p) => p.incomplete), 'a pool with a gap').toBe(true);
   expect(world().accounts.some((a) => a.summary.pull_count === 0), 'an account without pulls').toBe(true);
+});
+
+test('each account shows the case the README names', () => {
+  const { accounts } = world();
+  const of = (nickname: string) => accounts.find((a) => a.nickname === nickname)!.analysis;
+  const pool = (nickname: string, key: string) => of(nickname).pity().find((p) => p.pool === key)!;
+
+  // A history from the first day on: nothing in it is "at least".
+  expect(of('Lumine').pity().some((p) => p.at_least || p.incomplete)).toBe(false);
+  expect(of('Lumine').history().pity_at_least).toEqual([]);
+  expect(of('Lumine').pity().some((p) => p.recent_fives.some((f) => f.at_least))).toBe(false);
+
+  // One that begins in the middle of a run: a counter that is a minimum, and a guarantee nobody knows.
+  expect(pool('Aether', 'weapon')).toMatchObject({ pity: 14, total: 14, at_least: true, incomplete: false, guaranteed: null, avg_five_pity: null });
+  expect(pool('Aether', 'character')).toMatchObject({ pity: 5, at_least: false });
+  expect(pool('Aether', 'character').recent_fives.at(-1)).toMatchObject({ at_least: true });
+  const { pity, pity_at_least } = of('Aether').history();
+  expect(pity_at_least.length).toBeGreaterThan(0);
+  expect([...pity_at_least].sort((a, b) => a - b)).toEqual(pity_at_least);
+  expect(pity_at_least.every((i) => pity[i] !== null)).toBe(true);
+
+  // Pulls that nobody saved, since the last 5★ and long ago.
+  expect(pool('Wise', 'character')).toMatchObject({ pity: 12, at_least: true, incomplete: true, guaranteed: null });
+  expect(of('Wise').plan('character', 1)).toMatchObject({ pity: 0, incomplete: true, at_least: true, guaranteed: null });
+  const settled = pool('Wise', 'weapon');
+  expect(settled).toMatchObject({ pity: 20, at_least: false, incomplete: true, guaranteed: false });
+  expect(settled.recent_fives.filter((f) => f.at_least)).toHaveLength(1);
+  const { luck, total } = of('Wise').insights().pools.find((p) => p.pool === 'weapon')!;
+  expect(luck!.pulls, 'luck is measured on one side of the gap').toBeLessThan(total);
+
+  // No pull at all: nobody knows what was before.
+  expect(accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity()[0]).toMatchObject({ total: 0, at_least: true, guaranteed: null });
+});
+
+test('a banner opens in the hours of the server, and a version of Star Rail everywhere at once', () => {
+  const w = world();
+  const starts = (game: 'genshin' | 'star_rail', timezone: number) => new Map(bannersFor(w.banners, game, timezone).map((b) => [b.id, Date.parse(b.start)]));
+  const later = (game: 'genshin' | 'star_rail') => {
+    const asia = starts(game, 8), america = starts(game, -5);
+    return new Set([...asia].map(([id, at]) => (america.get(id)! - at) / 3_600_000));
+  };
+  expect(later('genshin')).toEqual(new Set([13]));
+  expect(later('star_rail')).toEqual(new Set([0, 13]));
+  expect(bannersFor(w.banners, 'genshin', 8).every((b) => b.game === 'genshin' && /^\d{4}-\d\d-\d\dT[\d:]{8}Z$/.test(b.end) && !('atOnce' in b))).toBe(true);
+});
+
+test('Zenless rerun periods belong to their own pools', () => {
+  const pools = new Set(bannersFor(world().banners, 'zenless', 8).map((b) => b.pool));
+  expect(pools).toEqual(new Set(['character', 'weapon', 'rescreening', 'reverberation']));
+});
+
+test('a pool gives what the real one gives', () => {
+  const kinds = (key: string) => new Set(world('?day=2026-09-01&pulls=3000').accounts.flatMap((a) => a.pulls).filter((p) => p.pool === key && p.item.rarity === 5).map((p) => p.item.kind));
+  expect(kinds('bangboo')).toEqual(new Set(['bangboo']));
+  expect(kinds('character')).toEqual(new Set(['character']));
+  expect(kinds('weapon').has('character')).toBe(false);
 });
 
 test('two character banners run in Genshin and Star Rail and one in Zenless, whatever the day', () => {
   const w = world();
-  const running = (game: 'genshin' | 'star_rail' | 'zenless') => runningAt(schedule(w.banners, game, 8), w.now).filter((b) => b.pool === 'character').length;
+  const running = (game: 'genshin' | 'star_rail' | 'zenless') => runningAt(schedule(bannersFor(w.banners, game, 8)), w.now).filter((b) => b.pool === 'character').length;
   expect([running('genshin'), running('star_rail'), running('zenless')]).toEqual([2, 2, 1]);
 });
 
@@ -44,7 +99,7 @@ test('a pool has a counter while it is open, before the first pull too, and none
   expect(shown('?day=2026-09-01', 'zenless')[0]).toEqual(expect.arrayContaining(['rescreening', 'reverberation']));
   expect(shown('?day=2026-09-05', 'star_rail')).toEqual([usual, usual]);
   const empty = world('?day=2026-09-01').accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
-  expect(empty).toMatchObject({ pity: 0, total: 0, soft_pity: 74, featured_odds: 50, guaranteed: false, avg_five_pity: null, recent_fives: [] });
+  expect(empty).toMatchObject({ pity: 0, total: 0, soft_pity: 74, featured_odds: 50, guaranteed: null, avg_five_pity: null, recent_fives: [] });
 });
 
 test('the same seed gives the same pulls and another seed gives others', () => {
@@ -97,4 +152,21 @@ test('a refresh adds a 5★ and says so', () => {
   expect(highlights).toMatchObject([{ rank: 5, pool: 'character', pity: before.pity + 7, outcome: 'guaranteed' }]);
   expect(after).toMatchObject({ five_stars: before.five_stars + 1, pity: 3, guaranteed: false });
   expect(after.recent_fives[0].name).toBe(highlights[0].name);
+});
+
+test('a refresh takes the pulls away that a file had added twice', () => {
+  const w = world('?repeats=12'), account = w.accounts[0], before = account.summary.pull_count;
+  expect(account.makeTenPull()).toMatchObject({ added: 10, repeats_removed: 12 });
+  expect(account.summary.pull_count).toBe(before - 2);
+  expect(account.makeTenPull().repeats_removed).toBe(0);
+});
+
+test('a plan for one Epitomized weapon takes longer than one for either', () => {
+  const { accounts } = world(), next = pools.genshin.find((p) => p.key === 'weapon')!.rates[33];
+  const { cdf } = accounts[0].analysis.plan('weapon', 1);
+  expect(cdf[1]).toBeCloseTo(next * 0.375, 9);
+  expect(cdf).toHaveLength(80 - 33 + 80 + 1); // the second one is certain to be it
+  const guaranteed = accounts[2].analysis.plan('weapon', 1);
+  expect(guaranteed.guaranteed).toBe(true);
+  expect(guaranteed.cdf).toHaveLength(80 - 29 + 1);
 });
