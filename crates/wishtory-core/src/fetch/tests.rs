@@ -606,6 +606,11 @@ async fn a_wish_with_an_unreadable_record_is_read_again_next_time() {
     let done = read(&server, SyncMarks::new()).await.unwrap();
     assert_eq!(done.pulls.len(), 4);
     assert!(done.marks.is_empty());
+    assert_eq!(
+        done.gaps,
+        [("302".to_owned(), 1_700_000_003)],
+        "so that no counter runs across the place"
+    );
     assert!(done.warning.unwrap().contains("1 pull could not be read"));
 }
 

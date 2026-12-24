@@ -111,6 +111,15 @@ fn offset(text: &str) -> Option<i64> {
     (hours <= 14 && minutes < 60).then_some(sign * (hours * 3600 + minutes * 60))
 }
 
+/// Reads a time that is on the clock of one zone, and writes it on the clock of another.
+pub fn read_on(text: &str, zone: i32, wanted: i32) -> Option<String> {
+    let time = read(text, zone)?;
+    if zone == wanted {
+        return Some(time);
+    }
+    Some(format(parse(&time)? + i64::from(wanted - zone) * 3_600))
+}
+
 /// Reads a time from somebody else's file and writes it in the stored form: `2024-1-5 3:04:05`, a `T` between date
 /// and time and fractions of a second are fine. A time that says which zone it is in (`Z` or an offset) is moved to
 /// the server's zone; one that does not is on the server's clock already, as UIGF asks.

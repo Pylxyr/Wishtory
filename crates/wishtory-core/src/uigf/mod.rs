@@ -14,6 +14,7 @@ pub use import::import;
 use crate::{clock, db::Saved, identity::Names};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::{cmp::Ordering, collections::HashMap};
 
 const LANGS: [&str; 15] = [
     "de-de", "en-us", "es-es", "fr-fr", "id-id", "it-it", "ja-jp", "ko-kr", "pt-pt", "ru-ru",
@@ -104,6 +105,21 @@ impl ImportSummary {
             "they have no id, and no game lets anyone make more than a thousand pulls in one second.",
         );
     }
+}
+
+/// Whether a list has its newest pulls first, by which way most of its times go. Takes the wish and the time of each
+/// pull. The first and the last time of the list do not tell, because some tools write one wish after the other.
+fn is_newest_first<'a>(pulls: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    let mut last: HashMap<&str, &str> = HashMap::new();
+    let mut steps = 0i64;
+    for (wish, time) in pulls {
+        steps += match last.insert(wish, time).map(|last| time.cmp(last)) {
+            Some(Ordering::Greater) => 1,
+            Some(Ordering::Less) => -1,
+            Some(Ordering::Equal) | None => 0,
+        };
+    }
+    steps < 0
 }
 
 /// The text of a field that some tools write as a number.

@@ -149,6 +149,7 @@ impl Refresh<'_> {
             },
             marks: fetched.marks,
             empty: fetched.empty,
+            gaps: fetched.gaps,
             read_at: clock::utc_now(),
             began,
         };

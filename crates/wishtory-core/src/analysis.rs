@@ -4,8 +4,8 @@
 //!
 //! * The first run of a pool may have begun before the first saved pull (the games only keep a year), so its length is
 //!   "at least this many". It is shown, but it does not count in averages, unless the history reaches back to the
-//!   account's first days. The Beginners' Wish and the Departure Warp say so when their pulls are the oldest there
-//!   are: they are cheaper than any other and gone after a few ten-pulls, so they are made first.
+//!   account's first days and has everything since. The Beginners' Wish and the Departure Warp say so when their pulls
+//!   are the oldest there are: they are cheaper than any other and gone after a few ten-pulls, so they are made first.
 //! * Pulls are missing where one download or file ends before the next begins, and where a run is longer than the
 //!   guarantee allows. The counters start again at such a place, because a 5★ may be among the missing pulls: from
 //!   there they count what is proven, and the run that crosses it is "at least this many" too. The pool is marked
@@ -99,40 +99,22 @@ pub struct Whole {
     pub fives: u32,
 }
 
-/// What the account as a whole says about pulls that are not saved.
-struct Gaps {
-    /// The oldest saved pull is one of the account's first.
-    from_start: bool,
-    oldest: Option<i64>,
-    /// After which moments pulls may be missing, in any pool.
-    ends: Vec<i64>,
-}
+/// The beginning of the account, when its oldest saved pull is one of its first.
+#[derive(Clone, Copy)]
+struct Start(Option<i64>);
 
-impl Gaps {
-    fn new(oldest: Option<(Pool, Option<i64>)>, stretches: &HashMap<Pool, Vec<Stretch>>) -> Self {
-        let before_a_gap = |of_pool: &Vec<Stretch>| {
-            let ends: Vec<i64> = of_pool.iter().map(|stretch| stretch.to).collect();
-            ends[..ends.len().saturating_sub(1)].to_vec()
-        };
-        Self {
-            from_start: oldest.is_some_and(|(pool, _)| pool == Pool::Beginner),
-            oldest: oldest.and_then(|(_, at)| at),
-            ends: stretches.values().flat_map(before_a_gap).collect(),
-        }
+impl Start {
+    fn new(oldest: Option<(Pool, Option<i64>)>) -> Self {
+        Self(oldest.and_then(|(pool, at)| at.filter(|_| pool == Pool::Beginner)))
     }
 
-    /// Whether nothing of a pool can be missing before a moment, or at all.
-    fn none_before(&self, moment: Option<i64>, of_pool: &[Stretch]) -> bool {
-        let covered = |stretch: &Stretch| {
-            self.oldest.is_some_and(|at| stretch.from <= at)
-                && moment.map_or(of_pool.len() == 1, |at| at <= stretch.to)
-        };
-        self.from_start
-            && (of_pool.first().is_some_and(covered)
-                || !self
-                    .ends
-                    .iter()
-                    .any(|end| moment.is_none_or(|at| *end < at)))
+    /// Whether nothing of a pool can be missing from the beginning up to a moment, or up to the last look at it.
+    fn is_followed_to(self, moment: Option<i64>, of_pool: &[Stretch]) -> bool {
+        self.0.is_some_and(|start| {
+            of_pool.first().is_some_and(|stretch| {
+                stretch.from <= start && moment.map_or(of_pool.len() == 1, |at| at <= stretch.to)
+            })
+        })
     }
 }
 
@@ -163,9 +145,11 @@ pub struct PoolRun {
     /// The part since the counter was last known to be empty, and the longest one before.
     since_known: Option<Whole>,
     longest_whole: Whole,
-    /// For which times the pulls are complete, oldest first, and the one the last pull is in.
+    /// For which times the pulls are complete, oldest first, the one the last pull is in or after, and whether it is
+    /// in it.
     stretches: Vec<Stretch>,
     in_stretch: usize,
+    is_covered: bool,
     /// When the pool is open, on the account's server clock; `None` for one that always is.
     seasons: Option<Vec<Window>>,
 }
@@ -215,6 +199,7 @@ impl PoolRun {
             longest_whole: Whole::default(),
             stretches,
             in_stretch: 0,
+            is_covered: false,
             seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
         }
     }
@@ -248,8 +233,8 @@ impl PoolRun {
     }
 
     /// Before the first pull, or for a pool without any (`first` is `None`).
-    fn begin(&mut self, first: Option<i64>, gaps: &Gaps) {
-        if gaps.none_before(first, &self.stretches) {
+    fn begin(&mut self, first: Option<i64>, start: Start) {
+        if start.is_followed_to(first, &self.stretches) {
             self.at_least = false;
             self.four_at_least = false;
             self.since_known = Some(Whole::default());
@@ -257,16 +242,22 @@ impl PoolRun {
         }
     }
 
-    /// Moves on to the stretch a moment is in. Returns whether pulls may be missing on the way there.
+    /// Moves on to the stretch a moment is in. Returns whether pulls may be missing on the way there from the last pull:
+    /// a pull that is in no stretch may have some on either side.
     fn crosses_a_gap(&mut self, at: Option<i64>) -> bool {
         let before = self.in_stretch;
+        let was_covered = std::mem::replace(&mut self.is_covered, true);
         while let Some(at) = at
             && self.in_stretch + 1 < self.stretches.len()
             && self.stretches[self.in_stretch].to < at
         {
             self.in_stretch += 1;
         }
-        self.in_stretch > before && self.total > 0
+        self.is_covered = at.is_none_or(|at| {
+            let stretch = self.stretches.get(self.in_stretch);
+            stretch.is_some_and(|stretch| (stretch.from..=stretch.to).contains(&at))
+        });
+        self.total > 0 && !(was_covered && self.is_covered && self.in_stretch == before)
     }
 
     /// Pulls are missing here, and a 5★ or a 4★ may be among them.
@@ -283,9 +274,9 @@ impl PoolRun {
     }
 
     /// Counts one more pull.
-    fn count(&mut self, at: Option<i64>, rank: u8, gaps: &Gaps) {
+    fn count(&mut self, at: Option<i64>, rank: u8, start: Start) {
         if self.total == 0 {
-            self.begin(at, gaps);
+            self.begin(at, start);
         }
         if self.crosses_a_gap(at) {
             self.break_off();
@@ -305,9 +296,9 @@ impl PoolRun {
     }
 
     /// After the last pull: whether later ones may be missing.
-    fn finish(&mut self, gaps: &Gaps) {
+    fn finish(&mut self, start: Start) {
         if self.total == 0 {
-            self.begin(None, gaps);
+            self.begin(None, start);
         } else if self.in_stretch + 1 < self.stretches.len() && !self.is_over() {
             self.break_off();
         }
@@ -401,7 +392,7 @@ impl Analysis {
             of_pool.sort_by_key(|stretch| stretch.from);
         }
         let oldest = pools.first().and_then(|pool| Some(((*pool)?, times[0])));
-        let gaps = Gaps::new(oldest, &stretches);
+        let start = Start::new(oldest);
         let mut runs: Vec<PoolRun> = game
             .pools()
             .iter()
@@ -418,7 +409,7 @@ impl Analysis {
                 continue;
             };
             let item = &items[pull.item];
-            run.count(times[at], item.rank, &gaps);
+            run.count(times[at], item.rank, start);
             results.push(match item.rank {
                 5 => {
                     let outcome = moment(at)
@@ -436,7 +427,7 @@ impl Analysis {
             });
         }
         for run in &mut runs {
-            run.finish(&gaps);
+            run.finish(start);
         }
 
         let mut banners = Vec::new();

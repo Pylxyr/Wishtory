@@ -2,7 +2,11 @@
 //! count three numbers per wish: `legendary` and `rare` are the pulls since the last 5★ and the last 4★, and `pity` on
 //! a 5★ or 4★ is what that counter had reached. A 5★ does not start the 4★ counter again.
 
-use super::{ExportSummary, ImportSummary, import::ReadFile, is_possible, normalize_lang, text_of};
+use super::{
+    ExportSummary, ImportSummary,
+    import::{ReadFile, agreement, server_zone},
+    is_newest_first, is_possible, normalize_lang, text_of,
+};
 use crate::{
     clock,
     db::{AccountPulls, Db, FileAccount},
@@ -15,7 +19,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 /// Paimon.moe's name of each wish, and the wish types it holds.
-const COLLECTIONS: [(&str, &[&str]); 5] = [
+const COLLECTIONS: [Collection; 5] = [
     ("beginners", &["100"]),
     ("standard", &["200"]),
     ("character-event", &["301", "400"]),
@@ -61,6 +65,7 @@ pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
         if !is_uid(&uid) {
             let who = prefix.trim_end_matches('-');
             file.summary.skipped += rows_of(root, &prefix)
+                .iter()
                 .map(|(_, rows)| rows.len())
                 .sum::<usize>();
             file.summary.warnings.push(format!(
@@ -81,30 +86,41 @@ pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
     Ok(file)
 }
 
+type Collection = (&'static str, &'static [&'static str]);
+
 /// The rows of every wish of an account, oldest first.
-fn rows_of<'a>(
-    root: &'a Value,
-    prefix: &str,
-) -> impl Iterator<
-    Item = (
-        &'static (&'static str, &'static [&'static str]),
-        Vec<&'a Value>,
-    ),
-> {
-    COLLECTIONS.iter().filter_map(move |collection| {
-        let rows = root
-            .get(format!("{prefix}wish-counter-{}", collection.0))?
-            .get("pulls")?
-            .as_array()?;
-        let mut rows: Vec<&Value> = rows.iter().collect();
-        // Backups are oldest first. One that is not is read back to front, so the order the pulls were made in is
-        // the order they are stored in.
-        let at = |row: Option<&&Value>| row.and_then(|r| clock::read(&text_of(r, "time"), 8));
-        if at(rows.first()) > at(rows.last()) {
+fn rows_of<'a>(root: &'a Value, prefix: &str) -> Vec<(&'static Collection, Vec<&'a Value>)> {
+    let mut wishes: Vec<_> = COLLECTIONS
+        .iter()
+        .filter_map(|collection| {
+            let rows = root
+                .get(format!("{prefix}wish-counter-{}", collection.0))?
+                .get("pulls")?
+                .as_array()?;
+            Some((collection, rows.iter().collect::<Vec<_>>()))
+        })
+        .collect();
+    // Backups are oldest first. One that is not is read back to front, so the order the pulls were made in is the
+    // order they are stored in.
+    let times: Vec<(&str, String)> = wishes
+        .iter()
+        .flat_map(|((wish, _), rows)| rows.iter().map(|row| (*wish, *row)))
+        .filter_map(|(wish, row)| Some((wish, clock::read(&text_of(row, "time"), 8)?)))
+        .collect();
+    if is_newest_first(times.iter().map(|(wish, time)| (*wish, time.as_str()))) {
+        for (_, rows) in &mut wishes {
             rows.reverse();
         }
-        Some((collection, rows))
-    })
+    }
+    wishes
+}
+
+/// The pulls of one account of a backup, read on one clock.
+#[derive(Default)]
+struct Reading {
+    pulls: Vec<Pull>,
+    unreadable: usize,
+    unknown: Vec<String>,
 }
 
 fn read_account(
@@ -114,23 +130,55 @@ fn read_account(
     prefix: &str,
     uid: String,
 ) -> Result<AccountPulls, AppError> {
+    // The file does not name its clock. Paimon.moe takes the times as the game shows them.
+    let file_zone = server_zone(db, Game::Hk4e, &uid)?;
+    let zone = db.timezone_of(Game::Hk4e, &uid)?.unwrap_or(file_zone);
+    let mut read = read_pulls(db, root, prefix, &uid, (file_zone, zone));
+    if file_zone != zone {
+        let as_saved = read_pulls(db, root, prefix, &uid, (zone, zone));
+        let agreement = |read: &Reading| agreement(db, Game::Hk4e, &uid, read.pulls.iter());
+        if agreement(&as_saved)? > agreement(&read)? {
+            read = as_saved;
+        }
+    }
+    summary.leave_out(
+        read.unreadable,
+        &uid,
+        "no item, or a time that cannot be read or cannot be right.",
+    );
+    if !read.unknown.is_empty() {
+        summary.warnings.push(format!(
+            "The game catalog does not know {} yet. The pulls were saved with the rarity that fits the counters in the file, and get their picture once a catalog update knows them.",
+            read.unknown.join(", ")
+        ));
+    }
+    Ok(AccountPulls {
+        game: Game::Hk4e,
+        uid,
+        tz: zone,
+        pulls: read.pulls,
+    })
+}
+
+/// Reads the pulls with their times moved from the first clock to the second.
+fn read_pulls(
+    db: &Db,
+    root: &Value,
+    prefix: &str,
+    uid: &str,
+    (file_zone, zone): (i32, i32),
+) -> Reading {
     let names = db.names();
-    // The file does not say it: what the game said when it was downloaded, else the region in the UID.
-    let zone = db
-        .timezone_of(Game::Hk4e, &uid)?
-        .unwrap_or_else(|| Game::Hk4e.server_zone(&uid));
     let lang = normalize_lang(&text_of(root, "locale"));
-    let mut pulls = Vec::new();
-    let mut unreadable = 0;
-    let mut unknown: Vec<String> = Vec::new();
+    let mut read = Reading::default();
     for ((_, types), rows) in rows_of(root, prefix) {
         let ranks = ranks(&rows, &names);
         for (row, rank) in rows.into_iter().zip(ranks) {
             let key = text_of(row, "id");
-            let time = clock::read(&text_of(row, "time"), zone)
+            let time = clock::read_on(&text_of(row, "time"), file_zone, zone)
                 .filter(|time| !key.is_empty() && is_possible(time, &names));
             let Some(time) = time else {
-                unreadable += 1;
+                read.unreadable += 1;
                 continue;
             };
             let known = names.find(Game::Hk4e, &key, "", 0);
@@ -143,16 +191,16 @@ fn read_account(
                 .or_else(|| paimon_items::lookup(&key).map(|(name, _, _)| name.to_owned()))
                 .unwrap_or_else(|| {
                     let name = readable(&key);
-                    if !unknown.contains(&name) {
-                        unknown.push(name.clone());
+                    if !read.unknown.contains(&name) {
+                        read.unknown.push(name.clone());
                     }
                     name
                 });
             let code = text_of(row, "code");
-            pulls.push(Pull {
+            read.pulls.push(Pull {
                 id: String::new(), // it gets one by its place when it is saved
                 game: Game::Hk4e.as_str().into(),
-                uid: uid.clone(),
+                uid: uid.into(),
                 gacha_type: if types.contains(&code.as_str()) {
                     code
                 } else {
@@ -171,23 +219,7 @@ fn read_account(
             });
         }
     }
-    summary.leave_out(
-        unreadable,
-        &uid,
-        "no item, or a time that cannot be read or cannot be right.",
-    );
-    if !unknown.is_empty() {
-        summary.warnings.push(format!(
-            "The game catalog does not know {} yet. The pulls were saved with the rarity that fits the counters in the file, and get their picture once a catalog update knows them.",
-            unknown.join(", ")
-        ));
-    }
-    Ok(AccountPulls {
-        game: Game::Hk4e,
-        uid,
-        tz: zone,
-        pulls,
-    })
+    read
 }
 
 /// `brand_new_sword` as "Brand New Sword", until the catalog has the real name.

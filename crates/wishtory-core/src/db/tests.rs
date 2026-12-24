@@ -477,6 +477,80 @@ fn an_item_the_catalog_learns_later_is_identified_then() {
     );
 }
 
+/// The bundled catalog and a 5★ it does not know.
+fn with_a_new_hero(names: &[&str]) -> Arc<Catalog> {
+    let mut catalog = Catalog::bundled();
+    let jean = catalog.items.iter().find(|i| i.id == "10000003").unwrap();
+    let mut hero = jean.clone();
+    (hero.id, hero.name) = ("10009999".into(), names[0].into());
+    hero.aliases = names[1..].iter().map(ToString::to_string).collect();
+    hero.paimon_key = None;
+    catalog.items.push(hero);
+    Arc::new(catalog)
+}
+
+#[test]
+fn a_pull_saved_under_two_names_is_kept_once_when_the_catalog_learns_that_they_are_one_item() {
+    // A Paimon.moe file calls the item by a key, the game in Japanese by its name there: two of it in one second.
+    let folder = Folder::new("two-names");
+    let db = folder.open();
+    let named = |id: &str, item_id: &str, name: &str| {
+        let mut pull = pull(id, name);
+        (pull.item_id, pull.rank_type) = (item_id.into(), 5);
+        pull
+    };
+    let key = named("", "brand_new", "Brand New");
+    db.merge_many(&file("1", 8, vec![key.clone(), key]))
+        .unwrap();
+    let real = ["1704038400000000101", "1704038400000000102"];
+    db.merge("hk4e", "1", 8, &real.map(|id| named(id, "", "新しい")))
+        .unwrap();
+    assert_eq!(ids(&db, "hk4e", "1").len(), 4, "nobody can tell yet");
+    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
+        .unwrap();
+    assert_eq!(ids(&db, "hk4e", "1"), real);
+}
+
+#[test]
+fn an_item_of_three_names_is_counted_once_in_whatever_order_they_are_compared() {
+    // One tool names it in English and in Japanese, each time with the item's id. The game sends the English name
+    // alone, so it is clear at once which row is its January pull, but not which is its February one.
+    let named = |id: &str, item_id: &str, name: &str, day: &str| {
+        let mut pull = stamped(id, name, day);
+        (pull.item_id, pull.rank_type) = (item_id.into(), 5);
+        pull
+    };
+    let (january, february) = ("2024-01-01 00:00:00", "2024-02-01 00:00:00");
+    // The names are compared in an order nobody chooses.
+    for round in 0..8 {
+        let folder = Folder::new(&format!("three-names-{round}"));
+        let db = folder.open();
+        db.merge_many(&file(
+            "1",
+            8,
+            vec![named("", "10009999", "Brand New", january)],
+        ))
+        .unwrap();
+        db.merge_many(&file(
+            "1",
+            8,
+            vec![named("", "10009999", "新しい", february)],
+        ))
+        .unwrap();
+        let game = [
+            named("1704038400000000101", "", "Brand New", january),
+            named("1706716800000000101", "", "Brand New", february),
+        ];
+        db.merge("hk4e", "1", 8, &game).unwrap();
+        db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
+            .unwrap();
+        assert_eq!(
+            ids(&db, "hk4e", "1"),
+            ["1704038400000000101", "1706716800000000101"]
+        );
+    }
+}
+
 // ---- Upgrades ----
 
 /// The tables as versions 0 to 5 wrote them.
@@ -1189,6 +1263,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
 
+mod gaps;
 mod random;
 mod safety_copies;
 mod upgrade;

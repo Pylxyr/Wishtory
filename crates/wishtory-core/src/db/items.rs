@@ -131,18 +131,71 @@ struct SavedItem {
 }
 
 /// A pull of an item that turned out to be another item too.
-struct Renamed {
+struct Renamed<'a> {
     account: i64,
     time: String,
     /// Its pool, by the wish type all sources use.
     pool: String,
     id: String,
-    /// 0 for the game's own record, 1 for a row with an id of the game, 2 for one with an id of another tool, 3 for
-    /// one Wishtory gave its id. An id that came with the row sorts it among the others of its second.
-    trust: u8,
-    /// Under which of its names the item was saved with this pull, and with the rows dropped in its favour. Empty for
-    /// a dropped row.
-    names: Vec<usize>,
+    trust: Trust,
+    item: &'a Item,
+}
+
+/// How much the id of a row is worth. One that came with the row sorts it among the others of its second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Trust {
+    /// The game's own record.
+    Official,
+    /// A row of a file with an id of the game.
+    OfTheGame,
+    /// With an id of another tool.
+    OfATool,
+    /// With one that Wishtory gave it.
+    Own,
+}
+
+impl Trust {
+    /// For a row that did not come from the game.
+    pub fn of(id: &str, wish_type: &str, time: &str, owner: Owner<'_>) -> Self {
+        if owner.got_from_the_game(id, wish_type, time) {
+            Self::OfTheGame
+        } else if pull_id::is_own(id, owner.game, owner.uid, wish_type, time) {
+            Self::Own
+        } else {
+            Self::OfATool
+        }
+    }
+}
+
+/// Of the rows of one second and pool that all turned out to be the same item, those that are another row under
+/// another name: `true` for each of them. Every row stands for one copy of each name at most, so as many stay as the
+/// name with the most of them has.
+///
+/// The items are the ones the rows had while nobody knew that. Rows whose items were matched even then are two pulls.
+pub fn copies_under_another_name(rows: &[(Trust, &str, &Item)]) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|at| {
+        let (trust, id, _) = rows[*at];
+        (trust, Reverse(id.len()), id)
+    });
+    let mut copies = vec![false; rows.len()];
+    // The rows that stay, with every item they stand for.
+    let mut kept: Vec<(Trust, Vec<&Item>)> = Vec::new();
+    for at in order {
+        let (trust, _, item) = rows[at];
+        let same = kept.iter_mut().find(|(kept, items)| {
+            // Two records or two ids of the game are two pulls.
+            (*kept > Trust::OfTheGame || trust > Trust::OfTheGame)
+                && !items.iter().any(|known| same_item(known, item))
+        });
+        if let Some((_, items)) = same {
+            items.push(item);
+            copies[at] = true;
+        } else {
+            kept.push((trust, vec![item]));
+        }
+    }
+    copies
 }
 
 /// Two sources that had different names for an item saved every pull of it twice, because nobody could tell that it was
@@ -158,41 +211,24 @@ fn settle(tx: &Transaction<'_>, saved: &[SavedItem]) -> Result<usize, AppError> 
     }
     let mut copies = 0;
     for ((game, _), rows) in of_item {
-        // Rows whose names were matched before were compared when they were saved, and say nothing new.
-        let mut names: Vec<(&Item, Vec<i64>)> = Vec::new();
-        for row in rows {
-            match names
-                .iter_mut()
-                .find(|(name, _)| same_item(name, &row.item))
-            {
-                Some((_, known)) => known.push(row.row),
-                None => names.push((&row.item, vec![row.row])),
-            }
-        }
-        if names.len() < 2 {
+        if rows.len() < 2 {
             continue;
         }
         let mut pulls = Vec::new();
-        for (name, (_, rows)) in names.iter().enumerate() {
-            for row in rows {
-                pulls.extend(pulls_of(tx, game, *row, name)?);
-            }
+        for row in rows {
+            pulls.extend(pulls_of(tx, game, row)?);
         }
-        let place = |p: &Renamed| (p.account, p.time.clone(), p.pool.clone());
-        pulls.sort_by_key(|p| (place(p), p.trust, Reverse(p.id.len()), p.id.clone()));
-        for second in pulls.chunk_by_mut(|a, b| place(a) == place(b)) {
-            for at in 1..second.len() {
-                let (before, rest) = second.split_at_mut(at);
-                let row = &mut rest[0];
-                let kept = before.iter_mut().find(|kept| {
-                    !kept.names.is_empty()
-                        && !kept.names.contains(&row.names[0])
-                        // Two records or two ids of the game are two pulls.
-                        && (kept.trust > 1 || row.trust > 1)
-                });
-                if let Some(kept) = kept {
-                    kept.names.append(&mut row.names);
+        let place = |p: &Renamed<'_>| (p.account, p.time.clone(), p.pool.clone());
+        pulls.sort_by_key(place);
+        for second in pulls.chunk_by(|a, b| place(a) == place(b)) {
+            let rows: Vec<_> = second
+                .iter()
+                .map(|p| (p.trust, p.id.as_str(), p.item))
+                .collect();
+            for (row, is_copy) in second.iter().zip(copies_under_another_name(&rows)) {
+                if is_copy {
                     merge::delete(tx, row.account, &row.id)?;
+                    merge::raise_revision(tx, row.account)?;
                     copies += 1;
                 }
             }
@@ -201,18 +237,17 @@ fn settle(tx: &Transaction<'_>, saved: &[SavedItem]) -> Result<usize, AppError> 
     Ok(copies)
 }
 
-/// Every pull of a saved item, with `name` as the number of the item's name.
-fn pulls_of(
+/// Every pull of a saved item.
+fn pulls_of<'a>(
     tx: &Transaction<'_>,
     game: Game,
-    item: i64,
-    name: usize,
-) -> Result<Vec<Renamed>, AppError> {
+    saved: &'a SavedItem,
+) -> Result<Vec<Renamed<'a>>, AppError> {
     let mut query = tx.prepare_cached(
         "SELECT p.account_id, p.time, p.wish_type, p.id, p.official, a.timezone, a.uid
          FROM pulls p JOIN accounts a ON a.id = p.account_id WHERE p.item = ?1",
     )?;
-    let rows = query.query_map([item], |row| {
+    let rows = query.query_map([saved.row], |row| {
         let (time, wish_type, id): (String, String, String) =
             (row.get(1)?, row.get(2)?, row.get(3)?);
         let uid: String = row.get(6)?;
@@ -225,17 +260,13 @@ fn pulls_of(
             account: row.get(0)?,
             pool: shared_wish_type(game.as_str(), &wish_type).to_owned(),
             trust: if row.get(4)? {
-                0
-            } else if owner.got_from_the_game(&id, &wish_type, &time) {
-                1
-            } else if pull_id::is_own(&id, game, &uid, &wish_type, &time) {
-                3
+                Trust::Official
             } else {
-                2
+                Trust::of(&id, &wish_type, &time, owner)
             },
             time,
             id,
-            names: vec![name],
+            item: &saved.item,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

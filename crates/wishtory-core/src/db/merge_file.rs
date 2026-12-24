@@ -6,7 +6,7 @@
 
 use super::{
     AccountPulls, FileAccount, coverage,
-    items::ItemTable,
+    items::{ItemTable, Trust},
     merge::{self, Saved, Source, Stored},
 };
 use crate::{
@@ -62,6 +62,8 @@ struct FileMerge<'a> {
     with_real_ids: HashSet<Second<'a>>,
     /// Whether a row of the file was found to be this saved pull.
     taken: Vec<bool>,
+    /// Saved pulls that turned out to be another one under another name.
+    copies: Vec<usize>,
     done: Saved,
 }
 
@@ -82,9 +84,14 @@ pub fn save_file(
     let saved = merge::all_stored(tx, account)?;
     let mut merge = FileMerge::new(names, file, zone, &saved);
     let unclear = merge.compare_the_ids_in_the_file();
+    // Our own files are in order, whatever tools their ids are from.
+    if from.coverage.is_empty() {
+        merge.forget_ids_that_fall();
+    }
     let unclear = merge.find_by_id(unclear);
     merge.forget_the_ids_of(&unclear);
     merge.find_by_content();
+    merge.join_rows_the_file_shows_to_be_one();
     merge.refuse_what_the_game_rules_out();
     let changed = merge.write(tx, account)?;
     let done = merge.done;
@@ -132,6 +139,7 @@ impl<'a> FileMerge<'a> {
             rows,
             with_real_ids,
             taken: vec![false; saved.len()],
+            copies: Vec::new(),
             saved,
             seconds,
             done: Saved::default(),
@@ -155,9 +163,22 @@ impl<'a> FileMerge<'a> {
         self.names.get(self.file.game, &item.item_id).is_some()
     }
 
+    /// Whether the file has the ids of the game without their last digits. Two pulls a few places apart then have one
+    /// id, even when both are the same weapon.
+    fn has_rounded_ids(&self) -> bool {
+        let is_whole = |row: &Incoming<'_>| self.owner.is_whole(row.id, &row.pull.time);
+        let (whole, rounded): (Vec<bool>, Vec<bool>) = self
+            .rows
+            .iter()
+            .filter_map(is_whole)
+            .partition(|whole| *whole);
+        rounded.len() > whole.len()
+    }
+
     /// Rows that share an id are one pull that is listed twice, or show that the id names nothing. Returns the seconds
     /// such an id is in.
     fn compare_the_ids_in_the_file(&mut self) -> HashSet<Second<'a>> {
+        let are_rounded = self.has_rounded_ids();
         let mut first: HashMap<&str, usize> = HashMap::new();
         let mut again: Vec<usize> = Vec::new();
         let mut names_nothing: HashSet<&str> = HashSet::new();
@@ -175,7 +196,7 @@ impl<'a> FileMerge<'a> {
                 // Under an id of the game, an item nobody knows may be the known one in another language.
                 || (self.is_the_games(row)
                     && !(self.is_known(&row.item) && self.is_known(&known.item)));
-            if row.second != known.second || !one_item {
+            if are_rounded || row.second != known.second || !one_item {
                 names_nothing.insert(row.id);
             }
         }
@@ -193,6 +214,32 @@ impl<'a> FileMerge<'a> {
             }
         }
         unclear
+    }
+
+    /// Some tools number their list from the newest pull on. Such ids would turn every ten-pull around, so the order of
+    /// the file counts, as if there were none.
+    fn forget_ids_that_fall(&mut self) {
+        // For each pool the last id with its time, and how often the ids went up and down from one second to another.
+        let mut pools: HashMap<&str, (&str, i64, i64)> = HashMap::new();
+        for row in &self.rows {
+            if row.fate != Fate::Open || row.id.is_empty() || self.is_the_games(row) {
+                continue;
+            }
+            let (time, pool) = row.second;
+            let id = pull_id::place(row.id);
+            let (before, last, rises) = pools.entry(pool).or_insert((time, id, 0));
+            if *before != time {
+                *rises += (id - *last).signum();
+                (*before, *last) = (time, id);
+            }
+        }
+        for at in 0..self.rows.len() {
+            let row = &self.rows[at];
+            let falls = pools.get(row.second.1).is_some_and(|pool| pool.2 < 0);
+            if falls && !self.is_the_games(row) {
+                self.rows[at].id = "";
+            }
+        }
     }
 
     /// Finds the saved pull with the id of a row. Only an id of the game settles it alone; any other has to come with
@@ -272,6 +319,42 @@ impl<'a> FileMerge<'a> {
         }
     }
 
+    /// Two sources with different names for an item nobody knows have saved a pull twice. A file that knows it by both
+    /// says so: its row is the one as well as the other.
+    fn join_rows_the_file_shows_to_be_one(&mut self) {
+        for row in &mut self.rows {
+            let Fate::Known(known) = row.fate else {
+                continue;
+            };
+            let of_second = self.seconds.get(&row.second).into_iter().flatten();
+            let other = of_second.copied().find(|other| {
+                !self.taken[*other]
+                    && is_one_item(&row.item, &self.saved[*other].item)
+                    && !is_one_item(&self.saved[known].item, &self.saved[*other].item)
+            });
+            let Some(other) = other else { continue };
+            let trust = |at: usize| {
+                let row = &self.saved[at];
+                if row.source.is_official() {
+                    Trust::Official
+                } else {
+                    Trust::of(&row.id, &row.wish_type, &row.time, self.owner)
+                }
+            };
+            let (better, copy) = if trust(other) < trust(known) {
+                (other, known)
+            } else {
+                (known, other)
+            };
+            // Two records or two ids of the game are two pulls.
+            if trust(copy) > Trust::OfTheGame {
+                row.fate = Fate::Known(better);
+                self.taken[other] = true;
+                self.copies.push(copy);
+            }
+        }
+    }
+
     /// Where a complete download has a pull of a second, the game has said everything about it: another row there is no
     /// pull, and the next complete download would remove it again.
     fn refuse_what_the_game_rules_out(&mut self) {
@@ -301,7 +384,7 @@ impl<'a> FileMerge<'a> {
         }
         let own_ids = self.number_the_rows_without_an_id(&mut after);
         // All that change are out of the way before anything takes one of their ids.
-        for at in after.keys() {
+        for at in after.keys().chain(&self.copies) {
             merge::delete(tx, account, &self.saved[*at].id)?;
         }
         for row in after.values() {
@@ -330,7 +413,7 @@ impl<'a> FileMerge<'a> {
             merge::insert(tx, account, &new)?;
             self.done.added.push(new.id);
         }
-        Ok(!after.is_empty() || !self.done.added.is_empty())
+        Ok(!after.is_empty() || !self.copies.is_empty() || !self.done.added.is_empty())
     }
 
     /// What a file adds to a pull that is saved already: an item nobody could name, a banner id, a rerun channel, and
@@ -425,6 +508,7 @@ impl<'a> FileMerge<'a> {
                 .get(&second)
                 .into_iter()
                 .flatten()
+                .filter(|at| !self.copies.contains(at))
                 .filter(|at| self.is_own(after.get(at).unwrap_or(&self.saved[**at])))
                 .map(|at| Numbered::Saved(*at))
                 .collect();

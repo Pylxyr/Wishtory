@@ -52,6 +52,8 @@ pub struct Fetched {
     pub marks: SyncMarks,
     /// The wish types the server has nothing of.
     pub empty: Vec<String>,
+    /// Where a record of a wish type could not be read, in seconds on the server's clock.
+    pub gaps: Vec<(String, i64)>,
     /// Set when something is missing. Only wishes that were read to their end are in `pulls`.
     pub warning: Option<String>,
 }
@@ -412,6 +414,7 @@ async fn read_all(
     // Things worth telling the person besides.
     let mut notes: Vec<String> = Vec::new();
     let mut unreadable = 0usize;
+    let mut gaps: Vec<(String, i64)> = Vec::new();
     let pools = game.pools();
     for (done, pool) in pools.iter().enumerate() {
         let channel = pool.wish_types[0];
@@ -433,6 +436,7 @@ async fn read_all(
             Ok(read) => {
                 answers = true;
                 unreadable += read.skipped;
+                gaps.extend(read.gaps.iter().map(|at| (channel.to_owned(), *at)));
                 source.say(
                     &step,
                     &format!("done, {}", count(read.pulls.len())),
@@ -493,6 +497,7 @@ async fn read_all(
     for (channel, name) in drop_unseparable_rerun_channels(game, &mut pulls) {
         // Nothing is known about how far it is complete, so the mark of the last time stays.
         marks.remove(channel);
+        gaps.retain(|(wish_type, _)| wish_type != channel);
         wlog!(
             Level::Warn,
             "{}: channel {channel} repeated another channel's records and was not saved",
@@ -523,6 +528,7 @@ async fn read_all(
         pulls,
         marks,
         empty,
+        gaps,
         warning: (!notes.is_empty()).then(|| notes.join(" ")),
     })
 }
@@ -572,7 +578,10 @@ struct Channel {
     tz: Option<i32>,
     /// `None` when the server has nothing for this wish type.
     newest: Option<String>,
+    /// Records that could not be read.
     skipped: usize,
+    /// Their moments. For one without a time, that of the pull beside it.
+    gaps: Vec<i64>,
 }
 
 /// History arrives newest first. A finished download leaves a mark: the newest id up to which this wish type is
@@ -593,7 +602,10 @@ async fn fetch_channel(
         tz: None,
         newest: None,
         skipped: 0,
+        gaps: Vec::new(),
     };
+    // Whether nothing of the list could be read so far, not even a time.
+    let mut newest_is_unknown = false;
     let mut end_id = "0".to_string();
     for page in 1..=MAX_PAGES {
         let (list, tz) = request_page(source, channel, (page, &end_id), &|message| {
@@ -615,13 +627,18 @@ async fn fetch_channel(
         let reached = mark.is_some_and(|mark| reaches(&list, &mark));
         for it in list {
             let rank_type = stored_rank(game, &it.rank_type);
-            let (Some(rank_type), Some(_)) = (rank_type, clock::parse(&it.time)) else {
-                read.skipped += 1; // an unreadable rarity must not be stored as 3-star
+            let at = clock::parse(&it.time);
+            // An unreadable rarity must not be stored as 3-star.
+            let (Some(rank_type), Some(_), false) = (rank_type, at, it.id.is_empty()) else {
+                read.skipped += 1;
+                match at.or_else(|| clock::parse(&read.pulls.last()?.time)) {
+                    Some(at) => read.gaps.push(at),
+                    None => newest_is_unknown = true,
+                }
                 continue;
             };
-            if it.id.is_empty() {
-                read.skipped += 1;
-                continue;
+            if std::mem::take(&mut newest_is_unknown) {
+                read.gaps.extend(at);
             }
             read.pulls.push(Pull {
                 id: it.id,

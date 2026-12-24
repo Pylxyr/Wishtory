@@ -1,7 +1,7 @@
 //! For which stretches of time the saved pulls of a wish are complete.
 //!
 //! Every source adds the stretch it covers. A file is taken to have everything between its oldest and its newest
-//! pull. The game's list, read to its end, has everything from the day it reaches back to until now. Between two
+//! pull, and with pulls of two wishes in it, all the wishes every tool knows: one without a pull had none. The game's list, read to its end, has everything from the day it reaches back to until now. Between two
 //! stretches pulls may be missing, and a counter that runs across such a place proves nothing.
 //!
 //! Times are seconds on the account's server clock, like the times of its pulls.
@@ -10,9 +10,10 @@ use super::{FileAccount, merge::Download};
 use crate::{
     clock,
     error::AppError,
-    models::{Game, Pull},
+    models::{Game, Pool},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::{BTreeSet, HashSet};
 
 /// How long the games keep pulls at the very least. No list says how far it goes back; only its oldest pull shows it.
 const KEPT: i64 = 180 * 86_400;
@@ -92,7 +93,7 @@ fn add(tx: &Transaction<'_>, account: i64, new: &Stretch) -> Result<bool, AppErr
     })
 }
 
-/// Everything a download was read for without a gap.
+/// Everything a download was read for. Where a record could not be read, one stretch ends and the next begins.
 pub fn add_download(
     tx: &Transaction<'_>,
     account: i64,
@@ -109,7 +110,9 @@ pub fn add_download(
     let mut changed = false;
     let mut before =
         tx.prepare("SELECT complete_to FROM sync_marks WHERE account_id = ?1 AND wish_type = ?2")?;
-    for wish_type in download.marks.keys().chain(&download.empty) {
+    let with_gaps: BTreeSet<&String> = download.gaps.iter().map(|(wish, _)| wish).collect();
+    let whole = download.marks.keys().chain(&download.empty);
+    for wish_type in whole.chain(with_gaps) {
         let of_this = || {
             let pulls = block.pulls.iter();
             pulls.filter(|p| key(game, &p.gacha_type) == Some(wish_type.as_str()))
@@ -121,22 +124,56 @@ pub fn add_download(
         // Read only to where it was complete already: that stretch goes on.
         let goes_on = mark
             .is_some_and(|mark| of_this().any(|p| p.id.parse::<i64>().is_ok_and(|id| id <= mark)));
-        let from = if goes_on {
+        let mut from = if goes_on {
             span(of_this().map(|p| p.time.as_str())).map_or(reaches, |(oldest, _)| oldest)
         } else {
             reaches
         };
-        changed |= add(
-            tx,
-            account,
-            &Stretch {
-                wish_type: wish_type.clone(),
-                from,
-                to: now,
-            },
-        )?;
+        let mut gaps: Vec<i64> = download
+            .gaps
+            .iter()
+            .filter(|(wish, _)| wish == wish_type)
+            .map(|(_, at)| *at)
+            .collect();
+        gaps.sort_unstable();
+        // The other pulls of that second are in neither stretch: the record may belong between any two of them.
+        let ends = gaps.iter().map(|gap| gap.saturating_sub(1).min(now));
+        for (to, next) in ends.zip(&gaps).chain([(now, &i64::MAX)]) {
+            if from <= to {
+                changed |= add(
+                    tx,
+                    account,
+                    &Stretch {
+                        wish_type: wish_type.clone(),
+                        from,
+                        to,
+                    },
+                )?;
+            }
+            from = next.saturating_add(1);
+        }
     }
     Ok(changed)
+}
+
+/// The pools a file with pulls of `wish_types` has everything of. The ones that every tool reads are among them even
+/// when they have no pull; of the others nobody can tell whether they were asked for, or are called by another name.
+fn pools_in<'a>(game: Game, wish_types: impl Iterator<Item = &'a str>) -> Vec<&'static str> {
+    let with_pulls: HashSet<&str> = wish_types.filter_map(|t| key(game, t)).collect();
+    let every_tool_reads = |pool: Pool| {
+        matches!(
+            pool,
+            Pool::Character | Pool::Weapon | Pool::Standard | Pool::Bangboo
+        )
+    };
+    game.pools()
+        .iter()
+        .filter(|spec| {
+            with_pulls.contains(spec.wish_types[0])
+                || (with_pulls.len() > 1 && every_tool_reads(spec.pool))
+        })
+        .map(|spec| spec.wish_types[0])
+        .collect()
 }
 
 /// Everything between the first and the last pull of a file, or what the file says itself.
@@ -146,15 +183,13 @@ pub fn add_file(tx: &Transaction<'_>, account: i64, from: &FileAccount) -> Resul
     if stretches.is_empty()
         && let Some((from, to)) = span(file.pulls.iter().map(|p| p.time.as_str()))
     {
-        for pool in file.game.pools() {
-            let is_in = |p: &Pull| pool.wish_types.contains(&p.gacha_type.as_str());
-            if file.pulls.iter().any(is_in) {
-                stretches.push(Stretch {
-                    wish_type: pool.wish_types[0].into(),
-                    from,
-                    to,
-                });
-            }
+        let wish_types = file.pulls.iter().map(|p| p.gacha_type.as_str());
+        for wish_type in pools_in(file.game, wish_types) {
+            stretches.push(Stretch {
+                wish_type: wish_type.into(),
+                from,
+                to,
+            });
         }
     }
     let mut changed = false;
@@ -189,18 +224,19 @@ pub fn add_upgraded(tx: &Transaction<'_>, account: i64, game: Game) -> Result<()
         return Ok(());
     };
     let mut query = tx.prepare("SELECT DISTINCT wish_type FROM pulls WHERE account_id = ?1")?;
-    for wish_type in query.query_map([account], |r| r.get::<_, String>(0))? {
-        if let Some(wish_type) = key(game, &wish_type?) {
-            add(
-                tx,
-                account,
-                &Stretch {
-                    wish_type: wish_type.into(),
-                    from,
-                    to,
-                },
-            )?;
-        }
+    let wish_types: Vec<String> = query
+        .query_map([account], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for wish_type in pools_in(game, wish_types.iter().map(String::as_str)) {
+        add(
+            tx,
+            account,
+            &Stretch {
+                wish_type: wish_type.into(),
+                from,
+                to,
+            },
+        )?;
     }
     Ok(())
 }

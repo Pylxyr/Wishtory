@@ -13,6 +13,7 @@ mod schema;
 mod tests;
 
 pub use coverage::Stretch;
+pub use items::{Trust, copies_under_another_name};
 pub use merge::{Download, Said, Saved, SyncMarks, Ticket, second_copies};
 pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
 
@@ -91,9 +92,19 @@ pub struct SavedAccount {
 
 #[cfg(test)]
 impl SavedAccount {
-    /// What [`Db::load`] would return after saving `pulls` (oldest first) from the game.
+    /// What [`Db::load`] would return after saving `pulls` (oldest first) from the game, with nothing missing.
     pub fn of(names: &Names, game: Game, timezone: i32, pulls: &[Pull]) -> Self {
         let mut items: Vec<Item> = Vec::new();
+        let at = |pull: Option<&Pull>| clock::parse(&pull?.time);
+        let ends = at(pulls.first()).zip(at(pulls.last()));
+        let coverage = game.pools().iter().filter_map(|pool| {
+            Some(Stretch {
+                wish_type: pool.wish_types[0].into(),
+                from: ends?.0,
+                to: ends?.1,
+            })
+        });
+        let coverage = coverage.collect();
         let pulls = pulls
             .iter()
             .map(|pull| {
@@ -121,7 +132,7 @@ impl SavedAccount {
             timezone,
             items,
             pulls,
-            coverage: Vec::new(),
+            coverage,
         }
     }
 }
@@ -302,6 +313,7 @@ impl Db {
             },
             marks: SyncMarks::new(),
             empty: Vec::new(),
+            gaps: Vec::new(),
             read_at: clock::utc_now(),
             began: self.begin_download(),
         };
@@ -402,6 +414,16 @@ impl Db {
         Ok(query
             .query_row(params![game.as_str(), uid], |r| r.get(0))
             .optional()?)
+    }
+
+    /// Whether the game has told us the clock of an account. A file may have said another one.
+    pub fn knows_the_servers_clock(&self, game: Game, uid: &str) -> Result<bool, AppError> {
+        let conn = self.reader();
+        let mut query = conn.prepare_cached(
+            "SELECT EXISTS (SELECT * FROM pulls p JOIN accounts a ON a.id = p.account_id
+             WHERE a.game = ?1 AND a.uid = ?2 AND p.official > 0)",
+        )?;
+        Ok(query.query_row(params![game.as_str(), uid], |r| r.get(0))?)
     }
 
     /// Deletes an account and its pulls, after copying the history.

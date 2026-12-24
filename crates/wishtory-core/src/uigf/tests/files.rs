@@ -226,6 +226,195 @@ fn a_file_with_the_newest_pulls_first_keeps_the_order_they_were_made_in() {
 }
 
 #[test]
+fn a_file_with_one_wish_after_the_other_and_the_newest_first_keeps_the_order_too() {
+    // The first list ends before the last one begins, so the ends of the file say the opposite of what is true.
+    let of = |wish: &str, name: &str, time: &str| {
+        let mut row = row("", name, 3, time);
+        (row["gacha_type"], row["uigf_gacha_type"]) = (wish.into(), wish.into());
+        row
+    };
+    let rows = json!([
+        of("200", "Slingshot", SECOND),
+        of("200", "Raven Bow", SECOND),
+        of("200", "Cool Steel", "2024-01-04 03:04:05"),
+        of("301", "Magic Guide", "2024-02-06 03:04:05"),
+        of("301", "Debate Club", "2024-02-05 03:04:05"),
+        of("301", "Cool Steel", "2024-02-05 03:04:05"),
+    ]);
+    let expected = [
+        "Cool Steel",
+        "Raven Bow",
+        "Slingshot",
+        "Cool Steel",
+        "Debate Club",
+        "Magic Guide",
+    ];
+    let db = temp_db("wish-after-wish");
+    import(&db, &file_of("other", UID, &rows)).unwrap();
+    assert_eq!(names(&db, UID), expected);
+
+    // The same in a Paimon.moe file, where a wish may have been made only once.
+    let list = |rows: &[(&str, &str)]| {
+        let of = |(key, time): &(&str, &str)| json!({"type": "weapon", "id": key, "time": time, "pity": 1});
+        json!({"pulls": rows.iter().map(of).collect::<Vec<_>>()})
+    };
+    let file = json!({
+        "wish-uid": UID,
+        "wish-counter-standard": list(&[("slingshot", SECOND), ("raven_bow", SECOND)]),
+        "wish-counter-character-event": list(&[
+            ("magic_guide", "2024-02-06 03:04:05"),
+            ("debate_club", "2024-02-05 03:04:05"),
+            ("cool_steel", "2024-02-05 03:04:05"),
+        ]),
+    });
+    let db = temp_db("paimon-newest-first");
+    import(&db, &file.to_string()).unwrap();
+    assert_eq!(names(&db, UID), expected[1..]);
+}
+
+#[test]
+fn ids_that_fall_while_time_goes_on_do_not_turn_a_ten_pull_around() {
+    // A tool that numbers its list from the newest pull on.
+    let rows = json!([
+        row("4", "Magic Guide", 3, "2024-01-04 03:04:05"),
+        row("3", "Cool Steel", 3, SECOND),
+        row("2", "Raven Bow", 3, SECOND),
+        row("1", "Slingshot", 3, "2024-01-06 03:04:05"),
+    ]);
+    let expected = ["Magic Guide", "Cool Steel", "Raven Bow", "Slingshot"];
+    let db = temp_db("falling-ids");
+    let file = file_of("other", UID, &rows);
+    assert_eq!(import(&db, &file).unwrap().added, 4);
+    assert_eq!(names(&db, UID), expected);
+    assert_eq!(import(&db, &file).unwrap().added, 0);
+    // With the newest first as well, and after a file without ids.
+    let mut turned = rows.as_array().unwrap().clone();
+    turned.reverse();
+    let db = temp_db("falling-ids-2");
+    import(&db, &paimon(&["cool_steel", "raven_bow"])).unwrap();
+    let file = file_of("other", UID, &json!(turned));
+    assert_eq!(import(&db, &file).unwrap().added, 2);
+    assert_eq!(names(&db, UID), expected);
+}
+
+#[test]
+fn a_file_that_does_not_name_its_clock_is_on_the_servers() {
+    // Saved from a tool that writes the times of an American account on Asia's clock, and says so.
+    let uid = "600000009";
+    let on_asias = |rows: &Value| file_of("other", uid, rows);
+    let (first, later) = ("2024-01-06 03:04:05", "2024-01-08 03:04:05");
+    let times = |db: &Db| -> Vec<String> {
+        let pulls = db.pulls_for("hk4e", uid).unwrap();
+        pulls.into_iter().map(|p| p.time).collect()
+    };
+    // Two pulls on the server's own clock, thirteen hours behind: the saved one or another, and a new one.
+    for (tag, known) in [
+        ("known", "2024-01-05 14:04:05"),
+        ("other", "2024-01-05 13:00:00"),
+    ] {
+        let new = "2024-01-07 14:04:05";
+        let list = json!([
+            row("", "Cool Steel", 3, known),
+            row("", "Raven Bow", 3, new)
+        ]);
+        let mut unstated: Value = serde_json::from_str(&file_of("third", uid, &list)).unwrap();
+        unstated["hk4e"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("timezone");
+        let paimon = json!({"wish-uid": uid, "wish-counter-character-event": {"pulls": [
+            {"type": "weapon", "code": "301", "id": "cool_steel", "time": known, "pity": 1},
+            {"type": "weapon", "code": "301", "id": "raven_bow", "time": new, "pity": 1},
+        ]}});
+        for (kind, file) in [("uigf", unstated), ("paimon", paimon)] {
+            let db = temp_db(&format!("unnamed-clock-{tag}-{kind}"));
+            import(&db, &on_asias(&json!([row("", "Cool Steel", 3, first)]))).unwrap();
+            let added = import(&db, &file.to_string()).unwrap().added;
+            let expected = if tag == "known" {
+                vec![first, later]
+            } else {
+                vec!["2024-01-06 02:00:00", first, later]
+            };
+            assert_eq!(
+                (added, times(&db)),
+                (
+                    expected.len() - 1,
+                    expected.iter().map(ToString::to_string).collect()
+                ),
+                "{tag} {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
+    let db = temp_db("both-names");
+    let with_id = |mut row: Value| {
+        row["item_id"] = "10009998".into();
+        row
+    };
+    // One tool has only the Japanese name, the next the id with the English one, and the third the id with the
+    // Japanese one.
+    let first = json!([
+        row("", "新しい英雄", 5, SECOND),
+        row("", "新しい英雄", 5, SECOND)
+    ]);
+    let second = with_id(row("", "Brand New Hero", 5, SECOND));
+    let third = with_id(row("", "新しい英雄", 5, SECOND));
+    import(&db, &file_of("one", UID, &first)).unwrap();
+    import(&db, &file_of("two", UID, &json!([second, second]))).unwrap();
+    assert_eq!(names(&db, UID).len(), 4, "nobody can tell yet");
+    import(&db, &file_of("three", UID, &json!([third, third]))).unwrap();
+    assert_eq!(names(&db, UID).len(), 2);
+    for row in [&first, &json!([second, second]), &json!([third, third])] {
+        assert_eq!(import(&db, &file_of("again", UID, row)).unwrap().added, 0);
+    }
+    assert_eq!(names(&db, UID).len(), 2);
+}
+
+#[test]
+fn a_pull_our_own_file_has_under_two_names_is_saved_once() {
+    // Saved while nobody knew the item: once as another tool calls it, and once as the game does.
+    let a = temp_db("two-names-a");
+    let japanese = json!([
+        row("", "Cool Steel", 3, SECOND),
+        row("", "新しい英雄", 5, SECOND),
+        row("", "新しい英雄", 5, SECOND),
+    ]);
+    import(&a, &file_of("other", UID, &japanese)).unwrap();
+    let game = [
+        from_the_game("1704394800000000101", "Cool Steel", 3),
+        from_the_game("1704394800000000102", "Brand New Hero", 5),
+        from_the_game("1704394800000000103", "Brand New Hero", 5),
+    ];
+    a.merge("hk4e", UID, 8, &game).unwrap();
+    assert_eq!(names(&a, UID).len(), 5);
+    let (file, _) = export(&a, ExportFormat::Uigf4, None, None).unwrap();
+
+    // The catalog knows it by now.
+    let mut catalog = Catalog::bundled();
+    let jean = catalog.items.iter().find(|i| i.name == "Jean").unwrap();
+    let mut hero = jean.clone();
+    (hero.id, hero.name) = ("10009998".into(), "Brand New Hero".into());
+    (hero.aliases, hero.paimon_key) = (vec!["新しい英雄".into()], None);
+    catalog.items.push(hero);
+    let b = Db::open_with(&path_of("two-names-b"), Arc::new(catalog.clone())).unwrap();
+    let summary = import(&b, &file).unwrap();
+    assert_eq!((summary.added, summary.skipped), (3, 2));
+    assert_eq!(
+        names(&b, UID),
+        ["Cool Steel", "Brand New Hero", "Brand New Hero"]
+    );
+    // And where it was saved is no other history.
+    a.use_catalog(Arc::new(catalog)).unwrap();
+    let all = |db: &Db| format!("{:?}", db.pulls_for("hk4e", UID).unwrap());
+    assert_eq!(all(&a), all(&b));
+    assert_eq!(import(&a, &file).unwrap().added, 0);
+    assert_eq!(all(&a), all(&b));
+}
+
+#[test]
 fn ids_a_spreadsheet_rounded_do_not_lose_a_ten_pull() {
     // The last digits are gone, so all ten have one id. Each is still a pull.
     let items = ["Cool Steel", "Raven Bow", "Slingshot", "Magic Guide"];
@@ -253,6 +442,32 @@ fn ids_a_spreadsheet_rounded_do_not_lose_a_ten_pull() {
         .collect();
     assert_eq!(db.merge("hk4e", UID, 8, &real).unwrap(), 0);
     assert_eq!(names(&db, UID).len(), 10);
+}
+
+#[test]
+fn two_of_one_weapon_under_one_rounded_id_are_two_pulls() {
+    // Kept as floating-point numbers, ids a few steps apart are one. Nothing else in the file has it.
+    for rounded in ["1704394800000000256", "1704394800000000000"] {
+        let db = temp_db(&format!("rounded-{rounded}"));
+        let rows = json!([
+            row(rounded, "Cool Steel", 3, SECOND),
+            row(rounded, "Cool Steel", 3, SECOND),
+        ]);
+        let summary = import(&db, &file_of("other", UID, &rows)).unwrap();
+        assert_eq!((summary.added, summary.skipped), (2, 0), "{rounded}");
+        // Among whole ids one that looks like this is only one in a hundred, and a pull really is listed twice.
+        let db = temp_db(&format!("whole-{rounded}"));
+        let rows = json!([
+            row(rounded, "Cool Steel", 3, SECOND),
+            row("1704394800000000301", "Raven Bow", 3, SECOND),
+            row("1704394800000000302", "Slingshot", 3, SECOND),
+            row(rounded, "Cool Steel", 3, SECOND),
+            row("1704394800000000301", "Raven Bow", 3, SECOND),
+            row("1704394800000000302", "Slingshot", 3, SECOND),
+        ]);
+        let summary = import(&db, &file_of("other", UID, &rows)).unwrap();
+        assert_eq!((summary.added, summary.skipped), (3, 3), "{rounded}");
+    }
 }
 
 #[test]

@@ -1,600 +1,1176 @@
-//! Random histories, sent through every source in random order: an older version's file and its exports, Paimon.moe,
-//! files of other tools, the game itself, and items the catalog learns only later. Whatever the order, each pull is
-//! there once, in its place, with its rarity, and no stretch counts as complete in which one is missing.
+//! Random histories, sent through every source in random order: a history of an older version and its exports,
+//! Paimon.moe, files of several tools, the game itself with wishes and records that fail, our own exports, items the
+//! catalog learns only later, and in between a restart, a cleared history or a safety copy brought back.
+//!
+//! What has to hold after every step, whatever the order was:
+//!
+//! * Every pull a source has given and nobody removed is there once. Only an item nobody knows yet may be there once
+//!   for each of its names.
+//! * There is no row that no source has given.
+//! * A pull keeps its time, its wish, its item and its rarity, and an id the game gave it stays.
+//! * The pulls of a second are in the order they were made in.
+//! * No stretch of time is called complete in which a pull is missing.
+//! * What the app says for certain about a counter, a result or a guarantee is what really happened.
+//! * The same file once more changes nothing, and nothing touches the other account.
+//!
+//! After one complete file and one refresh, everything is known, no source has anything to add, and our own file is the
+//! same history on another PC.
+
+mod sources;
+mod world;
 
 use super::*;
-use crate::{catalog::CatalogItem, models::shared_wish_type, uigf};
-use serde_json::{Value, json};
+use crate::{
+    analysis::{Analysis, GameData},
+    catalog::BannerSet,
+    models::is_rerun_gacha_type,
+    rules::RuleSet,
+    uigf,
+};
+use sources::{Format, Ids, Tool, Whose};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::LazyLock,
+    fmt::Write as _,
+    sync::{
+        LazyLock,
+        atomic::{AtomicU64, AtomicUsize},
+    },
 };
+use world::{Counter, DAY, LEARNED, Made, Random, TODAY, WORLDS, World, bundled};
 
-const UID: &str = "800000009";
-const ZONE: i32 = 8;
-const DAY: i64 = 86_400;
+/// From one moment to another, both included. Every pull of a second is in it or none.
+type Span = (i64, i64);
 
-/// Small and repeatable: a failing history is found again by its number.
-struct Random(u64);
+/// What a version up to 0.8.1 had been given.
+#[derive(Debug, Clone, Copy)]
+struct Older {
+    file: Span,
+    game: Span,
+    language: usize,
+    first_versions: bool,
+}
 
-impl Random {
+#[derive(Debug, Clone, Copy)]
+enum Removal {
+    Clear,
+    Account,
+    /// Of somebody else, which must not disturb this one.
+    Other,
+    /// Brings back one of the safety copies there are.
+    Restore(usize),
+}
+
+/// One thing that happens, with everything it needs, so that a failing history can be made smaller.
+#[derive(Debug, Clone)]
+enum Step {
+    Upgrade {
+        version: u32,
+        had: Older,
+    },
+    OlderExport(Older),
+    Paimon {
+        span: Span,
+        newest_first: bool,
+    },
+    Tool {
+        span: Span,
+        tool: Tool,
+    },
+    Refresh {
+        full: bool,
+        fails: Option<usize>,
+        unreadable: Option<i64>,
+    },
+    /// Something is removed while a download runs.
+    Overtaken(Removal),
+    Remove(Removal),
+    Learn,
+    Restart,
+    Export,
+    ImportOwn(usize),
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    world: usize,
+    uid: &'static str,
+    /// How long the game's server keeps a pull.
+    keeps: i64,
+    made: Vec<Made>,
+    /// With the moment of each, on the server's clock.
+    steps: Vec<(i64, Step)>,
+}
+
+impl Case {
     fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
-    }
-
-    fn below(&mut self, end: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        usize::try_from((self.0 >> 32) % end as u64).unwrap()
-    }
-
-    fn chance(&mut self, percent: usize) -> bool {
-        self.below(100) < percent
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[self.below(from.len())]
-    }
-}
-
-struct Thing {
-    id: &'static str,
-    key: &'static str,
-    rank: u8,
-    kind: &'static str,
-    /// In English, Japanese and Chinese.
-    names: [&'static str; 3],
-    /// The catalog this version came with does not have it.
-    new: bool,
-}
-
-const fn thing(
-    id: &'static str,
-    key: &'static str,
-    rank: u8,
-    names: [&'static str; 3],
-    new: bool,
-) -> Thing {
-    Thing {
-        id,
-        key,
-        rank,
-        kind: if id.len() > 5 { "Character" } else { "Weapon" },
-        names,
-        new,
-    }
-}
-
-const THINGS: [Thing; 9] = [
-    thing(
-        "11301",
-        "cool_steel",
-        3,
-        ["Cool Steel", "冷刃", "冷刃"],
-        false,
-    ),
-    thing(
-        "15304",
-        "slingshot",
-        3,
-        ["Slingshot", "弾弓", "弹弓"],
-        false,
-    ),
-    thing(
-        "15301",
-        "raven_bow",
-        3,
-        ["Raven Bow", "鴉羽の弓", "鸦羽弓"],
-        false,
-    ),
-    thing(
-        "11401",
-        "favonius_sword",
-        4,
-        ["Favonius Sword", "西風剣", "西风剑"],
-        false,
-    ),
-    thing("10000003", "jean", 5, ["Jean", "ジン", "琴"], false),
-    thing(
-        "10000016",
-        "diluc",
-        5,
-        ["Diluc", "ディルック", "迪卢克"],
-        false,
-    ),
-    thing(
-        "10009998",
-        "brand_new_hero",
-        5,
-        ["Brand New Hero", "新しい英雄", "新英雄"],
-        true,
-    ),
-    thing(
-        "10009999",
-        "other_new_hero",
-        4,
-        ["Other New Hero", "別の英雄", "另一英雄"],
-        true,
-    ),
-    thing(
-        "11999",
-        "brand_new_blade",
-        4,
-        ["Brand New Blade", "新しい刃", "新刃"],
-        true,
-    ),
-];
-
-/// A pull as it happened.
-#[derive(Clone, Copy)]
-struct Made {
-    /// On the server's clock.
-    at: i64,
-    wish: &'static str,
-    thing: usize,
-    id: i64,
-}
-
-impl Made {
-    fn thing(&self) -> &'static Thing {
-        &THINGS[self.thing]
-    }
-
-    fn pool(&self) -> &'static str {
-        if self.wish == "400" { "301" } else { self.wish }
-    }
-
-    fn pull(&self, language: usize) -> Pull {
-        let thing = self.thing();
-        Pull {
-            id: self.id.to_string(),
-            game: "hk4e".into(),
-            uid: UID.into(),
-            gacha_type: self.wish.into(),
-            gacha_id: String::new(),
-            item_id: String::new(),
-            name: thing.names[language].into(),
-            item_type: thing.kind.into(),
-            rank_type: thing.rank,
-            time: clock::format(self.at),
-            lang: ["en-us", "ja-jp", "zh-cn"][language].into(),
-            count: 1,
-        }
-    }
-}
-
-/// Fifteen months of pulls up to now, oldest first: single ones and ten-pulls, often with one weapon several times.
-fn history(random: &mut Random, now: i64) -> Vec<Made> {
-    let mut made = Vec::new();
-    let mut at = now - 450 * DAY + i64::try_from(random.below(1_000_000)).unwrap();
-    let mut number = 0;
-    while at < now {
-        let wish = *random.pick(&["301", "301", "400", "302", "200"]);
-        for _ in 0..if random.chance(40) { 10 } else { 1 } {
-            number += 1 + i64::try_from(random.below(9)).unwrap();
-            let thing = match random.below(100) {
-                0..70 => random.below(3),
-                70..85 => 3,
-                85..90 => 4 + random.below(2),
-                _ => 6 + random.below(3),
-            };
-            // The game's numbers begin with a moment up to an hour before the pull, in seconds of UTC.
-            let utc = at - i64::from(ZONE) * 3_600;
-            made.push(Made {
-                at,
-                wish,
-                thing,
-                id: (utc - utc.rem_euclid(3_600)) * 1_000_000_000 + number,
-            });
-        }
-        at += match random.below(4) {
-            0 => 1,
-            1 => 600,
-            _ => i64::try_from(random.below(20)).unwrap() * DAY + 3_600,
+        let random = &mut Random::new(seed);
+        let number = random.below(WORLDS.len() + 2).saturating_sub(2); // Genshin has the most sources
+        let world = &WORLDS[number];
+        let uid = *random.pick(match world.game {
+            Game::Nap => &["1300000012", "1000000012", "1500000012"],
+            _ => &["800000009", "600000009", "700000009"],
+        });
+        let days = 200 + random.upto(700);
+        let from = *TODAY - days * DAY + random.upto(DAY);
+        let beginner = random.chance(50);
+        let made = world.history(random, from, world.game.server_zone(uid), beginner);
+        let mut case = Self {
+            world: number,
+            uid,
+            keeps: *random.pick(&[180, 365]) * DAY,
+            made,
+            steps: Vec::new(),
         };
+        let mut at = from + random.upto(days) * DAY;
+        if random.chance(50) {
+            let had = older(random, from, at, world);
+            let version = u32::try_from(random.below(6)).unwrap();
+            case.steps.push((at, Step::Upgrade { version, had }));
+        }
+        for _ in 0..6 + random.below(14) {
+            at = (at + random.upto(60) * DAY).min(*TODAY);
+            let step = case.step(random, from, at);
+            case.steps.push((at, step));
+        }
+        case
     }
-    made
+
+    fn step(&self, random: &mut Random, from: i64, at: i64) -> Step {
+        let world = &WORLDS[self.world];
+        let is_genshin = world.game == Game::Hk4e;
+        let removal = |random: &mut Random| match random.below(6) {
+            0 => Removal::Clear,
+            1 => Removal::Account,
+            2 => Removal::Other,
+            _ => Removal::Restore(random.below(4)),
+        };
+        match random.below(100) {
+            0..4 => Step::OlderExport(older(random, from, at, world)),
+            4..18 if is_genshin => Step::Paimon {
+                span: span(random, from, at),
+                newest_first: random.chance(30),
+            },
+            4..45 => Step::Tool {
+                span: span(random, from, at),
+                tool: tool(random, world, world.game.server_zone(self.uid)),
+            },
+            45..73 => {
+                let listed = part(&self.made, (at - self.keeps, at));
+                let unreadable = random.chance(10) && !listed.is_empty();
+                Step::Refresh {
+                    full: random.chance(20),
+                    fails: random
+                        .chance(15)
+                        .then(|| random.below(world.game.pools().len())),
+                    unreadable: unreadable.then(|| random.pick(&listed).id),
+                }
+            }
+            73..77 => Step::Overtaken(removal(random)),
+            77..83 => Step::Remove(removal(random)),
+            83..87 => Step::Learn,
+            87..91 => Step::Restart,
+            91..96 => Step::Export,
+            _ => Step::ImportOwn(random.below(4)),
+        }
+    }
 }
 
-/// The pulls between two moments. Every pull of a second is in it or none.
-fn part(made: &[Made], from: i64, to: i64) -> Vec<Made> {
+fn span(random: &mut Random, from: i64, at: i64) -> Span {
+    let long = (at - from).max(1);
+    match random.below(4) {
+        0 => (from, at),
+        1 => (at - random.upto(long), at),
+        2 => (from, from + random.upto(long)),
+        _ => {
+            let begin = from + random.upto(long);
+            (begin, (begin + random.upto(long)).min(at))
+        }
+    }
+}
+
+fn older(random: &mut Random, from: i64, at: i64, world: &World) -> Older {
+    let none = (0, -1);
+    let (file, game) = match (world.game, random.below(4)) {
+        (Game::Hk4e, 0) => (span(random, from, at), none),
+        (Game::Hk4e, 1 | 2) => (span(random, from, at), span(random, from, at)),
+        _ => (none, span(random, from, at)),
+    };
+    Older {
+        file,
+        game,
+        language: if random.chance(50) {
+            0
+        } else {
+            random.below(15)
+        },
+        first_versions: random.chance(30),
+    }
+}
+
+fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
+    let format = if world.game != Game::Nap && random.chance(30) {
+        Format::Older
+    } else {
+        Format::Uigf4
+    };
+    let ids = *random.pick(&[
+        Ids::Real,
+        Ids::Real,
+        Ids::Counted,
+        Ids::CountedDown,
+        Ids::Missing,
+        Ids::Zero,
+        Ids::Float,
+        Ids::Digits15,
+    ]);
+    Tool {
+        format,
+        ids,
+        newest_first: random.chance(40),
+        language: if random.chance(40) {
+            0
+        } else {
+            random.below(15)
+        },
+        item_ids: random.chance(50),
+        zone: *random.pick(&[Some(zone), Some(zone), Some(8), None]),
+        // With any other ids nobody can tell two listings of a pull from two pulls.
+        twice: ids == Ids::Real && random.chance(20),
+    }
+}
+
+fn part(made: &[Made], (from, to): Span) -> Vec<Made> {
     let is_in = |m: &&Made| (from..=to).contains(&m.at);
     made.iter().filter(is_in).copied().collect()
 }
 
-static BUNDLED: LazyLock<Arc<Catalog>> = LazyLock::new(|| Arc::new(Catalog::bundled()));
-
-/// The next catalog, which knows the new items.
-static LEARNED: LazyLock<Arc<Catalog>> = LazyLock::new(|| {
-    let mut catalog = Catalog::bundled();
-    for thing in THINGS.iter().filter(|t| t.new) {
-        catalog.items.push(CatalogItem {
-            game: "hk4e".into(),
-            id: thing.id.into(),
-            name: thing.names[0].into(),
-            aliases: thing.names[1..].iter().map(|n| (*n).into()).collect(),
-            rarity: thing.rank,
-            kind: thing.kind.to_lowercase(),
-            traits: BTreeMap::new(),
-            paimon_key: Some(thing.key.into()),
-        });
-    }
-    Arc::new(catalog)
-});
-
-/// A Paimon.moe backup, with the counters it shows.
-fn paimon(made: &[Made]) -> String {
-    let mut root = json!({"wish-uid": UID});
-    for (collection, pool) in [
-        ("standard", "200"),
-        ("character-event", "301"),
-        ("weapon-event", "302"),
-    ] {
-        let (mut fives, mut fours) = (0, 0);
-        let rows: Vec<Value> = made
-            .iter()
-            .filter(|m| m.pool() == pool)
-            .map(|m| {
-                (fives, fours) = (fives + 1, fours + 1);
-                let pity = match m.thing().rank {
-                    5 => std::mem::take(&mut fives),
-                    4 => std::mem::take(&mut fours),
-                    _ => 1,
-                };
-                json!({"type": m.thing().kind.to_lowercase(), "code": m.wish, "id": m.thing().key,
-                       "time": clock::format(m.at), "pity": pity})
-            })
-            .collect();
-        root[format!("wish-counter-{collection}")] = json!({"pulls": rows});
-    }
-    root.to_string()
+/// What the sources said about the pulls that should be saved now, by the numbers the game gave them.
+#[derive(Clone, Default)]
+struct Known {
+    seen: BTreeSet<i64>,
+    /// Those whose number was in a source.
+    numbered: BTreeSet<i64>,
+    /// Those whose exact wish type was in a source; most files know no rerun channels.
+    channelled: BTreeSet<i64>,
+    /// Seconds of which the game sent some pulls and one that nobody could read. Their order is only sure when every
+    /// pull has its number.
+    torn: BTreeSet<i64>,
+    /// Older versions did not say what is missing between their first pull and their last: what no source had, and the
+    /// new items of a Paimon.moe file, which they left out without a word.
+    left_out: BTreeSet<i64>,
+    /// The other account, as text.
+    other: Option<String>,
 }
 
-/// What an older version saved of a Paimon.moe file: with ids of its own, and without the items it did not know,
-/// which it did not even count. The first versions counted through a whole wish, later ones through a second.
-fn as_older_versions_read_paimon(made: &[Made], first_versions: bool) -> Vec<Pull> {
-    let mut places: HashMap<(&str, i64), usize> = HashMap::new();
-    let known = made.iter().filter(|m| !m.thing().new);
-    known
-        .map(|m| {
-            let mut pull = m.pull(0);
-            let second = if first_versions { 0 } else { m.at };
-            let place = places.entry((m.pool(), second)).or_default();
-            pull.id = if first_versions {
-                format!("pmoe-{}-{place}", m.pool())
-            } else {
-                pull_id::own(Game::Hk4e, UID, m.wish, &pull.time, *place)
-            };
-            *place += 1;
-            pull
-        })
-        .collect()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Ids {
-    Real,
-    /// From 1 in every wish.
-    Counted,
-    Missing,
-}
-
-/// A file of another tool, with Chinese names and item ids.
-fn of_another_tool(made: &[Made], ids: Ids, newest_first: bool) -> String {
-    let mut counters: HashMap<&str, usize> = HashMap::new();
-    let mut rows: Vec<Value> = made
-        .iter()
-        .map(|m| {
-            let counter = counters.entry(m.pool()).or_default();
-            *counter += 1;
-            json!({
-                "id": match ids {
-                    Ids::Real => m.id.to_string(),
-                    Ids::Counted => counter.to_string(),
-                    Ids::Missing => String::new(),
-                },
-                "gacha_type": m.wish, "uigf_gacha_type": m.pool(), "item_id": m.thing().id,
-                "name": m.thing().names[2], "item_type": m.thing().kind, "rank_type": m.thing().rank.to_string(),
-                "time": clock::format(m.at), "count": "1"
-            })
-        })
-        .collect();
-    if newest_first {
-        rows.reverse();
-    }
-    json!({
-        "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.0"},
-        "hk4e": [{"uid": UID, "timezone": ZONE, "lang": "zh-cn", "list": rows}]
-    })
-    .to_string()
-}
-
-/// What version 0.8.1 wrote for the rows it had: every one of them, in its order.
-fn older_export(rows: &[Pull]) -> String {
-    let list: Vec<Value> = rows
-        .iter()
-        .map(|p| {
-            json!({
-                "id": p.id, "gacha_type": p.gacha_type, "uigf_gacha_type": if p.gacha_type == "400" { "301" } else { &p.gacha_type },
-                "item_id": p.item_id, "name": p.name, "item_type": p.item_type, "rank_type": p.rank_type.to_string(),
-                "time": p.time, "lang": p.lang, "count": "1", "gacha_id": ""
-            })
-        })
-        .collect();
-    json!({
-        "info": {"export_timestamp": 1, "export_app": "Wishtory", "export_app_version": "0.8.1", "version": "v4.2"},
-        "hk4e": [{"uid": UID, "timezone": ZONE, "lang": "ja-jp", "list": list}]
-    })
-    .to_string()
-}
-
-/// A refresh at `now`, as `fetch.rs` does one: back to the mark, or as far as the server goes.
-fn refresh(db: &Db, made: &[Made], now: i64, keeps: i64) {
-    let marks = db.sync_marks(Game::Hk4e, UID).unwrap();
-    let listed = part(made, now - keeps, now);
-    let mut pulls = Vec::new();
-    let (mut new_marks, mut empty) = (SyncMarks::new(), Vec::new());
-    for pool in ["301", "302", "200", "500", "100"] {
-        let mut newest_first: Vec<&Made> = listed.iter().filter(|m| m.pool() == pool).collect();
-        newest_first.sort_by_key(|m| std::cmp::Reverse(m.id));
-        let Some(newest) = newest_first.first() else {
-            empty.push(pool.to_owned());
-            continue;
-        };
-        new_marks.insert(pool.into(), newest.id.to_string());
-        let mark: Option<i64> = marks.get(pool).map(|id| id.parse().unwrap());
-        for page in newest_first.chunks(20) {
-            pulls.extend(page.iter().map(|m| m.pull(0)));
-            if mark.is_some_and(|mark| page.iter().any(|m| m.id <= mark)) {
-                break;
-            }
+impl Known {
+    fn of(made: &[Made], numbered: bool, channelled: bool) -> Self {
+        let ids = |when: bool| made.iter().filter(move |_| when).map(|m| m.id).collect();
+        Self {
+            seen: ids(true),
+            numbered: ids(numbered),
+            channelled: ids(channelled),
+            ..Self::default()
         }
     }
-    if pulls.is_empty() {
-        return; // the app says that there is nothing
+
+    fn join(&mut self, other: &Self) {
+        self.seen.extend(&other.seen);
+        self.numbered.extend(&other.numbered);
+        self.channelled.extend(&other.channelled);
+        self.left_out.extend(&other.left_out);
+        self.torn.extend(&other.torn);
     }
-    let account = AccountPulls {
-        game: Game::Hk4e,
-        uid: UID.into(),
-        tz: ZONE,
-        pulls,
-    };
-    let download = Download {
-        empty,
-        read_at: now - i64::from(ZONE) * 3_600,
-        ..Download::of(db, account, &new_marks)
-    };
-    db.save_download(&download).unwrap();
 }
 
-type Row = (String, String, String, u8);
-
-fn saved_rows(db: &Db) -> Vec<Row> {
-    let pulls = db.pulls_for("hk4e", UID).unwrap();
-    let row = |p: Pull| {
-        let wish = shared_wish_type("hk4e", &p.gacha_type).to_owned();
-        (p.time, wish, p.item_id, p.rank_type)
-    };
-    pulls.into_iter().map(row).collect()
+/// The rule that was broken, and how.
+struct Broken {
+    rule: &'static str,
+    how: String,
 }
 
-fn expected_rows<'a>(made: impl Iterator<Item = &'a Made>) -> Vec<Row> {
-    let row = |m: &Made| {
-        let thing = m.thing();
-        (
-            clock::format(m.at),
-            m.pool().to_owned(),
-            thing.id.to_owned(),
-            thing.rank,
-        )
-    };
-    made.map(row).collect()
+fn broken<T>(rule: &'static str, how: impl Into<String>) -> Result<T, Broken> {
+    Err(Broken {
+        rule,
+        how: how.into(),
+    })
 }
 
-/// One history, sent through a random selection of everything. Returns what was done, for the message of a failure.
-fn play(seed: u64, folder: &Folder) -> Result<(), String> {
-    let mut random = Random::new(seed);
-    let now = clock::utc_now() + i64::from(ZONE) * 3_600;
-    let made = history(&mut random, now);
-    let mut log = vec![format!("{} pulls", made.len())];
-    // Which pulls any source has had; the ones an older version left out have to come from another source.
-    let mut seen: BTreeSet<i64> = BTreeSet::new();
-    let moment = |random: &mut Random| now - i64::try_from(random.below(480)).unwrap() * DAY;
-    let stretch = |random: &mut Random| {
-        let (a, b) = (moment(random), moment(random));
-        part(
-            &made,
-            a.min(b),
-            if random.chance(50) { now } else { a.max(b) },
-        )
-    };
+impl From<AppError> for Broken {
+    fn from(e: AppError) -> Self {
+        Self {
+            rule: "nothing fails",
+            how: e.to_string(),
+        }
+    }
+}
 
-    // The history of an older version: from Paimon.moe, and again from a game in Japanese.
-    let (first, second) = (stretch(&mut random), stretch(&mut random));
-    let mut older = as_older_versions_read_paimon(&first, random.chance(30));
-    older.extend(second.iter().map(|m| m.pull(1)));
-    older.sort_by(|a, b| {
-        let key = |p: &Pull| (p.time.clone(), pull_id::place(&p.id));
-        key(a)
-            .cmp(&key(b))
-            .then_with(|| pull_id::order(&a.id).cmp(&pull_id::order(&b.id)))
-    });
-    let older_has: Vec<i64> = {
-        let known = first.iter().filter(|m| !m.thing().new);
-        known.chain(&second).map(|m| m.id).collect()
-    };
-    let upgraded = random.chance(50) && !older.is_empty();
-    if upgraded {
-        log.push(format!("upgrade of {} rows", older.len()));
-        old_file(folder, 5, &older);
-        Connection::open(folder.file())
-            .unwrap()
-            .execute("UPDATE accounts SET timezone = 8", [])
+const OTHER: &str = "800000123";
+
+struct Play<'a> {
+    case: &'a Case,
+    whose: Whose,
+    counters: Vec<Counter>,
+    folder: &'a Folder,
+    /// `None` only while it is opened again.
+    db: Option<Db>,
+    learned: bool,
+    known: Known,
+    /// What is in each safety copy.
+    copies: HashMap<String, Known>,
+    /// Everything that was imported, with what it holds, and our own files.
+    files: Vec<(String, Known)>,
+    exports: Vec<(String, Known)>,
+    /// How often everything was known that is needed to compare the counters, and how often not.
+    compared: (usize, usize),
+}
+
+impl<'a> Play<'a> {
+    fn new(case: &'a Case, folder: &'a Folder) -> Self {
+        let world = &WORLDS[case.world];
+        Self {
+            case,
+            whose: Whose {
+                world,
+                uid: case.uid,
+                zone: world.game.server_zone(case.uid),
+            },
+            counters: world.counted(&case.made),
+            folder,
+            db: None,
+            learned: false,
+            known: Known::default(),
+            copies: HashMap::new(),
+            files: Vec::new(),
+            exports: Vec::new(),
+            compared: (0, 0),
+        }
+    }
+
+    fn db(&self) -> &Db {
+        self.db.as_ref().unwrap()
+    }
+
+    fn game(&self) -> Game {
+        self.whose.world.game
+    }
+
+    fn open(&mut self) -> Result<(), Broken> {
+        self.db = None;
+        let catalog = if self.learned {
+            LEARNED.clone()
+        } else {
+            bundled()
+        };
+        let db = Db::open_with(&self.folder.file(), catalog)?;
+        db.conn()
+            .execute_batch("PRAGMA synchronous = OFF;")
             .unwrap();
-        seen.extend(&older_has);
+        self.db = Some(db);
+        Ok(())
     }
-    let mut catalog = BUNDLED.clone();
-    let open = |catalog: &Arc<Catalog>| Db::open_with(&folder.file(), catalog.clone()).unwrap();
-    let mut db = open(&catalog);
-    // Where an older version left pulls out, nothing says so.
-    let mut has_left_out = upgraded;
-    let mut last_refresh = now - 440 * DAY;
-    // How far back the server goes. A pull it once forgot never comes back.
-    let keeps = i64::try_from(185 + random.below(200)).unwrap() * DAY;
 
-    for _ in 0..3 + random.below(6) {
-        match random.below(8) {
-            0 if !older.is_empty() => {
-                log.push("export of the older version".into());
-                uigf::import(&db, &older_export(&older)).unwrap();
-                seen.extend(&older_has);
-                has_left_out = true;
-            }
-            1 => {
-                let made = stretch(&mut random);
-                log.push(format!("Paimon.moe, {} pulls", made.len()));
-                uigf::import(&db, &paimon(&made)).unwrap();
-                seen.extend(made.iter().map(|m| m.id));
-            }
-            2 | 3 => {
-                let made = stretch(&mut random);
-                let ids = *random.pick(&[Ids::Real, Ids::Counted, Ids::Missing]);
-                log.push(format!("another tool, {} pulls, ids {ids:?}", made.len()));
-                if !made.is_empty() {
-                    uigf::import(&db, &of_another_tool(&made, ids, random.chance(50))).unwrap();
-                }
-                seen.extend(made.iter().map(|m| m.id));
-            }
-            4 | 5 => {
-                let days = i64::try_from(random.below(300)).unwrap();
-                last_refresh = (last_refresh + days * DAY).min(now);
-                log.push(format!("refresh {} days ago", (now - last_refresh) / DAY));
-                refresh(&db, &made, last_refresh, keeps);
-                let listed = part(&made, last_refresh - keeps, last_refresh);
-                seen.extend(listed.iter().map(|m| m.id));
-            }
-            6 => {
-                log.push("catalog update".into());
-                catalog = LEARNED.clone();
-                db.use_catalog(catalog.clone()).unwrap();
-            }
-            _ => {
-                log.push("restart".into());
-                drop(db);
-                db = open(&catalog);
-            }
-        }
+    /// Everything that is saved of an account, as text.
+    fn text_of(&self, uid: &str) -> String {
+        format!(
+            "{:?}",
+            self.db().pulls_for(self.game().as_str(), uid).unwrap()
+        )
     }
-    db.use_catalog(LEARNED.clone()).unwrap();
-    let fail = |what: &str, rows: &[Row], expected: &[Row]| {
-        let at = rows.iter().zip(expected).position(|(a, b)| a != b);
-        let at = at.unwrap_or(rows.len().min(expected.len()));
-        let around = |rows: &[Row]| {
-            let near = rows.iter().skip(at.saturating_sub(3)).take(14);
-            near.map(|r| format!("  {r:?}"))
-                .collect::<Vec<_>>()
-                .join("\n")
+
+    fn all(&mut self) -> Result<(usize, usize), Broken> {
+        let mut steps = &self.case.steps[..];
+        if let Some(((at, Step::Upgrade { version, had }), rest)) = steps.split_first() {
+            self.upgrade(*at, *version, had)?;
+            steps = rest;
+        } else {
+            self.open()?;
+        }
+        let is_known = |m: &&Made| !self.whose.world.things[m.thing].new;
+        let Some(first) = self.case.made.iter().find(is_known) else {
+            return Ok((0, 0));
         };
-        Err(format!(
-            "history {seed}: {what}\n{}\nsaved {}:\n{}\nmade {}:\n{}",
-            log.join("; "),
-            rows.len(),
-            around(rows),
-            expected.len(),
-            around(expected)
-        ))
-    };
-    let expected = expected_rows(made.iter().filter(|m| seen.contains(&m.id)));
-    let rows = saved_rows(&db);
-    let sorted = |rows: &[Row]| {
-        let mut rows = rows.to_vec();
-        rows.sort();
-        rows
-    };
-    if sorted(&rows) != sorted(&expected) {
-        return fail("not every pull once", &sorted(&rows), &sorted(&expected));
+        let mut other = self.whose.listed(first, 0);
+        other.uid = OTHER.into();
+        self.db().merge(self.game().as_str(), OTHER, 8, &[other])?;
+        self.known.other = Some(self.text_of(OTHER));
+        for (at, step) in steps {
+            let before = self.known.clone();
+            self.step(*at, step)?;
+            for copy in self.db().list_safety_copies() {
+                self.copies.entry(copy.id).or_insert_with(|| before.clone());
+            }
+            self.check(*at)?;
+        }
+        self.finale()?;
+        Ok(self.compared)
     }
 
-    // Nothing is said to be complete where a pull is missing.
-    if !has_left_out {
-        for stretch in db.coverage(Game::Hk4e, UID).unwrap() {
-            let missing = made.iter().find(|m| {
-                m.pool() == stretch.wish_type
-                    && (stretch.from..=stretch.to).contains(&m.at)
-                    && !seen.contains(&m.id)
-            });
-            if let Some(missing) = missing {
-                return Err(format!(
-                    "history {seed}: {} is missing in {} from {} to {}\n{}",
-                    clock::format(missing.at),
-                    stretch.wish_type,
-                    clock::format(stretch.from),
-                    clock::format(stretch.to),
-                    log.join("; ")
-                ));
+    fn upgrade(&mut self, at: i64, version: u32, had: &Older) -> Result<(), Broken> {
+        let (mut rows, held) = self.older_rows(at, had);
+        self.known = held;
+        for row in rows.iter_mut().filter(|_| self.game() == Game::Nap) {
+            row.rank_type -= 1;
+        }
+        old_file(self.folder, version, &rows);
+        Connection::open(self.folder.file())
+            .unwrap()
+            .execute("UPDATE accounts SET timezone = ?1", [self.whose.zone])
+            .unwrap();
+        self.open()?;
+        for copy in self.db().list_safety_copies() {
+            self.copies.insert(copy.id, self.known.clone());
+        }
+        self.check(at)
+    }
+
+    fn older_rows(&self, at: i64, had: &Older) -> (Vec<Pull>, Known) {
+        let until_now = |(from, to): Span| part(&self.case.made, (from, to.min(at)));
+        let (file, game) = (until_now(had.file), until_now(had.game));
+        let is_known = |m: &&Made| !self.whose.world.things[m.thing].new;
+        let kept: Vec<Made> = file.iter().filter(is_known).copied().collect();
+        let mut held = Known::of(&kept, false, true);
+        held.join(&Known::of(&game, true, true));
+        let times = || kept.iter().chain(&game).map(|m| m.at);
+        if let (Some(from), Some(to)) = (times().min(), times().max()) {
+            let ids: BTreeSet<i64> = kept.iter().chain(&game).map(|m| m.id).collect();
+            let between = part(&self.case.made, (from, to));
+            held.left_out
+                .extend(between.iter().map(|m| m.id).filter(|id| !ids.contains(id)));
+        }
+        (
+            self.whose
+                .older_rows(&file, &game, had.language, had.first_versions),
+            held,
+        )
+    }
+
+    fn step(&mut self, at: i64, step: &Step) -> Result<(), Broken> {
+        let made = &self.case.made;
+        match step {
+            Step::Upgrade { .. } => unreachable!("only the first"),
+            Step::OlderExport(had) => {
+                let (rows, held) = self.older_rows(at, had);
+                self.import(self.whose.older_export(&rows), held)?;
+            }
+            Step::Paimon { span, newest_first } => {
+                let given = part(made, (span.0, span.1.min(at)));
+                self.import(
+                    self.whose.paimon(&given, *newest_first),
+                    Known::of(&given, false, true),
+                )?;
+            }
+            Step::Tool { span, tool } => {
+                let given = part(made, (span.0, span.1.min(at)));
+                let held = Known::of(&given, tool.ids == Ids::Real, self.game() != Game::Nap);
+                self.import(self.whose.file(&given, *tool), held)?;
+            }
+            Step::Refresh {
+                full,
+                fails,
+                unreadable,
+            } => {
+                let download = self.download(at, *full, *fails, *unreadable);
+                if !download.account.pulls.is_empty() {
+                    self.save(&download)?;
+                }
+            }
+            Step::Overtaken(removal) => {
+                let download = self.download(at, false, None, None);
+                let removed = self.remove(*removal)?;
+                if download.account.pulls.is_empty() {
+                    return Ok(());
+                }
+                if !removed || matches!(removal, Removal::Other) {
+                    return self.save(&download);
+                }
+                if !matches!(self.db().save_download(&download), Err(AppError::Cancelled)) {
+                    return broken("a download that was overtaken is not saved", "it was");
+                }
+            }
+            Step::Remove(removal) => {
+                self.remove(*removal)?;
+            }
+            Step::Learn => {
+                self.learned = true;
+                self.db().use_catalog(LEARNED.clone())?;
+            }
+            Step::Restart => self.open()?,
+            Step::Export => {
+                if !self.known.seen.is_empty() {
+                    let (text, _) = uigf::export(
+                        self.db(),
+                        uigf::ExportFormat::Uigf4,
+                        Some(self.game()),
+                        Some(self.case.uid),
+                    )?;
+                    self.exports.push((text, self.known.clone()));
+                }
+            }
+            Step::ImportOwn(number) => {
+                if !self.exports.is_empty() {
+                    let (text, held) = self.exports[number % self.exports.len()].clone();
+                    self.import(text, held)?;
+                }
             }
         }
+        Ok(())
     }
 
-    // One complete file puts every second in order, and after it nothing is new for anyone.
-    uigf::import(&db, &of_another_tool(&made, Ids::Real, false)).unwrap();
-    let all = expected_rows(made.iter());
-    let rows = saved_rows(&db);
-    if rows != all {
-        return fail("not in order after a complete file", &rows, &all);
+    fn download(
+        &self,
+        at: i64,
+        full: bool,
+        fails: Option<usize>,
+        unreadable: Option<i64>,
+    ) -> Download {
+        let listed = part(&self.case.made, (at - self.case.keeps, at));
+        self.whose
+            .download(self.db(), &listed, at, full, fails, unreadable)
     }
-    let sources = [
-        older_export(&older),
-        paimon(&first),
-        of_another_tool(&second, Ids::Counted, true),
-        of_another_tool(&second, Ids::Missing, false),
-        uigf::export(&db, uigf::ExportFormat::Uigf4, None, None)
-            .unwrap()
-            .0,
-    ];
-    for source in &sources {
-        // A file without a pull is refused, which is fine here.
-        let _ = uigf::import(&db, source);
+
+    fn save(&mut self, download: &Download) -> Result<(), Broken> {
+        let ids: BTreeSet<i64> = download
+            .account
+            .pulls
+            .iter()
+            .map(|p| p.id.parse().unwrap())
+            .collect();
+        let given: Vec<Made> = self
+            .case
+            .made
+            .iter()
+            .filter(|m| ids.contains(&m.id))
+            .copied()
+            .collect();
+        self.known.join(&Known::of(&given, true, true));
+        self.known
+            .torn
+            .extend(download.gaps.iter().map(|(_, at)| *at));
+        self.db().save_download(download)?;
+        let zone = self.db().timezone_of(self.game(), self.case.uid)?;
+        if zone != Some(self.whose.zone) {
+            return broken("the server knows its clock", format!("{zone:?}"));
+        }
+        Ok(())
     }
-    refresh(&db, &made, now, keeps);
-    let rows = saved_rows(&db);
-    if rows != all {
-        return fail("something was new the second time", &rows, &all);
+
+    /// Returns whether there was anything to do.
+    fn remove(&mut self, removal: Removal) -> Result<bool, Broken> {
+        match removal {
+            Removal::Clear => {
+                self.db().clear_all_history()?;
+                self.known = Known::default();
+            }
+            Removal::Account => {
+                self.db().delete_account(self.game(), self.case.uid)?;
+                let other = self.known.other.take();
+                self.known = Known {
+                    other,
+                    ..Known::default()
+                };
+            }
+            Removal::Other => {
+                self.db().delete_account(self.game(), OTHER)?;
+                self.known.other = None;
+            }
+            Removal::Restore(number) => {
+                let copies = self.db().list_safety_copies();
+                if copies.is_empty() {
+                    return Ok(false);
+                }
+                let id = &copies[number % copies.len()].id;
+                let held = self.copies[id].clone();
+                self.db().restore_safety_copy(id)?;
+                // The copy that was made just now, of what was there.
+                for copy in self.db().list_safety_copies() {
+                    self.copies
+                        .entry(copy.id)
+                        .or_insert_with(|| self.known.clone());
+                }
+                self.known = held;
+            }
+        }
+        Ok(true)
     }
-    // Our own file is the same history on another PC.
-    let other = Folder::new(&format!("random-{seed}-other"));
-    let there = Db::open_with(&other.file(), LEARNED.clone()).unwrap();
-    let (ours, _) = uigf::export(&db, uigf::ExportFormat::Uigf4, None, None).unwrap();
-    uigf::import(&there, &ours).unwrap();
-    let as_text = |db: &Db| format!("{:?}", db.pulls_for("hk4e", UID).unwrap());
-    if as_text(&db) != as_text(&there) {
-        return Err(format!(
-            "history {seed}: another PC reads our file differently"
+
+    /// A file without a pull is refused, which is fine.
+    fn import(&mut self, text: String, held: Known) -> Result<(), Broken> {
+        let count = |play: &Self| {
+            play.db()
+                .pulls_for(play.game().as_str(), play.case.uid)
+                .unwrap()
+                .len()
+        };
+        let before = count(self);
+        let read = uigf::import(self.db(), &text);
+        if held.seen.is_empty() {
+            return Ok(());
+        }
+        self.known.join(&held);
+        let (added, now) = (read?.added, count(self));
+        // A file can also show that two rows of an unknown item are one pull.
+        if now > before + added || (self.learned && now < before + added) {
+            return broken(
+                "the summary says how many are new",
+                format!("{added}, {before} before and {now} now"),
+            );
+        }
+        let first = self.text_of(self.case.uid);
+        let again = uigf::import(self.db(), &text)?;
+        let second = self.text_of(self.case.uid);
+        if again.added > 0 || first != second {
+            return broken(
+                "the same file once more changes nothing",
+                format!("{} added\n{first}\n{second}", again.added),
+            );
+        }
+        self.files.push((text, held));
+        Ok(())
+    }
+
+    /// The rows of the account with the pull each of them can be.
+    fn check(&mut self, now: i64) -> Result<(), Broken> {
+        let (game, uid) = (self.game(), self.case.uid);
+        let other = Some(self.text_of(OTHER)).filter(|text| text != "[]");
+        if other != self.known.other {
+            return broken(
+                "nothing touches the other account",
+                format!("{other:?}\n{:?}", self.known.other),
+            );
+        }
+        let world = self.whose.world;
+        let rows = self.db().pulls_for(game.as_str(), uid)?;
+        let zone = self.db().timezone_of(game, uid)?.unwrap_or(self.whose.zone);
+        // From the server's clock to the one the account is saved with.
+        let moved = i64::from(zone - self.whose.zone) * 3_600;
+        let seen: Vec<usize> = (0..self.case.made.len())
+            .filter(|at| self.known.seen.contains(&self.case.made[*at].id))
+            .collect();
+
+        type Group<'a> = (Vec<&'a Made>, Vec<&'a Pull>);
+        let mut groups: BTreeMap<(i64, &str, usize), Group<'_>> = BTreeMap::new();
+        for at in &seen {
+            let m = &self.case.made[*at];
+            let key = (m.at, world.shared(m.wish), m.thing);
+            groups.entry(key).or_default().0.push(m);
+        }
+        for row in &rows {
+            let Some(thing) = world.thing_of(row) else {
+                return broken("no row that nobody has given", format!("{row:?}"));
+            };
+            let key = (
+                clock::parse(&row.time).unwrap() - moved,
+                world.shared(&row.gacha_type),
+                thing,
+            );
+            groups.entry(key).or_default().1.push(row);
+        }
+        for ((at, _, thing), (made, rows)) in &groups {
+            let thing = &world.things[*thing];
+            let how = || {
+                let near: Vec<String> = groups
+                    .range((at - DAY, "", 0)..(at + DAY, "", 0))
+                    .map(|((at, wish, thing), (made, rows))| {
+                        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+                        let made: Vec<i64> = made.iter().map(|m| m.id).collect();
+                        format!(
+                            "  {} {wish} {}: made {made:?}, saved {ids:?}",
+                            clock::format(*at),
+                            world.things[*thing].names[0]
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{} on {}\n{}",
+                    thing.names[0],
+                    clock::format(*at),
+                    near.join("\n")
+                )
+            };
+            let is_clear = self.learned || !thing.new;
+            if made.is_empty() {
+                return broken("no row that nobody has given", how());
+            }
+            if rows.len() < made.len() {
+                return broken("no pull is lost", how());
+            }
+            if rows.len() > made.len() && (is_clear || rows.len() > made.len() * 4) {
+                return broken("no pull is there twice", how());
+            }
+            if is_clear
+                && rows
+                    .iter()
+                    .any(|r| r.rank_type != thing.rank || r.item_id != thing.id)
+            {
+                return broken("an item is what it is", how());
+            }
+            let has_numbers = made
+                .iter()
+                .filter(|m| self.known.numbered.contains(&m.id) && !looks_rounded(m.id))
+                .all(|m| rows.iter().any(|row| row.id == m.id.to_string()));
+            if !has_numbers {
+                return broken("an id of the game stays", how());
+            }
+            let wish = made[0].wish; // one second is one wish
+            let is_right = |row: &&Pull| {
+                row.gacha_type == wish
+                    || (row.gacha_type == world.shared(wish)
+                        && !made.iter().all(|m| self.known.channelled.contains(&m.id)))
+            };
+            if !rows.iter().all(is_right) {
+                return broken("a pull keeps its wish", how());
+            }
+        }
+
+        for stretch in self.db().coverage(game, uid)? {
+            let (from, to) = (stretch.from - moved, stretch.to - moved);
+            if to > now {
+                return broken("no stretch reaches into the future", clock::format(to));
+            }
+            let missing = self.case.made.iter().find(|m| {
+                world.list_of(m.wish) == stretch.wish_type
+                    && (from..=to).contains(&m.at)
+                    && !self.known.seen.contains(&m.id)
+                    && !self.known.left_out.contains(&m.id)
+            });
+            if let Some(m) = missing {
+                return broken(
+                    "no pull is missing where nothing is",
+                    format!(
+                        "{} in {} from {} to {}",
+                        clock::format(m.at),
+                        stretch.wish_type,
+                        clock::format(from),
+                        clock::format(to)
+                    ),
+                );
+            }
+        }
+
+        // From here on it must be clear what every item is.
+        let is_new = |at: &usize| world.things[self.case.made[*at].thing].new;
+        if !self.learned && seen.iter().any(is_new) {
+            self.compared.1 += 1;
+            return Ok(());
+        }
+        let as_made: Vec<usize> = seen.iter().map(|at| self.case.made[*at].thing).collect();
+        let as_saved: Vec<usize> = rows
+            .iter()
+            .map(|row| world.thing_of(row).unwrap())
+            .collect();
+        let is_torn = |second: i64| {
+            let unnumbered = |m: &Made| !self.known.numbered.contains(&m.id);
+            self.known.torn.contains(&second)
+                && part(&self.case.made, (second, second))
+                    .iter()
+                    .any(unnumbered)
+        };
+        let is_wrong =
+            |at: &usize| as_made[*at] != as_saved[*at] && !is_torn(self.case.made[seen[*at]].at);
+        if let Some(at) = (0..as_made.len()).find(is_wrong) {
+            let second = &rows[at].time;
+            let saved: Vec<String> = rows
+                .iter()
+                .filter(|r| r.time == *second)
+                .map(|r| format!("{} {}", r.id, r.item_id))
+                .collect();
+            let time = self.case.made[seen[at]].at;
+            let made: Vec<String> = part(&self.case.made, (time, time))
+                .iter()
+                .map(|m| format!("{} {}", m.id, world.things[m.thing].id))
+                .collect();
+            return broken(
+                "a second is in order",
+                format!("{second}\nsaved {saved:#?}\nmade {made:#?}"),
+            );
+        }
+        if as_made != as_saved {
+            self.compared.1 += 1;
+            return Ok(());
+        }
+        self.compare_the_counters(&seen, zone)
+    }
+
+    /// What the app says for certain about counters and results has to be true.
+    fn compare_the_counters(&mut self, seen: &[usize], zone: i32) -> Result<(), Broken> {
+        let made = &self.case.made;
+        let world = self.whose.world;
+        let known = &self.known;
+        let Some(&first) = seen.first() else {
+            return Ok(());
+        };
+        // What makes the app believe something else, and cannot be seen in the pulls: another clock, a rerun channel
+        // that was called by the ordinary one, a pull an older version did not mention, and the second half of the
+        // Beginners' Wish, which looks like the first.
+        let is_misled = zone != self.whose.zone
+            || seen.iter().any(|at| {
+                let m = &made[*at];
+                is_rerun_gacha_type(world.game.as_str(), m.wish)
+                    && !known.channelled.contains(&m.id)
+            })
+            || known.left_out.iter().any(|id| !known.seen.contains(id))
+            || (first > 0
+                && world.game.pool(made[first].wish) == Some(crate::models::Pool::Beginner));
+        if is_misled {
+            self.compared.1 += 1;
+            return Ok(());
+        }
+        self.compared.0 += 1;
+        static DATA: LazyLock<(BannerSet, RuleSet)> =
+            LazyLock::new(|| (BannerSet::bundled(), RuleSet::bundled()));
+        let names = self.db().names();
+        let data = GameData {
+            names: &names,
+            banners: &DATA.0,
+            rules: &DATA.1,
+        };
+        let account = self.db().load(world.game, self.case.uid)?.unwrap();
+        let stretches = account.coverage.clone();
+        let analysis = Analysis::new(account, data);
+        let fits = |said: u32, at_least: bool, real: u32| {
+            if at_least { said <= real } else { said == real }
+        };
+        let around = |at: usize| {
+            let m = &made[at];
+            let list = world.list_of(m.wish);
+            let covered: Vec<String> = stretches
+                .iter()
+                .filter(|s| s.wish_type == list)
+                .map(|s| format!("{} to {}", clock::format(s.from), clock::format(s.to)))
+                .collect();
+            format!(
+                "{} {}\ncovered {covered:#?}",
+                clock::format(m.at),
+                world.things[m.thing].names[0]
+            )
+        };
+        for (pull, at) in analysis.pulls.iter().zip(seen) {
+            let real = &self.counters[*at];
+            let rank = world.things[made[*at].thing].rank;
+            let pity = if rank == 5 {
+                real.five_pity
+            } else {
+                real.four_pity
+            };
+            if pull
+                .pity
+                .is_some_and(|said| !fits(said, pull.at_least, pity))
+            {
+                return broken(
+                    "a counter that is shown is right",
+                    format!(
+                        "{:?}, at least: {}, really {pity}: {}",
+                        pull.pity,
+                        pull.at_least,
+                        around(*at)
+                    ),
+                );
+            }
+            if pull.outcome.is_some() && pull.outcome != real.outcome {
+                return broken(
+                    "a result that is shown is right",
+                    format!(
+                        "{:?}, really {:?}: {}",
+                        pull.outcome,
+                        real.outcome,
+                        around(*at)
+                    ),
+                );
+            }
+        }
+        let newest = made[seen[seen.len() - 1]].at;
+        for run in &analysis.pools {
+            let list = world.game.spec(run.pool).unwrap().wish_types[0];
+            let of_pool = |at: &&usize| world.list_of(made[**at].wish) == list;
+            let last = seen.iter().rfind(of_pool);
+            // Up to the last pull of the pool that is saved; without one, up to the last pull that is.
+            let real = match last {
+                Some(at) => self.counters[*at],
+                None => (0..made.len())
+                    .rfind(|at| made[*at].at <= newest && world.list_of(made[*at].wish) == list)
+                    .map(|at| self.counters[at])
+                    .unwrap_or_default(),
+            };
+            let place = last.map(|at| around(*at)).unwrap_or_default();
+            if !fits(run.pity, run.at_least, real.five)
+                || !fits(run.four_pity, run.four_at_least, real.four)
+            {
+                return broken(
+                    "a counter that is shown is right",
+                    format!(
+                        "{:?}: {} and {}, at least: {} and {}, really {real:?}: {place}",
+                        run.pool, run.pity, run.four_pity, run.at_least, run.four_at_least
+                    ),
+                );
+            }
+            if run.guaranteed.is_some_and(|said| said != real.guaranteed) {
+                return broken(
+                    "a guarantee that is shown is right",
+                    format!(
+                        "{:?}: {:?}, really {real:?}: {place}",
+                        run.pool, run.guaranteed
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn finale(&mut self) -> Result<(), Broken> {
+        let now = *TODAY;
+        self.step(now, &Step::Learn)?;
+        self.check(now)?;
+        let complete = Tool {
+            format: Format::Uigf4,
+            ids: Ids::Real,
+            newest_first: false,
+            language: 0,
+            item_ids: true,
+            zone: Some(self.whose.zone),
+            twice: false,
+        };
+        let everything = (0, now);
+        self.step(
+            now,
+            &Step::Tool {
+                span: everything,
+                tool: complete,
+            },
+        )?;
+        self.check(now)?;
+        self.step(
+            now,
+            &Step::Refresh {
+                full: true,
+                fails: None,
+                unreadable: None,
+            },
+        )?;
+        self.check(now)?;
+        // What was cleared comes back with the files it was from, and then nothing is new any more.
+        let files = std::mem::take(&mut self.files);
+        for (file, held) in &files {
+            uigf::import(self.db(), file)?;
+            self.known.join(held);
+        }
+        self.check(now)?;
+        let after = self.text_of(self.case.uid);
+        for (file, _) in files {
+            uigf::import(self.db(), &file)?;
+            if self.text_of(self.case.uid) != after {
+                return broken(
+                    "in the end no source has anything to add",
+                    file.chars().take(300).collect::<String>(),
+                );
+            }
+        }
+        for full in [false, true] {
+            self.step(
+                now,
+                &Step::Refresh {
+                    full,
+                    fails: None,
+                    unreadable: None,
+                },
+            )?;
+        }
+        if self.text_of(self.case.uid) != after {
+            return broken("in the end no source has anything to add", "a refresh");
+        }
+        let there = Folder::new(&format!(
+            "{}-there",
+            self.folder.0.file_name().unwrap().to_string_lossy()
         ));
+        let there = (Db::open_with(&there.file(), LEARNED.clone())?, there);
+        let (ours, _) = uigf::export(self.db(), uigf::ExportFormat::Uigf4, None, None)?;
+        uigf::import(&there.0, &ours)?;
+        let game = self.game();
+        let on_the_other_pc = format!("{:?}", there.0.pulls_for(game.as_str(), self.case.uid)?);
+        if on_the_other_pc != after {
+            return broken(
+                "our own file is the same history on another PC",
+                format!("{after}\n{on_the_other_pc}"),
+            );
+        }
+        // A file does not say to the second how long ago the last look was.
+        let newest = self.case.made.last().map_or(0, |m| m.at);
+        let covered = |db: &Db| -> Result<Vec<Stretch>, AppError> {
+            let mut stretches = db.coverage(game, self.case.uid)?;
+            stretches.iter_mut().for_each(|s| s.to = s.to.min(newest));
+            Ok(stretches)
+        };
+        let (here, there) = (covered(self.db())?, covered(&there.0)?);
+        if here != there {
+            return broken(
+                "our own file is the same history on another PC",
+                format!("{here:#?}\n{there:#?}"),
+            );
+        }
+        Ok(())
     }
-    Ok(())
 }
 
+/// One in a hundred of the game's numbers looks like one another tool has rounded, and is not believed on its own.
+fn looks_rounded(id: i64) -> bool {
+    id % 100 == 0 || id % 256 == 0
+}
+
+fn play(case: &Case) -> Result<(usize, usize), Broken> {
+    static FOLDERS: AtomicU64 = AtomicU64::new(0);
+    let folder = Folder::new(&format!(
+        "random-{}",
+        FOLDERS.fetch_add(1, Ordering::Relaxed)
+    ));
+    if case.made.is_empty() {
+        return Ok((0, 0));
+    }
+    let played = std::panic::catch_unwind(|| Play::new(case, &folder).all());
+    played.unwrap_or_else(|_| broken("nothing panics", "see above"))
+}
+
+/// The smallest part of a failing history that still breaks the same rule, and how it does.
+fn shrink(mut case: Case, rule: &str) -> (Case, String) {
+    let mut how = String::from("it does not fail every time");
+    let mut tries = 0;
+    let mut fails = |next: &Case| {
+        tries += 1;
+        let why = (tries < 1_000).then(|| play(next).err()).flatten();
+        let why = why.filter(|why| why.rule == rule);
+        why.map(|why| how = why.how).is_some()
+    };
+    fails(&case);
+    loop {
+        let mut changed = false;
+        for at in (0..case.steps.len()).rev() {
+            let mut next = case.clone();
+            next.steps.remove(at);
+            if fails(&next) {
+                (case, changed) = (next, true);
+            }
+        }
+        let mut size = case.made.len() / 2;
+        while size > 0 {
+            let mut at = 0;
+            while at < case.made.len() {
+                let mut next = case.clone();
+                next.made.drain(at..(at + size).min(next.made.len()));
+                if fails(&next) {
+                    (case, changed) = (next, true);
+                } else {
+                    at += size;
+                }
+            }
+            size /= 2;
+        }
+        if !changed {
+            return (case, how);
+        }
+    }
+}
+
+fn describe(case: &Case) -> String {
+    let world = &WORLDS[case.world];
+    let mut text = format!(
+        "{} {}, the server keeps {} days\n",
+        world.game.display(),
+        case.uid,
+        case.keeps / DAY
+    );
+    for (at, step) in &case.steps {
+        writeln!(text, "{} {step:?}", clock::format(*at)).unwrap();
+    }
+    for m in case.made.iter().take(40) {
+        let thing = &world.things[m.thing];
+        writeln!(
+            text,
+            "  {} ({}) {} {} {}★ {}",
+            clock::format(m.at),
+            m.at,
+            m.id,
+            m.wish,
+            thing.rank,
+            thing.names[0]
+        )
+        .unwrap();
+    }
+    if case.made.len() > 40 {
+        writeln!(text, "  and {} more", case.made.len() - 40).unwrap();
+    }
+    text
+}
+
+/// `WISHTORY_HISTORIES=1000` plays more of them, and `WISHTORY_FIRST_HISTORY=77` begins at another one.
 #[test]
 fn whatever_the_order_every_pull_is_saved_once_and_in_its_place() {
-    // `WISHTORY_HISTORIES=1000 cargo test whatever_the_order` plays more of them.
-    let count = std::env::var("WISHTORY_HISTORIES").map_or(12, |n| n.parse().unwrap());
-    let failures: Vec<String> = (1..=count)
-        .filter_map(|seed| {
-            let folder = Folder::new(&format!("random-{seed}"));
-            play(seed, &folder).err()
-        })
-        .collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {count} failed. The first:\n{}",
-        failures.len(),
-        failures
+    let number = |name: &str, usual: u64| std::env::var(name).map_or(usual, |n| n.parse().unwrap());
+    let first = number("WISHTORY_FIRST_HISTORY", 1);
+    let count = number("WISHTORY_HISTORIES", 16);
+    let end = first + count;
+    let next = AtomicU64::new(first);
+    let compared = [AtomicUsize::new(0), AtomicUsize::new(0)];
+    let failures = Mutex::new(BTreeMap::new());
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= end {
+                        return;
+                    }
+                    let case = Case::new(seed);
+                    match play(&case) {
+                        Ok((yes, no)) => {
+                            compared[0].fetch_add(yes, Ordering::Relaxed);
+                            compared[1].fetch_add(no, Ordering::Relaxed);
+                        }
+                        Err(why) => {
+                            failures.lock().unwrap().insert(seed, why);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    let [yes, no] = compared.map(AtomicUsize::into_inner);
+    println!(
+        "{} histories, the counters compared {yes} times and not {no} times",
+        count
+    );
+    let mut rules: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+    for (seed, why) in &failures {
+        rules.entry(why.rule).or_default().push(*seed);
+    }
+    // One example of each.
+    let examples: String = std::thread::scope(|scope| {
+        let examples: Vec<_> = rules
             .iter()
-            .take(3)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join("\n\n")
+            .map(|(rule, seeds)| {
+                scope.spawn(move || {
+                    let (case, why) = shrink(Case::new(seeds[0]), rule);
+                    format!(
+                        "{rule}: {seeds:?}\nHistory {} made smaller: {}\n{why}\n\n",
+                        seeds[0],
+                        describe(&case)
+                    )
+                })
+            })
+            .collect();
+        examples
+            .into_iter()
+            .map(|example| example.join().unwrap())
+            .collect()
+    });
+    assert!(
+        examples.is_empty(),
+        "{} of {count} histories failed.\n\n{examples}",
+        failures.len()
+    );
+    assert!(
+        count < 16 || yes * 2 > no,
+        "too few histories in which the counters are known"
     );
 }

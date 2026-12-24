@@ -30,6 +30,11 @@ pub struct Owner<'a> {
 }
 
 impl Owner<'_> {
+    /// For an id that begins like one of the game's for a pull made at `time`: whether it has all its digits.
+    pub fn is_whole(&self, id: &str, time: &str) -> Option<bool> {
+        begins_like_the_games(id, time, self.zone).then(|| !is_rounded(id))
+    }
+
     /// Whether only the game can have given this id to a pull made at `time`. Two records with such an id are one
     /// pull whatever else they say, and two such ids are two pulls.
     pub fn got_from_the_game(&self, id: &str, wish_type: &str, time: &str) -> bool {
@@ -40,17 +45,22 @@ impl Owner<'_> {
 }
 
 /// Whether an id has the form of the game's for a pull made at `time` on the clock of a server in `zone`.
-///
-/// A tool that kept ids as floating-point numbers lost their last digits, and several pulls then share what is left.
-/// Those end in zeros or are a multiple of 256, and prove nothing.
 fn looks_like_the_games(id: &str, time: &str, zone: i32) -> bool {
+    begins_like_the_games(id, time, zone) && !is_rounded(id)
+}
+
+/// A tool that kept ids as floating-point numbers lost their last digits, and several pulls then share what is left.
+/// Those end in zeros or are a multiple of 256, and prove nothing. One in a hundred of the game's own does as well.
+fn is_rounded(id: &str) -> bool {
+    id.ends_with("00") || id.parse::<i64>().is_ok_and(|number| number % 256 == 0)
+}
+
+fn begins_like_the_games(id: &str, time: &str, zone: i32) -> bool {
     let (Some(seconds), Some(at)) = (id.get(..10), clock::parse(time)) else {
         return false;
     };
     id.len() == 19
         && is_usable(id)
-        && !id.ends_with("00")
-        && !id.parse::<i64>().is_ok_and(|number| number % 256 == 0)
         && seconds.parse::<i64>().is_ok_and(|seconds| {
             // The number is rounded to the minutes before the pull; a wrong zone is off by a day at most.
             (seconds - (at - i64::from(zone) * 3_600)).abs() <= 2 * DAY

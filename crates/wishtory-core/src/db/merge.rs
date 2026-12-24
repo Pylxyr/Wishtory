@@ -33,6 +33,8 @@ pub struct Download {
     pub marks: SyncMarks,
     /// The wish types the server has nothing of.
     pub empty: Vec<String>,
+    /// The wish types that were read except for single records, and the moment of each, in seconds on the server's clock.
+    pub gaps: Vec<(String, i64)>,
     /// When it was read, in seconds of UTC.
     pub read_at: i64,
     /// From before the first look at what is saved; see [`super::Db::begin_download`].
@@ -47,6 +49,7 @@ impl Download {
             account,
             marks: marks.clone(),
             empty: Vec::new(),
+            gaps: Vec::new(),
             read_at: clock::utc_now(),
             began: db.begin_download(),
         }
