@@ -15,14 +15,15 @@ import { measureArt } from '../scene/measure';
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string;
-    /** How far painted scenery may reach over each side of the place it is given, as a share of its width. The figure never does. */
+    /** How far the picture may reach over each side of the place it is given, as a share of its width. A page whose layout
+        changes with its room says it in CSS instead, with `--reach`. */
     reach?: number;
     /** Set where no name stands next to it: the picture then says it to a screen reader. */
     alone?: boolean;
     /** Only for an item of another game than the open one. */
     game?: GameId;
   }
-  let { id, name, reach = 0, alone = false, game = session.game }: Props = $props();
+  let { id, name, reach, alone = false, game = session.game }: Props = $props();
 
   /** A picture of somebody else is not left standing longer than this while the right one is on its way. */
   const PATIENCE = 800;
@@ -71,7 +72,7 @@ import { measureArt } from '../scene/measure';
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
-  style:--reach="{reach * 100}cqw">
+  style:--reach={reach}>
   {#if bare || (current && artShape(current) === 'small')}
     <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
@@ -87,7 +88,8 @@ import { measureArt } from '../scene/measure';
 </div>
 
 <style>
-  /* Fills the place it is given; every size below is a share of that. */
+  /* Fills the place it is given; every size below is a share of that. `--stretch` is how many times as high as its place is wide a
+     painting may get: more of its sides melt away the higher it is. */
   .art { position: relative; width: 100%; height: 100%; container-type: size; }
   .picture { position: absolute; inset: 0; opacity: 0; transition: opacity var(--calm) var(--ease-out); }
   .visible { opacity: 1; }
@@ -101,7 +103,7 @@ import { measureArt } from '../scene/measure';
    */
   .painting {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
-    inset: auto calc(-1 * var(--reach)) 0; height: var(--tall);
+    inset: auto calc(var(--reach, 0) * -100cqw) 0; height: var(--tall);
     mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
   }
   :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
@@ -110,7 +112,7 @@ import { measureArt } from '../scene/measure';
   /* Genshin's files are cut off flat below the ground the figure stands on. */
   .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
 
-  .figure { inset: 0 calc(-1 * var(--reach)); }
+  .figure { inset: 0 calc(var(--reach, 0) * -100cqw); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
   .thing img { left: 50%; top: 50%; height: min(100cqh / var(--high, 1), 100cqw / var(--wide, 1)); translate: calc(-100% * var(--x, 0.5)) calc(-100% * var(--y, 0.5)); }
 

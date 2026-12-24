@@ -61,7 +61,7 @@
         <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />
       </div>
       {#each row.slice(1) as i (tabs[i].id)}
-        <section aria-label={tabs[i].label} style:--room={roomOf(casts[i], tall, true)}>
+        <section aria-label={tabs[i].label} style:--room={roomOf(casts[i], tall, true)} style:max-width="{tall * 1.15}rem">
           <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} aside={{ title: tabs[i].label, choose: () => choose(tabs[i].id) }} />
         </section>
       {/each}
@@ -78,6 +78,7 @@
 
   /* From 960 by 504 up it is one screen. In less the stage keeps the height it needs, and the page scrolls. */
   .stages { display: flex; gap: var(--space-6); min-height: 21rem; }
+  @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
   @container page (width < 46rem) { .crowd { min-height: 36rem; } }
   @container page (width < 33rem) { .stages { min-height: 38rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; }

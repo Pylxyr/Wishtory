@@ -2,8 +2,8 @@
   // Who stands on a stage, unboxed and large, with the name under each, then the banner and how long it still runs. Without a
   // banner it is the last 5★ that came out of this pool.
   import type { FiveStar } from '../../lib/backend/types.gen';
-  import { artShape } from '../../lib/domain/art-shape';
-  import { groupsOf, type Stage } from '../../lib/domain/stage';
+  import { pullsTaken } from '../../lib/domain/pity';
+  import { alwaysOpen, groupsOf, type Stage } from '../../lib/domain/stage';
   import { duration } from '../../lib/domain/time';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
@@ -14,26 +14,30 @@
 
   const nameOf = (id: string) => catalog.itemById(id)?.name;
   const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) ?? `New ${session.info.r5}` }))
-    : last ? [{ id: last.item_id, name: last.name }] : []);
+    : [{ id: last?.item_id ?? '', name: last?.name ?? '' }]); // without a name the emblem of the game stands there
   const groups = $derived(groupsOf(stage.featured));
+  /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
+  const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
   const next = $derived(nextWords(stage.next, clock.now, nameOf));
 </script>
 
-<div class={['figures', { crowd: faces.length > 2, split: groups.length > 1 }]} style:--faces={faces.length}>
+<div class={['figures', { crowd: faces.length > 2, split: faces.length > 2 && groups.length > 1 }]} style:--faces={faces.length} style:--groups={groups.length}>
   {#each faces as face, i (i)}
-    <div class="face">
+    <div class="face" style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
-      <h2>{face.name}</h2>
+      {#if face.name}<h2>{face.name}</h2>{/if}
     </div>
   {/each}
-  {#each groups as { banner, from, count } (banner.id)}
-    <p class="banner" style:grid-column="{from + 1} / span {count}">
+  {#each groups as { banner, from, count }, line (banner.id)}
+    <p class="banner" style:--from={from + 1} style:--count={count} style:--line={line * 3 + 3}>
       <span class="name">{banner.name}</span>
       {#if !stage.sameEnd}<b class="time">{duration(banner.end - clock.now)} left</b>{/if}
     </p>
   {/each}
+  {#if !groups.length && last}<p class="banner"><span class="name">Your last {session.info.r5} here, after {pullsTaken(last.pity, last.at_least)}</span></p>{/if}
   <p class="below">
-    {#if stage.ends !== null && stage.sameEnd}<b class="time">{duration(stage.ends - clock.now)} left</b>{/if}
+    {#if stage.ends !== null}{#if stage.sameEnd}<b class="time">{duration(stage.ends - clock.now)} left</b>{/if}
+    {:else if catalog.running}<b class="time">{alwaysOpen(stage.pool) ? 'Always open' : 'No banner now'}</b>{/if}
     {#if next}<span class="next">{next}</span>{/if}
   </p>
 </div>
@@ -47,12 +51,20 @@
   .place { min-width: 0; min-height: 0; }
   h2 { padding: 0 var(--space-1); }
   p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); text-wrap: balance; }
-  .banner { grid-row: 3; font-size: var(--size-small); color: var(--muted); }
+  .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
   .below { grid-row: 4; grid-column: 1 / -1; }
   .time { color: var(--text); font-size: var(--size-h3); }
   .next { color: var(--muted); font-size: var(--size-small); }
   @container stage (width < 60rem) or (height < 40rem) { .crowd h2 { font-size: var(--size-h3); } }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
+  /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
+  @container stage (aspect-ratio < 0.8) {
+    .figures { --stretch: 2; --reach: 0.04; }
+    .split { --stretch: 1.8; --reach: 0; grid-template: repeat(var(--groups), minmax(0, 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
+    .split .face { grid-area: var(--line) / var(--col) / span 2 / span var(--span); }
+    .split .banner { grid-area: var(--line) / 1 / auto / -1; margin-bottom: var(--space-3); }
+    .split .below { grid-row: auto; }
+  }
   /* Captions go first where it is low. */
   @container stage (height < 27rem) { .name, .next { display: none; } h2 { font-size: var(--size-h3); } .crowd h2 { font-size: var(--size-body); } }
 </style>

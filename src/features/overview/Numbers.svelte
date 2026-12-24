@@ -9,8 +9,8 @@
   import { Dial, Explain, Guarantee, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
   import { chanceWords, fourWords, missingWords, softPityWords } from './words';
 
-  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; aside: boolean; nameOf: (id: string) => string | undefined }
-  let { pool, fours, aside, nameOf }: Props = $props();
+  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; aside: boolean; nameOf: (id: string) => string | undefined }
+  let { pool, fours, lastShown, aside, nameOf }: Props = $props();
 
   const star = $derived(session.info.r5);
   const soft = $derived(softPityWords(pool)), missing = $derived(missingWords(pool)), four = $derived(fourWords(session.game, pool));
@@ -18,7 +18,7 @@
   const plan = $derived(aside ? null : library.plan(pool.pool, 1));
   const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
   const notes = $derived(plan ? planNotes(session.game, plan) : []);
-  const last = $derived(pool.recent_fives.slice(0, 5));
+  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5));
 </script>
 
 <div class={['numbers', { aside }]}>
@@ -39,10 +39,10 @@
       </div>
       {#if last.length}
         <div class="last">
-          <div class="row">{#each last as item, i (pool.five_stars - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
-          <p class="note">Your last {star} here and the pulls they took</p>
+          <div class="row">{#each last as item, i (pool.five_stars - skip - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
+          <p class="note">{lastShown ? 'The ones before it' : `Your last ${star} here`} and the pulls they took</p>
         </div>
-      {:else}<p class="muted small">No {star} from here is saved yet.</p>{/if}
+      {:else if !pool.five_stars}<p class="muted small">No {star} from here is saved yet.</p>{/if}
       {#if four || fours.length}
         <div class="fours">
           {#if four}<span class="small">{four}</span>{/if}

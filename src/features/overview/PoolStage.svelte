@@ -23,7 +23,7 @@
     {#if aside}<h2><button type="button" onclick={aside.choose}>{aside.title}</button></h2>{/if}
     <Figures {stage} last={pity?.recent_fives[0] ?? null} />
     {#if instead}{@render instead()}
-    {:else if pity}<Numbers pool={pity} fours={stage.fours} aside={!!aside} nameOf={(id) => catalog.itemById(id)?.name} />{/if}
+    {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={!stage.featured.length} aside={!!aside} nameOf={(id) => catalog.itemById(id)?.name} />{/if}
   </div>
 </div>
 
@@ -34,6 +34,10 @@
     display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), 16rem); column-gap: var(--space-5); height: 100%;
   }
   @container stage (aspect-ratio < 1.2) {
-    .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(36cqh, 40cqw, 26rem); }
+    .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(36cqh, 42cqw, 28rem); }
+    .aside .inside { grid-template-rows: auto minmax(0, 1fr) auto; }
   }
+  h2 { justify-self: center; }
+  h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
+  h2 button:hover { background: var(--hover); }
 </style>
