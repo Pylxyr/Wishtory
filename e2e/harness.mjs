@@ -52,6 +52,10 @@ async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark'
     sessionStorage.setItem('seeded', '1');
     for (const [key, value] of entries) localStorage.setItem(key, value);
   }, Object.entries(prefs ? { 'wishtory.prefs.v1': JSON.stringify(prefs), ...store } : store));
+  await page.addInitScript(() => { // a test never reads or replaces what the person has copied
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { copied = String(text); }, readText: async () => copied } });
+  });
   if (init) await page.addInitScript(init);
   return { context, page, errors };
 }
