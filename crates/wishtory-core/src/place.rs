@@ -32,18 +32,27 @@ pub struct Place {
 impl Place {
     /// The place of the running app.
     pub fn find() -> Result<Self, AppError> {
-        let usual = dirs::data_dir().ok_or_else(|| {
+        let debug = cfg!(debug_assertions);
+        Self::pick(env::var_os(DATA_DIR), debug, dirs::data_dir())
+    }
+
+    /// `usual` is where the system keeps the data of apps.
+    fn pick(
+        wanted: Option<OsString>,
+        debug: bool,
+        usual: Option<PathBuf>,
+    ) -> Result<Self, AppError> {
+        let wanted = wanted.filter(|wanted| !wanted.is_empty());
+        // Whoever named a folder gets it, whatever the system knows.
+        let usual = usual.or_else(|| wanted.is_some().then(PathBuf::new));
+        let usual = usual.ok_or_else(|| {
             AppError::Io("Could not find a place to keep Wishtory's data.".into())
         })?;
-        Ok(Self::choose(
-            env::var_os(DATA_DIR),
-            cfg!(debug_assertions),
-            &usual.join(APP_ID),
-        ))
+        Ok(Self::choose(wanted, debug, &usual.join(APP_ID)))
     }
 
     fn choose(wanted: Option<OsString>, debug: bool, installed: &Path) -> Self {
-        let data = match wanted.filter(|wanted| !wanted.is_empty()) {
+        let data = match wanted {
             // Never the installed folder instead: whoever set this counts on it. A folder that cannot be used is
             // reported when the history is opened.
             Some(wanted) => absolute(&wanted).unwrap_or_else(|_| wanted.into()),
@@ -131,7 +140,6 @@ mod tests {
         let installed = system.join(APP_ID);
         for place in [
             choose(None, false, &installed),
-            choose(Some(Path::new("")), false, &installed),
             // Named on purpose, in another spelling and by a debug build: still the same data, sign-in and all.
             choose(
                 Some(&system.join("a").join("..").join(APP_ID)),
@@ -145,6 +153,11 @@ mod tests {
             assert!(!place.is_separate() && !place.pictures().starts_with(place.data()));
         }
         assert_eq!(choose(None, false, &installed).data(), installed);
+        // Set to nothing is not set.
+        let system = Some(system.to_path_buf());
+        let place = Place::pick(Some(OsString::new()), false, system).unwrap();
+        assert_eq!(place.data(), installed);
+        assert!(!place.is_separate());
     }
 
     #[test]
@@ -176,6 +189,19 @@ mod tests {
         assert_ne!(places[1].id(), places[2].id());
         assert_eq!(Place::of(places[1].data()), places[1], "opened again");
         assert!(!installed.exists(), "nobody touched the installed one");
+    }
+
+    /// The system has no folder for the data of apps, as on Linux without a home folder.
+    #[test]
+    fn a_named_folder_needs_no_folder_of_the_system() {
+        let own = Scratch::new("place-no-system");
+        let place = Place::pick(Some(own.as_os_str().into()), false, None).unwrap();
+        assert_eq!(place.data(), &*own);
+        assert!(place.is_separate());
+        for wanted in [None, Some(OsString::new())] {
+            let error = Place::pick(wanted, false, None).unwrap_err().to_string();
+            assert!(error.contains("Could not find a place"), "{error}");
+        }
     }
 
     #[test]

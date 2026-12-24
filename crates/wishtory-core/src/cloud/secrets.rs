@@ -60,6 +60,36 @@ impl SecretStore for OsKeyring {
     }
 }
 
+/// On Windows, where one copy's sign-in could replace another's. Only names are looked at: nothing is read from the
+/// Credential Manager or written to it.
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::{fsutil::testkit::Scratch, place::Place};
+
+    fn stored_as(service: String, name: &str) -> String {
+        let entry = OsKeyring { service }.entry(name).unwrap();
+        let shown = format!("{:?}", entry.inner);
+        let (_, rest) = shown.split_once("target_name: \"").expect(&shown);
+        rest.split('"').next().unwrap().into()
+    }
+
+    #[test]
+    fn a_folder_of_its_own_has_its_own_sign_in() {
+        let own = Scratch::new("secrets-own");
+        for name in [REFRESH_TOKEN, PASSPHRASE] {
+            // What every release since the first has used: another name would sign everybody out.
+            let installed = stored_as("app.wishtory.desktop".into(), name);
+            assert_eq!(installed, format!("{name}.app.wishtory.desktop"));
+            let separate = stored_as(Place::of(&own).id(), name);
+            assert!(
+                separate.starts_with(&format!("{installed}.x")),
+                "{separate}"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 pub use memory::MemoryStore;
 

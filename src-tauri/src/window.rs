@@ -211,6 +211,8 @@ fn fit(window: Area, screens: &[Area]) -> Option<Area> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::test::mock_builder;
+    use wishtory_core::place::APP_ID;
 
     fn area(x: i64, y: i64, width: i64, height: i64) -> Area {
         Area {
@@ -219,6 +221,34 @@ mod tests {
             width,
             height,
         }
+    }
+
+    /// Every folder Tauri has for an app: the size of the window and the web view's data go into two of them. The sign
+    /// that a copy already runs is made from the identifier.
+    #[test]
+    fn a_copy_with_its_own_folder_shares_nothing_of_the_window() {
+        let data = std::env::temp_dir().join(format!("wishtory-window-{}", std::process::id()));
+        let place = Place::of(&data);
+        let mut context = tauri::generate_context!();
+        assert_eq!(context.config().identifier, APP_ID, "the installed one");
+        keep_apart(context.config_mut(), &place);
+        let app = mock_builder().build(context).unwrap();
+        let folders = app.path();
+        for folder in [
+            folders.app_config_dir(),
+            folders.app_data_dir(),
+            folders.app_local_data_dir(),
+            folders.app_cache_dir(),
+            folders.app_log_dir(),
+        ] {
+            let folder = folder.unwrap();
+            assert!(folder.starts_with(&data), "{}", folder.display());
+        }
+        assert_eq!(app.config().identifier, place.id());
+        assert_ne!(app.config().identifier, APP_ID);
+        let title = &app.config().app.windows[0].title;
+        assert!(title.contains(&*data.to_string_lossy()), "{title}");
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
