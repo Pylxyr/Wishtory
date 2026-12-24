@@ -234,6 +234,10 @@ check('title, tabs, account and button of the bar stand on one line in every gam
     const all = Object.values(at);
     assert.ok(Math.max(...all) - Math.min(...all) <= 1, `${game} at ${width}x${height}: ${JSON.stringify(at)}`);
   }
+  const before = await feet();
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).refresh.state = { phase: 'running', game: 'zenless', message: 'Reading', progress: null, cancelling: false }; });
+  await page.locator('header .turning').waitFor();
+  assert.deepEqual(await feet(), before, 'nothing moves when a refresh begins');
 });
 
 check('a row of tabs stays clear of the mark of the row above it', { query: '?gallery', width: 640, height: 720 }, async (page) => {

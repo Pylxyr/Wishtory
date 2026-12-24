@@ -69,6 +69,30 @@ describe('toasts', () => {
     expect(toasts.list).toHaveLength(0);
   });
 
+  it('lets the next one go after the last was closed under the pointer, which never left it', () => {
+    vi.useFakeTimers();
+    toasts.info('One');
+    toasts.hold();
+    toasts.close(toasts.list[0].id);
+    toasts.info('Two');
+    vi.advanceTimersByTime(10_000);
+    expect(toasts.list).toHaveLength(0);
+  });
+
+  it('comes to the dialog that is in front, and goes on where that one stood', () => {
+    const [one, two] = [{}, {}], where = () => toasts.list.map((t) => [t.text, t.place === one ? 'one' : t.place === two ? 'two' : 'corner']);
+    toasts.error('Before');
+    const leaveOne = toasts.enter(one), leaveTwo = toasts.enter(two);
+    toasts.error('Inside');
+    expect(where()).toEqual([['Before', 'corner'], ['Inside', 'two']]);
+    leaveTwo();
+    expect(where()).toEqual([['Before', 'corner'], ['Inside', 'one']]);
+    toasts.error('Before');
+    expect(where(), 'said again, it comes to where it can be reached').toEqual([['Inside', 'one'], ['Before', 'one']]);
+    leaveOne();
+    expect(where()).toEqual([['Inside', 'corner'], ['Before', 'corner']]);
+  });
+
   it('does not repeat itself, and lets the oldest go when there are many', () => {
     toasts.ok('Same');
     toasts.ok('Same');
