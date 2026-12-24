@@ -431,9 +431,10 @@ pub async fn cloud_sign_out(
     let app = shell.app().await?;
     let mut delete = false;
     if delete_backups {
-        let count = app.cloud_list_backups().await?.len();
-        delete = count > 0;
-        if delete && !dialogs::may_delete_backups(&window, count).await {
+        let backups = app.cloud_list_backups().await?;
+        delete = !backups.is_empty();
+        let account = app.cloud_status().account;
+        if delete && !dialogs::may_delete_backups(&window, account.as_deref(), &backups).await {
             return Ok(app.cloud_status());
         }
     }
