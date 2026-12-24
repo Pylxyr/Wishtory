@@ -162,9 +162,10 @@ def parse_numstat(text: str) -> dict[str, tuple[int, int]]:
 
 
 _RUST_ITEM = re.compile(r"^\s*pub(?:\([a-z]+\))?\s+(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait)\s+([A-Za-z]\w*)")
-# What the window calls: every `pub fn` in the shell's commands.rs is one command.
+# What the window calls: every `pub fn` at the left edge of the shell's commands.rs is one command. An indented one is a
+# method that commands use, such as `Shell::new`.
 _API_FILE = "src-tauri/src/commands.rs"
-_API_FN = re.compile(r"^\s*pub\s+(?:async\s+)?fn\s+([a-z_]\w*)")
+_API_FN = re.compile(r"^pub\s+(?:async\s+)?fn\s+([a-z_]\w*)")
 # A screen is a Svelte file under src/pages (ImportExport.svelte is the "import export" screen).
 _SCREEN = re.compile(r"^src/pages/(\w+)\.svelte$")
 

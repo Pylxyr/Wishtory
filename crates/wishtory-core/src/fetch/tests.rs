@@ -287,7 +287,9 @@ struct Pretend {
     /// Query strings, as they came.
     asked: Vec<String>,
     /// Answered instead of the history: wish type and message.
-    refuse: Option<(&'static str, String)>,
+    refuse: Vec<(&'static str, &'static str)>,
+    /// Wish types something on the way answers for instead of the server.
+    garbled: Vec<&'static str>,
     /// A rank nobody can read, for this id.
     unreadable: Option<u64>,
 }
@@ -295,12 +297,17 @@ struct Pretend {
 fn answer(pretend: &mut Pretend, query: &str) -> String {
     let url = Url::parse(&format!("http://x/?{query}")).unwrap();
     let q: HashMap<String, String> = url.query_pairs().into_owned().collect();
-    let channel = q["gacha_type"].as_str();
+    let channel = ["real_gacha_type", "gacha_type"]
+        .iter()
+        .find_map(|name| q.get(*name))
+        .unwrap()
+        .as_str();
     pretend.asked.push(query.to_owned());
-    if let Some((refused, message)) = &pretend.refuse
-        && *refused == channel
-    {
+    if let Some((_, message)) = pretend.refuse.iter().find(|(wish, _)| *wish == channel) {
         return serde_json::json!({"retcode": -1, "message": message, "data": null}).to_string();
+    }
+    if pretend.garbled.contains(&channel) {
+        return "<html>Sign in to this network</html>".into();
     }
     let end: u64 = q["end_id"].parse().unwrap();
     let mut found: Vec<&Record> = pretend
@@ -459,24 +466,133 @@ async fn pulls_known_only_from_a_file_do_not_end_a_download_early() {
 }
 
 #[tokio::test]
-async fn a_wish_that_fails_leaves_the_finished_ones_saved_and_no_mark_of_its_own() {
+async fn a_wish_that_fails_does_not_keep_the_others_out() {
+    // The first one that is asked for.
     let mut records = weapons(1..=5);
-    records.push(("301", 100, "Slingshot"));
-    let (server, _) = serve(Pretend {
+    records.push(("200", 100, "Slingshot"));
+    let (server, state) = serve(Pretend {
         records,
-        refuse: Some(("302", "broken for secretkey123".into())),
+        refuse: vec![("301", "broken for secretkey123")],
+        ..Pretend::default()
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    assert_eq!(done.pulls.len(), 6);
+    let marks = [("302", "5"), ("200", "100")];
+    assert_eq!(
+        done.marks,
+        marks.map(|(wish, id)| (wish.into(), id.into())).into()
+    );
+    // Neither is it taken for a wish without pulls.
+    let mut empty = done.empty;
+    empty.sort();
+    assert_eq!(empty, ["100", "500"]);
+    assert_eq!(asked_of(&state, "500"), 1);
+    let warning = done.warning.unwrap();
+    assert!(
+        warning.starts_with("Character Event Wish could not be read. "),
+        "{warning}"
+    );
+    assert!(warning.ends_with("Everything else was saved."), "{warning}");
+    assert!(
+        !warning.contains("secretkey123"),
+        "the key stays out of every text"
+    );
+}
+
+#[tokio::test]
+async fn a_rerun_channel_is_not_read_when_the_ordinary_one_could_not_be() {
+    // A server that takes 102 for the ordinary channel. Without that one, nobody would notice.
+    let (server, _) = serve(Pretend {
+        records: vec![("1", 5, "x"), ("102", 7, "x"), ("103", 9, "x")],
+        refuse: vec![("2", "broken")],
+        ..Pretend::default()
+    })
+    .await;
+    let link = LINK.replace("hk4e", "nap");
+    let link = Link::parse(Game::Nap, &link).unwrap();
+    let done = read_all(&server, Game::Nap, &link, &|_, _| {}, &|_| SyncMarks::new())
+        .await
+        .unwrap();
+    let mut saved: Vec<&str> = done.pulls.iter().map(|p| p.gacha_type.as_str()).collect();
+    saved.sort_unstable();
+    assert_eq!(saved, ["1", "103"]);
+    let warning = done.warning.unwrap();
+    assert!(
+        warning.contains(" and Exclusive Rescreening could not be read. "),
+        "{warning}"
+    );
+}
+
+#[tokio::test]
+async fn a_key_that_expires_half_way_ends_the_download_and_names_what_is_missing() {
+    let (server, state) = serve(Pretend {
+        records: vec![("301", 100, "Slingshot")],
+        refuse: vec![("302", "authkey timeout"), ("200", "authkey timeout")],
         ..Pretend::default()
     })
     .await;
     let done = read(&server, SyncMarks::new()).await.unwrap();
     assert_eq!(done.pulls.len(), 1);
-    assert_eq!(done.marks, SyncMarks::from([("301".into(), "100".into())]));
+    let asked: Vec<usize> = ["301", "302", "200", "500", "100"]
+        .map(|wish| asked_of(&state, wish))
+        .into();
+    assert_eq!(asked.iter().sum::<usize>(), 2, "{asked:?}");
     let warning = done.warning.unwrap();
-    assert!(warning.contains("Saved 1 of 5 wishes"), "{warning}");
-    assert!(
-        !warning.contains("secretkey123"),
-        "the key stays out of every text"
-    );
+    for pool in &Game::Hk4e.pools()[1..] {
+        assert!(warning.contains(pool.name), "{warning}");
+    }
+    assert!(warning.contains("link has expired"), "{warning}");
+    assert!(done.empty.is_empty(), "nobody asked for the others");
+}
+
+#[tokio::test]
+async fn a_connection_that_fails_for_two_wishes_in_a_row_ends_the_download() {
+    let order: Vec<&str> = Game::Hk4e.pools().iter().map(|p| p.wish_types[0]).collect();
+    let (server, state) = serve(Pretend {
+        records: vec![(order[0], 100, "Slingshot"), (order[4], 200, "Slingshot")],
+        garbled: order[1..4].to_vec(),
+        ..Pretend::default()
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    assert_eq!(done.pulls.len(), 1);
+    assert!(asked_of(&state, order[2]) > 0);
+    assert_eq!(asked_of(&state, order[3]), 0);
+    let warning = done.warning.unwrap();
+    assert!(warning.contains("Network problem"), "{warning}");
+    assert!(warning.contains(Game::Hk4e.pools()[4].name), "{warning}");
+    // From the start: there is nothing to save, and no use in asking for the others.
+    let asked = asked_of(&state, order[1]);
+    state.lock().unwrap().garbled.clone_from(&order);
+    assert!(matches!(
+        read(&server, SyncMarks::new()).await,
+        Err(AppError::Network(_))
+    ));
+    assert_eq!(asked_of(&state, order[1]), asked);
+}
+
+#[test]
+fn the_servers_words_are_shown_without_the_key_and_not_at_any_length() {
+    let link = "https://gs.hoyoverse.com/log?authkey=9fJ2kQ0zAa%2BkeyPart7%2F123%3D%3D&game_biz=hk4e_global";
+    let link = Link::parse(Game::Hk4e, link).unwrap();
+    let quoted = |words: &str| link.quote(words);
+    for repeats in [
+        "bad key 9fJ2kQ0zAa+keyPart7/123==",
+        "bad key 9fJ2kQ0zAa%2BkeyPart7%2F123%3D%3D",
+        "bad key 9fJ2kQ0zAa%2bkeyPart7/123==",
+        "bad key 9fJ2kQ0zAa%252BkeyPart7%252F123%253D%253D",
+        "bad key 9fJ2kQ0zAa&#43;keyPart7&#x2F;123==",
+        "bad key 9fJ2kQ0zAa keyPart7/123==",
+        "bad key 9fJ2kQ0zAa...",
+    ] {
+        assert_eq!(quoted(repeats), None, "{repeats}");
+    }
+    assert_eq!(quoted("system\n  busy "), Some("system busy".into()));
+    assert_eq!(quoted(" "), None);
+    let long = quoted(&"请求错误 ".repeat(1000)).unwrap();
+    assert_eq!(long.chars().count(), 201);
+    assert!(long.ends_with('…'));
 }
 
 #[tokio::test]
@@ -496,7 +612,7 @@ async fn a_wish_with_an_unreadable_record_is_read_again_next_time() {
 #[tokio::test]
 async fn an_expired_link_is_reported_as_one() {
     let (server, _) = serve(Pretend {
-        refuse: Some(("301", "authkey timeout".into())),
+        refuse: vec![("301", "authkey timeout")],
         ..Pretend::default()
     })
     .await;
@@ -512,6 +628,28 @@ async fn a_cancelled_download_returns_nothing() {
     cancel.cancel();
     let result = fetch_all(Game::Hk4e, LINK, &|_, _| {}, &|_| SyncMarks::new(), &cancel).await;
     assert!(matches!(result, Err(AppError::Cancelled)));
+}
+
+#[tokio::test]
+async fn a_download_can_be_stopped_while_it_runs() {
+    let (server, state) = serve(Pretend {
+        records: weapons(1..=200),
+        ..Pretend::default()
+    })
+    .await;
+    let link = Link::parse(Game::Hk4e, LINK).unwrap();
+    let cancel = CancellationToken::new();
+    let report = |message: String, _| {
+        if message.ends_with(": 40 pulls read") {
+            cancel.cancel();
+        }
+    };
+    let known = |_: &str| SyncMarks::new();
+    let result = read_until_cancelled(&server, Game::Hk4e, &link, &report, &known, &cancel).await;
+    assert!(matches!(result, Err(AppError::Cancelled)));
+    let pages = asked_of(&state, "302");
+    assert!((2..=3).contains(&pages), "{pages}");
+    assert_eq!(asked_of(&state, "200"), 0);
 }
 
 #[tokio::test]

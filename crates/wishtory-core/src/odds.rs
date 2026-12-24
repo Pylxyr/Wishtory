@@ -171,7 +171,10 @@ fn curve(base: f64, overall: f64, soft: Option<u32>, hard: u32) -> Vec<f64> {
 
 /// The chance that a run which already has `pity` pulls ends on its next pull, the one after, and so on.
 fn landing(rates: &[f64], pity: u32) -> Vec<f64> {
-    let start = (pity as usize).min(rates.len().saturating_sub(1));
+    // No run is that long, so nothing is known about this one: it is taken as a new one.
+    let start = Some(pity as usize)
+        .filter(|pity| *pity < rates.len())
+        .unwrap_or_default();
     let mut still_waiting = 1.0;
     rates[start..]
         .iter()
@@ -553,7 +556,8 @@ mod tests {
         assert!((first(0, true) - 0.006).abs() < 1e-12);
         assert!((first(89, true) - 1.0).abs() < 1e-12);
         assert!((first(89, false) - 0.5).abs() < 1e-12);
-        // A counter past hard pity (a history with a gap) still gives a plan.
-        assert!((first(400, true) - 1.0).abs() < 1e-12);
+        // A counter that cannot be says nothing, least of all that the next pull is certain.
+        assert!((first(90, true) - 0.006).abs() < 1e-12);
+        assert!((first(400, false) - 0.003).abs() < 1e-12);
     }
 }

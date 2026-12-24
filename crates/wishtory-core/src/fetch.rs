@@ -7,7 +7,7 @@ use crate::{
     db::SyncMarks,
     error::AppError,
     logging::Level,
-    models::{Game, Pull, shared_wish_type},
+    models::{Game, PoolSpec, Pull, shared_wish_type},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -266,10 +266,30 @@ impl Link {
         })
     }
 
-    fn is_quoted_in(&self, text: &str) -> bool {
-        self.common
+    /// The server's own words as far as they may be shown: at a length somebody reads, and not at all when they
+    /// repeat the key. A server that quotes the address does it in one encoding or another, but every encoding leaves
+    /// letters and digits as they are, so the key is known by its runs of those.
+    fn quote(&self, words: &str) -> Option<String> {
+        const LONGEST: usize = 200;
+        const TELLING: usize = 8;
+        let runs = self
+            .common
             .iter()
-            .any(|(name, value)| *name == "authkey" && text.contains(value.as_str()))
+            .filter(|(name, _)| *name == "authkey")
+            .flat_map(|(_, key)| key.split(|c: char| !c.is_ascii_alphanumeric()));
+        let longest = runs.clone().map(str::len).max().unwrap_or(0);
+        let repeats_key = runs
+            .filter(|run| run.len() >= longest.min(TELLING))
+            .any(|run| words.contains(run));
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() || repeats_key {
+            return None;
+        }
+        let mut shown: String = words.chars().take(LONGEST).collect();
+        if shown.len() < words.len() {
+            shown.push('…');
+        }
+        Some(shown)
     }
 }
 
@@ -315,10 +335,56 @@ pub async fn fetch_all(
     }
     let link = Link::parse(game, history_url)?;
     let server = Server::official(game, link.cn)?;
+    read_until_cancelled(&server, game, &link, report, known, cancel).await
+}
+
+async fn read_until_cancelled(
+    server: &Server,
+    game: Game,
+    link: &Link,
+    report: Report<'_>,
+    known: KnownMarks<'_>,
+    cancel: &CancellationToken,
+) -> Result<Fetched, AppError> {
     cancel
-        .run_until_cancelled(read_all(&server, game, &link, report, known))
+        .run_until_cancelled(read_all(server, game, link, report, known))
         .await
         .unwrap_or(Err(AppError::Cancelled))
+}
+
+/// The wishes that could not be read to their end.
+#[derive(Default)]
+struct Failures(Vec<(AppError, Vec<&'static PoolSpec>)>);
+
+impl Failures {
+    fn add(&mut self, error: AppError, wish: &'static PoolSpec) {
+        match self.0.last_mut() {
+            Some((last, wishes)) if last.to_string() == error.to_string() => wishes.push(wish),
+            _ => self.0.push((error, vec![wish])),
+        }
+    }
+
+    /// The wishes that are missing for the same reason as this one, if it is missing.
+    fn like(&mut self, channel: &str) -> Option<&mut Vec<&'static PoolSpec>> {
+        self.0
+            .iter_mut()
+            .map(|(_, wishes)| wishes)
+            .find(|wishes| wishes.iter().any(|wish| wish.wish_types[0] == channel))
+    }
+
+    /// Which wishes are missing, and why.
+    fn notes(&self) -> impl Iterator<Item = String> {
+        self.0.iter().map(|(error, wishes)| {
+            let names: Vec<&str> = wishes.iter().map(|wish| wish.name).collect();
+            let names = match &names[..] {
+                [first @ .., last] if !first.is_empty() => {
+                    format!("{} and {last}", first.join(", "))
+                }
+                names => names.concat(),
+            };
+            format!("{names} could not be read. {error}")
+        })
+    }
 }
 
 async fn read_all(
@@ -340,13 +406,23 @@ async fn read_all(
     // Asked once, when the first record says whose history this is.
     let mut saved: Option<SyncMarks> = None;
     let mut tz: Option<i32> = None;
-    let mut failure: Option<(AppError, usize)> = None;
-    // Things worth telling the person that did not stop the refresh.
+    let mut failures = Failures::default();
+    // Whether the server answered when the wish before this one was read.
+    let mut answers = false;
+    // Things worth telling the person besides.
     let mut notes: Vec<String> = Vec::new();
     let mut unreadable = 0usize;
     let pools = game.pools();
     for (done, pool) in pools.iter().enumerate() {
         let channel = pool.wish_types[0];
+        // What came back for a rerun channel cannot be judged without the ordinary one; see
+        // `drop_unseparable_rerun_channels`.
+        if let Some(missing) =
+            rerun_base_channel(game, channel).and_then(|base| failures.like(base))
+        {
+            missing.push(pool);
+            continue;
+        }
         let step = Step {
             name: pool.name,
             index: done,
@@ -355,6 +431,7 @@ async fn read_all(
         source.say(&step, "starting", 0);
         match fetch_channel(&source, channel, &step, known, &mut saved).await {
             Ok(read) => {
+                answers = true;
                 unreadable += read.skipped;
                 source.say(
                     &step,
@@ -378,25 +455,33 @@ async fn read_all(
                 }
                 pulls.extend(read.pulls);
             }
-            // A rerun channel is optional: if the server cannot answer for it, the channels that
-            // were read are still saved and the person is told which one is missing.
-            Err(AppError::Api(message)) if rerun_base_channel(game, channel).is_some() => {
-                wlog!(
-                    Level::Warn,
-                    "{}: channel {channel} could not be read: {message}",
-                    game.as_str()
-                );
-                source.say(&step, "skipped", 0);
-                notes.push(format!("{} could not be read ({message}).", pool.name));
-            }
+            // The other wishes are still read: one the server cannot answer for would keep them out every time.
             Err(e) => {
                 wlog!(
                     Level::Warn,
-                    "{}: banner {channel} stopped after {done} finished banner(s): {e}",
+                    "{}: banner {channel} could not be read: {e}",
                     game.as_str()
                 );
-                failure = Some((e, done));
-                break;
+                source.say(&step, "could not be read", 0);
+                let no_use = match e {
+                    AppError::AuthExpired => true,
+                    // Without a connection, or while the server wants to be left alone, one wish more is one wait
+                    // more. After a wish that worked it is worth a second try.
+                    AppError::Network(_) | AppError::RateLimited => {
+                        !std::mem::replace(&mut answers, false)
+                    }
+                    _ => {
+                        answers = true;
+                        false
+                    }
+                };
+                failures.add(e, pool);
+                if no_use {
+                    if let Some((_, wishes)) = failures.0.last_mut() {
+                        wishes.extend(&pools[done + 1..]);
+                    }
+                    break;
+                }
             }
         }
         if done + 1 < pools.len() {
@@ -406,7 +491,7 @@ async fn read_all(
     notes.extend(unreadable_note(unreadable));
 
     for (channel, name) in drop_unseparable_rerun_channels(game, &mut pulls) {
-        // Not complete to anywhere: it is read again from the start next time.
+        // Nothing is known about how far it is complete, so the mark of the last time stays.
         marks.remove(channel);
         wlog!(
             Level::Warn,
@@ -418,15 +503,13 @@ async fn read_all(
         ));
     }
 
-    let stopped = match failure {
-        Some((e, _)) if pulls.is_empty() => return Err(e),
-        Some((e, done)) => Some(format!(
-            "{e} Saved {done} of {} wishes. Refresh again to fetch the rest.",
-            pools.len()
-        )),
-        None => None,
-    };
-    let lines: Vec<String> = stopped.into_iter().chain(notes).collect();
+    if !failures.0.is_empty() {
+        if pulls.is_empty() {
+            return Err(failures.0.swap_remove(0).0);
+        }
+        notes.extend(failures.notes());
+        notes.push("Everything else was saved.".into());
+    }
 
     let uid = pulls
         .first()
@@ -440,7 +523,7 @@ async fn read_all(
         pulls,
         marks,
         empty,
-        warning: (!lines.is_empty()).then(|| lines.join(" ")),
+        warning: (!notes.is_empty()).then(|| notes.join(" ")),
     })
 }
 
@@ -721,12 +804,8 @@ async fn request_page(
             }
             -110 => return Err(AppError::RateLimited),
             c => {
-                // The key of the link must not come back out through the server's own words.
-                let detail = if body.message.is_empty() || source.link.is_quoted_in(&body.message) {
-                    "no details given"
-                } else {
-                    body.message.as_str()
-                };
+                let detail = source.link.quote(&body.message);
+                let detail = detail.as_deref().unwrap_or("no details given");
                 return Err(AppError::Api(format!(
                     "{detail} (code {c}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
                 )));

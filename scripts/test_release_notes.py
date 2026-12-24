@@ -63,9 +63,9 @@ class TidyAiNotes(unittest.TestCase):
 class DetectLogic(unittest.TestCase):
     DIFF = (
         "+++ b/src-tauri/src/commands.rs\n"
-        "+    pub fn get_game_meta() -> Vec<GameMeta> {\n"
+        "+pub fn get_game_meta() -> Vec<GameMeta> {\n"
         "+pub async fn get_logs() -> Vec<LogEntry> {\n"
-        "-    pub fn old_command() {\n"
+        "-pub fn old_command() {\n"
         "+++ b/crates/wishtory-core/src/pity.rs\n"
         "+pub fn history_filters(game: Game) -> u8 {\n"
     )
@@ -77,11 +77,15 @@ class DetectLogic(unittest.TestCase):
         self.assertEqual(seen["code"]["added"], {"history_filters()"})
 
     def test_a_name_on_both_sides_counts_as_neither(self):
-        diff = "+++ b/src-tauri/src/commands.rs\n+    pub fn same() {\n-    pub fn same() {\n"
+        diff = "+++ b/src-tauri/src/commands.rs\n+pub fn same() {\n-pub fn same() {\n"
         self.assertEqual(rn.detect_logic(diff)["commands"], {"added": set(), "removed": set()})
 
     def test_ordinary_lines_are_not_api_functions(self):
         diff = "+++ b/src-tauri/src/commands.rs\n+    let rules = RulesStore::open(&dir);\n+    fn private_helper() {\n"
+        self.assertEqual(rn.detect_logic(diff)["commands"]["added"], set())
+
+    def test_methods_are_not_api_functions(self):
+        diff = "+++ b/src-tauri/src/commands.rs\n+impl Shell {\n+    pub fn new() -> Self {\n+    pub async fn app(&self) {\n"
         self.assertEqual(rn.detect_logic(diff)["commands"]["added"], set())
 
     def test_functions_outside_the_api_file_are_public_items_not_api_functions(self):
