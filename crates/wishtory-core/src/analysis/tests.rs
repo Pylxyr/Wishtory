@@ -390,7 +390,7 @@ fn beginner_pulls_prove_a_complete_start_only_as_the_oldest_ones() {
     assert_eq!(outcomes(&a, Pool::Character), [NEVER]);
     assert!(!a.run(Pool::Character).unwrap().fives[0].whole);
     let weapon = a.run(Pool::Weapon).unwrap();
-    assert_eq!((weapon.guaranteed, weapon.at_least()), (None, true));
+    assert_eq!((weapon.guaranteed, weapon.at_least), (None, true));
 }
 
 #[test]
@@ -510,7 +510,7 @@ fn across_missing_pulls_the_counter_starts_again_and_the_guarantee_is_open() {
         (
             run.pity,
             run.four_pity,
-            run.at_least(),
+            run.at_least,
             run.incomplete,
             run.guaranteed,
         )
@@ -551,7 +551,7 @@ fn a_run_no_guarantee_allows_starts_again_where_it_became_impossible() {
     let state = |pulls: &[Pull]| {
         let a = read(Game::Hk4e, pulls);
         let run = a.run(Pool::Character).unwrap();
-        (run.pity, run.at_least(), run.incomplete, run.guaranteed)
+        (run.pity, run.at_least, run.incomplete, run.guaranteed)
     };
     let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
     pulls.extend(plain(Game::Hk4e, "301", 1, 89));
@@ -566,7 +566,7 @@ fn a_run_no_guarantee_allows_starts_again_where_it_became_impossible() {
     assert_eq!(state(&pulls), (7, true, true, None));
     let a = read(Game::Hk4e, &pulls);
     let run = a.run(Pool::Character).unwrap();
-    assert_eq!((run.four_pity, run.four_at_least()), (7, true));
+    assert_eq!((run.four_pity, run.four_at_least), (7, true));
 }
 
 #[test]

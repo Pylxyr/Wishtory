@@ -313,11 +313,11 @@ impl Analysis {
                 pool: run.pool,
                 label: run.label.clone(),
                 pity: run.pity,
-                at_least: run.at_least(),
+                at_least: run.at_least,
                 hard_pity: odds.hard,
                 soft_pity: odds.soft,
                 four_pity: run.four_pity,
-                four_at_least: run.four_at_least(),
+                four_at_least: run.four_at_least,
                 current_fours: run.current_fours.clone(),
                 rates: odds.rates.clone(),
                 guaranteed: run.guaranteed,
@@ -584,14 +584,14 @@ impl Analysis {
             }));
         }
         // What was before the missing pulls says nothing about the counter now.
-        let pity = if run.broken { 0 } else { run.pity };
+        let pity = if run.is_broken() { 0 } else { run.pity };
         Ok(PullPlan {
             pool,
             copies,
             most_copies,
             pity,
-            at_least: run.at_least(),
-            incomplete: run.broken,
+            at_least: run.at_least,
+            incomplete: run.is_broken(),
             guaranteed: run.guaranteed,
             cdf: odds::plan(odds, copies, pity, run.guaranteed == Some(true)),
             featured: run.has_featured(),

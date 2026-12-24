@@ -157,11 +157,9 @@ pub struct PoolRun {
     pub guaranteed: Option<bool>,
     /// Pulls are missing between saved ones, or after the last.
     pub incomplete: bool,
-    /// Pulls are missing in the open run.
-    pub broken: bool,
-    four_broken: bool,
-    /// Every pull before the first saved one is known not to exist.
-    from_start: bool,
+    /// The counters may be higher: the run began before the first saved pull, or pulls of it are missing.
+    pub at_least: bool,
+    pub four_at_least: bool,
     /// The part since the counter was last known to be empty, and the longest one before.
     since_known: Option<Whole>,
     longest_whole: Whole,
@@ -211,9 +209,8 @@ impl PoolRun {
             current_fours: Vec::new(),
             guaranteed: None,
             incomplete: false,
-            broken: false,
-            four_broken: false,
-            from_start: false,
+            at_least: true,
+            four_at_least: true,
             since_known: None,
             longest_whole: Whole::default(),
             stretches,
@@ -228,13 +225,9 @@ impl PoolRun {
             .is_some_and(|odds| odds.featured.is_some())
     }
 
-    /// The counter is at least `pity`: the run began before the first saved pull, or pulls of it are missing.
-    pub fn at_least(&self) -> bool {
-        self.broken || (self.fives.is_empty() && !self.from_start)
-    }
-
-    pub fn four_at_least(&self) -> bool {
-        self.four_broken || (self.fours.is_empty() && !self.from_start)
+    /// Pulls are missing in the open run, and not only before the first saved one.
+    pub fn is_broken(&self) -> bool {
+        self.incomplete && self.at_least
     }
 
     /// Star Rail's Departure Warp ends after its 50 pulls, and only one 5★ of it is certain.
@@ -256,8 +249,9 @@ impl PoolRun {
 
     /// Before the first pull, or for a pool without any (`first` is `None`).
     fn begin(&mut self, first: Option<i64>, gaps: &Gaps) {
-        self.from_start = gaps.none_before(first, &self.stretches);
-        if self.from_start {
+        if gaps.none_before(first, &self.stretches) {
+            self.at_least = false;
+            self.four_at_least = false;
             self.since_known = Some(Whole::default());
             self.guaranteed = self.has_featured().then_some(false);
         }
@@ -284,8 +278,8 @@ impl PoolRun {
         self.current_fours.clear();
         self.guaranteed = None;
         self.incomplete = true;
-        self.broken = true;
-        self.four_broken = true;
+        self.at_least = true;
+        self.four_at_least = true;
     }
 
     /// Counts one more pull.
@@ -323,10 +317,9 @@ impl PoolRun {
         let star = Star {
             pull,
             pity: std::mem::take(&mut self.pity),
-            whole: !self.at_least(),
+            whole: !std::mem::take(&mut self.at_least),
         };
         self.fives.push(star);
-        self.broken = false;
         self.current_fours.clear();
         // The first 5★ after an unknown start is not counted: it only says that the counter is empty now.
         match &mut self.since_known {
@@ -341,11 +334,10 @@ impl PoolRun {
         let star = Star {
             pull,
             pity: std::mem::take(&mut self.four_pity),
-            whole: !self.four_at_least(),
+            whole: !std::mem::take(&mut self.four_at_least),
         };
         self.current_fours.push(self.pity);
         self.fours.push(star);
-        self.four_broken = false;
         star
     }
 
