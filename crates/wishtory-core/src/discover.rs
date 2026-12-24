@@ -476,6 +476,7 @@ mod tests {
             "at last"
         };
         let short = Duration::from_millis(50);
+        let started = Instant::now();
         assert!(SEARCHES.get("share", LONG, short, hung).is_none());
         // Asking again neither waits again nor starts another search.
         assert!(SEARCHES.get("share", LONG, short, hung).is_none());
@@ -486,6 +487,7 @@ mod tests {
         // An older answer is better than none.
         let old = SEARCHES.get("no share", Duration::ZERO, short, hung);
         assert_eq!(*old.unwrap(), "found");
+        assert!(started.elapsed() < LONG);
         // When the drive is back, the search that still waited for it is the answer.
         drop(away);
         let found = SEARCHES.get("share", LONG, LONG, hung).unwrap();

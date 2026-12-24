@@ -433,8 +433,10 @@ async fn a_copied_data_folder_does_not_make_two_pcs_one() {
     pc.save_pulls(1..100);
     let own = pc.back_up().await.unwrap();
     // A second PC starts with a copy of the first one's data folder.
-    let copy = Pc::signed_in(&google);
+    let mut copy = Pc::signed_in(&google);
     std::fs::copy(pc.dir.join("settings.json"), copy.dir.join("settings.json")).unwrap();
+    copy.settings = SettingsStore::open(&copy.dir);
+    assert_eq!(copy.settings.cloud().device, pc.settings.cloud().device);
     let list = copy.cloud.list_backups(&copy.settings).await.unwrap();
     assert!(!list[0].this_device);
     copy.save_pulls(200..203);
