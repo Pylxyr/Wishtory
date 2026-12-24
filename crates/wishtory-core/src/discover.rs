@@ -469,11 +469,9 @@ mod tests {
     #[test]
     fn a_folder_that_does_not_answer_holds_nobody_up() {
         static SEARCHES: Searches<&str, &str> = Searches::new();
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
         static DRIVE: Mutex<()> = Mutex::new(());
         let away = DRIVE.lock().unwrap();
         let hung = |_: &&'static str| {
-            COUNT.fetch_add(1, Ordering::SeqCst);
             drop(DRIVE.lock());
             "at last"
         };
@@ -481,7 +479,7 @@ mod tests {
         assert!(SEARCHES.get("share", LONG, short, hung).is_none());
         // Asking again neither waits again nor starts another search.
         assert!(SEARCHES.get("share", LONG, short, hung).is_none());
-        assert_eq!(COUNT.load(Ordering::SeqCst), 1);
+        assert_eq!(SEARCHES.state().running.len(), 1);
         // The person takes the folder out: that search is another one.
         let without = SEARCHES.get("no share", LONG, LONG, |_| "found").unwrap();
         assert_eq!(*without, "found");
