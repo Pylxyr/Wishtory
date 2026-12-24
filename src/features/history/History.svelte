@@ -37,17 +37,24 @@
 
   let width = $state(0), listWidth = $state(0);
   const roomy = $derived(width / rem.px >= 98), tight = $derived(listWidth / rem.px < 42);
-  /** What a name has room for in the narrow list, in letters, a little less than it really is. */
-  const letters = $derived(tight ? (listWidth / rem.px - 11.5) / 0.6 : Infinity);
-  const long = $derived(index?.table.items.map((item) => item.name.length > letters));
-  /** The height of every row, in rem. The first one of a day is never lower than the date beside it, and a long name gets its second line. */
-  function height(r: number): number {
-    const kind = layout!.kinds[r];
-    if (kind === ROW.five) return tight ? 4.25 : 4.5;
-    if (kind >= ROW.three && long![index!.table.item[layout!.refs[r]]]) return 4;
-    if (kind < ROW.three && tight) return 4;
-    return kind === ROW.three && !layout!.opens[r] ? 2.25 : 2.75;
-  }
+  /**
+   * The height of every row, in rem. The first one of a day is never lower than the date beside it, and in the narrow list a
+   * long name gets a second line. It is asked for every row at every key, so it holds what it needs itself.
+   */
+  const height = $derived.by(() => {
+    if (!index || !layout) return 2.75;
+    const { kinds, refs, opens } = layout, { item, items } = index.table;
+    const letters = tight ? (listWidth / rem.px - 11.5) / 0.6 : Infinity; // a little less than what a line really has room for
+    const long = items.map((i) => i.name.length > letters);
+    const five = tight ? 4.25 : 4.5, line = tight ? 4 : 2.75;
+    return (r: number): number => {
+      const kind = kinds[r];
+      if (kind === ROW.five) return five;
+      if (kind < ROW.three) return line;
+      if (long[item[refs[r]]]) return 4;
+      return kind === ROW.three && opens[r] === 0 ? 2.25 : 2.75;
+    };
+  });
 
   let list = $state<VirtualList>();
   let top = $state(0);
