@@ -647,6 +647,7 @@ const OLD_TABLES: &str = "
 fn old_file(folder: &Folder, version: u32, rows: &[Pull]) {
     let conn = Connection::open(folder.file()).unwrap();
     conn.execute_batch(OLD_TABLES).unwrap();
+    conn.execute_batch("BEGIN").unwrap();
     for p in rows {
         conn.execute(
             "INSERT OR IGNORE INTO accounts (game, uid, nickname, timezone) VALUES (?1, ?2, 'Mine', -5)",
@@ -669,7 +670,7 @@ fn old_file(folder: &Folder, version: u32, rows: &[Pull]) {
         .unwrap();
     }
     conn.execute_batch(&format!(
-        "PRAGMA user_version = {version}; INSERT INTO derived_state VALUES ('banners', '4');"
+        "PRAGMA user_version = {version}; INSERT INTO derived_state VALUES ('banners', '4'); COMMIT;"
     ))
     .unwrap();
 }
