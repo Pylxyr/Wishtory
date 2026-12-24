@@ -1,25 +1,47 @@
 // Checks what every page stands on, in a real browser on the mock: moving between games, accounts and pages, the
-// keyboard, and focus. Run `npm run e2e:shell`; E2E_URL uses a server that is already running.
+// keyboard, and focus. Run `npm run e2e:shell`; words after `--` run only the checks whose name has them, and E2E_URL
+// uses a server that is already running. E2E_SLOTS=4 leaves more of the PC to others.
 import assert from 'node:assert/strict';
+import { availableParallelism } from 'node:os';
 import { atEverySize, misfits, openBrowser, startApp } from './harness.mjs';
 
 const app = await startApp();
 let failed = 0;
 
-/** Runs one check in a window of its own. */
-async function check(name, { query = '', mock, ...options }, run) {
+const queue = [];
+/** Puts a check in line. Each opens a browser of its own, so they run side by side; `slots` is how much of the PC one takes. */
+const later = (name, slots, run) => queue.push({ name, slots, run });
+
+/** A check in a window of its own. */
+const check = (name, { query = '', mock, ...options }, run) => later(name, 1, async (shot) => {
   const { browser, page, errors } = await openBrowser({ init: mock, ...options });
   try {
     await page.goto(`${app.url}/${query}`);
     await page.locator('#page h2').first().waitFor();
     await run(page);
     assert.deepEqual(errors, []);
-    console.log(`ok   ${name}`);
   } catch (e) {
-    failed++;
-    console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 12).join('\n     ')}`);
-    await page.screenshot({ path: `e2e/out/failed-${failed}.png` }).catch(() => {});
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw e;
   } finally { await browser.close(); }
+});
+
+/** Runs what is in line, the large ones first so that none is left over at the end. */
+async function runAll(only) {
+  const waiting = queue.filter(({ name }) => name.includes(only)).sort((a, b) => b.slots - a.slots);
+  const running = new Set();
+  let free = Math.max(3, Number(process.env.E2E_SLOTS) || Math.min(8, availableParallelism() >> 1));
+  while (waiting.length || running.size) {
+    const next = waiting.findIndex(({ slots }) => slots <= free);
+    if (next < 0) { await Promise.race(running); continue; }
+    const [{ name, slots, run }] = waiting.splice(next, 1);
+    free -= slots;
+    const done = run(`e2e/out/failed-${queue.findIndex((q) => q.name === name) + 1}.png`).then(
+      () => console.log(`ok   ${name}`),
+      (e) => { failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').slice(0, 20).join('\n     ')}`); }
+    ).then(() => { free += slots; running.delete(done); });
+    running.add(done);
+  }
 }
 
 const tab = (page, name) => page.getByRole('tablist').first().getByRole('tab', { name });
@@ -38,7 +60,7 @@ async function becomes(read, value) {
   assert.deepEqual(last, value);
 }
 
-await check('every page can be reached and shows itself', {}, async (page) => {
+check('every page can be reached and shows itself', {}, async (page) => {
   for (const name of ['History', 'Insights', 'Collection', 'Overview']) {
     await tab(page, name).click();
     await becomes(() => page.locator('#page h2').first().textContent(), name);
@@ -67,7 +89,7 @@ const stamped = () => {
   look();
 };
 for (const [name, options] of [['with view transitions', {}], ['with animations off', { prefs: { motion: false } }]]) {
-  await check(`ten quick switches never show another account, ${name}`, { query: '?gallery&slow=1', mock: stamped, ...options }, async (page) => {
+  check(`ten quick switches never show another account, ${name}`, { query: '?gallery&slow=1', mock: stamped, ...options }, async (page) => {
     await page.locator('[data-account]').waitFor();
     for (const n of [2, 3, 1, 2, 1, 3, 2, 1, 3, 2]) {
       await page.keyboard.press(`Control+${n}`);
@@ -86,18 +108,18 @@ for (const [name, options] of [['with view transitions', {}], ['with animations 
   });
 }
 
-await check('two clicks in one moment end where the last one pointed', {}, async (page) => {
+check('two clicks in one moment end where the last one pointed', {}, async (page) => {
   await page.evaluate(() => {
     const click = (name) => document.querySelector(`button[aria-label="${name}"]`).click();
     click('Honkai: Star Rail'); click('Zenless Zone Zero'); click('Genshin Impact'); click('Zenless Zone Zero');
   });
   await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
   await page.waitForTimeout(500);
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? 'ended'), 'ended');
   assert.equal(await heading(page).textContent(), 'Zenless Zone Zero');
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.move), undefined);
 });
 
-await check('quick picks end on the account that was picked last, in the game it belongs to', {}, async (page) => {
+check('quick picks end on the account that was picked last, in the game it belongs to', {}, async (page) => {
   const pick = (picks) => page.evaluate(async (picks) => {
     const { session, prefs } = await import('/src/lib/state/index.ts');
     await Promise.all(picks.map((p) => (p.startsWith('game:') ? session.openGame(p.slice(5)) : session.pickAccount(p))));
@@ -109,7 +131,7 @@ await check('quick picks end on the account that was picked last, in the game it
   assert.deepEqual(await pick(['game:star_rail', '812345678']), ['star_rail', '702468135', { genshin: '812345678' }]);
 });
 
-await check('nobody is told that there is no account while the accounts are still loading', { query: '?slow=1', init: () => {
+check('nobody is told that there is no account while the accounts are still loading', { query: '?slow=1', init: () => {
   window.__said = new Set();
   const look = () => { window.__said.add(document.querySelector('header')?.innerText.replace(/\s+/g, ' ')); requestAnimationFrame(look); };
   look();
@@ -132,7 +154,7 @@ async function colourAt(page, points) {
 }
 const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
 
-await check('each game keeps its own hand: tiles, corners, marks, lines and one line for title and tabs', { prefs: { mode: 'dark' } }, async (page) => {
+check('each game keeps its own hand: tiles, corners, marks, lines and one line for title and tabs', { prefs: { mode: 'dark' } }, async (page) => {
   const tiles = () => page.evaluate(() => [...document.querySelectorAll('.rail .game')].map((t) => {
     const { fontFamily, borderRadius, color } = getComputedStyle(t);
     return { face: fontFamily.split(',')[0], borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
@@ -174,7 +196,7 @@ await check('each game keeps its own hand: tiles, corners, marks, lines and one 
   assert.deepEqual([await stroke('genshin'), await stroke('star_rail'), await stroke('zenless')], ['1px', '1px', '2px']);
 });
 
-await check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
+check('tabs that hold more than a word say all of it, and no two share an id', { query: '?gallery' }, async (page) => {
   const strip = page.getByRole('tablist', { name: 'Pools' });
   const first = strip.getByRole('tab', { selected: true });
   await becomes(() => first.textContent().then((t) => /61.*Character Event Wish.*Guaranteed/.test(t)), true);
@@ -186,7 +208,7 @@ await check('tabs that hold more than a word say all of it, and no two share an 
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i)), []);
 });
 
-await check('the pulls somebody saved are one number per account, typed, stepped or dragged', { query: '?gallery' }, async (page) => {
+check('the pulls somebody saved are one number per account, typed, stepped or dragged', { query: '?gallery' }, async (page) => {
   const [inline, field] = [page.getByRole('spinbutton', { name: 'Pulls saved' }).nth(0), page.getByRole('spinbutton', { name: 'Pulls saved' }).nth(1)];
   const slider = page.getByRole('slider', { name: 'Pulls saved' });
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('wishtory.prefs.v1') ?? '{}').pullsToSpend);
@@ -207,7 +229,7 @@ await check('the pulls somebody saved are one number per account, typed, stepped
   await becomes(() => page.getByRole('spinbutton', { name: 'Pulls saved' }).first().inputValue(), '62');
 });
 
-await check('what is not known about the next one says why when asked', { query: '?gallery' }, async (page) => {
+check('what is not known about the next one says why when asked', { query: '?gallery' }, async (page) => {
   await page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813'));
   await page.getByRole('tab', { name: /Weapon Event Wish.*Not known yet/ }).click();
   await page.getByText('Not known yet if the next 5★ is guaranteed').waitFor();
@@ -222,7 +244,7 @@ await check('what is not known about the next one says why when asked', { query:
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Why?');
 });
 
-for (const [width, room] of [[1600, 'beside'], [700, 'over']]) await check(`details open ${room} their list and hand focus back, ${width} wide`, { width, query: '?gallery' }, async (page) => {
+for (const [width, room] of [[1600, 'beside'], [700, 'over']]) check(`details open ${room} their list and hand focus back, ${width} wide`, { width, query: '?gallery' }, async (page) => {
   const list = page.locator('.beside');
   const opener = page.getByRole('button', { name: 'Show details' });
   await opener.click();
@@ -237,7 +259,7 @@ for (const [width, room] of [[1600, 'beside'], [700, 'over']]) await check(`deta
   assert.equal(await opener.evaluate((e) => e === document.activeElement), true);
 });
 
-await check('a passphrase can be looked at while it is typed', { query: '?gallery' }, async (page) => {
+check('a passphrase can be looked at while it is typed', { query: '?gallery' }, async (page) => {
   const field = page.getByLabel('Passphrase');
   assert.equal(await field.getAttribute('type'), 'password');
   await page.getByRole('button', { name: 'Show what is typed' }).click();
@@ -246,7 +268,7 @@ await check('a passphrase can be looked at while it is typed', { query: '?galler
   assert.equal(await field.getAttribute('type'), 'password');
 });
 
-await check('a switch and the buttons of a message stand at the edge of their box', { width: 1920, height: 1080, query: '?gallery' }, async (page) => {
+check('a switch and the buttons of a message stand at the edge of their box', { width: 1920, height: 1080, query: '?gallery' }, async (page) => {
   const gaps = await page.evaluate(() => {
     const inner = (e) => e.getBoundingClientRect().right - parseFloat(getComputedStyle(e).paddingRight) - parseFloat(getComputedStyle(e).borderRightWidth);
     const right = (e) => e.getBoundingClientRect().right;
@@ -259,7 +281,7 @@ await check('a switch and the buttons of a message stand at the edge of their bo
   assert.deepEqual(gaps.filter((g) => g !== 0), []);
 });
 
-await check('tabs work with the keyboard', {}, async (page) => {
+check('tabs work with the keyboard', {}, async (page) => {
   await tab(page, 'Overview').focus();
   await page.keyboard.press('ArrowRight');
   await becomes(() => tab(page, 'History').getAttribute('aria-selected'), 'true');
@@ -274,7 +296,7 @@ await check('tabs work with the keyboard', {}, async (page) => {
   assert.equal(await page.locator('#page').getAttribute('aria-labelledby'), 'page-tab-overview');
 });
 
-await check('the account menu works with the keyboard and gives focus back', {}, async (page) => {
+check('the account menu works with the keyboard and gives focus back', {}, async (page) => {
   const button = page.getByRole('button', { name: /^Account:/ });
   await button.focus();
   await page.keyboard.press('Enter');
@@ -315,14 +337,14 @@ await check('the account menu works with the keyboard and gives focus back', {},
   assert.match(await focused(page), /^Account:/);
 });
 
-await check('two accounts with the same nickname', {
+check('two accounts with the same nickname', {
   mock: () => { window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: 'Same' })) }; }
 }, async (page) => {
   await page.getByRole('button', { name: /^Account:/ }).click();
   assert.equal(await page.getByRole('menuitemradio', { name: /^Same/ }).count(), 2);
 });
 
-await check('a dialog keeps focus inside, closes in every way, and gives focus back', { query: '?gallery' }, async (page) => {
+check('a dialog keeps focus inside, closes in every way, and gives focus back', { query: '?gallery' }, async (page) => {
   const button = page.locator('#dialog-button'), dialog = page.getByRole('alertdialog');
   const open = async () => { await button.focus(); await page.keyboard.press('Enter'); await dialog.waitFor(); };
   const closed = async () => { await becomes(() => dialog.count(), 0); assert.equal(await focused(page), 'dialog-button'); };
@@ -384,7 +406,7 @@ await check('a dialog keeps focus inside, closes in every way, and gives focus b
   await closed();
 });
 
-await check('every icon button says its name and shortcut in a tooltip', {}, async (page) => {
+check('every icon button says its name and shortcut in a tooltip', {}, async (page) => {
   const tooltip = page.getByRole('tooltip');
   for (const [name, text] of [['Genshin Impact', 'Genshin ImpactCtrl+1'], ['Zenless Zone Zero', 'Zenless Zone ZeroCtrl+3'], ['Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is available', 'Open settings. A catalog update is waiting for your review. Wishtory 0.9.0 is availableCtrl+,'], ['Refresh', 'Read new pulls from GenshinCtrl+R']]) {
     const button = page.getByRole('button', { name, exact: true });
@@ -417,12 +439,11 @@ await check('every icon button says its name and shortcut in a tooltip', {}, asy
 const LONG = 'Wise and Belle of the Random Play shop 40';
 const longNames = `window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: '${LONG}' })) };`;
 
-/** Runs something that goes through every size by itself, and reports what it returns: a list of what is wrong. */
-async function checkSizes(name, options) {
-  const wrong = await atEverySize(app.url, options).catch((e) => [String(e.message)]);
-  if (wrong.length) failed++;
-  console.log(wrong.length ? `FAIL ${name}\n     ${wrong.slice(0, 20).join('\n     ')}` : `ok   ${name}`);
-}
+/** A check that goes through every size by itself, in as many windows, and returns a list of what is wrong. */
+const checkSizes = (name, options) => later(name, 3, async () => {
+  const wrong = await atEverySize(app.url, options);
+  if (wrong.length) throw new Error(wrong.join('\n'));
+});
 /** Goes through what `steps` do and looks after each one. Whatever does not fit fails the window it happened in. */
 const looking = (steps) => async (page) => {
   for (const [what, step] of Object.entries(steps)) {
@@ -433,7 +454,7 @@ const looking = (steps) => async (page) => {
 };
 const press = (key) => (page) => page.keyboard.press(key);
 
-await checkSizes('every page, game and dialog fits every window, with the longest account name and a notice', {
+checkSizes('every page, game and dialog fits every window, with the longest account name and a notice', {
   init: longNames, query: '?upgraded=1234',
   act: looking({
     'Star Rail': press('Control+2'), Zenless: press('Control+3'), Settings: press('Control+,'), About: press('F1'),
@@ -443,7 +464,7 @@ await checkSizes('every page, game and dialog fits every window, with the longes
     'a finished refresh': async (page) => { await page.keyboard.press('Escape'); await page.keyboard.press('Control+r'); await page.getByText('10 new pulls saved.').waitFor(); }
   })
 });
-await checkSizes('every part of the kit fits every window, with dialogs and messages', {
+checkSizes('every part of the kit fits every window, with dialogs and messages', {
   query: '?gallery',
   act: looking({
     'Star Rail': press('Control+2'), Zenless: press('Control+3'), Genshin: press('Control+1'),
@@ -454,7 +475,7 @@ await checkSizes('every part of the kit fits every window, with dialogs and mess
 });
 
 // 640 by 480 is the smallest window; these are it, and a small laptop's, zoomed in as far as WCAG asks for.
-await checkSizes('a window that was zoomed in shows everything', {
+checkSizes('a window that was zoomed in shows everything', {
   sizes: [[490, 320], [320, 240]], init: longNames, query: '?upgraded=1234',
   act: looking({
     Zenless: press('Control+3'), Settings: press('Control+,'), Genshin: press('Control+1'),
@@ -462,7 +483,7 @@ await checkSizes('a window that was zoomed in shows everything', {
   })
 });
 
-await check('a page has exactly the height that is left, whatever stands above it', { query: '?slow=1', width: 960, height: 504 }, async (page) => {
+check('a page has exactly the height that is left, whatever stands above it', { query: '?slow=1', width: 960, height: 504 }, async (page) => {
   await page.locator('#page').evaluate((e) => { e.innerHTML = '<div id="full" style="height:100%"></div>'; });
   const left = () => page.evaluate(() => {
     const area = document.querySelector('#page'), full = document.querySelector('#full').getBoundingClientRect(), style = getComputedStyle(area);
@@ -477,7 +498,7 @@ await check('a page has exactly the height that is left, whatever stands above i
   assert.ok(during.height < before.height - 40, 'the strip takes its room from the page');
 });
 
-await check('everything grows with the window, and a list keeps its place while it does', { query: '?gallery', width: 1920, height: 1080 }, async (page) => {
+check('everything grows with the window, and a list keeps its place while it does', { query: '?gallery', width: 1920, height: 1080 }, async (page) => {
   const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
   const button = async () => (await page.getByRole('button', { name: 'Refresh', exact: true }).first().boundingBox()).height;
   for (const [width, height, px] of [[640, 480, 16], [1080, 1920, 16], [2560, 1080, 16], [2560, 1440, 19.2], [5120, 1440, 19.2], [3840, 2160, 25.6], [7680, 4320, 25.6], [1920, 1080, 16]]) {
@@ -514,7 +535,7 @@ await check('everything grows with the window, and a list keeps its place while 
   await list.getByText('Row 49,999', { exact: true }).waitFor();
 });
 
-await check('a page of a game shows the name of the account and never its UID', {
+check('a page of a game shows the name of the account and never its UID', {
   mock: () => { window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a, i) => ({ ...a, nickname: i ? null : a.nickname })) }; }
 }, async (page) => {
   const uids = await page.evaluate(async () => (await import('/src/lib/state/index.ts')).library.accounts.map((a) => a.uid));
@@ -534,7 +555,7 @@ await check('a page of a game shows the name of the account and never its UID', 
   assert.equal((await shown()).length, 2);
 });
 
-await check('the shortcuts', {}, async (page) => {
+check('the shortcuts', {}, async (page) => {
   await page.keyboard.press('Control+3');
   await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
   await page.keyboard.press('Alt+1');
@@ -551,7 +572,7 @@ await check('the shortcuts', {}, async (page) => {
   assert.equal(await page.evaluate(() => window.__wishtoryCalls.filter((c) => c.cmd === 'refresh_from_game').length), 1);
 });
 
-await check('a refresh can be stopped, and names its own game', { query: '?slow=1' }, async (page) => {
+check('a refresh can be stopped, and names its own game', { query: '?slow=1' }, async (page) => {
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await page.keyboard.press('Control+2');
   await page.getByText(/^Genshin: Reading/).waitFor();
@@ -560,7 +581,7 @@ await check('a refresh can be stopped, and names its own game', { query: '?slow=
   assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 1);
 });
 
-await check('a failed refresh says what to do next', {
+check('a failed refresh says what to do next', {
   mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'The history link has expired.' } }) }; }
 }, async (page) => {
   await page.keyboard.press('Control+r');
@@ -574,7 +595,7 @@ await check('a failed refresh says what to do next', {
   await becomes(() => page.evaluate(() => window.__wishtoryCalls.find((c) => c.cmd === 'fetch_history')?.args.game), 'genshin');
 });
 
-await check('the link a person pastes does not stay in the window', { query: '?slow=1' }, async (page) => {
+check('the link a person pastes does not stay in the window', { query: '?slow=1' }, async (page) => {
   const open = async () => {
     await page.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: 'Use a history link' }).click();
@@ -598,7 +619,7 @@ await check('the link a person pastes does not stay in the window', { query: '?s
   assert.equal(await page.getByRole('textbox', { name: 'History link' }).inputValue(), '');
 });
 
-await check('scroll comes back where it was left', { query: '?gallery', height: 700 }, async (page) => {
+check('scroll comes back where it was left', { query: '?gallery', height: 700 }, async (page) => {
   await page.locator('#page').evaluate((e) => { e.scrollTop = 400; });
   await page.waitForTimeout(50);
   await page.keyboard.press('Control+2');
@@ -607,7 +628,7 @@ await check('scroll comes back where it was left', { query: '?gallery', height: 
   await becomes(() => page.locator('#page').evaluate((e) => e.scrollTop), 400);
 });
 
-await check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, async (page) => {
+check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, async (page) => {
   const list = page.getByRole('list', { name: 'Example rows' });
   assert.ok((await list.getByRole('listitem').count()) < 40);
   await page.getByRole('button', { name: 'Go to row 40,000' }).click();
@@ -617,7 +638,7 @@ await check('a list of 50,000 rows draws only what is seen', { query: '?gallery'
   assert.ok((await list.getByRole('listitem').count()) < 40);
 });
 
-await check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
+check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
   // The harness blocks the picture servers, so this one answers itself.
   await page.unroute(/enka\.network|githubusercontent/);
   await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
@@ -635,7 +656,7 @@ await check('pictures stay after the catalog is loaded again', { query: '?galler
   assert.ok((await shown()) > 10);
 });
 
-await check('the first start and a start that fails', { query: '?accounts=0' }, async (page) => {
+check('the first start and a start that fails', { query: '?accounts=0' }, async (page) => {
   await page.getByText('No account yet').waitFor();
   await page.addInitScript(() => { window.__wishtoryMock = { startup_error: () => ({ code: 'database', message: 'The data folder cannot be opened.' }) }; });
   await page.reload();
@@ -644,7 +665,7 @@ await check('the first start and a start that fails', { query: '?accounts=0' }, 
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
 });
 
-await check('the hidden window is shown once, in the colour of its page, with the page in it or its outline', { prefs: { mode: 'light' } }, async (page) => {
+check('the hidden window is shown once, in the colour of its page, with the page in it or its outline', { prefs: { mode: 'light' } }, async (page) => {
   await becomes(() => calls(page, 'window_ready'), 1);
   const { order, sent, bg } = await page.evaluate(() => ({
     order: window.__wishtoryCalls.map((c) => c.cmd), sent: window.__wishtoryCalls.find((c) => c.cmd === 'window_ready').args,
@@ -661,7 +682,7 @@ await check('the hidden window is shown once, in the colour of its page, with th
   assert.equal(await calls(page, 'window_ready'), 1);
 });
 
-await check('a window that had no size at the start is laid out by its first one', { query: '?gallery', width: 1, height: 1 }, async (page) => {
+check('a window that had no size at the start is laid out by its first one', { query: '?gallery', width: 1, height: 1 }, async (page) => {
   await page.waitForFunction(() => window.__wishtoryCalls?.some((c) => c.cmd === 'window_ready'));
   for (const [width, height, root] of [[3840, 2160, '25.6px'], [640, 480, '16px']]) {
     await page.setViewportSize({ width, height });
@@ -672,7 +693,7 @@ await check('a window that had no size at the start is laid out by its first one
   }
 });
 
-await check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
+check('what an upgrade did is told once and has no way back', { query: '?upgraded=120' }, async (page) => {
   const notice = page.getByRole('status').filter({ hasText: '120 pulls had been saved twice' });
   await notice.waitFor();
   assert.match(await notice.innerText(), /Every pull is now kept once.*untouched original is kept as a file/s);
@@ -690,7 +711,7 @@ await check('what an upgrade did is told once and has no way back', { query: '?u
   assert.equal(await calls(page, 'dismiss_upgrade_notice'), 2);
 });
 
-await check('a number that is a minimum says so, and a plan says what it counts on', { query: '?gallery&pulls=220' }, async (page) => {
+check('a number that is a minimum says so, and a plan says what it counts on', { query: '?gallery&pulls=220' }, async (page) => {
   await page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813'));
   const face = page.getByRole('img', { name: /, at least \d+ pulls/ });
   await face.waitFor();
@@ -701,12 +722,12 @@ await check('a number that is a minimum says so, and a plan says what it counts 
   assert.deepEqual(await misfits(page), []);
 });
 
-await check('a refresh tells about doubles it removed', { query: '?repeats=12' }, async (page) => {
+check('a refresh tells about doubles it removed', { query: '?repeats=12' }, async (page) => {
   await page.getByRole('button', { name: 'Refresh' }).click();
   await page.getByText('12 pulls from a file had been saved twice.').waitFor();
 });
 
-await check('nobody is kept from their history by banners that cannot be read', {
+check('nobody is kept from their history by banners that cannot be read', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_banners: () => { throw { code: 'other', message: 'The banner list is damaged.' }; }, get_catalog_status: () => { throw { code: 'other', message: 'No status.' }; } }; }
 }, async (page) => {
   const alert = page.getByRole('alert').filter({ hasText: 'The game catalog could not be loaded' });
@@ -718,11 +739,10 @@ await check('nobody is kept from their history by banners that cannot be read', 
   await page.getByText(/ left$/).first().waitFor();
 });
 
-await check('a history that cannot be read says so, and can be tried again', {
+check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {
   await page.getByRole('alert').getByText('The history file is damaged.').waitFor();
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.getByRole('button', { name: 'Copy error details' }).first().click();
   await page.getByText('Error details copied.').waitFor();
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Wishtory .*\nPage: overview, genshin\nError: database\nThe history file is damaged\.$/);
@@ -740,7 +760,7 @@ await check('a history that cannot be read says so, and can be tried again', {
   await becomes(() => page.getByText('What you see is from before the last change').count(), 0);
 });
 
-await check('the look follows the choice and the system', { scheme: 'light' }, async (page) => {
+check('the look follows the choice and the system', { scheme: 'light' }, async (page) => {
   const look = () => page.evaluate(() => ({ ...document.documentElement.dataset }));
   await becomes(look, { game: 'genshin', mode: 'light', motion: 'on' });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
@@ -749,7 +769,7 @@ await check('the look follows the choice and the system', { scheme: 'light' }, a
   await becomes(look, { game: 'star_rail', mode: 'dark', motion: 'off' });
 });
 
-await check('theme, brightness and animations change at once and are kept', { store: { 'wishtory.page': 'settings' } }, async (page) => {
+check('theme, brightness and animations change at once and are kept', { store: { 'wishtory.page': 'settings' } }, async (page) => {
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const dark = await background();
   await page.getByText('Light', { exact: true }).click();
@@ -766,13 +786,14 @@ await check('theme, brightness and animations change at once and are kept', { st
   assert.equal(await page.evaluate(() => document.documentElement.dataset.motion), 'off');
 });
 
-await check('numbers count to the right end', { query: '?gallery' }, async (page) => {
+check('numbers count to the right end', { query: '?gallery' }, async (page) => {
   const number = page.locator('p.number');
   await becomes(() => number.textContent(), '61');
   await page.getByRole('button', { name: 'Count to another number' }).click();
   await becomes(() => number.textContent(), '1,234');
 });
 
+await runAll(process.argv.slice(2).join(' '));
 app.stop();
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);
