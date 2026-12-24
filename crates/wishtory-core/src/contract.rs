@@ -6,7 +6,7 @@
 mod typescript;
 
 use crate::{
-    banners, catalog, cloud, logging,
+    banners, catalog, clock, cloud, logging,
     models::{Game, Pool},
 };
 use serde::Serialize;
@@ -83,7 +83,8 @@ impl From<&catalog::Catalog> for GameCatalog {
     }
 }
 
-/// `start` and `end` are inclusive, on the server's clock, like `2026-12-22 09:36:00`.
+/// `start` and `end` are the first and the last second the banner is open, for the server `get_banners` was asked about
+/// and in UTC, like `2026-12-22T09:36:00Z`. Every rule about server clocks is applied already.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BannerEntry {
@@ -98,6 +99,7 @@ pub struct BannerEntry {
     pub featured_4: Vec<String>,
 }
 
+/// The banners of one game.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct BannerList {
@@ -108,27 +110,33 @@ pub struct BannerList {
 
 impl BannerEntry {
     /// `None` for a game or pool a newer list has and this version does not know.
-    fn new(b: &catalog::BannerEntry) -> Option<Self> {
+    fn new(b: &catalog::BannerEntry, timezone: i32) -> Option<Self> {
+        let (start, end) = banners::open_from_to(b, timezone)?;
+        let moment = |at: i64| clock::format(at).replace(' ', "T") + "Z";
         Some(Self {
             id: b.id.clone(),
             game: Game::parse(&b.game)?,
             pool: banners::pool_of(b)?,
             name: b.name.clone(),
             gacha_ids: b.gacha_ids.clone(),
-            start: b.start.clone(),
-            end: b.end.clone(),
+            start: moment(start),
+            end: moment(end),
             featured_5: b.featured_5.clone(),
             featured_4: b.featured_4.clone(),
         })
     }
 }
 
-impl From<&catalog::BannerSet> for BannerList {
-    fn from(s: &catalog::BannerSet) -> Self {
+impl BannerList {
+    /// The banners of one game as a server in `timezone` (hours from UTC) runs them.
+    pub fn new(set: &catalog::BannerSet, game: Game, timezone: i32) -> Self {
+        let of_game = set.banners.iter().filter(|b| b.game == game.as_str());
         Self {
-            banners_version: s.banners_version,
-            generated_at: s.generated_at.clone(),
-            banners: s.banners.iter().filter_map(BannerEntry::new).collect(),
+            banners_version: set.banners_version,
+            generated_at: set.generated_at.clone(),
+            banners: of_game
+                .filter_map(|b| BannerEntry::new(b, timezone))
+                .collect(),
         }
     }
 }

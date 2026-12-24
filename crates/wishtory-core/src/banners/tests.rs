@@ -161,6 +161,9 @@ fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
         assert_eq!(id("2030-01-30 11:59:59"), Some("first"), "{zone}");
         assert_eq!(id("2030-01-30 12:00:00"), Some("second"), "{zone}");
         assert_eq!(id(ends), Some("second"), "{zone}");
+        // And it is over everywhere one second later.
+        let after = clock::format(clock::parse(ends).unwrap() + 1);
+        assert_eq!(id(&after), None, "{zone}");
         let rules = RuleSet::bundled();
         let judge = Judge::new(rules.game(Game::Hkrpg), &index, zone);
         // Himeko is in the permanent pool, but she is what this banner is about.
@@ -583,4 +586,68 @@ fn a_five_star_that_fits_neither_its_banner_nor_the_loss_pool_is_left_open() {
     assert_eq!(of_zenless(Pool::Weapon, "14124", during), None);
     assert_eq!(of_zenless(Pool::Weapon, "14148", during), Some(false));
     assert_eq!(of_zenless(Pool::Weapon, "14119", during), None);
+}
+
+#[test]
+fn the_first_banners_are_open_from_the_first_minute_of_the_game() {
+    // The list starts them in the evening, but people pulled as soon as the servers were up. In America that was
+    // still the evening of the day before.
+    let list = BannerSet::bundled().banners;
+    for (game, zone, time, item, expected) in [
+        (
+            Game::Hk4e,
+            8,
+            "2020-09-28 12:00:00",
+            "10000022",
+            "Ballad in Goblets",
+        ),
+        (
+            Game::Hk4e,
+            1,
+            "2020-09-28 04:30:00",
+            "10000022",
+            "Ballad in Goblets",
+        ),
+        (
+            Game::Hk4e,
+            -5,
+            "2020-09-27 22:30:00",
+            "10000022",
+            "Ballad in Goblets",
+        ),
+        (
+            Game::Nap,
+            8,
+            "2024-07-04 10:30:00",
+            "1191",
+            "Mellow Waveride",
+        ),
+        (
+            Game::Nap,
+            -5,
+            "2024-07-03 22:30:00",
+            "1191",
+            "Mellow Waveride",
+        ),
+    ] {
+        let index = BannerIndex::new(&list, game, zone);
+        let found = index.place(moment(Pool::Character, time, item));
+        assert_eq!(
+            found.map(|b| b.name.as_str()),
+            Some(expected),
+            "{game:?} {zone}"
+        );
+        // A 3★ of that hour belongs to it as well.
+        assert!(index.place(moment(Pool::Character, time, "x")).is_some());
+        assert!(
+            index
+                .place(moment(Pool::Character, "2020-09-26 12:00:00", "x"))
+                .is_none()
+        );
+    }
+    // Every later banner opens when the list says.
+    let index = BannerIndex::new(&list, Game::Hk4e, 8);
+    let second = |time| id_of(index.place(moment(Pool::Character, time, "x")));
+    assert_eq!(second("2020-10-20 17:59:59"), second("2020-09-28 12:00:00"));
+    assert_ne!(second("2020-10-20 18:00:00"), second("2020-09-28 12:00:00"));
 }

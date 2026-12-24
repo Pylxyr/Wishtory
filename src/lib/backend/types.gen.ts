@@ -43,8 +43,10 @@ export type FiveStar = {
   name: string,
   /** Pulls it took, this one included. */
   pity: number,
+  /** It took at least so many: the run began before the first saved pull, or pulls of it are missing. */
+  at_least: boolean,
   time: string,
-  /** null when the pool has no featured item, or when the history cannot tell a win from a guaranteed one. */
+  /** null when the pool has no featured item, when the history cannot tell a win from a guaranteed one, and when the item is unknown or does not belong on its banner. */
   outcome: PullOutcome | null,
 };
 
@@ -52,6 +54,8 @@ export type FourStar = {
   item_id: string,
   name: string,
   pity: number,
+  /** As for a 5★. */
+  at_least: boolean,
   time: string,
   is_character: boolean,
 };
@@ -59,18 +63,22 @@ export type FourStar = {
 export type PoolPity = {
   pool: PoolKey,
   label: string,
-  /** Pulls since the last 5★. */
+  /** Pulls since the last 5★, or since the last place where pulls are missing. */
   pity: number,
+  /** The counter may be higher than `pity`: the history begins in the middle of this run, or pulls of it are missing. Also true for a pool without saved pulls, unless the history is complete from the account's first day. */
+  at_least: boolean,
   hard_pity: number,
   soft_pity: number | null,
   /** Pulls since the last 4★. A 5★ does not reset it. */
   four_pity: number,
+  four_at_least: boolean,
   /** Positions (1-based) in the current run of `pity` pulls that gave a 4★. */
   current_fours: Array<number>,
   /** Chance of a 5★ on pull 1, 2, … `hard_pity` of a run. Length is `hard_pity` and the last entry is 1. */
   rates: Array<number>,
+  /** Whether the next 5★ is certain to be a featured one. null when the saved pulls do not prove it either way, and for a pool without a featured item (`featured_odds` is null as well then). */
   guaranteed: boolean | null,
-  /** Chance in percent that the next 5★ is the featured one when nothing is guaranteed; null for pools without one. */
+  /** Chance in percent that the next 5★ is a featured one when nothing is guaranteed; null for pools without one. Genshin raises its 55% after several lost ones in a row (Capturing Radiance) but does not say by how much, so the 55% are used throughout. The Chronicled Wish has no value here: which items a person set their path to is not in the history, so any 5★ counts there. */
   featured_odds: number | null,
   total: number,
   five_stars: number,
@@ -78,7 +86,7 @@ export type PoolPity = {
   /** Average over the runs that are saved from their first pull to their last; null when there is none. */
   avg_five_pity: number | null,
   avg_four_pity: number | null,
-  /** Pulls are missing from the saved history of this pool, so counts across the gap are left out of averages. */
+  /** Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left out of averages, and `guaranteed` is null until a later 5★ settles it. */
   incomplete: boolean,
   /** Newest first: at most 50 and 20. `get_pool_stars` returns the rest. */
   recent_fives: Array<FiveStar>,
@@ -117,16 +125,22 @@ export type HistoryTable = {
   banner: Array<number>,
   /** Pity at which a 4★ or 5★ landed; null for 3★. */
   pity: Array<number | null>,
+  /** The positions in `pity` that say "at least": the run began before the first saved pull, or pulls of it are missing. There are only a few of these, in rising order. */
+  pity_at_least: Array<number>,
   outcome: Array<PullOutcome | null>,
 };
 
 // ---- Insights ----
 
-/** How a history compares with everyone else's by the published chances. */
+/** How a history compares with everyone else's by the published chances. It is measured on the longest part of the history in which no pull is missing and which begins right after a 5★, or with the account. Before that nobody knows how far the counter was, and counting those pulls from 0 would call everyone lucky. */
 export type Luck = {
-  /** Share (0 to 1) of players with the same number of pulls who would have fewer 5★ than this, by the published rates. */
+  /** Share (0 to 1) of players who have fewer 5★ after as many pulls, plus half of those who have exactly as many, by the published rates. 0.5 is average. */
   percentile: number,
+  /** The average number of 5★ in `pulls` pulls. */
   expected_fives: number,
+  /** The pulls and the 5★ this was measured on. */
+  pulls: number,
+  fives: number,
 };
 
 export type FeaturedRecord = {
@@ -154,6 +168,7 @@ export type PoolInsight = {
   avg_five_pity: number | null,
   /** Average pulls per 5★ by the published rates. */
   expected_pity: number,
+  /** null with fewer than 50 pulls it can be measured on. */
   luck: Luck | null,
   featured: FeaturedRecord | null,
   earliest: FiveStar | null,
@@ -193,12 +208,20 @@ export type Insights = {
   collection: Array<OwnedItem>,
 };
 
+/** How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has no featured one (the Chronicled Wish too, whose chosen path is not in the history). On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not in the history, so none is assumed; with one, the next 5★ is certain. */
 export type PullPlan = {
   pool: PoolKey,
   copies: number,
-  /** Where the plan starts from: the account's own counter. */
+  /** The most copies this pool can be planned for: 7, or 1 for Star Rail's Departure Warp. More is an error. */
+  most_copies: number,
+  /** Where the plan starts from: the account's own counter, or 0 when pulls are missing in it. */
   pity: number,
-  guaranteed: boolean,
+  /** The counter may be higher than `pity`, so fewer pulls may do. */
+  at_least: boolean,
+  /** Pulls are missing in the open run, so the plan starts from 0 and with nothing guaranteed. */
+  incomplete: boolean,
+  /** null when it is not known; the plan then counts on none. Also null for a pool without a featured item. */
+  guaranteed: boolean | null,
   /** `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1. */
   cdf: Array<number>,
   /** False when the pool has no featured item: the plan is then about any 5★. */
@@ -216,6 +239,8 @@ export type Highlight = {
   time: string,
   pool: PoolKey | null,
   pity: number | null,
+  /** It took at least `pity` pulls, as in `FiveStar`. */
+  at_least: boolean,
   outcome: PullOutcome | null,
 };
 
@@ -299,7 +324,7 @@ export type GameCatalog = {
   items: Array<CatalogItem>,
 };
 
-/** `start` and `end` are inclusive, on the server's clock, like `2026-12-22 09:36:00`. */
+/** `start` and `end` are the first and the last second the banner is open, for the server `get_banners` was asked about and in UTC, like `2026-12-22T09:36:00Z`. Every rule about server clocks is applied already. */
 export type BannerEntry = {
   id: string,
   game: GameId,
@@ -312,6 +337,7 @@ export type BannerEntry = {
   featured_4: Array<string>,
 };
 
+/** The banners of one game. */
 export type BannerList = {
   banners_version: number,
   generated_at: string,
@@ -499,6 +525,8 @@ export type SafetyCopy = {
   /** UTC, like `2026-12-22T09:36:00Z`. */
   created: string,
   size: number,
+  /** How many pulls are in it; null when the file cannot be read, which means it is damaged. */
+  pulls: number | null,
   reason: "upgrade" | "clear" | "delete_account" | "restore",
 };
 

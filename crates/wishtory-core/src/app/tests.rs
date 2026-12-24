@@ -4,6 +4,7 @@ use crate::{
     db::{AccountPulls, Download, SyncMarks},
     models::Pull,
 };
+use std::sync::Mutex;
 
 struct Folder(PathBuf);
 
@@ -227,4 +228,162 @@ async fn a_refresh_ends_with_one_final_event() {
     assert_eq!(events.iter().filter(|e| e["kind"] != "progress").count(), 1);
     assert!(!format!("{events:?}").contains("secretkey123"));
     assert!(app.list_accounts().await.unwrap().is_empty());
+}
+
+fn kinds(events: &Mutex<Vec<serde_json::Value>>) -> Vec<String> {
+    let events = events.lock().unwrap();
+    events
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn listener() -> (Emit, Arc<Mutex<Vec<serde_json::Value>>>) {
+    let events: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let seen = events.clone();
+    let emit: Emit = Arc::new(move |event| {
+        seen.lock()
+            .unwrap()
+            .push(serde_json::to_value(event).unwrap());
+    });
+    (emit, events)
+}
+
+/// A refresh that reads until it is stopped.
+async fn endless(refresh: Refresh<'_>) -> Result<Refreshed, AppError> {
+    refresh.cancel.cancelled().await;
+    Err(AppError::Cancelled)
+}
+
+#[tokio::test]
+async fn a_second_refresh_is_refused_while_one_runs() {
+    let folder = Folder::new("one-at-a-time");
+    let app = App::open(&folder.0).unwrap();
+    let ((first, of_first), (second, of_second)) = (listener(), listener());
+    let link = "https://gs.hoyoverse.com/log?authkey=secretkey123&game_biz=hk4e_global";
+    tokio::join!(app.refresh(false, first, endless), async {
+        app.fetch_history(Game::Hk4e, link, false, second).await;
+        assert_eq!(kinds(&of_second), ["failed"]);
+        assert!(kinds(&of_first).is_empty(), "it goes on");
+        app.cancel_refresh();
+    });
+    assert_eq!(kinds(&of_first), ["cancelled"]);
+    let text = of_second.lock().unwrap()[0]["error"]["message"].to_string();
+    assert!(text.contains("still running"), "{text}");
+    // Now there is room again.
+    let (third, of_third) = listener();
+    app.fetch_history(Game::Hk4e, "no link", false, third).await;
+    assert_eq!(
+        of_third.lock().unwrap().last().unwrap()["error"]["code"],
+        "invalid_url"
+    );
+}
+
+#[tokio::test]
+async fn a_cancel_that_overtakes_its_refresh_stops_it() {
+    let folder = Folder::new("overtaken");
+    let app = App::open(&folder.0).unwrap();
+    app.cancel_refresh();
+    let (emit, events) = listener();
+    let link = "https://gs.hoyoverse.com/log?authkey=secretkey123&game_biz=hk4e_global";
+    app.fetch_history(Game::Hk4e, link, false, emit).await;
+    assert_eq!(kinds(&events).last().unwrap(), "cancelled");
+}
+
+#[tokio::test]
+async fn taking_the_history_away_ends_a_refresh() {
+    let folder = Folder::new("ends");
+    let app = App::open(&folder.0).unwrap();
+    app.db
+        .merge("hk4e", UID, 8, &[pull("1", 5, "Jean")])
+        .unwrap();
+    for restore in [false, true] {
+        let (emit, events) = listener();
+        tokio::join!(app.refresh(false, emit, endless), async {
+            if restore {
+                let copies = app.list_safety_copies().await.unwrap();
+                app.restore_safety_copy(copies[0].id.clone()).await.unwrap();
+            } else {
+                app.clear_all_history().await.unwrap();
+            }
+        });
+        assert_eq!(kinds(&events), ["cancelled"], "{restore}");
+    }
+    assert_eq!(app.pity(Game::Hk4e, UID.into()).await.unwrap()[0].total, 1);
+}
+
+#[tokio::test]
+async fn a_banner_opens_at_the_moment_it_opens_on_the_accounts_server() {
+    let folder = Folder::new("moments");
+    let app = App::open(&folder.0).unwrap();
+    let of = |game, zone, id: &str| {
+        let list = app.banners(game, zone).banners;
+        assert!(list.iter().all(|b| b.game == game));
+        let found = list.into_iter().find(|b| b.id == id).unwrap();
+        (found.start, found.end)
+    };
+    let text = |start: &str, end: &str| (start.to_owned(), end.to_owned());
+    // Version 4.8 of Star Rail opened everywhere at 11:00 in Asia. Its first half ends at noon of every server.
+    let first = "hkrpg-character-version-4-8-phase-i";
+    for (zone, end) in [
+        (8, "2027-01-13T03:59:59Z"),
+        (1, "2027-01-13T10:59:59Z"),
+        (-5, "2027-01-13T16:59:59Z"),
+    ] {
+        assert_eq!(
+            of(Game::Hkrpg, zone, first),
+            text("2026-12-23T03:00:00Z", end)
+        );
+    }
+    // Every other banner follows the server's own clock.
+    let second = "hk4e-character-2026-11-24";
+    assert_eq!(
+        of(Game::Hk4e, 8, second),
+        text("2026-11-24T10:00:00Z", "2026-12-15T06:59:59Z")
+    );
+    assert_eq!(
+        of(Game::Hk4e, -5, second),
+        text("2026-11-24T23:00:00Z", "2026-12-15T19:59:59Z")
+    );
+}
+
+#[tokio::test]
+async fn newer_game_data_is_used_at_once() {
+    let folder = Folder::new("versions");
+    let app = App::open(&folder.0).unwrap();
+    app.db
+        .merge("hk4e", UID, 8, &[pull("1", 5, "Jean")])
+        .unwrap();
+    let names = app.db.names();
+    let get = |names: &crate::identity::Names,
+               banners: &crate::catalog::BannerSet,
+               rules: &crate::rules::RuleSet| {
+        let data = GameData {
+            names,
+            banners,
+            rules,
+        };
+        app.analyses.get(&app.db, Game::Hk4e, UID, data).unwrap()
+    };
+    let (mut banners, mut rules) = (
+        (*app.banners.current()).clone(),
+        (*app.rules.current()).clone(),
+    );
+    let first = get(&names, &banners, &rules);
+    assert!(Arc::ptr_eq(&first, &get(&names, &banners, &rules)));
+    // The guarantee moves with new rules, and a new banner list or catalog is looked at as well.
+    rules.rules_version += 1;
+    rules.game_mut(Game::Hk4e).banners[0].hard = 80;
+    let of_rules = get(&names, &banners, &rules);
+    assert_eq!(of_rules.pity(clock::utc_now())[0].hard_pity, 80);
+    banners.banners_version += 1;
+    let of_banners = get(&names, &banners, &rules);
+    assert!(!Arc::ptr_eq(&of_rules, &of_banners));
+    let mut catalog = (**names.catalog()).clone();
+    catalog.catalog_version += 1;
+    let jean = catalog.items.iter_mut().find(|i| i.name == "Jean").unwrap();
+    jean.name = "Jean Gunnhildr".into();
+    let newer = crate::identity::Names::new(Arc::new(catalog));
+    let of_catalog = get(&newer, &banners, &rules);
+    assert_eq!(of_catalog.items[0].name, "Jean Gunnhildr");
 }

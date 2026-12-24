@@ -1,8 +1,9 @@
 //! Which banner a pull was made on, and whether its 5★ was the featured one.
 //!
-//! Banner times are written on the clock of the server a person plays on, like the times of their pulls, with one
-//! exception: a Star Rail version opens everywhere at the same instant, and the list gives that instant in UTC+8. On
-//! an American server it is still the evening before, so those times are moved to the account's own clock first.
+//! Banner times are written on the clock of the server a person plays on, like the times of their pulls, with two
+//! exceptions. A Star Rail version opens everywhere at the same instant, and the list gives that instant in UTC+8. On
+//! an American server it is still the evening before, so those times are moved to the account's own clock first. And
+//! the banners a game started with are listed from the evening of its first day, but were open as soon as it was.
 
 use crate::{
     catalog::BannerEntry,
@@ -31,14 +32,29 @@ impl Window {
 
 /// How far a moment given in UTC+8 has to be moved to stand on the account's clock.
 fn from_utc8(zone: i32) -> i64 {
-    i64::from(zone - 8) * HOUR
+    (i64::from(zone) - 8) * HOUR
 }
 
+/// The day a game opened, in UTC+8.
+fn first_day(game: &str) -> Option<&'static str> {
+    match Game::parse(game)? {
+        Game::Hk4e => Some("2020-09-28"),
+        Game::Hkrpg => Some("2023-04-26"),
+        Game::Nap => Some("2024-07-04"),
+    }
+}
+
+/// When a banner is open, on the server's clock.
 fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
     let (start, end) = (clock::parse(&entry.start)?, clock::parse(&entry.end)?);
     let global = |of_day: &str, text: &str| entry.game == "hkrpg" && text.ends_with(of_day);
+    let opened_with_the_game =
+        first_day(&entry.game).filter(|day| entry.start.get(..10) == Some(*day));
     Some(Window {
-        start: if global("11:00:00", &entry.start) {
+        start: if let Some(day) = opened_with_the_game {
+            // Nobody pulled earlier that day, so its first minute is early enough.
+            clock::parse(&format!("{day} 00:00:00"))? + from_utc8(zone)
+        } else if global("11:00:00", &entry.start) {
             start + from_utc8(zone)
         } else {
             start
@@ -49,6 +65,13 @@ fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
             end
         },
     })
+}
+
+/// The first and the last second a banner is open on a server, in UTC.
+pub fn open_from_to(entry: &BannerEntry, zone: i32) -> Option<(i64, i64)> {
+    let window = window_of(entry, zone)?;
+    let here = i64::from(zone) * HOUR;
+    Some((window.start - here, window.end - here))
 }
 
 /// The whole days of a featured window, stretched to when a version really opened on this server: 11:00 in UTC+8,

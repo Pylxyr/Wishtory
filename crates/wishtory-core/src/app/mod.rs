@@ -2,6 +2,7 @@
 //! here knows about windows or toolkits; the Tauri shell in `src-tauri` forwards to it.
 
 mod analyses;
+mod running;
 #[cfg(test)]
 mod tests;
 
@@ -30,12 +31,12 @@ use crate::{
     uigf::{ExportFormat, ExportSummary, ImportSummary},
 };
 use analyses::Analyses;
+use running::Running;
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
 };
-use tokio_util::sync::CancellationToken;
 
 /// The identifier of Wishtory's data folder. It has not changed since the first release, so a person's
 /// saved history, cached catalog and settings are found again after every update.
@@ -98,8 +99,7 @@ pub struct App {
     settings: SettingsStore,
     cloud: Cloud,
     analyses: Arc<Analyses>,
-    /// Stops whatever refresh is running.
-    running: Mutex<CancellationToken>,
+    running: Running,
     /// Held for as long as this copy of Wishtory runs: a second copy on the same data folder would race
     /// on the settings file and on cloud backups. The system releases it when the process ends, however.
     _instance_lock: std::fs::File,
@@ -138,7 +138,7 @@ impl App {
             settings: SettingsStore::open(dir),
             cloud: Cloud::new(),
             analyses: Arc::default(),
-            running: Mutex::default(),
+            running: Running::default(),
             _instance_lock: instance_lock,
         })
     }
@@ -189,11 +189,10 @@ impl App {
         .await;
     }
 
-    /// Stops a refresh that is still downloading. Nothing of it is saved. Pulls that are being saved are saved.
+    /// Stops a refresh that is still downloading, or about to. Nothing of it is saved. Pulls that are being saved are
+    /// saved.
     pub fn cancel_refresh(&self) {
-        let running =
-            std::mem::take(&mut *self.running.lock().unwrap_or_else(PoisonError::into_inner));
-        running.cancel();
+        self.running.cancel();
     }
 
     async fn refresh(
@@ -202,26 +201,27 @@ impl App {
         emit: Emit,
         work: impl AsyncFnOnce(Refresh<'_>) -> Result<Refreshed, AppError>,
     ) {
-        let cancel = self
-            .running
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let turn = match self.running.begin() {
+            Ok(turn) => turn,
+            Err(e) => return emit(RefreshEvent::Failed { error: e.into() }),
+        };
         let report = |message: String, progress| emit(RefreshEvent::Progress { message, progress });
         let result = work(Refresh {
             db: &self.db,
             full,
             report: &report,
-            cancel: &cancel,
+            cancel: &turn.cancel,
         })
         .await;
-        emit(match result {
+        let last = match result {
             Ok(done) => RefreshEvent::Finished {
                 summary: self.summary(done).await,
             },
             Err(AppError::Cancelled) => RefreshEvent::Cancelled,
             Err(e) => RefreshEvent::Failed { error: e.into() },
-        });
+        };
+        drop(turn); // whoever hears the last event may begin the next one
+        emit(last);
     }
 
     async fn summary(&self, done: Refreshed) -> FetchSummary {
@@ -304,6 +304,12 @@ impl App {
                     .inspect(|n| wlog!(Level::Info, "cleared all saved history ({n} pulls)"))
             })
             .await
+            .inspect(|_| self.stop_reading_for_nothing())
+    }
+
+    /// What a refresh reads is not saved once the history it began with is gone.
+    fn stop_reading_for_nothing(&self) {
+        self.running.stop();
     }
 
     /// Newest first.
@@ -320,6 +326,7 @@ impl App {
                     .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
             })
             .await
+            .inspect(|()| self.stop_reading_for_nothing())
     }
 
     /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
@@ -420,8 +427,9 @@ impl App {
         GameCatalog::from(&*self.catalog.current())
     }
 
-    pub fn banners(&self) -> BannerList {
-        BannerList::from(&*self.banners.current())
+    /// The banners of a game with the moments they open and close on a server in `timezone` (hours from UTC).
+    pub fn banners(&self, game: Game, timezone: i32) -> BannerList {
+        BannerList::new(&self.banners.current(), game, timezone)
     }
 
     fn releases(&self) -> CatalogCtx {

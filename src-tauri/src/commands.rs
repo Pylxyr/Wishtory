@@ -215,8 +215,8 @@ pub async fn get_catalog(shell: State<'_, Shell>) -> Reply<GameCatalog> {
 }
 
 #[tauri::command]
-pub async fn get_banners(shell: State<'_, Shell>) -> Reply<BannerList> {
-    Ok(shell.app()?.banners())
+pub async fn get_banners(shell: State<'_, Shell>, game: Game, timezone: i32) -> Reply<BannerList> {
+    Ok(shell.app()?.banners(game, timezone))
 }
 
 #[tauri::command]

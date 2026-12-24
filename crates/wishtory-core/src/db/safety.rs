@@ -51,6 +51,8 @@ pub struct SafetyCopy {
     /// UTC, like `2026-12-22T09:36:00Z`.
     pub created: String,
     pub size: u64,
+    /// How many pulls are in it; null when the file cannot be read, which means it is damaged.
+    pub pulls: Option<u32>,
     #[cfg_attr(test, ts(inline))]
     pub reason: SafetyReason,
 }
@@ -103,6 +105,13 @@ fn parse_id(id: &str) -> Option<(String, SafetyReason)> {
     Some((created, reason))
 }
 
+/// `None` for a file that is no history or cannot be read.
+fn pulls_in(copy: &Path) -> Option<u32> {
+    let conn = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.query_row("SELECT COUNT(*) FROM pulls", [], |r| r.get(0))
+        .ok()
+}
+
 /// Newest first.
 pub fn list(folder: &Path) -> Vec<SafetyCopy> {
     let mut copies: Vec<SafetyCopy> = std::fs::read_dir(folder)
@@ -125,6 +134,7 @@ pub fn list(folder: &Path) -> Vec<SafetyCopy> {
                 id,
                 created,
                 size,
+                pulls: pulls_in(&path),
                 reason,
             })
         })
