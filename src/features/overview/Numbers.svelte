@@ -34,7 +34,7 @@
         <p>With <PullsSaved hideLabel /> pulls saved</p>
         <p class="chance" aria-live="polite">
           {#if chance}<b>{chance.chance}</b> <span class="of">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
-          {:else}<span class="muted">How many have you saved?</span>{/if}
+          {:else if saved === null}<span class="muted">How many have you saved?</span>{:else}&nbsp;{/if}
         </p>
       </div>
       {#if last.length}

@@ -35,7 +35,7 @@
 {/if}
 
 <style>
-  .dial { flex: none; width: var(--size, 3rem); height: var(--size, 3rem); }
+  .dial { flex: none; width: var(--size, 3rem); height: var(--size, 3rem); border-radius: 50%; overflow: hidden; }
   .words { display: grid; gap: 0.125rem; color: var(--text); line-height: 1.25; }
   .facts { display: flex; flex-wrap: wrap; column-gap: var(--space-3); font-size: var(--size-small); }
   .gold { font-weight: 600; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Who stands on a stage, unboxed and large, with the name under each, then the banner and how long it still runs. Without a
-  // banner it is the last 5★ that came out of this pool.
+  // banner it is the last 5★ that came out of this pool, and before the banners are known the emblem of the game.
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
   import { alwaysOpen, groupsOf, type Stage } from '../../lib/domain/stage';
@@ -10,11 +10,13 @@
   import { nextWords } from './words';
 
   interface Props { stage: Stage; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
-  let { stage, last, level }: Props = $props();
+  let { stage, last: newest, level }: Props = $props();
 
+  const last = $derived(catalog.running || catalog.error ? newest : null);
+  const poolName = $derived(catalog.pools.find((pool) => pool.key === stage.pool)?.label);
   const nameOf = (id: string) => catalog.itemById(id)?.name;
   const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) ?? `New ${session.info.r5}` }))
-    : [{ id: last?.item_id ?? '', name: last?.name ?? '' }]); // without a name the emblem of the game stands there
+    : [{ id: last?.item_id ?? '', name: last?.name ?? '' }]);
   const groups = $derived(groupsOf(stage.featured));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
   const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
@@ -30,7 +32,7 @@
   {/each}
   {#each groups as { banner, from, count }, line (banner.id)}
     <p class="banner" style:--from={from + 1} style:--count={count} style:--line={line * 3 + 3}>
-      <span class="name">{banner.name}</span>
+      {#if banner.name !== poolName}<span class="name">{banner.name}</span>{/if}
       {#if !stage.sameEnd}<b class="time">{duration(banner.end - clock.now)} left</b>{/if}
     </p>
   {/each}

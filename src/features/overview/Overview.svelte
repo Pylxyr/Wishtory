@@ -62,7 +62,7 @@
   {#if tabs.length}
     <div class={['strip', { many: tabs.length > 4 }]}>
       <Tabs label="Banners of {session.info.name}" {tabs} selected={tabs[chosen].id} onselect={choose} controls="pool-stage">
-        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh} />{/snippet}
+        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh && !library.error} />{/snippet}
       </Tabs>
     </div>
     <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth={width} bind:clientHeight={height}>
