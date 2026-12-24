@@ -671,6 +671,7 @@ const twoSaid = async (page) => {
 };
 const wholeInView = async (page, what) => {
   await page.waitForTimeout(100);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); // a busy PC may not have drawn it yet
   const { over, ...at } = await page.evaluate(() => {
     const box = (e) => { const { top, bottom } = e.getBoundingClientRect(); return { top: Math.round(top), bottom: Math.round(bottom) }; };
     const now = document.activeElement, whole = now.closest('.field, fieldset') ?? now.closest('label'), { x, y, width, height } = whole.getBoundingClientRect();
@@ -696,6 +697,14 @@ checkSizes('the field somebody is in stays in view with its name and what is wro
     await page.locator('dialog .body').evaluate((e) => { e.scrollTop = 0; });
     await page.getByRole('button', { name: 'Read pulls' }).click();
     await wholeInView(page, `${size}, when that is said again`);
+  }
+});
+checkSizes('the field of a dialog is in view also when a message comes in the moment it opens', {
+  sizes: LOW,
+  act: async (page, size) => {
+    await page.evaluate(async () => { const { refresh, toasts } = await import('/src/lib/state/index.ts'); refresh.openLink(); for (let i = 0; i < 999 && !document.querySelector('dialog[open]'); i++) await null; /* before anything is drawn */ toasts.error({ code: 'database', message: 'Your saved history could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)' }); });
+    await message(page, 'Your saved history').waitFor();
+    await wholeInView(page, `${size}`);
   }
 });
 checkSizes('every field of a dialog is in view with its words when it has focus, in low windows too', {

@@ -35,7 +35,7 @@
    * the body, and when the words that say what is wrong only come now.
    */
   function keepInView(body: HTMLElement) {
-    let field: HTMLElement | undefined, whole: Element | null | undefined, room = { width: 0, height: 0 };
+    let field: HTMLElement | undefined, whole: Element | null | undefined, room = { width: Infinity, height: Infinity }; // a message can come before the first size is known
     const show = () => {
       if (!field || field !== document.activeElement) return;
       whole?.scrollIntoView({ block: 'nearest' });
