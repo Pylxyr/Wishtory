@@ -88,7 +88,7 @@ ${DISC}
   // what lies below, since added to red it would turn brown. It stays as it is until soft pity is close.
   float heart = exp(-r * 12.5) * (1. + .5 * uPulse);
   vec3 pale = mix(uA / max(max(uA.r, uA.g), uA.b), vec3(1., .92, .84), .28);
-  pale = mix(warmed(pale, smoothstep(.55, .92, uHeat)), vec3(1., .64, .16), smoothstep(.8, 1., uHeat));
+  pale = mix(warmed(pale, smoothstep(.55, .92, uHeat)), vec3(1., .51, .09), smoothstep(.8, 1., uHeat));
   c = mix(c, pale * (.24 + .36 * heart), clamp(heart * 1.7, 0., 1.));
   float b = burstLight(uv);
   c = mix(c, warmed(c, b) * (.25 + .6 * b), b * .9);

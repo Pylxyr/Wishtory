@@ -229,7 +229,7 @@ function starRail(f: Frame, aspect: number): Field {
     pale = Float64Array.from(
       warmed([lerp(A[0] / top, 1, 0.28), lerp(A[1] / top, 0.92, 0.28), lerp(A[2] / top, 0.84, 0.28)], smooth(0.55, 0.92, heat))
     );
-  toward(pale, [1, 0.64, 0.16], smooth(0.8, 1, heat));
+  toward(pale, [1, 0.51, 0.09], smooth(0.8, 1, heat));
   return (u, v, c) => {
     const qx = (u - HEART.x) * aspect,
       qy = v - HEART.y,

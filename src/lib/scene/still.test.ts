@@ -116,3 +116,13 @@ it('the gold the demo writes with is as dark as the quiet text by day, so that i
   const white: RGB = [1, 1, 1];
   for (const game of GAMES) expect(contrast(hex(GOLD[1])!, white)).toBeGreaterThanOrEqual(contrast(hex(THEMES[game].muted[1])!, white));
 });
+
+it.each(['genshin', 'star_rail'] as SceneGame[])('gold at night is amber, never olive, in %s', (game) => {
+  const px = new Uint8ClampedArray(W * H * 4),
+    greens: number[] = [];
+  paintPixels(frame(look(game, false, ART[1], 1)), px, W, H, 1.2);
+  // Green against red in every glowing pixel without blue. From about .55 on, a colour this dark is read as olive.
+  for (let i = 0; i < px.length; i += 4) if (px[i] > 70 && px[i + 2] < px[i] * 0.3) greens.push(px[i + 1] / px[i]);
+  expect(greens.length).toBeGreaterThan(W * H * 0.001);
+  expect(greens.sort((a, b) => a - b)[Math.floor(greens.length * 0.98)]).toBeLessThan(0.55);
+});
