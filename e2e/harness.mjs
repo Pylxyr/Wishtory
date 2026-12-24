@@ -96,19 +96,22 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneS
     if (!text.length && !e.matches('button, input, select, img')) continue;
     const box = e.getBoundingClientRect();
     if (box.left < -1 || box.right > innerWidth + 1) found.push(`${say(e)} reaches out of the window`);
-    let seen = true, reachX = false, reachY = false; // what a scrolling box hides can be scrolled to
+    let top = 0, bottom = innerHeight, reachX = false, reachY = false; // what a scrolling box hides can be scrolled to
     for (let up = e; up && up !== document.body; up = up.parentElement) {
       const { overflowX, overflowY } = getComputedStyle(up), edge = up.getBoundingClientRect();
-      if (overflowY !== 'visible' && (box.bottom <= edge.top || box.top >= edge.bottom)) seen = false;
+      if (overflowY !== 'visible') { top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom); }
       const cutX = !reachX && /hidden|clip/.test(overflowX) && (up === e ? e.scrollWidth > e.clientWidth + 1 : box.right > edge.right + 1);
       const cutY = !reachY && /hidden|clip/.test(overflowY) && (up === e ? e.scrollHeight > e.clientHeight + 4 : box.bottom > edge.bottom + 1);
       if ((cutX || cutY) && !e.matches('input, select')) { found.push(`${say(e)} is cut off`); break; }
       reachX ||= /auto|scroll/.test(overflowX); reachY ||= /auto|scroll/.test(overflowY);
     }
-    if (seen) for (const node of text) {
+    for (const node of text) {
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const r of range.getClientRects()) if (!covered(e, r.x + r.width / 2, r.y + r.height / 2)) texts.push({ e, r, layer: layer(e) });
+      for (const { left, right, ...whole } of [...range.getClientRects()].map((r) => r.toJSON())) {
+        const r = new DOMRect(left, Math.max(top, whole.top), right - left, Math.min(bottom, whole.bottom) - Math.max(top, whole.top)); // as much of it as a scrolling box shows
+        if (r.height > 0 && !covered(e, r.x + r.width / 2, r.y + r.height / 2)) texts.push({ e, r, layer: layer(e) });
+      }
     }
   }
   texts.forEach((a, i) => texts.slice(i + 1).forEach((b) => {

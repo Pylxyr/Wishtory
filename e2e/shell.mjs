@@ -568,6 +568,7 @@ await check('pictures stay after the catalog is loaded again', { query: '?galler
   await page.unroute(/enka\.network|githubusercontent/);
   await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
   await page.reload();
+  await page.getByRole('heading', { name: 'Items' }).scrollIntoViewIfNeeded(); // pictures far below wait until somebody comes near
   const shown = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
   await becomes(async () => (await shown()) > 10, true);
   await page.evaluate(async () => {
@@ -684,7 +685,7 @@ await check('theme, brightness and animations change at once and are kept', { st
 });
 
 await check('numbers count to the right end', { query: '?gallery' }, async (page) => {
-  const number = page.locator('.number');
+  const number = page.locator('p.number');
   await becomes(() => number.textContent(), '61');
   await page.getByRole('button', { name: 'Count to another number' }).click();
   await becomes(() => number.textContent(), '1,234');
