@@ -337,6 +337,55 @@ check('the account menu works with the keyboard and gives focus back', {}, async
   assert.match(await focused(page), /^Account:/);
 });
 
+check('a menu goes when what it belongs to does, and focus stays with its button', { query: '?gallery', height: 700 }, async (page) => {
+  const menu = page.getByRole('menu');
+  const button = page.getByRole('button', { name: /^Account:/ });
+  await button.click();
+  await menu.waitFor();
+  await page.keyboard.press('Control+2');
+  await menu.waitFor({ state: 'detached' });
+  await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
+  await becomes(() => button.evaluate((e) => document.activeElement === e), true);
+
+  const example = page.locator('#menu-button');
+  await example.click();
+  await menu.waitFor();
+  await page.locator('#page').evaluate((e) => { e.scrollTop += 60; });
+  await menu.waitFor({ state: 'detached' });
+  await becomes(() => example.evaluate((e) => document.activeElement === e), true);
+  assert.equal(await page.locator('#page').evaluate((e) => e.scrollTop), 60, 'handing focus back does not scroll the page back');
+});
+
+check('a menu keeps its signs on the line of their words, and what is counted at the edge', {}, async (page) => {
+  await page.getByRole('button', { name: /^Account:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Lumine 1,200 pulls 812345678, UTC+8', exact: true }).waitFor();
+  const rows = await page.getByRole('menu').locator('button').evaluateAll((all) => all.map((b) => {
+    const middle = (e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+    const words = document.createRange();
+    words.selectNodeContents([...b.children].find((e) => !e.querySelector('svg') && e.textContent.trim()));
+    const value = [...b.children].find((e) => /^[\d,]+ pulls?$/.test(e.textContent));
+    return { off: b.querySelector('svg') ? Math.abs(middle(b.querySelector('svg')) - middle(words)) : 0, right: value ? Math.round(value.getBoundingClientRect().right) : null };
+  }));
+  for (const { off } of rows) assert.ok(off <= 1, `a sign stands ${off} px beside its line`);
+  const edges = rows.map((r) => r.right).filter((r) => r !== null);
+  assert.equal(edges.length, 2);
+  assert.equal(edges[0], edges[1], 'the counts end on one line');
+});
+
+check('whatever opens a list says so with the same sign, after its words', { query: '?gallery' }, async (page) => {
+  const seen = await page.evaluate(() => {
+    const of = (e, end) => { const sign = e.querySelector('svg:last-of-type'); return { path: sign?.querySelector('path').getAttribute('d'), after: sign ? sign.getBoundingClientRect().left >= end : null }; };
+    const end = (e) => { const r = document.createRange(); r.selectNodeContents([...e.childNodes].findLast((n) => n.textContent.trim())); return r.getBoundingClientRect().right; };
+    const buttons = [...document.querySelectorAll('[aria-haspopup=menu]')].map((e) => of(e, end(e)));
+    const selects = [...document.querySelectorAll('#page select')].map((e) => ({ ...of(e.parentElement, e.getBoundingClientRect().left), drawn: getComputedStyle(e).backgroundImage }));
+    return { buttons, selects };
+  });
+  assert.ok(seen.buttons.length >= 2 && seen.selects.length >= 1);
+  assert.equal(new Set([...seen.buttons, ...seen.selects].map((s) => s.path)).size, 1);
+  assert.ok([...seen.buttons, ...seen.selects].every((s) => s.after));
+  assert.ok(seen.selects.every((s) => s.drawn === 'none'));
+});
+
 check('two accounts with the same nickname', {
   mock: () => { window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: 'Same' })) }; }
 }, async (page) => {
@@ -356,7 +405,7 @@ check('a dialog keeps focus inside, closes in every way, and gives focus back', 
   await page.keyboard.press('Escape');
   await closed();
   await open();
-  await dialog.getByRole('button', { name: 'Close this window' }).click();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await closed();
   await open();
   await page.mouse.click(20, 400);
@@ -386,7 +435,7 @@ check('a dialog keeps focus inside, closes in every way, and gives focus back', 
   assert.equal(await dialog.count(), 1);
 
   await page.evaluate(async () => { // closed and opened again in one moment: the first one's late event must not close the second
-    document.querySelector('dialog button[aria-label="Close this window"]').click();
+    document.querySelector('dialog button[aria-label="Close"]').click();
     await Promise.resolve();
     document.querySelector('#dialog-button').click();
   });

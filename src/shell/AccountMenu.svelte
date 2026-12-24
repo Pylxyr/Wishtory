@@ -9,7 +9,7 @@
   const waits = $derived(refresh.running ? 'After the refresh that is running' : undefined);
   const items = $derived<MenuItem[]>([
     ...session.gameAccounts.map((a) => ({
-      label: accountName(a, session.gameAccounts), detail: `${a.uid}, ${utcLabel(a.timezone)}, ${plural(a.pull_count, 'pull')}`,
+      label: accountName(a, session.gameAccounts), value: plural(a.pull_count, 'pull'), detail: `${a.uid}, ${utcLabel(a.timezone)}`,
       checked: a.uid === account?.uid, onselect: () => session.pickAccount(a.uid)
     })),
     { label: 'Use a history link', icon: 'link', separate: session.gameAccounts.length > 0, detail: waits, disabled: refresh.running, onselect: () => refresh.openLink() },

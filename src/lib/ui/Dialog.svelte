@@ -68,7 +68,7 @@
       <div class="body" id="{id}-body">{@render children()}</div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
-      <IconButton class="cross" icon="close" label="Close this window" disabled={locked} onclick={close} />
+      <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />
     </div>
   </dialog>
 {/if}

@@ -7,6 +7,7 @@
     /** `primary` once per view, for what the page is for; `danger` for what cannot be undone; `quiet` has no outline. */
     kind?: 'primary' | 'plain' | 'quiet' | 'danger';
     small?: boolean;
+    /** Before the words. `down`, for a button that opens a list, stands after them. */
     icon?: IconName;
     /** Shows that it is working and ignores clicks meanwhile, without losing keyboard focus or changing its width. */
     busy?: boolean;
@@ -17,8 +18,9 @@
 
 <button type="button" {...rest} class={['button', 'cut', kind, { small, busy, bare: !icon }, extra]} aria-busy={busy || undefined} aria-disabled={busy || undefined}
   onclick={busy ? undefined : onclick}>
-  {#if busy}<span class="turning"><Icon name="refresh" size={1} /></span>{:else if icon}<Icon name={icon} size={1} />{/if}
+  {#if busy}<span class="turning"><Icon name="refresh" size={1} /></span>{:else if icon && icon !== 'down'}<Icon name={icon} size={1} />{/if}
   {@render children()}
+  {#if icon === 'down' && !busy}<Icon name="down" size={1} />{/if}
 </button>
 
 <style>
