@@ -57,9 +57,9 @@ export function fourWords(game: GameId, pool: PoolPity): string | null {
   return `${four[0].toUpperCase()}${four.slice(1)} ${left === 1 ? 'on the next pull' : `within ${left} pulls`}`;
 }
 
-/** The chance to have what the pool is pulled for, with so many pulls. */
+/** The chance to have what the pool is pulled for, with so many pulls: "64% chance" and "of the featured 5★". */
 export function chanceWords(game: GameId, plan: PullPlan, pulls: number): { chance: string; of: string } {
   const star = INFO[game].r5;
   const what = !plan.featured ? an(star) : game === 'genshin' && plan.pool === 'weapon' ? `the ${star} you chose` : `the featured ${star}`;
-  return { chance: percent(plan.cdf[Math.min(pulls, plan.cdf.length - 1)] ?? 0), of: `chance of ${what}` };
+  return { chance: `${percent(plan.cdf[Math.min(pulls, plan.cdf.length - 1)] ?? 0)} chance`, of: `of ${what}` };
 }

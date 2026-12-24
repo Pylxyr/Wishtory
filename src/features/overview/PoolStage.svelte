@@ -18,7 +18,7 @@
   let { stage, pity, aside, instead }: Props = $props();
 </script>
 
-<div class={['stage', { aside }]}>
+<div class={['stage', { aside, instead }]}>
   <div class="inside">
     {#if aside}<h2><button type="button" onclick={aside.choose}>{aside.title}</button></h2>{/if}
     <Figures {stage} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
@@ -30,13 +30,16 @@
 <style>
   .stage { container: stage / size; height: 100%; }
   .inside {
-    --dial: min(56cqh, 28cqw, 36rem);
-    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), 16rem); column-gap: var(--space-5); height: 100%;
+    --dial: min(56cqh, 28cqw, 36rem); --least: 16.5rem;
+    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) max(var(--dial), var(--least)); column-gap: var(--space-5); height: 100%;
   }
+  .instead .inside { --least: min(40cqw, 22rem); }
   @container stage (aspect-ratio < 1.2) {
     .inside { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(36cqh, 42cqw, 28rem); }
     .aside .inside { grid-template-rows: auto minmax(0, 1fr) auto; }
   }
+  /* Where the page scrolls, how to begin comes before who is on. */
+  @container page (width < 46rem) { .instead .inside { grid-template-rows: auto minmax(0, 1fr); } }
   h2 { justify-self: center; }
   h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
   h2 button:hover { background: var(--hover); }

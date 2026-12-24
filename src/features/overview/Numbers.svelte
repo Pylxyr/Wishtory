@@ -21,7 +21,7 @@
   const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5));
 </script>
 
-<div class={['numbers', { aside }]}>
+<div class={['numbers', { gap: missing }]}>
   <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} /></div></div>
   <div class="words">
     <div class="says">
@@ -42,7 +42,7 @@
           <div class="row">{#each last as item, i (pool.five_stars - skip - i)}<ItemPity {item} odds={pool.featured_odds} size={2.5} />{/each}</div>
           <p class="note">{lastShown ? 'The ones before it' : `Your last ${star} here`} and the pulls they took</p>
         </div>
-      {:else if !pool.five_stars}<p class="muted small">No {star} from here is saved yet.</p>{/if}
+      {:else if !pool.five_stars}<p class="last muted small">No {star} from here is saved yet.</p>{/if}
       {#if four || fours.length}
         <div class="fours">
           {#if four}<span class="small">{four}</span>{/if}
@@ -81,6 +81,7 @@
     .chance b { font-size: var(--size-body); }
     .last .note { display: none; }
   }
+  @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container stage (aspect-ratio < 1.2) {
     .numbers { grid-template: auto / var(--dial) minmax(0, max-content); justify-content: center; align-items: center; gap: var(--space-6); height: auto; text-align: left; }

@@ -65,7 +65,7 @@
         {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} loading={!fresh} />{/snippet}
       </Tabs>
     </div>
-    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { crowd: casts[chosen].faces > 2 }]} bind:clientWidth={width} bind:clientHeight={height}>
+    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth={width} bind:clientHeight={height}>
       <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
       <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={roomOf(casts[chosen], tall)}>
         <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} instead={fresh ? begin : undefined} />
@@ -83,13 +83,15 @@
 <style>
   .overview { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); height: 100%; }
   /* Closer together where the window is narrow, or so low that every line counts. */
-  @container page (width < 56rem) or (height < 36rem) { .overview { gap: var(--space-2); } .strip { --size: 2.25rem; --tab-padding: var(--space-1) var(--space-2); } }
-  @container page (width < 86rem) { .many { --size: 2.25rem; --tab-padding: var(--space-1) var(--space-2); } }
+  @container page (width < 56rem) or (height < 36rem) { .overview { gap: var(--space-2); } .strip { --size: 2.25rem; --tab-inner: var(--space-2); --tab-padding: var(--space-1) var(--space-2); } }
+  @container page (width < 86rem) { .many { --size: 2.25rem; --tab-padding: var(--space-1) 0.375rem; } }
+  @container page (width < 56rem) { .many { --size: 2rem; --tab-inner: 0.375rem; } }
 
   /* From 960 by 504 up it is one screen. In less the stage keeps the height it needs, and the page scrolls. */
   .stages { display: flex; gap: var(--space-6); min-height: 21rem; }
   @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
   @container page (width < 46rem) { .crowd { min-height: 36rem; } }
   @container page (width < 33rem) { .stages { min-height: 38rem; } }
+  @container page (width < 46rem) { .fresh { min-height: 48rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; }
 </style>

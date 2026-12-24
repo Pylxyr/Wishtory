@@ -70,9 +70,9 @@ const plan = (p: Partial<PullPlan> = {}): PullPlan =>
   ({ pool: 'character', copies: 1, most_copies: 7, pity: 0, at_least: false, incomplete: false, guaranteed: null, cdf: [0, 0.006, 0.4, 0.999, 1], featured: true, ...p });
 
 test('the chance with the pulls that are saved', () => {
-  expect(chanceWords('genshin', plan(), 2)).toEqual({ chance: '40%', of: 'chance of the featured 5★' });
-  expect(chanceWords('zenless', plan({ featured: false }), 1)).toEqual({ chance: 'under 1%', of: 'chance of an S-Rank' });
-  expect(chanceWords('genshin', plan({ pool: 'weapon' }), 3)).toEqual({ chance: 'over 99%', of: 'chance of the 5★ you chose' });
-  expect(chanceWords('star_rail', plan({ featured: false }), 900)).toEqual({ chance: '100%', of: 'chance of a 5★' });
-  expect(chanceWords('genshin', plan(), 0).chance).toBe('0%');
+  expect(chanceWords('genshin', plan(), 2)).toEqual({ chance: '40% chance', of: 'of the featured 5★' });
+  expect(chanceWords('zenless', plan({ featured: false }), 1)).toEqual({ chance: 'under 1% chance', of: 'of an S-Rank' });
+  expect(chanceWords('genshin', plan({ pool: 'weapon' }), 3)).toEqual({ chance: 'over 99% chance', of: 'of the 5★ you chose' });
+  expect(chanceWords('star_rail', plan({ featured: false }), 900)).toEqual({ chance: '100% chance', of: 'of a 5★' });
+  expect(chanceWords('genshin', plan(), 0).chance).toBe('0% chance');
 });

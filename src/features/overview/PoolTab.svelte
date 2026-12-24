@@ -25,7 +25,7 @@
   <b>{shortPool(label)}</b>
   <span class="facts">
     {#if words}<span class={words.tone || 'plain'}>{words.short}</span>{/if}
-    {#if when}<span class={['when', { also: words }]}>{when}</span>{/if}
+    {#if when}<span class={['when', { also: words, always: alwaysOpen(stage.pool) }]}>{when}</span>{/if}
   </span>
 </span>
 {#if stage.featured.length}
@@ -47,4 +47,5 @@
   @container page (width < 100rem) { :global(.many) .faces { display: none; } }
   @container page (width < 44rem) { b { font-size: var(--size-small); } .also { display: none; } }
   @container page (width < 68rem) { :global(.many) .also { display: none; } }
+  @container page (width < 56rem) { :global(.many) .always { display: none; } }
 </style>
