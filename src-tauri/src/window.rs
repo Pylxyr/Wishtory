@@ -33,6 +33,30 @@ pub fn keep_apart(config: &mut Config, place: &Place) {
     }
 }
 
+/// Cuts the web view off from every network. All it shows comes from the app: the page, the answers to its commands
+/// and the pictures never leave the program. [`stay_on_the_page`] alone is not enough on Windows, where a page's
+/// request is sent before the app is asked whether the window may go there: the window stayed, but the server had the
+/// address with everything a script had put in it.
+#[cfg(windows)]
+pub fn cut_off(config: &mut Config, developing: bool) {
+    // The page comes from the development server then.
+    if developing {
+        return;
+    }
+    let switches = [
+        // No name and no number leads to a computer, a proxy's included.
+        r#"--host-resolver-rules="MAP * ~NOTFOUND""#,
+        // Calls between browsers send packets without asking for an address first.
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        // What wry sets when an app names no switches. Without it Windows draws a menu over selected text.
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+    ]
+    .join(" ");
+    for window in &mut config.app.windows {
+        window.additional_browser_args = Some(switches.clone());
+    }
+}
+
 /// Keeps the window on its own page. The content policy does not cover where a page goes: a script that got into it
 /// could take the window to a server and hand over what it had read in the address. (New windows are refused by Tauri
 /// unless an app asks for them. Links are opened in the browser, by `open_external`.)
@@ -249,6 +273,32 @@ mod tests {
         let title = &app.config().app.windows[0].title;
         assert!(title.contains(&*data.to_string_lossy()), "{title}");
         fs::remove_dir_all(data).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_web_view_has_no_network_except_the_development_server() {
+        let config = || -> Config {
+            let context: tauri::Context<tauri::test::MockRuntime> = tauri::generate_context!();
+            context.config().clone()
+        };
+        let mut built = config();
+        cut_off(&mut built, false);
+        assert!(!built.app.windows.is_empty());
+        for window in &built.app.windows {
+            let switches = window.additional_browser_args.as_deref().unwrap();
+            for switch in [
+                r#"--host-resolver-rules="MAP * ~NOTFOUND""#,
+                "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                // Naming any switch drops the ones wry sets.
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            ] {
+                assert!(switches.contains(switch), "{switches}");
+            }
+        }
+        let mut developing = config();
+        cut_off(&mut developing, true);
+        assert_eq!(developing.app.windows[0].additional_browser_args, None);
     }
 
     #[test]

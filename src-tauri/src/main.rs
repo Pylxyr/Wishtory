@@ -5,7 +5,8 @@
 // ever sent anywhere except, encrypted, to the person's own Google Drive when they switch backup on.
 // This shell forwards calls from the window to `wishtory_core::app`, opens file dialogs, hands the window its
 // pictures (art.rs) and wakes the automatic backup (backup.rs). The page itself reaches no remote server: its content
-// policy (tauri.conf.json) keeps it from loading anything there, and window.rs keeps the window from going there.
+// policy (tauri.conf.json) keeps it from loading anything there, and window.rs keeps the window from going there and,
+// on Windows, the whole web view off the network.
 // -----------------------------------------------------------------------------
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -38,6 +39,8 @@ fn main() {
     #[cfg(target_os = "linux")]
     tune_webkit();
     let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    window::cut_off(context.config_mut(), tauri::is_dev());
     let place = Place::find();
     if let Ok(place) = &place {
         logging::record_crashes(place.data());
