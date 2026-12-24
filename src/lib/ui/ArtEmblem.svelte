@@ -10,7 +10,8 @@
   const track = (near: boolean) => {
     const side = near ? 1 : -1, place = (r: number, a: number) => `${round(r * Math.cos(a))} ${round(side * r * 0.34 * Math.sin(a))}`;
     const rails = [80, 92].map((r) => `M${place(r, 0)}A${r} ${r * 0.34} 0 0 ${near ? 1 : 0} ${place(r, Math.PI)}`);
-    return [...rails, ...Array.from({ length: 12 }, (_, i) => ((i + 0.5) * Math.PI) / 12).map((a) => `M${place(80, a)}L${place(92, a)}`)].join('');
+    const sleepers = Array.from({ length: 12 }, (_, i) => ((i + 0.5) * Math.PI) / 12).map((a) => `M${place(80, a)}L${place(92, a)}`);
+    return [...rails, ...sleepers].join('');
   };
   /** Dots in offset rows, like the print on the backdrop, that grow toward the middle. */
   const dots = Array.from({ length: 169 }, (_, i) => {
@@ -24,7 +25,9 @@
     <!-- The star every wish begins with, in a ring of small ones. -->
     <path class="faint" d="M0 -96Q9 -9 96 0Q9 9 0 96Q-9 9 -96 0Q-9 -9 0 -96Z" />
     <circle class="line" r="62" />
-    {#each [45, 135, 225, 315] as turn (turn)}<path class="mark" transform="rotate({turn}) translate(0 -62)" d="M0 -9Q1 -1 6 0Q1 1 0 9Q-1 1 -6 0Q-1 -1 0 -9Z" />{/each}
+    {#each [45, 135, 225, 315] as turn (turn)}
+      <path class="mark" transform="rotate({turn}) translate(0 -62)" d="M0 -9Q1 -1 6 0Q1 1 0 9Q-1 1 -6 0Q-1 -1 0 -9Z" />
+    {/each}
   {:else if game === 'star_rail'}
     <!-- A rail around a planet. -->
     <path class="line" transform="rotate(-24)" d={track(false)} />

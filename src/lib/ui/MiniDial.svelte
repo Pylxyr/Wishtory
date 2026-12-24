@@ -4,11 +4,11 @@
   import { arc } from './dial-shapes';
 
   interface Props {
-    /** Pulls since the last 5★; null when the saved pulls cannot say. */
+    /** Pulls since the last 5★; null when nobody can say. `counterOf` in `domain/dial` gives this and `atLeast`. */
     pity: number | null;
     /** The pull on which a 5★ is certain, and the one where its chance begins to rise. */
     hard: number; soft?: number | null;
-    /** The run began before the saved history. */
+    /** The run began before the saved pulls do: "at least 12". */
     atLeast?: boolean;
     /** Its width and height in rem. */
     size?: number;
@@ -22,9 +22,11 @@
    * There is no room for a tick per pull, so Star Rail and Zenless have a piece for every ten and Genshin one line. A piece
    * that is spent in part is lit in part.
    */
-  const look = $derived({ genshin: { step: hard, gap: 0, width: 3 }, star_rail: { step: 10, gap: 1, width: 3.5 }, zenless: { step: 10, gap: 1.6, width: 6 } }[game]);
+  const look = $derived({
+    genshin: { step: hard, gap: 0, width: 3 }, star_rail: { step: 10, gap: 1, width: 3.5 }, zenless: { step: 10, gap: 1.6, width: 6 }
+  }[game]);
   const pieces = $derived(Array.from({ length: Math.ceil(hard / look.step) }, (_, i) => {
-    const from = i * look.step + (i ? look.gap / 2 : 0), to = Math.min(hard, (i + 1) * look.step - ((i + 1) * look.step < hard ? look.gap / 2 : 0));
+    const end = (i + 1) * look.step, from = i * look.step + (i ? look.gap / 2 : 0), to = end < hard ? end - look.gap / 2 : hard;
     const cut = (kind: string, a: number, b: number) => (b > a ? [{ kind, d: arc(23.5 - look.width / 2, a / hard, b / hard) }] : []);
     return [
       ...cut('rest', from, to), ...cut('soft', Math.max(from, rises), to),
@@ -32,14 +34,15 @@
     ];
   }).flat());
   const inSoft = $derived(soft !== null && pity !== null && pity >= soft);
-  const words = $derived(pity === null ? `pity not known, of ${hard}` : `${atLeast ? 'at least ' : ''}${pity} of ${hard} pulls${inSoft ? ', in soft pity' : ''}`);
+  const words = $derived(pity === null ? `not known how many of ${hard} pulls`
+    : `${atLeast ? 'at least ' : ''}${pity} of ${hard} pulls${inSoft ? ', in soft pity' : ''}`);
 </script>
 
 <span class={['mini', game, { gold: inSoft }]} role="img" aria-label={words} style:--size="{size}rem">
   <svg viewBox="0 0 48 48" aria-hidden="true" stroke-width={look.width}>
     {#each pieces as piece, i (i)}<path d={piece.d} class={piece.kind} />{/each}
   </svg>
-  <span class="number" aria-hidden="true">{pity ?? '?'}{#if atLeast}<span class="more">+</span>{/if}</span>
+  <span class="count" aria-hidden="true">{pity ?? '?'}{#if atLeast}<span class="more">+</span>{/if}</span>
 </span>
 
 <style>
@@ -52,8 +55,11 @@
   :global([data-mode='light']) .soft { stroke: color-mix(in srgb, #d99a1c 55%, transparent); }
   .lit { stroke: var(--accent); }
   .lit.soft { stroke: var(--gold); }
-  .number { position: relative; font: var(--display-weight) calc(var(--size) * 0.44) / 1 var(--font-display); font-variant-numeric: lining-nums; }
+  .count {
+    position: relative;
+    font: var(--display-weight) calc(var(--size) * 0.44) / 1 var(--font-display); font-variant-numeric: lining-nums;
+  }
   .more { font-size: max(0.75rem, 0.7em); }
-  .star_rail .number { padding-top: 0.12em; }
-  .zenless .number { font-size: calc(var(--size) * 0.32); }
+  .star_rail .count { padding-top: 0.12em; }
+  .zenless .count { font-size: calc(var(--size) * 0.32); }
 </style>

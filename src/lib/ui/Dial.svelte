@@ -14,9 +14,9 @@
     label: string;
     /** Chance of a 5★ on every pull of a run, as the pool has them: one tick each, and its length is that chance. */
     rates: readonly number[];
-    /** Pulls since the last 5★; null when the saved pulls cannot say. `counterOf` gives this and `atLeast`. */
+    /** Pulls since the last 5★; null when nobody can say. `counterOf` in `domain/dial` gives this and `atLeast`. */
     pity: number | null;
-    /** The run began before the saved history. */
+    /** The run began before the saved pulls do: "at least 12". */
     atLeast?: boolean;
     /** Pulls of this run that gave a 4★. */
     fours?: readonly number[];
@@ -38,11 +38,13 @@
 
 <div class={['dial', game]} role="img" aria-label="{label}: {words}">
   <svg viewBox="-100 -100 200 200" aria-hidden="true">
-    {#each ticks as tick, i (i)}<path d={tick.four ? tickShape(game, i, rates.length, tick.chance, true) : shapes[i]} class={{ lit: tick.lit, soft: tick.soft, four: tick.four }} />{/each}
+    {#each ticks as { chance, lit, soft, four }, i (i)}
+      <path d={four ? tickShape(game, i, rates.length, chance, true) : shapes[i]} class={{ lit, soft, four }} />
+    {/each}
   </svg>
   <div class="middle" aria-hidden="true">
     {#if atLeast}<span class="word">at least</span>{/if}
-    <span class="number">{pity ?? '?'}</span>
+    <span class="count">{pity ?? '?'}</span>
     <span class="word">of {rates.length} pulls</span>
   </div>
 </div>
@@ -59,9 +61,9 @@
   .lit.soft { fill: var(--gold); }
   .lit.four { fill: var(--purple); }
   .middle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; }
-  .number { font: var(--display-weight) 36cqw / 0.95 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: lining-nums; }
+  .count { font: var(--display-weight) 36cqw / 0.95 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: lining-nums; }
   .word { color: var(--muted); font-size: max(var(--size-small), 6cqw); line-height: 1.4; }
   /* Its digits stand high in their line, and Zenless' are very wide. */
-  .star_rail .number { line-height: 0.75; padding-top: 0.12em; }
-  .zenless .number { font-size: 27cqw; line-height: 1.12; }
+  .star_rail .count { line-height: 0.75; padding-top: 0.12em; }
+  .zenless .count { font-size: 27cqw; line-height: 1.12; }
 </style>

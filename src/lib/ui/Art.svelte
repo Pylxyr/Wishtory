@@ -53,15 +53,21 @@
     if (url === wanted) shown = { url, who };
   }
   /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
-  const wantedAgain = (url: string) => (img: HTMLImageElement) => { if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url); };
+  const wantedAgain = (url: string) => (img: HTMLImageElement) => {
+    if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url);
+  };
 </script>
 
-<div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'} style:--reach="{reach * 100}cqw">
+<div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
+  style:--reach="{reach * 100}cqw">
   {#if bare || (current && artShape(current) === 'small')}
-    <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}><ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} /></div>
+    <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}>
+      <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
+    </div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known }]} out:fade={{ duration: motionOn() ? 200 : 0 }}>
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known }]}
+      out:fade={{ duration: motionOn() ? 200 : 0 }}>
       <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
         onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
     </div>
@@ -81,7 +87,11 @@
    * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
    * is a grey smudge: there it is short.
    */
-  .painting { --tall: min(100cqh, 180cqw); inset: auto calc(-1 * var(--reach)) 0; height: var(--tall); mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%); }
+  .painting {
+    --tall: min(100cqh, 180cqw);
+    inset: auto calc(-1 * var(--reach)) 0; height: var(--tall);
+    mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
+  }
   :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
   .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }

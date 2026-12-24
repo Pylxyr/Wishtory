@@ -26,12 +26,14 @@ test('none, one, two and four faces, and an item on two banners stands there onc
   const count = (...lists: string[][]) => stagesOf(pools, lists.map((l, i) => banner(String(i), 'character', l)), [])[0].featured.length;
   expect([count(), count(['1']), count(['1', '2']), count(['1', '2', '3', '4'])]).toEqual([0, 1, 2, 4]);
   expect(count(['1', '2'], ['2', '3'])).toBe(3);
-  expect(stagesOf(pools, [banner('a', 'character', ['1'], 0, 50, ['7', '8']), banner('b', 'character', ['2'], 0, 50, ['8', '9'])], [])[0].fours).toEqual(['7', '8', '9']);
+  const both = [banner('a', 'character', ['1'], 0, 50, ['7', '8']), banner('b', 'character', ['2'], 0, 50, ['8', '9'])];
+  expect(stagesOf(pools, both, [])[0].fours).toEqual(['7', '8', '9']);
 });
 
 test('what comes next are the nearest banners of that pool, all that open together', () => {
   const list = [
-    banner('far', 'weapon', ['8'], 400, 500), banner('near', 'weapon', ['9'], 200, 300), banner('with it', 'weapon', ['7'], 200, 250), banner('other', 'standard', [], 100, 300)
+    banner('far', 'weapon', ['8'], 400, 500), banner('near', 'weapon', ['9'], 200, 300),
+    banner('with it', 'weapon', ['7'], 200, 250), banner('other', 'standard', [], 100, 300)
   ];
   const stages = stagesOf(pools, [], upcomingAt(list, 0));
   expect(stages[1].next.map((b) => b.name)).toEqual(['near', 'with it']);

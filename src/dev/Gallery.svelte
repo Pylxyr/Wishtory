@@ -97,15 +97,15 @@
   <Panel title="Dials">
     {#each pools.slice(0, 1) as pool (pool.pool)}
       <div class="dials">
-        <Dial label={pool.label} rates={pool.rates} {...counterOf(pool, pools)} fours={pool.current_fours} />
+        <Dial label={pool.label} rates={pool.rates} {...counterOf({ ...pool, at_least: false })} fours={pool.current_fours} />
         <Dial label="In soft pity" rates={pool.rates} pity={78} fours={[4, 13, 22, 31, 40, 49, 58, 67, 76]} />
-        <Dial label="Began before the saved history" rates={pool.rates} pity={12} fours={[3]} atLeast />
-        <Dial label="With a gap" rates={pool.rates} pity={null} />
+        <Dial label="Began before the saved pulls" rates={pool.rates} pity={12} fours={[3]} atLeast />
+        <Dial label="Not known" rates={pool.rates} pity={null} />
         <Dial label="Without soft pity" rates={[...Array(49).fill(0.006), 1]} pity={7} />
       </div>
     {/each}
     <div class="row">
-      {#each pools as pool (pool.pool)}<MiniDial {...counterOf(pool, pools)} hard={pool.hard_pity} soft={pool.soft_pity} />{/each}
+      {#each pools as pool (pool.pool)}<MiniDial {...counterOf({ ...pool, at_least: false })} hard={pool.hard_pity} soft={pool.soft_pity} />{/each}
       <MiniDial pity={78} hard={90} soft={74} /><MiniDial pity={12} hard={80} soft={63} atLeast /><MiniDial pity={null} hard={90} soft={74} /><MiniDial pity={7} hard={50} /><MiniDial pity={61} hard={90} soft={74} size={5} />
     </div>
   </Panel>

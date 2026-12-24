@@ -28,8 +28,8 @@ export function tickShape(game: GameId, index: number, count: number, chance: nu
   const foot = four ? FOOT - INWARD : FOOT;
   const p = (far: number, aside: number) => at(angle, far, aside);
   if (game === 'genshin') {
-    const tip = w * 0.55;
-    return `M${p(foot + w, -w)}L${p(end - tip, -tip)}A${round(tip)} ${round(tip)} 0 0 1 ${p(end - tip, tip)}L${p(foot + w, w)}A${round(w)} ${round(w)} 0 0 1 ${p(foot + w, -w)}Z`;
+    const tip = w * 0.55, bend = (r: number) => `A${round(r)} ${round(r)} 0 0 1 `;
+    return `M${p(foot + w, -w)}L${p(end - tip, -tip)}${bend(tip)}${p(end - tip, tip)}L${p(foot + w, w)}${bend(w)}${p(foot + w, -w)}Z`;
   }
   if (game === 'star_rail') return `M${p(foot, -w)}L${p(end, -w)}L${p(end - 1.3 * w, w)}L${p(foot, w)}Z`;
   const lean = w * 0.7;
