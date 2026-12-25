@@ -16,7 +16,9 @@ export interface Tick {
 const risesAt = (rates: readonly number[]): number => rates.findIndex((r) => r > rates[0]) + 1;
 
 /** One tick for every pull of a pool. `pity` is null when nobody can say how many are spent; then nobody can say how far `saved` ones reach. */
-export function dialTicks(rates: readonly number[], pity: number | null, fours: readonly number[] = [], saved = 0): Tick[] {
+export function dialTicks(
+  rates: readonly number[], pity: number | null, { fours = [], saved = 0 }: { fours?: readonly number[]; saved?: number } = {}
+): Tick[] {
   const spent = pity ?? 0, rises = risesAt(rates);
   return rates.map((chance, i) => ({
     chance, lit: i < spent, four: i < spent && fours.includes(i + 1), soft: rises > 0 && i + 1 >= rises,

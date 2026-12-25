@@ -3,8 +3,7 @@ import type { CatalogItem } from '../backend/types.gen';
 
 const ENKA = 'https://enka.network/ui';
 const PAIMON = 'https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images';
-const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons } =
-  table as { genshin_icons: Record<string, string>; zenless_icons: Record<string, string> };
+const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons }: Record<'genshin_icons' | 'zenless_icons', Record<string, string | undefined>> = table;
 
 /** What an address is made of. A catalog item has all of it. */
 export type Pictured = Pick<CatalogItem, 'game' | 'id' | 'name' | 'kind' | 'rarity' | 'paimon_key'>;

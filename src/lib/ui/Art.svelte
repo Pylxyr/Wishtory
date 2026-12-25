@@ -115,8 +115,10 @@
     keep(url);
     if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() };
   }
-  /** A picture that is wanted again while it leaves is still loaded and says so no second time. */
-  const wantedAgain = (url: string) => (img: HTMLImageElement) => {
+  /** One that is wanted again while it leaves is still loaded and says so no second time. */
+  const waitsFor = (url: string): Attachment<HTMLImageElement> => (img) => {
+    img.onload = () => arrived(img, url);
+    img.onerror = () => pictures.failed(url);
     if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url);
   };
 </script>
@@ -131,8 +133,7 @@
   {#each layers as url (url)}
     <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
-      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
-        onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
+      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach waitsFor(url)} />
     </div>
   {/each}
 </div>

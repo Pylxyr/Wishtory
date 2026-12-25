@@ -58,18 +58,44 @@ export function groupsOf(featured: readonly Featured[]): Group[] {
   return groups;
 }
 
-/** What a stage has to show: how many faces, and of what sort. A painting brings its scenery, a cutout only the figure. */
-export interface Cast { faces: number; kind: 'character' | 'cutout' | 'weapon'; /** How many of the faces each banner brings. */ banners: number[]; /** Nobody is on and nobody ever came. */ bare?: boolean }
-
+/**
+ * What can stand on a stage. `wide`: how wide one stands on a stage that is 1 high, enough to be large, and for its neighbour not to
+ * reach its figure. `tall`: how many times as high as its place is wide it gets in an upright window. `thing`: a weapon, and nobody.
+ */
+const KINDS = {
+  /** A painting, which brings its scenery. */
+  character: { wide: 0.8, tall: 1.8, thing: false },
+  /** A figure cut out along its outline. */
+  cutout: { wide: 0.6, tall: 1.35, thing: false },
+  /** Slender, and stands. */
+  weapon: { wide: 0.5, tall: 1.3, thing: true },
+  /** A light cone, which has a frame of its own and hangs. */
+  framed: { wide: 0.5, tall: 1.3, thing: true },
+  /** A W-Engine, whose picture is small: it stands in front of a square print of itself. */
+  print: { wide: 0.7, tall: 1.3, thing: true }
+};
+type Kind = keyof typeof KINDS;
+const KINDS_OF: Record<GameId, { person: Kind; thing: Kind }> = {
+  genshin: { person: 'character', thing: 'weapon' }, star_rail: { person: 'character', thing: 'framed' }, zenless: { person: 'cutout', thing: 'print' }
+};
 const THINGS: readonly PoolKey[] = ['weapon', 'collab_weapon', 'reverberation', 'bangboo'];
-/** Without a banner a stage shows one face: the last one that came out of the pool, if `came` says that there is one. */
+
+/** What a stage has to show. */
+export interface Cast {
+  kind: Kind;
+  /** How many faces each banner brings; without one a stage shows one face. */
+  banners: number[];
+  /** Nobody is on and nobody ever came. */
+  bare: boolean;
+}
+/** Without a banner a stage shows the last one that came out of the pool, if `came` says that there is one. */
 export const castOf = (game: GameId, { pool, featured }: Pick<Stage, 'pool' | 'featured'>, came = true): Cast => ({
-  faces: Math.max(1, featured.length), kind: THINGS.includes(pool) ? 'weapon' : game === 'zenless' ? 'cutout' : 'character',
+  kind: KINDS_OF[game][THINGS.includes(pool) ? 'thing' : 'person'],
   banners: featured.length ? groupsOf(featured).map((group) => group.count) : [1], bare: !featured.length && !came
 });
+const facesOf = ({ banners }: Cast): number => banners.reduce((all, count) => all + count, 0);
+export const isThing = ({ kind }: Cast): boolean => KINDS[kind].thing;
 
-/** How wide one face stands on a stage that is 1 high: enough to be large, and for its neighbour not to reach its figure. */
-const FACE = { character: 0.8, cutout: 0.6, weapon: 0.5 };
 /** The dial with its words, and the least it takes to read them. */
 const DIAL = 0.5, DIAL_LEAST = 15, DIAL_MOST = 36;
 /** The share of the height that the art has where the dial stands under it, and the least width for a dial with its words. */
@@ -83,9 +109,10 @@ const DIAL_BESIDE = 1.25;
  * The width a stage takes to look right at a height, both in `rem`; also its share of a row of stages. The chosen one has its
  * dial beside the art. One that stands `aside` is upright, with a smaller dial under smaller art.
  */
-export const roomOf = ({ faces, kind }: Cast, height: number, aside = false): number => (aside
-  ? Math.max(ASIDE_LEAST, faces * FACE[kind] * ASIDE_ART * height)
-  : Math.max(DIAL_BESIDE * height, faces * FACE[kind] * height + Math.min(DIAL_MOST, Math.max(DIAL_LEAST, DIAL * height))));
+export function roomOf(cast: Cast, { height, aside = false }: { height: number; aside?: boolean }): number {
+  const art = facesOf(cast) * KINDS[cast.kind].wide * height;
+  return aside ? Math.max(ASIDE_LEAST, ASIDE_ART * art) : Math.max(DIAL_BESIDE * height, art + Math.min(DIAL_MOST, Math.max(DIAL_LEAST, DIAL * height)));
+}
 
 /** The chosen stage first, then the ones after it in the strip that have something to show, for as long as there is room left for them. */
 function andNext(stages: readonly Cast[], chosen: number, left: number, need: (stage: Cast) => number): number[] {
@@ -105,7 +132,7 @@ function andNext(stages: readonly Cast[], chosen: number, left: number, need: (s
  * is. `room` is in `rem`.
  */
 export const beside = (stages: readonly Cast[], chosen: number, { width, height }: { width: number; height: number }): number[] =>
-  (height < ASIDE_HEIGHT ? [chosen] : andNext(stages, chosen, width - roomOf(stages[chosen], height), (stage) => roomOf(stage, height, true)));
+  (height < ASIDE_HEIGHT ? [chosen] : andNext(stages, chosen, width - roomOf(stages[chosen], { height }), (stage) => roomOf(stage, { height, aside: true })));
 
 // ---- A window much higher than wide, such as a screen that was turned, has its room above and below. ----
 
@@ -117,23 +144,23 @@ export const isUpright = ({ width, height }: { width: number; height: number }):
  * Whether every banner of a stage has a line of its own there. Paintings are wider than high, so even two of them are seen
  * whole that way. Figures and weapons stand beside each other until there are too many for one line.
  */
-export const inLines = ({ faces, kind, banners }: Cast): boolean => banners.length > 1 && (faces > 2 || kind === 'character');
+export const inLines = (cast: Cast): boolean => cast.banners.length > 1 && (facesOf(cast) > 2 || cast.kind === 'character');
 
-/** How many times as high as its place is wide a face gets, and the most of any, as a share of the width of the stage. */
-const TALL = { character: 1.8, cutout: 1.35, weapon: 1.3 }, TALL_MOST = 1.25;
-/** In rem: the most a weapon takes, whose picture is small; the names under a line of art; the dial with its words. */
-const WEAPON_MOST = 34, NAMES = 6, DIAL_UNDER = 28;
+/** The most height that any face gets, as a share of the width of the stage. */
+const TALL_MOST = 1.25;
+/** In rem: the most a thing takes, whose picture is smaller than a figure's; the names under a line of art; the dial with its words. */
+const THING_MOST = 34, NAMES = 6, DIAL_UNDER = 28;
 /** The height of a stage that lies under the chosen one, with its dial beside its art: a share of its width, and the least in rem. */
 const UNDER = 0.45, UNDER_LEAST = 30;
 
 /** The height a stage takes to look right in an upright window, both in `rem`; also its share of that window. */
-export function heightOf(cast: Cast, width: number, aside = false): number {
+export function heightOf(cast: Cast, { width, aside = false }: { width: number; aside?: boolean }): number {
   if (aside) return Math.max(UNDER_LEAST, UNDER * width);
-  const lines = inLines(cast) ? cast.banners : [cast.faces];
-  const art = Math.min((TALL[cast.kind] * width) / Math.max(...lines), TALL_MOST * width, cast.kind === 'weapon' ? WEAPON_MOST : Infinity);
+  const lines = inLines(cast) ? cast.banners : [facesOf(cast)];
+  const art = Math.min((KINDS[cast.kind].tall * width) / Math.max(...lines), TALL_MOST * width, isThing(cast) ? THING_MOST : Infinity);
   return lines.length * (art + NAMES) + DIAL_UNDER;
 }
 
 /** Which stages stand under each other in an upright window: more than one only where the chosen one would not fill it. */
 export const below = (stages: readonly Cast[], chosen: number, { width, height }: { width: number; height: number }): number[] =>
-  (isUpright({ width, height }) ? andNext(stages, chosen, height - heightOf(stages[chosen], width), (stage) => heightOf(stage, width, true)) : [chosen]);
+  (isUpright({ width, height }) ? andNext(stages, chosen, height - heightOf(stages[chosen], { width }), (stage) => heightOf(stage, { width, aside: true })) : [chosen]);

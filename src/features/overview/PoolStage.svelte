@@ -2,35 +2,36 @@
   // The stage of one pool: who is on, and beside them the dial. In an upright place the dial stands under them. Its sizes come
   // from its own room, so the same stage fills a whole window or stands small next to another one.
   import type { Snippet } from 'svelte';
-  import type { PoolPity } from '../../lib/backend/types.gen';
   import type { Stage } from '../../lib/domain/stage';
+  import type { Counted } from './counted';
   import Figures from './Figures.svelte';
   import Numbers from './Numbers.svelte';
 
-  interface Props {
-    stage: Stage; pity: PoolPity | null;
+  type Props = {
+    stage: Stage; counted: Counted;
     /** It is known who is on. */
     told: boolean;
-    /** Its numbers are on their way. Where they cannot be had the shell says why, and who is on has the stage alone. */
-    loading: boolean;
+  } & ({
     /** Set for a stage next to the chosen one: its pool's name, and what choosing it does. */
-    aside?: { title: string; choose: () => void };
+    aside: { title: string; choose: () => void }; instead?: undefined;
+  } | {
     /** Stands in the place of the dial. */
-    instead?: Snippet;
-  }
-  let { stage, pity, told, loading, aside, instead }: Props = $props();
+    instead?: Snippet; aside?: undefined;
+  });
+  let { stage, counted, told, aside, instead }: Props = $props();
+  const pity = $derived(counted.kind === 'known' ? counted.pity : null);
   const crowd = $derived(stage.featured.length > 2);
 </script>
 
 {#snippet title()}<h2><button type="button" onclick={aside?.choose}><span>{aside?.title}</span></button></h2>{/snippet}
 {#snippet numbers()}
   {#if instead}{@render instead()}
-  {:else if pity || loading}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
+  {:else if counted.kind !== 'none'}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
   {:else if aside}<div class="named">{@render title()}</div>{/if}
 {/snippet}
 
 <!-- A stage that stands aside is read from its name on. -->
-<div class={['stage', { aside, instead, alone: !instead && !pity && !loading }]}>
+<div class={['stage', { aside, instead, alone: !instead && counted.kind === 'none' }]}>
   <div class={['shape', { roomy: crowd || instead }]}>
     <div class="inside">
       {#if aside}{@render numbers()}{/if}
@@ -73,7 +74,10 @@
   h2 span { position: relative; top: var(--display-shift); }
   h2 button { min-height: var(--control-height-small); padding: 0 var(--space-3); border-radius: var(--radius-control); }
   @media (hover: hover) and (pointer: fine) { h2 button:hover { background: var(--hover); } }
-  /* The name of the pool is the button, and all of its stage is where it can be clicked. */
+  /* The name of the pool is the button, and all of its stage is where it can be clicked. Only the name gives way when it is pressed: with
+     the button all that can be clicked would shrink to it, and the mouse would let go of nothing. */
   .aside { position: relative; }
   h2 button::after { content: ''; position: absolute; z-index: 1; inset: 0; }
+  h2 span { display: block; transition: transform var(--quick) var(--ease-out); }
+  h2 button:active span { transform: scale(0.97); }
 </style>

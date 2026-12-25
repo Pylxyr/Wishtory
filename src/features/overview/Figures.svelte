@@ -10,7 +10,7 @@
   import { untrack } from 'svelte';
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
-  import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
+  import { alwaysOpen, castOf, groupsOf, inLines, isThing, type Stage } from '../../lib/domain/stage';
   import { leans } from '../../lib/motion';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
@@ -19,7 +19,15 @@
   import { sized } from './sized';
   import { nextWords, stageTime, untilWords } from './words';
 
-  interface Props { stage: Stage; /** It is known who is on. */ told: boolean; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
+  interface Props {
+    stage: Stage;
+    /** It is known who is on. */
+    told: boolean;
+    /** The last 5★ of the pool, for when nothing is on. */
+    last: FiveStar | null;
+    /** Of the names, as headings: 3 under the name of a pool. */
+    level: 2 | 3;
+  }
   let { stage, told, last, level }: Props = $props();
 
   const lean = leans(6);
@@ -28,24 +36,30 @@
     : [{ id: (told && last?.item_id) || '', name: (told && last?.name) || '' }]);
   const groups = $derived(groupsOf(stage.featured)), cast = $derived(castOf(session.game, stage));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
-  const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
+  const spots = $derived(groups.flatMap(({ count }, line) =>
+    Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
   const where = $derived(`${session.game}|${stage.pool}|${level}`);
   /** The names are as large as the narrowest place allows, or as the height does; all in rem. */
   let { height, rooms } = $state(untrack(() => roomsBefore.get(where)) ?? { height: Infinity, rooms: [] });
   $effect(() => { roomsBefore.set(where, { height, rooms: [...rooms] }); });
-  const names = $derived(setNames(session.game, faces.map((face) => face.name), faces.map((_, i) => rooms[i] || Infinity), height < 24 ? 'h3' : 'h2'));
+  const places = $derived(faces.map(({ name }, i) => ({ name, room: rooms[i] || Infinity })));
+  const names = $derived(setNames(session.game, places, height < 24 ? 'h3' : 'h2'));
   const next = $derived(nextWords(stage.next, clock.now, (id) => catalog.itemById(id)?.name));
 </script>
 
 {#snippet time(end: number)}<b class="time">{stageTime(end - clock.now)}</b> <span class="until">{untilWords(end, clock.now)}</span>{/snippet}
 
-<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} {@attach sized((_, high) => { height = high; })}
+<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: isThing(cast), framed: cast.kind === 'framed' }]}
+  {@attach sized((_, high) => { height = high; })}
   style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
   <!-- By place, not by person: the picture in a place changes into the next one. -->
   {#each faces as face, i (told ? i : -1)}
-    <div class={['face', { waiting: !told }]} {@attach sized((width) => { rooms[i] = width; })} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
+    <div class={['face', { waiting: !told }]} {@attach sized((width) => { rooms[i] = width; })}
+      style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place" {@attach lean}><Art id={face.id} name={face.name} /></div>
-      {#if face.name}<svelte:element this={`h${level}`} class="who">{#each names.lines[i] as line, l (l)}{l ? ' ' : ''}<span>{line}</span>{/each}</svelte:element>{/if}
+      {#if face.name}
+        <svelte:element this={`h${level}`} class="who">{#each names.lines[i] as line, l (l)}{l ? ' ' : ''}<span>{line}</span>{/each}</svelte:element>
+      {/if}
     </div>
   {/each}
   {#each groups as { banner, from, count }, line (banner.id)}
@@ -54,7 +68,9 @@
       {#if !stage.sameEnd}{@render time(banner.end)}{/if}
     </p>
   {/each}
-  {#if told && !groups.length && last}<p class="banner"><span class="name">Your last {session.info.r5} here, after {pullsTaken(last.pity, last.at_least)}</span></p>{/if}
+  {#if told && !groups.length && last}
+    <p class="banner"><span class="name">Your last {session.info.r5} here, after {pullsTaken(last.pity, last.at_least)}</span></p>
+  {/if}
   <p class="below">
     {#if stage.ends !== null}{#if stage.sameEnd}<span class="end">{@render time(stage.ends)}</span>{/if}
     {:else if catalog.running}<b class="time">{alwaysOpen(stage.pool) ? 'Always open' : 'No banner now'}</b>{/if}
@@ -66,7 +82,7 @@
   .figures {
     --reach: min(12cqw, var(--gutter) - 6px); /* into the edge of the page, as far as the lean leaves it */
     /* `--art` is the least height of the art, on a stage that is as high as what stands on it */
-    display: grid; grid-template: minmax(var(--art, 0px), 1fr) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
+    display: grid; grid-template: minmax(var(--art, 0px), var(--high, 1fr)) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   .waiting { animation: appear var(--calm) var(--ease-out) 800ms backwards; }
@@ -75,8 +91,14 @@
   .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); }
   .crowd { --stretch: 2.3; } /* many stand close, like on a poster, and as high as there is room */
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
+  /* What stands has the ground under it. What is framed hangs in the middle, with its names and its time, like the dial beside it. */
+  .framed { --art: 0px; --high: max-content; align-content: center; }
+  .framed .place { justify-self: stretch; align-self: end; aspect-ratio: 5 / 7; max-height: 100%; }
   /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */
-  .who { position: relative; top: var(--display-shift); place-self: end center; padding: 0 var(--space-1); font: var(--display-weight) var(--name-size) / 1.2 var(--font-display); }
+  .who {
+    position: relative; top: var(--display-shift); place-self: end center; padding: 0 var(--space-1);
+    font: var(--display-weight) var(--name-size) / 1.2 var(--font-display);
+  }
   .who span { display: block; }
   p { justify-self: center; display: grid; justify-items: center; padding: 0 var(--space-2); }
   .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
@@ -88,7 +110,7 @@
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container style(--lines: 1) {
     .figures { --stretch: 2; }
-    .split { --stretch: 1.8; grid-template: repeat(var(--groups), minmax(var(--art, 0px), 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
+    .split { --stretch: 1.8; grid-template: repeat(var(--groups), minmax(var(--art, 0px), var(--high, 1fr)) auto auto) auto / repeat(60, minmax(0, 1fr)); }
     .split .face { grid-area: var(--line) / var(--col) / span 2 / span var(--span); }
     .split .banner { grid-area: var(--line) / 1 / auto / -1; margin-bottom: var(--space-3); }
     .split .below { grid-row: auto; }

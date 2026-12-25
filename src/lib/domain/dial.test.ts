@@ -3,7 +3,7 @@ import { chanceOf, counterOf, dialTicks, dialWords } from './dial';
 
 /** Like Genshin's character wish: flat, then six points more on every pull from the 74th on, and certain on the 90th. */
 const rates = Array.from({ length: 90 }, (_, i) => (i === 89 ? 1 : 0.006 + Math.max(0, i + 2 - 74) * 0.06));
-const lit = (pity: number | null, fours: number[] = []) => dialTicks(rates, pity, fours).filter((t) => t.lit).length;
+const lit = (pity: number | null, fours: number[] = []) => dialTicks(rates, pity, { fours }).filter((t) => t.lit).length;
 
 test('there is one tick for every pull, and it carries the chance of that pull', () => {
   const ticks = dialTicks(rates, 0);
@@ -27,12 +27,12 @@ test('soft pity begins where the chance does, whatever the pool', () => {
 });
 
 test('a 4★ marks its own pull, and never one that is not spent', () => {
-  const ticks = dialTicks(rates, 12, [3, 12, 40]);
+  const ticks = dialTicks(rates, 12, { fours: [3, 12, 40] });
   expect(ticks.flatMap((t, i) => (t.four ? [i + 1] : []))).toEqual([3, 12]);
 });
 
 test('the saved pulls reach on from the ones that are spent, and from nowhere when nobody knows how many those are', () => {
-  const near = (pity: number | null, saved: number) => dialTicks(rates, pity, [], saved).flatMap((t, i) => (t.near ? [i + 1] : []));
+  const near = (pity: number | null, saved: number) => dialTicks(rates, pity, { saved }).flatMap((t, i) => (t.near ? [i + 1] : []));
   expect(near(61, 3)).toEqual([62, 63, 64]);
   expect(near(88, 500)).toEqual([89, 90]);
   expect(near(61, 0)).toEqual([]);

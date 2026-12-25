@@ -945,19 +945,30 @@ const onScreen = ([width, height]) => width >= 960 && height >= 504;
  * than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
 const cramped = (page, size) => page.evaluate((screen) => {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), wrong = [];
-  const least = Math.min(...[...document.querySelectorAll('#pool-stage .art')].map((art) => art.getBoundingClientRect().height / rem));
+  /** A frame that is as wide as its place cannot be higher; everything else can. */
+  const filled = (art) => {
+    const img = art.querySelector('.visible img[src*="LightConeMaxFigures"]');
+    return img !== null && img.clientHeight * (img.style.getPropertyValue('--box-ratio') || 1) > art.clientWidth - 2;
+  };
+  const least = Math.min(...[...document.querySelectorAll('#pool-stage .art')].filter((art) => !filled(art)).map((art) => art.getBoundingClientRect().height / rem));
   if (least < 12) wrong.push(`the art is only ${least.toFixed(1)} rem high`);
   /** How much of the place of somebody is empty above what one sees. Of the file of a weapon most is empty, and a figure keeps its proportions. */
   const sky = (art) => {
     const img = art.querySelector('.visible img'), shape = img?.parentElement.classList, high = art.clientHeight;
     if (shape?.contains('thing')) return 1 - (img.clientHeight * (img.style.getPropertyValue('--box-high') || 1)) / high;
     if (shape?.contains('figure')) return 1 - Math.min(img.clientHeight, (img.clientWidth * img.naturalHeight) / img.naturalWidth) / high;
-    const it = art.querySelector('.painting.visible, .printed.visible, .emblem');
+    const it = art.querySelector('.painting.visible, .printed.visible canvas, .emblem');
     return it ? (it.getBoundingClientRect().top - art.getBoundingClientRect().top) / high : 1;
   };
   for (const figures of document.querySelectorAll('#page .figures')) {
     const empty = Math.min(...[...figures.querySelectorAll('.art')].map(sky));
-    if (empty > 0.5) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
+    if (empty > 0.45) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
+    // What is framed hangs in the middle, with all that belongs to it.
+    if (figures.querySelector('.visible img[src*="LightConeMaxFigures"]') && !figures.querySelector('.visible img:not([src*="LightConeMaxFigures"])')) {
+      const box = figures.getBoundingClientRect(), all = [...figures.children].map((one) => one.getBoundingClientRect()).filter((one) => one.height);
+      const over = Math.min(...all.map((one) => one.top)) - box.top, under = box.bottom - Math.max(...all.map((one) => one.bottom));
+      if (Math.abs(over - under) > 2 || empty > 0.15) wrong.push(`"${figures.querySelector('.who')?.textContent}" hangs ${over.toFixed()} px under the top and ${under.toFixed()} px over the bottom, with ${empty.toFixed(2)} of its place empty`);
+    }
   }
   for (const face of document.querySelectorAll('#page .face')) {
     const place = face.querySelector('.place').getBoundingClientRect(), name = face.querySelector('.who'), words = document.createRange();
@@ -1051,6 +1062,22 @@ check('a wide window shows the next pool beside the chosen one, an upright one u
   await becomes(async () => { const [above, under] = await boxes(); return under.y >= above.y + above.height && Math.abs(under.x - above.x) < 2; }, true);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await becomes(() => page.locator('#page section').count(), 0);
+});
+
+check('a pool and the stage beside give way under the button of the mouse, and nothing of the click is lost for it', { width: 2560, height: 1080, pictures: true, ...at('zenless') }, async (page) => {
+  const beside = page.getByRole('region', { name: 'W-Engine Channel' }), chosen = page.locator('#page [role=tab][aria-selected=true] b');
+  const tab = page.getByRole('tab', { name: /W-Engine/ }), box = await beside.boundingBox();
+  // In a corner of the stage, far from the name that is the button: all of it can be pressed.
+  const corner = [box.x + box.width - 3, box.y + box.height - 3], middle = async () => { const b = await tab.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  for (const [name, what, place] of [['stage', beside.locator('h2 span'), corner], ['pool', tab.locator('.pool'), await middle()]]) {
+    await page.getByRole('tab', { name: /Exclusive/ }).click();
+    const wide = async () => (await what.boundingBox()).width, before = await wide();
+    await page.mouse.move(...place);
+    await page.mouse.down();
+    await becomes(async () => { const share = await wide() / before; return share > 0.95 && share < 0.98 ? `the ${name} gives way` : `the ${name} is at ${share.toFixed(3)}`; }, `the ${name} gives way`);
+    await page.mouse.up();
+    await becomes(() => chosen.textContent(), 'W-Engine');
+  }
 });
 
 check('a window that is dragged fits at every step', { width: 640, height: 480, pictures: true }, async (page) => {

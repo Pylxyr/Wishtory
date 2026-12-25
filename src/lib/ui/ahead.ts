@@ -19,7 +19,8 @@ const load = (url: string) => Object.assign(new Image(), { referrerPolicy: 'no-r
 export function keep(url: string, held = kept.get(url) ?? load(url)): void {
   kept.delete(url); // the one seen last comes last
   kept.set(url, held);
-  if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
+  const [oldest] = kept.keys();
+  if (kept.size > KEPT) kept.delete(oldest);
 }
 
 /** Somebody whose picture will be asked for: the large one, or the icon. */

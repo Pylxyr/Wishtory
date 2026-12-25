@@ -39,7 +39,7 @@
 
 <style>
   canvas {
-    position: absolute; left: 50%; bottom: 0; width: min(100cqw, 100cqh); aspect-ratio: 1; opacity: 0.5;
+    position: absolute; left: 50%; bottom: 0; width: min(100cqw + 2 * var(--reach, 0px), 100cqh); aspect-ratio: 1; opacity: 0.5;
     translate: -50%;
   }
 </style>

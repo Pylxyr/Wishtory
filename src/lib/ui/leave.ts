@@ -21,7 +21,7 @@ interface Left { art: HTMLElement; box: DOMRect; copy: HTMLElement; parts: { par
 
 /** What of a place can be seen, as a copy that does not need the place any more. */
 function copyOf(art: HTMLElement, floor: HTMLElement, ground: DOMRect): Left {
-  const copy = art.cloneNode(false) as HTMLElement, style = getComputedStyle(art), box = art.getBoundingClientRect(), parts: Left['parts'] = [];
+  const copy = document.importNode(art, false), style = getComputedStyle(art), box = art.getBoundingClientRect(), parts: Left['parts'] = [];
   let around = 1; // where nobody is known yet the whole place cannot be seen
   for (let e = art.parentElement; e && e !== floor; e = e.parentElement) around *= Number(getComputedStyle(e).opacity);
   copy.setAttribute('aria-hidden', 'true');
@@ -31,8 +31,8 @@ function copyOf(art: HTMLElement, floor: HTMLElement, ground: DOMRect): Left {
   for (const one of art.querySelectorAll<HTMLElement>('.picture, .emblem')) {
     const { opacity, visibility } = getComputedStyle(one), strength = visibility === 'hidden' ? 0 : around * Number(opacity);
     if (!strength) continue;
-    const part = one.cloneNode(true) as HTMLElement, drawn = one.querySelector('canvas');
-    if (drawn) part.querySelector('canvas')!.getContext('2d')?.drawImage(drawn, 0, 0); // a copy of a canvas is empty
+    const part = document.importNode(one, true), drawn = one.querySelector('canvas');
+    if (drawn) part.querySelector('canvas')?.getContext('2d')?.drawImage(drawn, 0, 0); // a copy of a canvas is empty
     Object.assign(part.style, { visibility: 'visible', opacity: String(strength), transition: 'none' });
     copy.append(part);
     parts.push({ part, strength });

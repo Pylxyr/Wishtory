@@ -11,15 +11,15 @@ test('a name is broken into lines as even as its words allow', () => {
 });
 
 test('all names of a stage have one size, and lines only where no size takes them on one', () => {
-  const four = ['Aeon ★ Aha', 'Acheron', 'Dan Heng • Imbibitor Lunae', 'Jing Yuan'], rooms = (rem: number) => four.map(() => rem);
-  expect(setNames('star_rail', four, rooms(30), 'h2')).toMatchObject({ size: 'h2', lines: [['Aeon ★ Aha'], ['Acheron'], ['Dan Heng\u00a0• Imbibitor Lunae'], ['Jing Yuan']] });
-  expect(setNames('star_rail', four, rooms(19.4), 'h2').size).toBe('h3'); // smaller, but still on one line
-  const two = setNames('star_rail', four, rooms(14), 'h2');
+  const four = ['Aeon ★ Aha', 'Acheron', 'Dan Heng • Imbibitor Lunae', 'Jing Yuan'], places = (room: number) => four.map((name) => ({ name, room }));
+  expect(setNames('star_rail', places(30), 'h2')).toMatchObject({ size: 'h2', lines: [['Aeon ★ Aha'], ['Acheron'], ['Dan Heng\u00a0• Imbibitor Lunae'], ['Jing Yuan']] });
+  expect(setNames('star_rail', places(19.4), 'h2').size).toBe('h3'); // smaller, but still on one line
+  const two = setNames('star_rail', places(14), 'h2');
   expect(two.size).toBe('h2');
   expect(two.lines).toEqual([['Aeon ★ Aha'], ['Acheron'], ['Dan Heng\u00a0•', 'Imbibitor Lunae'], ['Jing Yuan']]); // only what has to
-  expect(setNames('star_rail', four, rooms(14), 'body').size).toBe('body'); // no more than there is height for
-  expect(setNames('star_rail', four, rooms(4), 'h2')).toMatchObject({ size: 'small' });
+  expect(setNames('star_rail', places(14), 'body').size).toBe('body'); // no more than there is height for
+  expect(setNames('star_rail', places(4), 'h2')).toMatchObject({ size: 'small' });
   // One narrow place decides for all of them, and a place that is not measured yet for none.
-  expect(setNames('genshin', ['Skirk', 'Torrents of Spring'], [30, 11], 'h2').size).toBe('body');
-  expect(setNames('genshin', ['Torrents of Spring'], [], 'h2')).toMatchObject({ size: 'h2', lines: [['Torrents of Spring']] });
+  expect(setNames('genshin', [{ name: 'Skirk', room: 30 }, { name: 'Torrents of Spring', room: 11 }], 'h2').size).toBe('body');
+  expect(setNames('genshin', [{ name: 'Torrents of Spring', room: Infinity }], 'h2')).toMatchObject({ size: 'h2', lines: [['Torrents of Spring']] });
 });

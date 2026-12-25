@@ -53,7 +53,7 @@
   const reach = new Tween(untrack(() => (motionOn() ? 0 : saved)), { easing: cubicOut });
   $effect(() => { void reach.set(Math.min(saved, rates.length), { duration: motionOn() && !answersKey() ? OTHER : 0 }); });
 
-  const marks = $derived(dialMarks(game, dialTicks(rates, pity === null ? null : spent, fours, Math.round(reach.current))));
+  const marks = $derived(dialMarks(game, dialTicks(rates, pity === null ? null : spent, { fours, saved: Math.round(reach.current) })));
   const words = $derived(dialWords(rates, pity, { fours, atLeast, four: rankLabel(game, 4) }));
 </script>
 

@@ -11,23 +11,37 @@
   import { nameOf } from './names';
   import { chanceWords, fourWords, markWords, missingWords, softPityWords, sureWords } from './words';
 
-  interface Props { /** null while it is loading. */ pool: PoolPity | null; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
+  interface Props {
+    /** null while it is loading. */
+    pool: PoolPity | null;
+    /** The rate-up 4★ of its banners. */
+    fours: string[];
+    /** The last 5★ stands on the stage itself. */
+    lastShown: boolean;
+    /** Names the pool, on a stage that stands aside. */
+    title?: Snippet;
+  }
   let { pool, fours, lastShown, title }: Props = $props();
 
   const star = $derived(session.info.r5);
   /** What cannot be known is said in whole sentences. */
   const unsure = $derived(pool !== null && pool.featured_odds !== null && pool.guaranteed === null);
-  const soft = $derived(pool && softPityWords(pool)), missing = $derived(pool && missingWords(pool)), four = $derived(pool && fourWords(session.game, pool));
+  const soft = $derived(pool && softPityWords(pool)), missing = $derived(pool && missingWords(pool));
+  const four = $derived(pool && fourWords(session.game, pool));
   const saved = $derived(session.account ? prefs.pullsToSpend[accountKey(session.account)] ?? null : null);
   const plan = $derived(title || !pool ? null : library.plan(pool.pool, 1));
   const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
   const notes = $derived(plan ? planNotes(session.game, plan) : []);
-  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool?.recent_fives.slice(skip, skip + 5) ?? []), marks = $derived(pool ? markWords(last, pool.featured_odds) : []);
+  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool?.recent_fives.slice(skip, skip + 5) ?? []);
+  const marks = $derived(pool ? markWords(last, pool.featured_odds) : []);
 </script>
 
 <!-- While it is loading the outline stands where the dial and its words will be. -->
 <div class={['numbers', { aside: title, gap: missing, prose: missing || unsure }]}>
-  <div class="dial"><div>{#if !pool}<div class="ring"><Skeleton ring /></div>{:else}<Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} saved={title ? 0 : saved ?? 0} />{/if}</div></div>
+  <div class="dial"><div>
+    {#if !pool}<Skeleton ring />
+    {:else}<Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} saved={title ? 0 : saved ?? 0} />{/if}
+  </div></div>
   <div class="words">
     <div class="says">
       {@render title?.()}
@@ -42,7 +56,9 @@
         <!-- The field says "Pulls saved" by itself to who hears it. -->
         <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
         <div aria-live="polite"><p class="chance">
-          {#if chance}<b>{chance.chance}</b> <span class="of small">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
+          {#if chance}<b>{chance.chance}</b> <span class="of small">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">
+            {#each notes as note (note)}<span class="reason">{note}</span>{/each}
+          </Explain>{/if}
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
         </p><p class="sure muted small">{plan ? sureWords(plan, saved) : '\u00a0'}</p></div>
       </div>
@@ -51,7 +67,11 @@
           <ul class="row">{#each last as item, i (pool.five_stars - skip - i)}<li><ItemPity {item} odds={pool.featured_odds} size={2.5} /></li>{/each}</ul>
           <div class="note key">
             <p>{lastShown ? 'The ones before it' : 'Pulls each took'}{marks.length ? ':' : ', newest first'}</p>
-            {#if marks.length}<p class="marks">{#each marks as { mark, tone, text }, i (mark)}<span class="mark"><span class={tone || 'plain'}><Icon name={mark} size={0.75} /></span>{text}{i < marks.length - 1 ? ',' : ''}</span>{/each}</p>{/if}
+            {#if marks.length}<p class="marks">
+              {#each marks as { mark, tone, text }, i (mark)}
+                <span class="mark"><span class={tone || 'plain'}><Icon name={mark} size={0.75} /></span>{text}{i < marks.length - 1 ? ',' : ''}</span>
+              {/each}
+            </p>{/if}
           </div>
         </div>
       {:else}<p class="last muted small">{pool && !pool.five_stars ? `No ${star} from here is saved yet.` : ''}</p>{/if}
@@ -65,12 +85,18 @@
 
 <style>
   /* Every pool has the room that most of them need, so the dial and the field stay where they are when another one comes. */
-  .numbers { --headline: var(--size-h2); --soft: 1rem; --last: 5.15rem; display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
+  .numbers {
+    --headline: var(--size-h2); --soft: 1rem; --last: 5.15rem; min-width: 0; min-height: 0; height: 100%;
+    display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4);
+  }
   /* The dial takes the height its words leave, up to the size it has on this stage. */
   .dial { container-type: size; display: grid; place-items: center; }
   .dial > div { width: min(100cqw, 100cqh); }
   .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
-  .says { display: grid; align-content: center; justify-items: center; gap: var(--space-1); min-height: calc(1.25 * var(--headline) + var(--space-1) + 1.5 * var(--soft)); }
+  .says {
+    display: grid; align-content: center; justify-items: center; gap: var(--space-1);
+    min-height: calc(1.25 * var(--headline) + var(--space-1) + 1.5 * var(--soft));
+  }
   .aside .says { min-height: 0; }
   .says p :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
   /* Sentences begin at one edge, all of them together under the middle of the dial. */
@@ -93,7 +119,10 @@
   .mark > span { display: flex; }
   .plain { color: var(--text); }
   .row { display: flex; justify-content: center; gap: var(--space-3); }
-  .fours { min-height: 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
+  .fours {
+    min-height: 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3);
+    color: var(--muted);
+  }
   .fours .row { gap: var(--space-1); }
 
   /* Captions go first where it is low. */
