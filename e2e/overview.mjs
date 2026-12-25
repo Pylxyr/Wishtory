@@ -168,11 +168,11 @@ check('a picture that changes back while the next one fades in is the right one 
     const moving = () => [...document.querySelectorAll('#pool-stage .picture')].flatMap((one) => one.getAnimations());
     tab('weapon').click();
     const look = () => {
-      const all = moving();
-      if (all.length < 4 && performance.now() - start < 5000) { requestAnimationFrame(look); return; }
+      const all = moving(), fades = all.filter((one) => one.transitionProperty === 'opacity').length;
+      if (fades < 4 && performance.now() - start < 5000) { requestAnimationFrame(look); return; }
       for (const one of all) { one.pause(); one.currentTime = 100; }
       tab('character').click();
-      requestAnimationFrame(() => { for (const one of all) if (one.playState === 'paused') one.play(); done(all.length); });
+      requestAnimationFrame(() => { for (const one of all) if (one.playState === 'paused') one.play(); done(fades); });
     };
     look();
   }));
@@ -181,6 +181,49 @@ check('a picture that changes back while the next one fades in is the right one 
 });
 
 const people = host(/AvatarImg/);
+check('a picture that was here before fades in like any other, and turns round where it is', { width: 1360, pictures: true }, async (page) => {
+  await settled(page);
+  const visit = async (name) => { await pool(page, name).click(); await sleep(50); await settled(page); };
+  await visit('Weapon');
+  // Decoded already, it can be there before the browser has drawn anything in between.
+  assert.deepEqual(await page.evaluate(async () => {
+    const { decode } = HTMLImageElement.prototype, wait = (ms) => new Promise((done) => { setTimeout(done, ms); }), begins = [];
+    HTMLImageElement.prototype.decode = async () => {};
+    for (const [to, shape] of [['character', 'painting'], ['weapon', 'thing'], ['character', 'painting'], ['weapon', 'thing'], ['character', 'painting'], ['weapon', 'thing']]) {
+      document.getElementById(`pool-stage-tab-${to}`).click();
+      for (let i = 0; i < 300 && !document.querySelector(`#pool-stage .picture.visible.${shape}`); i++) await wait(0);
+      const comes = document.querySelector(`#pool-stage .picture.visible.${shape}`);
+      begins.push(comes !== null && Number(getComputedStyle(comes).opacity) < 1);
+      await wait(400);
+    }
+    HTMLImageElement.prototype.decode = decode;
+    return begins;
+  }), Array(6).fill(true), 'each of them fades in');
+  await visit('Character');
+  await sleep(50);
+  await settled(page);
+  const seen = await page.evaluate(async () => {
+    const frame = () => new Promise((done) => { requestAnimationFrame(done); }), place = document.querySelector('#pool-stage .art');
+    const until = async (what, true_) => { for (let i = 0; !true_(); i++) { if (i > 300) throw new Error(`never: ${what}`); await frame(); } };
+    const faded = (picture) => picture.getAnimations().filter((one) => one.playState !== 'finished' && one.effect.getKeyframes().some((key) => 'opacity' in key));
+    const [was] = place.querySelectorAll('.picture');
+    document.getElementById('pool-stage-tab-weapon').click();
+    await until('the next picture comes', () => place.querySelector('.picture.visible.thing'));
+    const comes = place.querySelector('.picture.visible.thing');
+    getComputedStyle(comes).opacity;
+    // Both are held in the middle, and then the first pool is chosen again.
+    await until('the last picture fades out', () => faded(was).length);
+    for (const one of [...faded(was), ...faded(comes)]) { one.pause(); one.currentTime = 120; }
+    const middle = Number(getComputedStyle(was).opacity);
+    document.getElementById('pool-stage-tab-character').click();
+    await until('it comes back', () => was.matches('.visible') || !was.isConnected);
+    getComputedStyle(was).opacity;
+    return { middle, goesOnFrom: Number(faded(was).at(-1)?.effect.getKeyframes()[0].opacity ?? getComputedStyle(was).opacity) };
+  });
+  assert.ok(seen.middle > 0.05 && seen.middle < 0.95, `in the middle it is at ${seen.middle}`);
+  assert.ok(Math.abs(seen.goesOnFrom - seen.middle) < 0.02, `it was at ${seen.middle} and goes on from ${seen.goesOnFrom}`);
+});
+
 check('nobody stands under the name of somebody else for long', { width: 1360, pictures: people.pictures, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
   await becomes(() => seen(page), THINGS);
   await sleep(400);

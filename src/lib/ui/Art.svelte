@@ -42,7 +42,17 @@
   const late = $derived(lateFor === who);
 
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
-  const layers = $derived([...new Set([current, wanted])].filter((url) => url !== null));
+  /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
+  const LEAVING = 250;
+  let leaving = $state.raw<string[]>([]);
+  const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
+  $effect(() => {
+    const stay = [current, wanted].filter((url) => url !== null);
+    if (!motionOn() || answersKey()) { leaving = stay; return; }
+    leaving = [...new Set([...untrack(() => leaving), ...stay])];
+    const timer = setTimeout(() => { leaving = stay; }, LEAVING);
+    return () => clearTimeout(timer);
+  });
   const bare = $derived(!current && (!wanted || late));
   /** The colours of the small pictures that stand in front of a print of themselves, by address. */
   let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
@@ -63,8 +73,6 @@
     for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
   }
 
-  /** One picture melts into the next, but not for a key. */
-  const melt = () => ({ duration: motionOn() && !answersKey() ? 200 : 0 });
   /** What is there when the page opens and was seen before does not fade in again. */
   const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
 
@@ -79,7 +87,7 @@
     keep(url);
     if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() }; // the place itself can be gone by now
   }
-  /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
+  /** A picture that is wanted again while it leaves is still loaded and says so no second time. */
   const wantedAgain = (url: string) => (img: HTMLImageElement) => {
     if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url);
   };
@@ -88,13 +96,12 @@
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
   style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
   {#if bare || (current && artShape(current) === 'small' && !prints[current])}
-    <div class="emblem" transition:fade={melt()}>
+    <div class="emblem" transition:fade={{ duration: motionOn() && !answersKey() ? 200 : 0 }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}
-      out:fade={melt()}>
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
       <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
         onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
@@ -109,8 +116,11 @@
   /* Each on a layer of its own for good: painting it into the page again after a fade makes the graphics card build a shader, for
      which the first visit to a pool stood still. And hidden until it is decoded, not only transparent: a transparent picture is
      painted too, and the whole page waits while it is decoded for that. */
-  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--calm) var(--ease-out); will-change: opacity; }
-  .visible { visibility: visible; opacity: 1; }
+  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--calm) linear, visibility var(--calm); will-change: opacity; }
+  /* It comes quickly and the last one goes evenly, so that together they cover the place all the time. One that is decoded already is
+     visible before the browser has seen it hidden, and would be there at once. */
+  .visible { visibility: visible; opacity: 1; transition: opacity var(--calm) var(--ease-out); }
+  @starting-style { .visible { opacity: 0; } }
   .known { transition: none; }
   img { position: absolute; max-width: none; user-select: none; }
 
