@@ -76,6 +76,8 @@ async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark'
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && !/enka|githubusercontent|ERR_|Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  // What Svelte only warns about is a mistake too: a value that is read after its component is gone, for one.
+  page.on('console', (m) => m.type() === 'warning' && /svelte/.test(m.text()) && errors.push(m.text()));
   await page.route(/enka\.network|githubusercontent/, async (route) => {
     if (!pictures) return route.abort();
     const url = route.request().url(), there = pictures === true || await pictures(url);
@@ -109,15 +111,18 @@ export const SIZES = [
   [3440, 1440], [3840, 1600], [3840, 2160], [5120, 1440], [1080, 1920]
 ];
 
+/** What a page leaves out where it has no room, in all pages: in the strip of the Overview the faces and the time, which its stage shows as well. */
+const SPARE = '.strip :is(.when, .faces)';
+
 /**
  * What does not fit on the screen as it is now, in words; nothing when all is well. It finds what reaches out of the window
  * or needs scrolling sideways, text that is cut off, text that lies over other text (a menu, a dialog or a message may
  * lie over the page), and text that is hard to read: in lines far longer than the measure, or centred over several, also
  * where a line is made of several boxes.
- * `oneScreen` also reports a page that has to be scrolled. `spare` is a selector of what a page leaves out where it has no room:
- * that is no fault as long as nothing of it is seen, and one when a part is.
+ * `oneScreen` also reports a page that has to be scrolled. What is `SPARE` is no fault as long as nothing of it is seen, and one
+ * when a part is.
  */
-export const misfits = (page, { oneScreen = false, spare = ':not(*)' } = {}) => page.evaluate(([oneScreen, spare]) => {
+export const misfits = (page, { oneScreen = false } = {}) => page.evaluate(([oneScreen, spare]) => {
   const found = [], area = document.querySelector('#page') ?? document.querySelector('main'); // the failed start has no page
   const say = (e) => `"${(e.ariaLabel || e.textContent || e.className || e.tagName).toString().trim().replace(/\s+/g, ' ').slice(0, 40)}"`;
   for (const box of [document.documentElement, area]) if (box.scrollWidth > box.clientWidth) found.push(`${box.id || 'the window'} scrolls sideways, ${box.scrollWidth} in ${box.clientWidth}`);
@@ -205,7 +210,7 @@ export const misfits = (page, { oneScreen = false, spare = ':not(*)' } = {}) => 
     if (a.e !== b.e && a.layer === b.layer && wide > 2 && high > Math.min(a.r.height, b.r.height) * 0.4) found.push(`${say(a.e)} lies over ${say(b.e)}`);
   }));
   return [...new Set(found)];
-}, [oneScreen, spare]);
+}, [oneScreen, SPARE]);
 
 /**
  * Opens the app at every one of `SIZES` at once and returns what does not fit, as lines like `640x480: "Refresh" is cut off`,
@@ -216,7 +221,7 @@ export const misfits = (page, { oneScreen = false, spare = ':not(*)' } = {}) => 
  * Takes the options of a window, and: `query` for the mock ("?pulls=0"), `oneScreen` for a page that must not need
  * scrolling, `act(page, size)` to do something before looking, and `shots`, a path that gets "-640x480.png" added.
  */
-export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, spare, act, shots, ...options } = {}) {
+export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, act, shots, ...options } = {}) {
   const browser = await launch();
   try {
     return (await Promise.all(sizes.map(async ([width, height]) => {
@@ -226,7 +231,7 @@ export async function atEverySize(url, { sizes = SIZES, query = '', oneScreen, s
       await page.waitForTimeout(300); // until fonts and first answers are there
       await act?.(page, [width, height]);
       if (shots) await page.screenshot({ path: `${shots}-${width}x${height}.png` });
-      return [...(await misfits(page, { oneScreen, spare })), ...errors].map((line) => `${width}x${height}: ${line}`);
+      return [...(await misfits(page, { oneScreen })), ...errors].map((line) => `${width}x${height}: ${line}`);
     }))).flat();
   } finally { await browser.close(); }
 }

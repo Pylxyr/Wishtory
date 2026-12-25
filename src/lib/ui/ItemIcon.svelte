@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
   import { iconUrls } from '../domain/art';
@@ -26,14 +27,18 @@
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(false);
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
+  /** Which picture it is is settled when it is asked for: it can come when this place is gone, and nothing here can say it then. */
+  const awaits = (asked: string): Attachment<HTMLImageElement> => (img) => {
+    img.onload = () => { pictures.loaded(asked); arrived = asked; atOnce = answersKey(); };
+    img.onerror = () => pictures.failed(asked);
+  };
 </script>
 
 <span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}rem" {@attach tip(alone ? name : null)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url) }}
-      onload={() => { pictures.loaded(url); arrived = url; atOnce = answersKey(); }} onerror={() => pictures.failed(url)} />
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url) }} {@attach awaits(url)} />
   {/if}
 </span>
 

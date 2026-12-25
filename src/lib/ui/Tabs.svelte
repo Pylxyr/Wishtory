@@ -66,7 +66,7 @@
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
   @media (forced-colors: active) { button::after { --accent: Highlight; } }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
-  .rich { column-gap: var(--space-1); border-bottom: 1px solid var(--line); }
+  .rich { gap: var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--tab-inner, var(--space-3)); padding: var(--tab-padding, var(--space-2) var(--space-4) var(--space-2) var(--space-3)); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
   /* They have a surface of their own: small text on `--hover` is too faint where the backdrop is at its brightest. */
   .rich button { --surface: color-mix(in srgb, var(--panel-2) 70%, transparent); }

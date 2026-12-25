@@ -827,12 +827,10 @@ async function settled(page) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
 }
 
-/** What a tab of the strip leaves out where it has no room: who is on stands on the stage as well, and the time beside something that tells more. */
-const SPARE = '.strip :is(.when, .faces)';
 /** Everything that is wrong with the page in a window of this size. */
 async function faults(page, size, oneScreen = onScreen(size)) {
   await settled(page);
-  return [...await misfits(page, { oneScreen, spare: SPARE }), ...await ragged(page), ...await cramped(page, size)];
+  return [...await misfits(page, { oneScreen }), ...await ragged(page), ...await cramped(page, size)];
 }
 
 /** Also turned screens of 1440p and 4K, and small or low windows that were zoomed in. */
@@ -841,7 +839,7 @@ const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [853, 360], [490, 800], [
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, spare: SPARE, pictures: true, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, pictures: true, act: async (page, size) => {
       const tabs = strip(page).getByRole('tab');
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
@@ -865,7 +863,7 @@ const STATES = [
 for (const [name, options] of STATES) {
   later(`${name}: fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, spare: SPARE, pictures: true, ...options, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
       wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);

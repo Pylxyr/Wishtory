@@ -79,13 +79,14 @@
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
     if (artShape(url) === 'thing') await frame(img, url);
-    if (game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
+    // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
+    if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
       const pixels = await soon(sample(artSrc(url)));
       if (pixels) prints = { ...prints, [url]: pixels };
     }
     pictures.loaded(url);
     keep(url);
-    if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() }; // the place itself can be gone by now
+    if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() };
   }
   /** A picture that is wanted again while it leaves is still loaded and says so no second time. */
   const wantedAgain = (url: string) => (img: HTMLImageElement) => {
