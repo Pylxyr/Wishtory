@@ -107,13 +107,13 @@ impl Case {
         let number = random.below(WORLDS.len() + 2).saturating_sub(2); // Genshin has the most sources
         let world = &WORLDS[number];
         let uid = *random.pick(match world.game {
-            Game::Nap => &["1300000012", "1000000012", "1500000012"],
-            _ => &["800000009", "600000009", "700000009"],
+            Game::Nap => &["1300000012", "1000000012", "1500000012", "1000000100"],
+            _ => &["800000009", "600000009", "700000009", "600000100"],
         });
         let days = 200 + random.upto(700);
         let from = *TODAY - days * DAY + random.upto(DAY);
         let beginner = random.chance(50);
-        let made = world.history(random, from, world.game.server_zone(uid), beginner);
+        let made = world.history(random, from, uid, beginner);
         let mut case = Self {
             world: number,
             uid,
@@ -221,6 +221,7 @@ fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
         Ids::Missing,
         Ids::Zero,
         Ids::Float,
+        Ids::Js,
         Ids::Digits15,
     ]);
     Tool {
@@ -233,7 +234,9 @@ fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
             random.below(15)
         },
         item_ids: random.chance(50),
-        clock: if matches!(ids, Ids::Real | Ids::Float | Ids::Digits15) && random.chance(30) {
+        clock: if matches!(ids, Ids::Real | Ids::Float | Ids::Js | Ids::Digits15)
+            && random.chance(30)
+        {
             Clock::Mistaken
         } else {
             *random.pick(&[
@@ -243,8 +246,7 @@ fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
                 Clock::Unstated,
             ])
         },
-        // With any other ids nobody can tell two listings of a pull from two pulls.
-        twice: ids == Ids::Real && random.chance(20),
+        twice: random.chance(20),
     }
 }
 
@@ -267,6 +269,8 @@ struct Known {
     /// Older versions did not say what is missing between their first pull and their last: what no source had, and the
     /// new items of a Paimon.moe file, which they left out without a word.
     left_out: BTreeSet<i64>,
+    /// Pulls that may be there twice, as the app has said.
+    maybe_twice: BTreeSet<i64>,
     /// The other account, as text.
     other: Option<String>,
 }
@@ -274,9 +278,16 @@ struct Known {
 impl Known {
     fn of(made: &[Made], numbered: bool, channelled: bool) -> Self {
         let ids = |when: bool| made.iter().filter(move |_| when).map(|m| m.id).collect();
+        // A number that looks as if a tool had rounded it shows by the others of its ten-pull that nobody has.
+        let is_plain = |id: i64| id % 100 != 0 && id % 256 != 0;
+        let ten_pulls = made.chunk_by(|a, b| a.at == b.at).filter(|_| numbered);
+        let shown = ten_pulls.flat_map(|ten| {
+            let is_shown = ten.iter().filter(|m| is_plain(m.id)).count() * 2 >= ten.len().max(4);
+            ten.iter().filter(move |m| is_shown || is_plain(m.id))
+        });
         Self {
             seen: ids(true),
-            numbered: ids(numbered),
+            numbered: shown.map(|m| m.id).collect(),
             channelled: ids(channelled),
             ..Self::default()
         }
@@ -288,6 +299,7 @@ impl Known {
         self.channelled.extend(&other.channelled);
         self.left_out.extend(&other.left_out);
         self.torn.extend(&other.torn);
+        self.maybe_twice.extend(&other.maybe_twice);
     }
 }
 
@@ -314,6 +326,13 @@ impl From<AppError> for Broken {
             how: e.to_string(),
         }
     }
+}
+
+/// Everything that is saved of an account, a line for each pull.
+fn text_of(db: &Db, game: Game, uid: &str) -> String {
+    let pulls = db.pulls_for(game.as_str(), uid).unwrap();
+    let lines: Vec<String> = pulls.iter().map(|p| format!("{p:?}")).collect();
+    lines.join("\n")
 }
 
 const OTHER: &str = "800000123";
@@ -383,12 +402,8 @@ impl<'a> Play<'a> {
         Ok(())
     }
 
-    /// Everything that is saved of an account, as text.
     fn text_of(&self, uid: &str) -> String {
-        format!(
-            "{:?}",
-            self.db().pulls_for(self.game().as_str(), uid).unwrap()
-        )
+        text_of(self.db(), self.game(), uid)
     }
 
     fn all(&mut self) -> Result<(usize, usize), Broken> {
@@ -557,6 +572,7 @@ impl<'a> Play<'a> {
             .copied()
             .collect();
         self.known.join(&Known::of(&given, true, true));
+        self.known.numbered.extend(&ids);
         self.known
             .torn
             .extend(download.gaps.iter().map(|(_, at)| *at));
@@ -608,7 +624,7 @@ impl<'a> Play<'a> {
     }
 
     /// A file without a pull is refused, which is fine.
-    fn import(&mut self, text: String, held: Known) -> Result<(), Broken> {
+    fn import(&mut self, text: String, mut held: Known) -> Result<(), Broken> {
         let count = |play: &Self| {
             play.db()
                 .pulls_for(play.game().as_str(), play.case.uid)
@@ -620,8 +636,16 @@ impl<'a> Play<'a> {
         if held.seen.is_empty() {
             return Ok(());
         }
+        let read = read?;
+        if read
+            .warnings
+            .iter()
+            .any(|w| w.contains("may be saved twice"))
+        {
+            held.maybe_twice.clone_from(&held.seen);
+        }
         self.known.join(&held);
-        let (added, now) = (read?.added, count(self));
+        let (added, now) = (read.added, count(self));
         // A file can also show that two rows of an unknown item are one pull.
         if now > before + added || (self.learned && now < before + added) {
             return broken(
@@ -645,7 +669,7 @@ impl<'a> Play<'a> {
     /// The rows of the account with the pull each of them can be.
     fn check(&mut self, now: i64) -> Result<(), Broken> {
         let (game, uid) = (self.game(), self.case.uid);
-        let other = Some(self.text_of(OTHER)).filter(|text| text != "[]");
+        let other = Some(self.text_of(OTHER)).filter(|text| !text.is_empty());
         if other != self.known.other {
             return broken(
                 "nothing touches the other account",
@@ -707,7 +731,9 @@ impl<'a> Play<'a> {
             if rows.len() < made.len() {
                 return broken("no pull is lost", how());
             }
-            if rows.len() > made.len() && (is_clear || rows.len() > made.len() * 4) {
+            let may_be_twice = made.iter().any(|m| self.known.maybe_twice.contains(&m.id));
+            if rows.len() > made.len() && !may_be_twice && (is_clear || rows.len() > made.len() * 4)
+            {
                 return broken("no pull is there twice", how());
             }
             if is_clear
@@ -719,7 +745,7 @@ impl<'a> Play<'a> {
             }
             let has_numbers = made
                 .iter()
-                .filter(|m| self.known.numbered.contains(&m.id) && !looks_rounded(m.id))
+                .filter(|m| self.known.numbered.contains(&m.id))
                 .all(|m| rows.iter().any(|row| row.id == m.id.to_string()));
             if !has_numbers {
                 return broken("an id of the game stays", how());
@@ -764,6 +790,10 @@ impl<'a> Play<'a> {
         let is_new = |at: &usize| world.things[self.case.made[*at].thing].new;
         if !self.learned && seen.iter().any(is_new) {
             self.compared.1 += 1;
+            return Ok(());
+        }
+        if rows.len() > seen.len() {
+            self.compared.1 += 1; // some are there twice, as the app has said
             return Ok(());
         }
         let as_made: Vec<usize> = seen.iter().map(|at| self.case.made[*at].thing).collect();
@@ -998,7 +1028,7 @@ impl<'a> Play<'a> {
         let (ours, _) = uigf::export(self.db(), uigf::ExportFormat::Uigf4, None, None)?;
         uigf::import(&there.0, &ours)?;
         let game = self.game();
-        let on_the_other_pc = format!("{:?}", there.0.pulls_for(game.as_str(), self.case.uid)?);
+        let on_the_other_pc = text_of(&there.0, game, self.case.uid);
         if on_the_other_pc != after {
             return broken(
                 "our own file is the same history on another PC",
@@ -1023,11 +1053,6 @@ impl<'a> Play<'a> {
         }
         Ok(())
     }
-}
-
-/// One in a hundred of the game's numbers looks like one another tool has rounded, and is not believed on its own.
-fn looks_rounded(id: i64) -> bool {
-    id % 100 == 0 || id % 256 == 0
 }
 
 fn play(case: &Case) -> Result<(usize, usize), Broken> {
@@ -1063,12 +1088,19 @@ fn shrink(mut case: Case, rule: &str) -> (Case, String) {
                 (case, changed) = (next, true);
             }
         }
-        let mut size = case.made.len() / 2;
+        // A second of one wish holds one pull or ten, so all of them go or none.
+        let seconds = |case: &Case| -> Vec<Vec<Made>> {
+            let seconds = case.made.chunk_by(|a, b| a.at == b.at);
+            seconds.map(<[Made]>::to_vec).collect()
+        };
+        let mut size = seconds(&case).len() / 2;
         while size > 0 {
             let mut at = 0;
-            while at < case.made.len() {
+            while at < seconds(&case).len() {
                 let mut next = case.clone();
-                next.made.drain(at..(at + size).min(next.made.len()));
+                let mut left = seconds(&case);
+                left.drain(at..(at + size).min(left.len()));
+                next.made = left.concat();
                 if fails(&next) {
                     (case, changed) = (next, true);
                 } else {

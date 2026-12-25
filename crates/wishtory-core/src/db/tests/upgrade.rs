@@ -228,13 +228,19 @@ fn the_name_of_an_old_row_counts_when_its_item_number_is_another_items() {
         (of("hk4e", UID, "10009998", 3, "弾弓"), "15304", 3),
         // A name nobody knows is a new item's when the number is one of another rarity or kind.
         (of("hk4e", UID, "15304", 5, "Brand New Hero"), "", 5),
-        // The number counts when the name is one of its own, is no known one, or is not there.
-        (of("hk4e", UID, "15304", 3, "弾弓"), "15304", 3),
+        // So it is when they agree: every name of the items we know is known.
+        (of("hk4e", UID, "10000003", 5, "Brand New Hero"), "", 5),
+        // Two pulls never share an id of the game, so there the number was always the pull's own.
         (
-            of("hk4e", UID, "10000003", 5, "Dandelion Knight"),
+            Pull {
+                id: "1704394800000000101".into(),
+                ..of("hk4e", UID, "10000003", 5, "Dandelion Knight")
+            },
             "10000003",
             5,
         ),
+        // The number counts when the name is one of its own or is not there.
+        (of("hk4e", UID, "15304", 3, "弾弓"), "15304", 3),
         (of("hk4e", UID, "10000003", 5, ""), "10000003", 5),
         // Star Rail gives a new character the name of an old one, and its number tells them apart.
         (of("hkrpg", "800000009", "1224", 4, "March 7th"), "1224", 4),
@@ -358,4 +364,235 @@ fn an_upgrade_gives_up_no_row_because_of_a_number_that_may_be_another_items() {
         let (left, copies) = upgraded(&format!("upgrade-new-name-{at}"), 5, &rows);
         assert_eq!((left.len(), copies), (2, 0), "{left:?}");
     }
+}
+
+#[test]
+fn two_names_with_a_number_nobody_can_check_are_one_pull_once_the_catalog_knows_both() {
+    let folder = Folder::new("upgrade-two-names-one-number");
+    let new_item = |id: &str, name: &str| {
+        let mut pull = old_pull("hk4e", UID, "301", id, 5, name, TIME);
+        pull.item_id = "10009999".into();
+        pull
+    };
+    // Two of it in one ten-pull, from a tool in English and from the game in Japanese.
+    let real = ["1704391560000000109", "1704391560000000209"];
+    let rows = [
+        new_item("7", "Brand New"),
+        new_item("8", "Brand New"),
+        new_item(real[0], "新しい"),
+        new_item(real[1], "新しい"),
+    ];
+    old_file(&folder, 5, &rows);
+    let db = folder.open();
+    assert_eq!(ids(&db, "hk4e", UID).len(), 4, "nobody can tell yet");
+    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
+        .unwrap();
+    assert_eq!(ids(&db, "hk4e", UID), real);
+}
+
+#[test]
+fn rows_whose_rounded_ids_fell_together_take_their_places_from_a_list_that_has_all() {
+    let [bow, cool, slingshot, great] = [
+        "Raven Bow",
+        "Cool Steel",
+        "Slingshot",
+        "Bloodtainted Greatsword",
+    ];
+    let of_the_hour = |end: u32| format!("17043948000000{end:05}");
+    let own = pull_id::own(Game::Hk4e, UID, "301", TIME, 3);
+    for (at, (before, made)) in [
+        // The tool wrote 64512 for the first two pulls, and only the slingshot was saved. The game's list then had one
+        // more Cool Steel than was there, and it became the one with an id nobody had yet: 65280 was made of it.
+        (
+            vec![
+                (of_the_hour(64_512), slingshot),
+                (of_the_hour(65_024), bow),
+                (of_the_hour(65_268), cool),
+                (of_the_hour(65_280), cool),
+            ],
+            [slingshot, cool, bow, cool],
+        ),
+        // The same with a Paimon.moe file.
+        (
+            vec![
+                (of_the_hour(64_512), slingshot),
+                (of_the_hour(65_024), bow),
+                (of_the_hour(65_280), cool),
+                (own, cool),
+            ],
+            [slingshot, cool, bow, cool],
+        ),
+        // 68096 was made of 67968, which is before the pull of the game's list and not behind it.
+        (
+            vec![
+                (of_the_hour(64_512), slingshot),
+                (of_the_hour(65_024), bow),
+                (of_the_hour(68_068), cool),
+                (of_the_hour(68_096), great),
+            ],
+            [slingshot, bow, great, cool],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let folder = Folder::new(&format!("upgrade-fell-together-{at}"));
+        let rows: Vec<Pull> = before.iter().map(|(id, name)| paimon(id, name)).collect();
+        old_file(&folder, 5, &rows);
+        let db = folder.open();
+        assert_eq!(names(&db).len(), 4, "{at}");
+        let list = made.map(|name| paimon("", name)).to_vec();
+        for _ in 0..2 {
+            let saved = db.merge_many(&file(UID, 8, list.clone())).unwrap();
+            assert_eq!(saved, 0, "{at}");
+            assert_eq!(names(&db), made, "{at}");
+        }
+        // What the game gave stays, whatever a file says about the order.
+        let is_the_games = |id: &String| *id == of_the_hour(65_268) || *id == of_the_hour(68_068);
+        let there = before.iter().filter(|(id, _)| is_the_games(id)).count();
+        let kept = ids(&db, "hk4e", UID)
+            .iter()
+            .filter(|id| is_the_games(id))
+            .count();
+        assert_eq!(kept, there, "{at}");
+    }
+}
+
+/// Ten rows as an old file counted them, from the number `first` on.
+fn ten(first: usize) -> Vec<Pull> {
+    let names = [
+        "Cool Steel",
+        "Diluc",
+        "Raven Bow",
+        "Slingshot",
+        "Cool Steel",
+        "Amber",
+        "Raven Bow",
+        "Slingshot",
+        "Jean",
+        "Raven Bow",
+    ];
+    let row = |(at, name): (usize, &&str)| {
+        let rank = match *name {
+            "Diluc" | "Jean" => 5,
+            "Amber" => 4,
+            _ => 3,
+        };
+        old_pull(
+            "hk4e",
+            UID,
+            "301",
+            &(first + at).to_string(),
+            rank,
+            name,
+            TIME,
+        )
+    };
+    names.iter().enumerate().map(row).collect()
+}
+
+fn names_of(rows: &[Pull]) -> Vec<&str> {
+    rows.iter().map(|row| row.name.as_str()).collect()
+}
+
+#[test]
+fn a_ten_pull_that_is_there_twice_word_for_word_is_one() {
+    // Two files that counted from 1 and began at different pulls. Nobody can make twenty pulls in one second.
+    let rows = [ten(1), ten(11)].concat();
+    let (found, copies) = upgraded("upgrade-ten-twice", 5, &rows);
+    assert_eq!(copies, 10);
+    let found: Vec<&str> = found.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(found, names_of(&ten(1)));
+    // Also when one of the files ends or begins in the middle of it.
+    for part in [&rows[..17], &rows[4..]] {
+        let (found, copies) = upgraded("upgrade-ten-and-a-part", 5, part);
+        assert_eq!((found.len(), copies as usize), (10, part.len() - 10));
+    }
+    // Two parts, and both can lack one of two that are alike: nobody can tell which ten they were.
+    let parts = [&rows[..7], &rows[13..18]].concat();
+    let (found, copies) = upgraded("upgrade-two-parts", 5, &parts);
+    assert_eq!((found.len(), copies), (12, 0));
+}
+
+#[test]
+fn rows_that_are_there_twice_are_one_when_the_ids_of_the_game_leave_no_more_room() {
+    // Seven pulls with rounded ids, and the other three from two files that counted their pulls.
+    let of_the_game = ten(0).into_iter().enumerate().skip(3).map(|(at, mut row)| {
+        row.id = (1_704_394_800_000_001_024_u64 + 512 * at as u64).to_string();
+        row
+    });
+    let rows: Vec<Pull> = of_the_game
+        .chain(ten(21).into_iter().take(3))
+        .chain(ten(31).into_iter().take(3))
+        .collect();
+    let (found, copies) = upgraded("upgrade-three-twice", 5, &rows);
+    assert_eq!((found.len(), copies), (10, 3));
+    // Without one of the seven there may be a fourth.
+    let (found, copies) = upgraded("upgrade-three-twice-or-not", 5, &rows[1..]);
+    assert_eq!((found.len(), copies), (12, 0));
+}
+
+#[test]
+fn ten_pulls_with_ids_of_the_game_leave_no_room_for_another() {
+    let mut of_the_game = ten(0);
+    for (at, row) in of_the_game.iter_mut().enumerate() {
+        row.id = format!("17043948000000{:05}", 1_001 + 100 * at);
+    }
+    of_the_game[3].name = "新しい弓".into();
+    // A new item under two names, and one that two sources had twice in the same words.
+    let mut more = [
+        old_pull("hk4e", UID, "301", "7", 3, "Brand New Bow", TIME),
+        ten(1).remove(0),
+    ];
+    let rows = [of_the_game.clone(), more.to_vec()].concat();
+    let (found, copies) = upgraded("upgrade-full-ten", 5, &rows);
+    assert_eq!(copies, 2);
+    let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        of_the_game
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>()
+    );
+    // What none of the ten can be is no copy of them.
+    more[1].name = "Favonius Codex".into();
+    more[1].rank_type = 4;
+    let (found, _) = upgraded(
+        "upgrade-full-ten-and-another",
+        5,
+        &[of_the_game, more.to_vec()].concat(),
+    );
+    assert_eq!(found.len(), 12);
+}
+
+#[test]
+fn two_sources_that_both_lack_pulls_can_lack_different_ones() {
+    let in_chinese = |name: &str| match name {
+        "Cool Steel" => "冷刃",
+        "Diluc" => "迪卢克",
+        "Raven Bow" => "鸦羽弓",
+        "Slingshot" => "弹弓",
+        "Amber" => "安柏",
+        _ => "琴",
+    };
+    let rounded = |gone: &[usize]| -> Vec<Pull> {
+        let rows = ten(0).into_iter().enumerate();
+        rows.filter(|(at, _)| !gone.contains(at))
+            .map(|(at, mut row)| {
+                row.id = (1_704_394_800_000_001_024_u64 + 512 * at as u64).to_string();
+                row.name = in_chinese(&row.name).into();
+                row
+            })
+            .collect()
+    };
+    // Of ten pulls one is in neither list, so perhaps one that looks like a copy is that one.
+    let counted = ten(1).split_off(3);
+    let rows = [rounded(&[0, 8]), counted.clone()].concat();
+    let (found, copies) = upgraded("upgrade-both-lack-one", 5, &rows);
+    assert_eq!((found.len(), copies), (15, 0));
+    // Together they have all ten.
+    let rows = [rounded(&[8]), counted].concat();
+    let (found, copies) = upgraded("upgrade-both-have-all", 5, &rows);
+    assert_eq!((found.len(), copies), (10, 6));
 }

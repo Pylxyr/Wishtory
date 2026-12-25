@@ -147,6 +147,50 @@ pub struct Made {
     pub lost: Option<bool>,
 }
 
+/// The numbers the game gives to pulls. They begin with a moment up to an hour before the pull, in seconds of UTC, and
+/// then count the pulls of a whole server. Those of Star Rail and Zenless all end in the last two digits of the UID; in
+/// Genshin some do.
+struct Numbers {
+    game: Game,
+    /// The last two digits of the UID.
+    end: i64,
+    /// Where in an hour a number begins.
+    begins: i64,
+    hour: i64,
+    count: i64,
+}
+
+impl Numbers {
+    fn new(random: &mut Random, game: Game, uid: &str) -> Self {
+        Self {
+            game,
+            end: uid[uid.len() - 2..].parse().unwrap(),
+            begins: if random.chance(25) { 360 } else { 0 },
+            hour: 0,
+            count: 0,
+        }
+    }
+
+    /// Those of the pulls of one second.
+    fn next(&mut self, random: &mut Random, utc: i64, count: usize) -> Vec<i64> {
+        let hour = utc - (utc - self.begins).rem_euclid(3_600);
+        if hour != self.hour {
+            (self.hour, self.count) = (hour, 0);
+        }
+        self.count += 1_000 + random.upto(200_000);
+        let ends_like_the_uid = self.game != Game::Hk4e || random.chance(10);
+        (0..count)
+            .map(|_| {
+                self.count += 1 + random.upto(9);
+                if ends_like_the_uid {
+                    self.count = (self.count / 100 + 1) * 100 + self.end;
+                }
+                self.hour * 1_000_000_000 + self.count
+            })
+            .collect()
+    }
+}
+
 /// The true counters of a pool, and what the pull was that they are given with.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Counter {
@@ -306,14 +350,15 @@ impl World {
 
     /// The pulls of an account from its first day on, oldest first: single ones and ten-pulls, with the guarantees of
     /// the games.
-    pub fn history(&self, random: &mut Random, from: i64, zone: i32, beginner: bool) -> Vec<Made> {
+    pub fn history(&self, random: &mut Random, from: i64, uid: &str, beginner: bool) -> Vec<Made> {
+        let zone = self.game.server_zone(uid);
+        let mut numbers = Numbers::new(random, self.game, uid);
         let index = BannerIndex::new(&self.banners.banners, self.game, zone);
         let rules = RuleSet::bundled();
         let windows = &rules.game(self.game).featured_windows;
         let mut counters: HashMap<&'static str, Counter> = HashMap::new();
         let mut made: Vec<Made> = Vec::new();
         let mut at = from;
-        let mut number = 0;
         let mut beginners = if beginner { 2 } else { 0 };
         while at < *TODAY {
             let is_beginner = beginners > 0;
@@ -360,7 +405,7 @@ impl World {
                 (_, true) => 10,
                 (_, false) => 1,
             };
-            for _ in 0..count {
+            for id in numbers.next(random, at - i64::from(zone) * 3_600, count) {
                 let counter = counters.entry(self.list_of(wish)).or_default();
                 let mut is_lost = None;
                 let thing = if counter.five >= 79 || (!is_beginner && random.chance(4)) {
@@ -383,14 +428,11 @@ impl World {
                     *random.pick(&self.ordinary[0])
                 };
                 *counter = counter.next(self.things[thing].rank, is_lost);
-                number += 1 + random.upto(9);
-                // The game's numbers begin with a moment up to an hour before the pull, in seconds of UTC.
-                let utc = at - i64::from(zone) * 3_600;
                 made.push(Made {
                     at,
                     wish,
                     thing,
-                    id: (utc - utc.rem_euclid(3_600)) * 1_000_000_000 + number,
+                    id,
                     lost: is_lost,
                 });
             }

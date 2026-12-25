@@ -3,38 +3,47 @@
 //! What is stored is only what cannot be worked out: accounts, items, pulls and how far each download got. Every
 //! write that changes an account raises its revision, which is how the analysis in memory knows it is out of date.
 
+mod clocks;
 mod coverage;
+mod file_rows;
 mod items;
+mod meet;
 mod merge;
 mod merge_file;
 mod older;
 mod safety;
 mod schema;
+mod second;
+mod stored;
 #[cfg(test)]
 mod tests;
 
+pub use clocks::Said;
 pub use coverage::Stretch;
-pub use items::{Trust, copies_under_another_name};
-pub use merge::{Download, Said, Saved, SyncMarks, Ticket};
-pub use older::{OldRow, Spelled, check_the_number, second_copies};
+pub use items::copies_under_another_name;
+pub use merge::{Download, Saved, SyncMarks, Ticket};
+pub use older::{Joined, OldRow, Spelled, check_the_number, settle};
 pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{
     catalog::Catalog,
     clock,
     error::AppError,
-    identity::{Item, Names},
+    identity::{Item, Names, RankFrom},
     models::{Account, Game, Kind, Pull},
     nickname::clean_nickname,
+    pull_id::{self, Owner},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock, TryLockError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
+use stored::Source;
 
 /// Read-only connections next to the writer. The database is in WAL mode, so a refresh's merge
 /// does not block a read, and two reads do not wait for each other.
@@ -51,23 +60,55 @@ pub struct AccountPulls {
     pub pulls: Vec<Pull>,
 }
 
-/// An account as a file has it. Rows the file gives no usable id have an empty one.
+/// An account as a file has it.
 #[derive(Debug, Clone)]
 pub struct FileAccount {
+    /// Oldest first. Rows the file gives no usable id have an empty one.
     pub account: AccountPulls,
+    /// Written by Wishtory: every pull is there once, and the ids say where it goes in its second.
+    pub is_ours: bool,
+    /// Whether the pulls of one second are in the order they were made in. A list with everything in one second does not
+    /// show whether it has its newest pull first.
+    pub is_in_order: bool,
+    /// The places in the list of the pulls whose rarity the file does not say. It was worked out from its counters.
+    pub worked_out: HashSet<usize>,
+    /// The places of the pulls whose id looks rounded, but was shown to be the one the game gave.
+    pub whole_ids: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
+    /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
+    /// are said to be on another clock. That one was stated by a file that was wrong about it.
+    pub shows_the_servers_clock: bool,
 }
 
 impl FileAccount {
+    /// An account of another tool that is in order and says everything about its pulls.
+    pub fn of(account: AccountPulls) -> Self {
+        Self {
+            account,
+            is_ours: false,
+            is_in_order: true,
+            worked_out: HashSet::new(),
+            whole_ids: HashSet::new(),
+            coverage: Vec::new(),
+            shows_the_servers_clock: false,
+        }
+    }
+
     /// The same on another clock.
     fn moved_to(&self, zone: i32) -> Self {
         let mut moved = self.clone();
         let by = i64::from(zone - self.account.tz) * 3_600;
         moved.account.tz = zone;
+        let owner = Owner {
+            game: self.account.game,
+            uid: &self.account.uid,
+            zone,
+        };
         for pull in &mut moved.account.pulls {
-            if let Some(at) = clock::parse(&pull.time) {
-                pull.time = clock::format(at + by);
+            let was = (&*pull.id, &*pull.gacha_type, &*pull.time);
+            if let Some((id, time)) = clocks::moved(owner, by, was) {
+                (pull.id, pull.time) = (id, time);
             }
         }
         for stretch in &mut moved.coverage {
@@ -76,6 +117,15 @@ impl FileAccount {
         }
         moved
     }
+}
+
+/// What our own files say about a pull in fields of their own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Note {
+    /// No source has stated the rarity of the item; it follows from the counters of a file.
+    pub rank_is_worked_out: bool,
+    /// The id looks rounded, but is the one the game gave.
+    pub id_is_whole: bool,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -129,7 +179,7 @@ impl SavedAccount {
         let pulls = pulls
             .iter()
             .map(|pull| {
-                let item = names.describe(game, pull, true);
+                let item = names.describe(game, pull, crate::identity::RankFrom::Game);
                 let at = items.iter().position(|i| *i == item).unwrap_or_else(|| {
                     items.push(item);
                     items.len() - 1
@@ -381,10 +431,7 @@ impl Db {
     pub fn merge_many(&self, blocks: &[AccountPulls]) -> Result<usize, AppError> {
         let accounts: Vec<FileAccount> = blocks
             .iter()
-            .map(|account| FileAccount {
-                account: account.clone(),
-                coverage: Vec::new(),
-            })
+            .map(|account| FileAccount::of(account.clone()))
             .collect();
         let saved = self.save_file(&accounts)?;
         Ok(saved.iter().map(|saved| saved.added.len()).sum())
@@ -442,7 +489,7 @@ impl Db {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
             "SELECT EXISTS (SELECT * FROM pulls p JOIN accounts a ON a.id = p.account_id
-             WHERE a.game = ?1 AND a.uid = ?2 AND p.official > 0)",
+             WHERE a.game = ?1 AND a.uid = ?2 AND p.source > 1)",
         )?;
         Ok(query.query_row(params![game.as_str(), uid], |r| r.get(0))?)
     }
@@ -592,7 +639,7 @@ impl Db {
         let mut known = Vec::new();
         {
             let mut query = tx.prepare_cached(
-                "SELECT id, item_id, name, kind, rank, guessed, lang FROM items WHERE game = ?1",
+                "SELECT id, item_id, name, kind, rank, rank_from, lang FROM items WHERE game = ?1",
             )?;
             for row in query.query_map([game.as_str()], |r| Ok((r.get(0)?, items::read(r, 1)?)))? {
                 let (id, item) = row?;
@@ -676,6 +723,35 @@ impl Db {
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// What is known about some pulls that no format of other tools has a place for, by the ids of the pulls.
+    pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
+        let conn = self.reader();
+        let mut query = conn.prepare_cached(
+            "SELECT p.id, i.rank_from = ?3, p.source >= ?4
+             FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
+             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4)",
+        )?;
+        let (counters, whole) = (RankFrom::Counters as i64, Source::WholeId as i64);
+        let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut notes = HashMap::new();
+        for row in rows {
+            let (id, rank_is_worked_out, is_whole): (String, bool, bool) = row?;
+            let id_is_whole = is_whole && pull_id::looks_rounded(&id);
+            if rank_is_worked_out || id_is_whole {
+                notes.insert(
+                    id,
+                    Note {
+                        rank_is_worked_out,
+                        id_is_whole,
+                    },
+                );
+            }
+        }
+        Ok(notes)
     }
 
     // ---- Safety copies ----

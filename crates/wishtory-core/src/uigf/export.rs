@@ -4,7 +4,7 @@ use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, pai
 use crate::{
     catalog::Catalog,
     clock,
-    db::Db,
+    db::{Db, Note},
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, shared_wish_type},
 };
@@ -14,6 +14,9 @@ use std::collections::{BTreeMap, HashMap};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UIGF_VERSION: &str = "v4.2";
+/// What our own fields say about a rarity that no source has stated, and about an id that looks rounded and is not.
+pub const RANK_IS_WORKED_OUT: &str = "worked out";
+pub const ID_IS_WHOLE: &str = "whole";
 
 /// Writes the chosen accounts (all when `game` and `uid` are `None`), and says what the file holds. Every format but
 /// UIGF v4 holds exactly one account.
@@ -60,7 +63,12 @@ fn rows_of(
     let mut fields = json!({ "uid": account.uid, "lang": lang });
     coverage::write(&mut fields, &coverage, &pulls);
     summary.pulls += pulls.len();
-    let list: Vec<Value> = pulls.iter().map(|p| row(account.game, p, &lang)).collect();
+    let notes = db.notes_for(account.game, &account.uid)?;
+    let note_of = |pull: &Pull| notes.get(&pull.id).copied().unwrap_or_default();
+    let list: Vec<Value> = pulls
+        .iter()
+        .map(|pull| row(account.game, pull, &lang, note_of(pull)))
+        .collect();
     Ok((fields, Value::Array(list)))
 }
 
@@ -134,7 +142,7 @@ fn one_account(db: &Db, account: &Account, format: Value) -> Exported {
     Ok((text, summary))
 }
 
-fn row(game: Game, pull: &Pull, account_lang: &str) -> Value {
+fn row(game: Game, pull: &Pull, account_lang: &str, note: Note) -> Value {
     let shared = shared_wish_type(game.as_str(), &pull.gacha_type);
     // An unknown item may only have the key another tool gave it, which is not a HoYoverse id.
     let is_id = pull.item_id.bytes().all(|b| b.is_ascii_digit());
@@ -161,6 +169,12 @@ fn row(game: Game, pull: &Pull, account_lang: &str) -> Value {
     }
     if !pull.lang.is_empty() && normalize_lang(&pull.lang) != account_lang {
         add("wishtory_lang", &pull.lang);
+    }
+    if note.rank_is_worked_out {
+        add("wishtory_rank", RANK_IS_WORKED_OUT);
+    }
+    if note.id_is_whole {
+        add("wishtory_id", ID_IS_WHOLE);
     }
     if game == Game::Hk4e {
         add("uigf_gacha_type", shared);

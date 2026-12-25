@@ -1,15 +1,21 @@
 //! The `items` table: what each saved item is, once.
 
-use super::merge;
+use super::{
+    second::order_by_ids,
+    stored::{self, Placed, Stored},
+};
 use crate::{
     error::AppError,
-    identity::{Item, Names, same_item},
+    identity::{Item, Names, RankFrom, same_item},
     logging::Level,
     models::{Game, Pull, shared_wish_type},
-    pull_id::{self, Owner},
+    pull_id::{self, Form, Origin, Owner},
 };
 use rusqlite::{Connection, Row, Transaction, params};
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
 pub fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -17,7 +23,7 @@ pub fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Item> {
         name: row.get(from + 1)?,
         kind: row.get(from + 2)?,
         rank: row.get(from + 3)?,
-        guessed: row.get(from + 4)?,
+        rank_from: RankFrom::read(row.get(from + 4)?),
         lang: row.get(from + 5)?,
     })
 }
@@ -28,7 +34,7 @@ pub struct ItemTable(HashMap<(String, Item), i64>);
 impl ItemTable {
     pub fn load(conn: &Connection) -> Result<Self, AppError> {
         let mut query = conn.prepare_cached(
-            "SELECT game, id, item_id, name, kind, rank, guessed, lang FROM items",
+            "SELECT game, id, item_id, name, kind, rank, rank_from, lang FROM items",
         )?;
         let rows = query.query_map([], |r| {
             Ok(((r.get::<_, String>(0)?, read(r, 2)?), r.get::<_, i64>(1)?))
@@ -43,7 +49,7 @@ impl ItemTable {
             return Ok(*id);
         }
         conn.prepare_cached(
-            "INSERT INTO items (game, item_id, name, kind, rank, guessed, lang) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO items (game, item_id, name, kind, rank, rank_from, lang) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?
         .execute(params![
             game,
@@ -51,7 +57,7 @@ impl ItemTable {
             item.name,
             item.kind,
             item.rank,
-            item.guessed,
+            item.rank_from as u8,
             item.lang
         ])?;
         let id = conn.last_insert_rowid();
@@ -66,7 +72,7 @@ impl ItemTable {
             name: pull.name.clone(),
             kind: pull.item_type.clone(),
             rank: pull.rank_type,
-            guessed: false,
+            rank_from: RankFrom::Game,
             lang: pull.lang.clone(),
         };
         let row = self.save(conn, &pull.game, &item)?;
@@ -97,7 +103,7 @@ pub fn identify(conn: &mut Connection, names: &Names) -> Result<usize, AppError>
         return Ok(0);
     }
     let tx = conn.transaction()?;
-    let copies = settle(&tx, &saved)?;
+    let copies = settle(&tx, &saved, &mut table)?;
     for old in &saved {
         let Some(better) = &old.better else { continue };
         let known = table.save(&tx, old.game.as_str(), better)?;
@@ -130,49 +136,12 @@ struct SavedItem {
     better: Option<Item>,
 }
 
-/// A pull of an item that turned out to be another item too.
-struct Renamed<'a> {
-    account: i64,
-    time: String,
-    /// Its pool, by the wish type all sources use.
-    pool: String,
-    id: String,
-    trust: Trust,
-    item: &'a Item,
-}
-
-/// How much the id of a row is worth. One that came with the row sorts it among the others of its second.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Trust {
-    /// The game's own record.
-    Official,
-    /// A row of a file with an id of the game.
-    OfTheGame,
-    /// With an id of another tool.
-    OfATool,
-    /// With one that Wishtory gave it.
-    Own,
-}
-
-impl Trust {
-    /// For a row that did not come from the game.
-    pub fn of(id: &str, wish_type: &str, time: &str, owner: Owner<'_>) -> Self {
-        if owner.got_from_the_game(id, wish_type, time) {
-            Self::OfTheGame
-        } else if pull_id::is_own(id, owner.game, owner.uid, wish_type, time) {
-            Self::Own
-        } else {
-            Self::OfATool
-        }
-    }
-}
-
 /// Of the rows of one second and pool that all turned out to be the same item, those that are another row under
 /// another name: `true` for each of them. Every row stands for one copy of each name at most, so as many stay as the
 /// name with the most of them has.
 ///
 /// The items are the ones the rows had while nobody knew that. Rows whose items were matched even then are two pulls.
-pub fn copies_under_another_name(rows: &[(Trust, &str, &Item)]) -> Vec<bool> {
+pub fn copies_under_another_name(rows: &[(Origin, &str, &Item)]) -> Vec<bool> {
     let copies = copies_among(rows, |a, b| !same_item(a, b));
     copies.iter().map(Option::is_some).collect()
 }
@@ -181,25 +150,25 @@ pub fn copies_under_another_name(rows: &[(Trust, &str, &Item)]) -> Vec<bool> {
 /// of another row once more: which row that is. `are_two_sources` says whether two rows can come from two sources that
 /// had the same pull. The row with the id that is worth more stays.
 pub fn copies_among<T>(
-    rows: &[(Trust, &str, T)],
+    rows: &[(Origin, &str, T)],
     are_two_sources: impl Fn(&T, &T) -> bool,
 ) -> Vec<Option<usize>> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|at| {
-        let (trust, id, _) = &rows[*at];
-        (*trust, Reverse(id.len()), *id)
+        let (origin, id, _) = &rows[*at];
+        (*origin, Reverse(id.len()), *id)
     });
     let mut copy_of = vec![None; rows.len()];
     // The rows that stay, each with those it stands for.
     let mut kept: Vec<Vec<usize>> = Vec::new();
     for at in order {
-        let (trust, _, said) = &rows[at];
+        let (origin, id, said) = &rows[at];
         let same = kept.iter_mut().find(|stands_for| {
-            // Two records or two ids of the game are two pulls.
-            (rows[stands_for[0]].0 > Trust::OfTheGame || *trust > Trust::OfTheGame)
-                && stands_for
-                    .iter()
-                    .all(|other| are_two_sources(&rows[*other].2, said))
+            stands_for.iter().all(|other| {
+                let (other, other_id, other_said) = &rows[*other];
+                pull_id::can_be_one_pull((*other, *other_id), (*origin, *id))
+                    && are_two_sources(other_said, said)
+            })
         });
         if let Some(stands_for) = same {
             stands_for.push(at);
@@ -211,9 +180,16 @@ pub fn copies_among<T>(
     copy_of
 }
 
+/// A second of one pool: the account, the time, and the wish type all sources use for the pool.
+type Second = (i64, String, String);
+
 /// Two sources that had different names for an item saved every pull of it twice, because nobody could tell that it was
 /// one. Now it is known, each pull stays as often as the source with more of them has it. Returns how many rows went.
-fn settle(tx: &Transaction<'_>, saved: &[SavedItem]) -> Result<usize, AppError> {
+fn settle(
+    tx: &Transaction<'_>,
+    saved: &[SavedItem],
+    table: &mut ItemTable,
+) -> Result<usize, AppError> {
     let mut of_item: HashMap<(Game, &str), Vec<&SavedItem>> = HashMap::new();
     for item in saved {
         let now = item.better.as_ref().unwrap_or(&item.item);
@@ -223,64 +199,100 @@ fn settle(tx: &Transaction<'_>, saved: &[SavedItem]) -> Result<usize, AppError> 
             .push(item);
     }
     let mut copies = 0;
-    for ((game, _), rows) in of_item {
-        if rows.len() < 2 {
+    let mut changed = BTreeSet::new();
+    for ((game, _), names) in of_item {
+        if names.len() < 2 {
             continue;
         }
-        let mut pulls = Vec::new();
-        for row in rows {
-            pulls.extend(pulls_of(tx, game, row)?);
-        }
-        let place = |p: &Renamed<'_>| (p.account, p.time.clone(), p.pool.clone());
-        pulls.sort_by_key(place);
-        for second in pulls.chunk_by(|a, b| place(a) == place(b)) {
-            let rows: Vec<_> = second
-                .iter()
-                .map(|p| (p.trust, p.id.as_str(), p.item))
-                .collect();
-            for (row, is_copy) in second.iter().zip(copies_under_another_name(&rows)) {
-                if is_copy {
-                    merge::delete(tx, row.account, &row.id)?;
-                    merge::raise_revision(tx, row.account)?;
-                    copies += 1;
-                }
+        let mut seconds: BTreeMap<Second, usize> = BTreeMap::new();
+        for name in &names {
+            for second in seconds_with(tx, game, name)? {
+                *seconds.entry(second).or_default() += 1;
             }
         }
+        for (second, _) in seconds.into_iter().filter(|(_, count)| *count > 1) {
+            let gone = keep_once(tx, (game, &second), &names, table)?;
+            if gone > 0 {
+                changed.insert(second.0);
+            }
+            copies += gone;
+        }
+    }
+    for account in changed {
+        stored::raise_revision(tx, account)?;
     }
     Ok(copies)
 }
 
-/// Every pull of a saved item.
-fn pulls_of<'a>(
+/// The second of every pull of a saved item.
+fn seconds_with(
     tx: &Transaction<'_>,
     game: Game,
-    saved: &'a SavedItem,
-) -> Result<Vec<Renamed<'a>>, AppError> {
-    let mut query = tx.prepare_cached(
-        "SELECT p.account_id, p.time, p.wish_type, p.id, p.official, a.timezone, a.uid
-         FROM pulls p JOIN accounts a ON a.id = p.account_id WHERE p.item = ?1",
-    )?;
+    saved: &SavedItem,
+) -> Result<Vec<Second>, AppError> {
+    let mut query =
+        tx.prepare_cached("SELECT account_id, time, wish_type FROM pulls WHERE item = ?1")?;
     let rows = query.query_map([saved.row], |row| {
-        let (time, wish_type, id): (String, String, String) =
-            (row.get(1)?, row.get(2)?, row.get(3)?);
-        let uid: String = row.get(6)?;
-        let owner = Owner {
-            game,
-            uid: &uid,
-            zone: row.get(5)?,
-        };
-        Ok(Renamed {
-            account: row.get(0)?,
-            pool: shared_wish_type(game.as_str(), &wish_type).to_owned(),
-            trust: if row.get(4)? {
-                Trust::Official
-            } else {
-                Trust::of(&id, &wish_type, &time, owner)
-            },
-            time,
-            id,
-            item: &saved.item,
-        })
+        let wish_type: String = row.get(2)?;
+        let pool = shared_wish_type(game.as_str(), &wish_type).to_owned();
+        Ok((row.get(0)?, row.get(1)?, pool))
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Removes the second copies of an item from one second; `names` are the saved items that turned out to be this one.
+fn keep_once(
+    tx: &Transaction<'_>,
+    (game, (account, time, pool)): (Game, &Second),
+    names: &[&SavedItem],
+    table: &mut ItemTable,
+) -> Result<usize, AppError> {
+    let (uid, zone): (String, i32) = tx.query_row(
+        "SELECT uid, timezone FROM accounts WHERE id = ?1",
+        [account],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let owner = Owner {
+        game,
+        uid: &uid,
+        zone,
+    };
+    let form = Form::of(owner);
+    let mut before = stored::of_second(tx, *account, time)?;
+    before.retain(|row| shared_wish_type(game.as_str(), &row.wish_type) == pool);
+    let origins: Vec<Origin> = before.iter().map(|row| row.origin(&form)).collect();
+    let of_the_item: Vec<usize> = (0..before.len())
+        .filter(|at| names.iter().any(|name| name.row == before[*at].item_row))
+        .collect();
+    let compared: Vec<_> = of_the_item
+        .iter()
+        .map(|at| (origins[*at], before[*at].id.as_str(), &before[*at].item))
+        .collect();
+    let gone: Vec<usize> = of_the_item
+        .iter()
+        .zip(copies_under_another_name(&compared))
+        .filter_map(|(at, is_copy)| is_copy.then_some(*at))
+        .collect();
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<(&str, Origin)> = before
+        .iter()
+        .zip(&origins)
+        .map(|(row, origin)| (row.id.as_str(), *origin))
+        .collect();
+    let (_, is_sure) = order_by_ids(&ids);
+    let rows = (0..before.len())
+        .filter(|at| !gone.contains(at))
+        .map(|at| {
+            let (row, origin) = (before[at].clone(), origins[at]);
+            (Placed { row, origin }, ())
+        })
+        .collect();
+    let mut after: Vec<Stored> = stored::numbered(owner, (time, pool), rows, is_sure)
+        .into_iter()
+        .map(|(row, ())| row)
+        .collect();
+    stored::replace(tx, *account, &before, &mut after, (table, game))?;
+    Ok(gone.len())
 }

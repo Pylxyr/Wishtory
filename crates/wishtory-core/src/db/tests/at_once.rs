@@ -171,6 +171,10 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
     let db = folder.open();
     let on_the_servers = "2024-01-01 00:00:00";
     let read_before = FileAccount {
+        is_ours: true,
+        is_in_order: true,
+        worked_out: HashSet::new(),
+        whole_ids: HashSet::new(),
         account: AccountPulls {
             game: Game::Hk4e,
             uid: "1".into(),
@@ -185,6 +189,7 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
             from: clock::parse("2024-01-01 13:00:00").unwrap(),
             to: clock::parse("2024-01-01 15:00:00").unwrap(),
         }],
+        shows_the_servers_clock: false,
     };
     db.merge("hk4e", "1", -5, &[stamped("10", "Jean", on_the_servers)])
         .unwrap();

@@ -1,0 +1,255 @@
+//! The rows of the history as they are in the database, and writing them.
+
+use super::{
+    AccountPulls,
+    items::{self, ItemTable},
+    second,
+};
+use crate::{
+    error::AppError,
+    identity::Item,
+    models::Game,
+    pull_id::{self, Form, Origin, Owner},
+};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
+use std::collections::HashSet;
+
+/// Who said that a pull was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Source {
+    File = 0,
+    /// A file, and the pulls around it there showed that the id is the one the game gave, although it looks rounded.
+    WholeId = 1,
+    /// The game's own server.
+    Game = 2,
+    /// The game's own server, in a list with every pull it has of that second.
+    CompleteList = 3,
+}
+
+impl Source {
+    pub fn is_official(self) -> bool {
+        self >= Self::Game
+    }
+
+    /// For a pull of a file.
+    pub fn of_file(id: &str, origin: Origin) -> Self {
+        if origin == Origin::Game && pull_id::looks_rounded(id) {
+            Self::WholeId
+        } else {
+            Self::File
+        }
+    }
+
+    fn read(stored: u8) -> Self {
+        match stored {
+            0 => Self::File,
+            1 => Self::WholeId,
+            2 => Self::Game,
+            _ => Self::CompleteList,
+        }
+    }
+}
+
+/// One pull as it is in the database.
+#[derive(Debug, Clone)]
+pub struct Stored {
+    pub id: String,
+    pub time: String,
+    /// Its place among the pulls of the same second and pool, from 0. It follows from the ids; see
+    /// [`second::order_by_ids`].
+    pub seq: i64,
+    pub wish_type: String,
+    pub gacha_id: String,
+    pub source: Source,
+    pub count: u32,
+    pub item_row: i64,
+    pub item: Item,
+}
+
+impl Stored {
+    pub fn origin(&self, form: &Form<'_>) -> Origin {
+        match self.source {
+            Source::File => form.origin(&self.id, &self.wish_type, &self.time),
+            Source::WholeId => Origin::Game,
+            Source::Game | Source::CompleteList => Origin::Record,
+        }
+    }
+
+    fn is_the_same_as(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.time == other.time
+            && self.seq == other.seq
+            && self.wish_type == other.wish_type
+            && self.gacha_id == other.gacha_id
+            && self.source == other.source
+            && self.item_row == other.item_row
+    }
+}
+
+/// A row with where its id is from.
+#[derive(Debug, Clone)]
+pub struct Placed {
+    pub row: Stored,
+    pub origin: Origin,
+}
+
+const STORED: &str =
+    "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.source, p.count, p.item,
+        i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
+     FROM pulls p JOIN items i ON i.id = p.item";
+
+fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
+    Ok(Stored {
+        id: row.get(0)?,
+        time: row.get(1)?,
+        seq: row.get(2)?,
+        wish_type: row.get(3)?,
+        gacha_id: row.get(4)?,
+        source: Source::read(row.get(5)?),
+        count: row.get(6)?,
+        item_row: row.get(7)?,
+        item: items::read(row, 8)?,
+    })
+}
+
+/// The pulls of an account from a time on, oldest first.
+pub fn since(tx: &Transaction<'_>, account: i64, from: &str) -> Result<Vec<Stored>, AppError> {
+    let mut query = tx.prepare_cached(&format!(
+        "{STORED} WHERE p.account_id = ?1 AND p.time >= ?2 ORDER BY p.time, p.seq, p.id"
+    ))?;
+    let rows = query.query_map(params![account, from], read)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The pulls of an account in one second.
+pub fn of_second(tx: &Transaction<'_>, account: i64, time: &str) -> Result<Vec<Stored>, AppError> {
+    let mut query = tx.prepare_cached(&format!(
+        "{STORED} WHERE p.account_id = ?1 AND p.time = ?2 ORDER BY p.seq, p.id"
+    ))?;
+    let rows = query.query_map(params![account, time], read)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+// The statements for single pulls hold the number of the account as text and are never given it as a value. SQLite
+// plans a statement again on every run when a value in its condition is 0 or 1, and the first account is number 1:
+// planning took five times as long as looking the pull up.
+pub fn with_id(tx: &Transaction<'_>, account: i64, id: &str) -> Result<Option<Stored>, AppError> {
+    let mut query = tx.prepare_cached(&format!(
+        "{STORED} WHERE p.account_id = {account} AND p.id = ?1"
+    ))?;
+    Ok(query.query_row([id], read).optional()?)
+}
+
+pub fn delete(tx: &Transaction<'_>, account: i64, id: &str) -> Result<(), AppError> {
+    tx.prepare_cached(&format!(
+        "DELETE FROM pulls WHERE account_id = {account} AND id = ?1"
+    ))?
+    .execute([id])?;
+    Ok(())
+}
+
+pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), AppError> {
+    tx.prepare_cached(
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )?
+    .execute(params![
+        account,
+        row.time,
+        row.seq,
+        row.id,
+        row.wish_type,
+        row.gacha_id,
+        row.item_row,
+        row.source as u8,
+        row.count
+    ])?;
+    Ok(())
+}
+
+/// Puts the rows of one second in the place of those that are there, and touches no row that stays as it is. Returns
+/// whether anything changed.
+pub fn replace(
+    tx: &Transaction<'_>,
+    account: i64,
+    before: &[Stored],
+    after: &mut [Stored],
+    (items, game): (&mut ItemTable, Game),
+) -> Result<bool, AppError> {
+    for row in after.iter_mut() {
+        row.item_row = items.save(tx, game.as_str(), &row.item)?;
+    }
+    let stays: HashSet<&str> = before
+        .iter()
+        .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
+        .map(|old| old.id.as_str())
+        .collect();
+    let mut changed = false;
+    // All that change are out of the way before anything takes one of their ids.
+    for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
+        delete(tx, account, &old.id)?;
+        changed = true;
+    }
+    for new in after.iter().filter(|new| !stays.contains(new.id.as_str())) {
+        insert(tx, account, new)?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// The pulls of a second as they are saved: with ids that keep their order, and with their places. The ones given are
+/// in that order; what comes with each stays with it.
+pub fn numbered<T>(
+    owner: Owner<'_>,
+    second: (&str, &str),
+    rows: Vec<(Placed, T)>,
+    is_sure: bool,
+) -> Vec<(Stored, T)> {
+    let rows = rows
+        .into_iter()
+        .map(|(Placed { mut row, origin }, more)| {
+            let id = std::mem::take(&mut row.id);
+            if row.source == Source::WholeId && origin > Origin::Game {
+                row.source = Source::File;
+            }
+            ((row, more), id, origin)
+        })
+        .collect();
+    second::with_ids(owner, second, rows, is_sure)
+        .into_iter()
+        .zip(0..)
+        .map(|(((row, more), id), seq)| (Stored { id, seq, ..row }, more))
+        .collect()
+}
+
+/// The number and clock of an account that is saved.
+pub fn account_of(
+    tx: &Transaction<'_>,
+    game: Game,
+    uid: &str,
+) -> Result<Option<(i64, i32)>, AppError> {
+    Ok(tx
+        .query_row(
+            "SELECT id, timezone FROM accounts WHERE game = ?1 AND uid = ?2",
+            params![game.as_str(), uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+pub fn add_account(tx: &Transaction<'_>, account: &AccountPulls) -> Result<i64, AppError> {
+    tx.execute(
+        "INSERT INTO accounts (game, uid, timezone) VALUES (?1, ?2, ?3)",
+        params![account.game.as_str(), account.uid, account.tz],
+    )?;
+    Ok(tx.last_insert_rowid())
+}
+
+/// Tells everything worked out from an account that it is out of date.
+pub fn raise_revision(tx: &Transaction<'_>, account: i64) -> Result<(), AppError> {
+    tx.execute(
+        "UPDATE accounts SET revision = revision + 1 WHERE id = ?1",
+        [account],
+    )?;
+    Ok(())
+}

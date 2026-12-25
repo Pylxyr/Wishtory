@@ -107,15 +107,24 @@ impl ImportSummary {
         self.leave_out(
             saved.too_many_in_a_second,
             uid,
-            "they have no id, and no game lets anyone make more than a thousand pulls in one second.",
+            "no game lets anyone make that many pulls in one second.",
         );
+        if saved.maybe_twice > 0 {
+            self.warnings.push(format!(
+                "{} of UID {uid} may be saved twice: for some seconds there are more pulls than one ten-pull has, or the same item more than once, and nothing shows which are copies. All of them were kept.",
+                pulls(saved.maybe_twice)
+            ));
+        }
     }
 }
 
-/// Whether a list has its newest pulls first, by which way most of its times go. Takes the wish and the time of each
-/// pull. The first and the last time of the list do not tell, because some tools write one wish after the other. Where
+/// Whether a list has its newest pulls first, by which way most of its times go; `None` when nothing in it shows that.
+/// Takes the wish and the time of each pull. The first and the last time of the list do not tell, because some tools write one wish after the other. Where
 /// the wishes alone say nothing, the two wishes of one pool do together.
-fn is_newest_first<'a>(game: Game, pulls: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+fn is_newest_first<'a>(
+    game: Game,
+    pulls: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<bool> {
     let (mut wishes, mut pools) = (HashMap::new(), HashMap::new());
     let (mut of_wishes, mut of_pools) = (0i64, 0i64);
     let step = |last: Option<&str>, time: &str| match last.map(|last| time.cmp(last)) {
@@ -128,7 +137,11 @@ fn is_newest_first<'a>(game: Game, pulls: impl Iterator<Item = (&'a str, &'a str
         let pool = shared_wish_type(game.as_str(), wish);
         of_pools += step(pools.insert(pool, time), time);
     }
-    (of_wishes, of_pools) < (0, 0)
+    match (of_wishes, of_pools).cmp(&(0, 0)) {
+        Ordering::Less => Some(true),
+        Ordering::Equal => None,
+        Ordering::Greater => Some(false),
+    }
 }
 
 /// The text of a field that some tools write as a number.

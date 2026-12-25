@@ -804,4 +804,5 @@ fn an_empty_history_says_what_to_do_first() {
     assert!(text.contains("nothing to export yet"), "{text}");
 }
 
+mod copies;
 mod files;

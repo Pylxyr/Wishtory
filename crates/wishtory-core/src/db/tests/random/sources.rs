@@ -28,8 +28,10 @@ pub enum Ids {
     Missing,
     /// What some tools write for a missing one.
     Zero,
-    /// Kept as a floating-point number, which only knows multiples of 256.
+    /// Kept as a floating-point number, which only knows multiples of 256, and written with all its digits.
     Float,
+    /// The same, written with the fewest digits, as JavaScript does.
+    Js,
     /// Kept by a spreadsheet, which only knows 15 digits.
     Digits15,
 }
@@ -74,6 +76,15 @@ pub struct Tool {
     pub clock: Clock,
     /// The tool put two of its own files together and has every row twice.
     pub twice: bool,
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "that is what those tools do"
+)]
+fn as_float(id: i64) -> i64 {
+    id as f64 as i64
 }
 
 /// Whether a file shows in which order its pulls are written. When each wish was made in a single second, nobody can
@@ -189,7 +200,7 @@ impl Whose {
                 _ => rows.push(pull),
             }
         }
-        rows.sort_by_key(|p| (p.time.clone(), pull_id::place(&p.id)));
+        rows.sort_by_key(|p| (p.time.clone(), p.id.parse::<i64>().unwrap_or(0)));
         rows
     }
 
@@ -253,7 +264,8 @@ impl Whose {
                     Ids::Counted | Ids::CountedDown => counter.to_string(),
                     Ids::Missing => String::new(),
                     Ids::Zero => "0".into(),
-                    Ids::Float => ((m.id + 128) / 256 * 256).to_string(),
+                    Ids::Float => as_float(m.id).to_string(),
+                    Ids::Js => as_float(m.id).to_string().parse::<f64>().unwrap().to_string(),
                     Ids::Digits15 => (m.id / 10_000 * 10_000).to_string(),
                 };
                 let mut row = json!({

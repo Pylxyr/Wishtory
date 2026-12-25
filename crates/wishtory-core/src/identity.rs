@@ -55,10 +55,30 @@ pub struct Item {
     pub kind: String,
     /// 5, 4 or 3 in every game.
     pub rank: u8,
-    /// Whether `rank` is only what a file said of an item the catalog does not know. The catalog's word replaces it.
-    pub guessed: bool,
+    pub rank_from: RankFrom,
     /// The language `name` is in, as the record had it.
     pub lang: String,
+}
+
+/// Who said how rare an item is. The word of an earlier one replaces that of a later one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RankFrom {
+    /// The game or the catalog.
+    Game = 0,
+    /// A file, of an item the catalog does not know.
+    File = 1,
+    /// Nobody: it was worked out from the counters in a Paimon.moe file.
+    Counters = 2,
+}
+
+impl RankFrom {
+    pub fn read(stored: u8) -> Self {
+        match stored {
+            0 => Self::Game,
+            1 => Self::File,
+            _ => Self::Counters,
+        }
+    }
 }
 
 /// See [`Names::number_beside_the_name`].
@@ -204,10 +224,10 @@ impl Names {
 
     /// What to store for the item of a record. A record of the game's own history is right about its rarity; in a
     /// file the catalog knows better.
-    pub fn describe(&self, game: Game, pull: &Pull, official: bool) -> Item {
+    pub fn describe(&self, game: Game, pull: &Pull, rank_from: RankFrom) -> Item {
         match self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
             Some(item) => Item {
-                rank: if official && (3..=5).contains(&pull.rank_type) {
+                rank: if rank_from == RankFrom::Game && (3..=5).contains(&pull.rank_type) {
                     pull.rank_type
                 } else {
                     item.rarity
@@ -219,18 +239,18 @@ impl Names {
                 name: pull.name.trim().into(),
                 kind: kind_word(&pull.item_type),
                 rank: pull.rank_type,
-                guessed: !official,
+                rank_from,
                 lang: pull.lang.trim().into(),
             },
         }
     }
 
     /// What the catalog says now about an item that is stored already; `None` when it has nothing to add. The rank is
-    /// the game's own word unless it was guessed.
+    /// the game's own word unless it is from somewhere else.
     pub fn identify(&self, game: Game, item: &Item) -> Option<Item> {
         let found = self.find(game, &item.item_id, &item.name, item.rank)?;
         let mut better = known(found);
-        if !item.guessed {
+        if item.rank_from == RankFrom::Game {
             better.rank = item.rank;
         }
         (better != *item).then_some(better)
@@ -244,7 +264,7 @@ fn known(item: &CatalogItem) -> Item {
         name: item.name.clone(),
         kind: kind_word(&item.kind),
         rank: item.rarity,
-        guessed: false,
+        rank_from: RankFrom::Game,
         lang: "en-us".into(),
     }
 }

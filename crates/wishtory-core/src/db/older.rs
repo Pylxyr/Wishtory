@@ -1,21 +1,28 @@
-//! What the versions before data version 6 made of a pull that two sources had, for the upgrade and for the files they
-//! wrote.
+//! What the versions before data version 6 made of a history, for the upgrade and for the files they wrote: pulls that are
+//! there twice, times on two clocks, and an order inside a ten-pull that follows from whatever ids the rows have.
 //!
 //! From 0.0.4 on they compared a row that came with an id they did not know with the saved ones of its second: the same
 //! wish type, rarity and name meant the same pull. So two rows they kept that are alike in all of these are two pulls,
 //! as in a ten-pull with the same weapon twice. A row that differs in one of them, although it is the same item, came
-//! from a source with another language, another channel number or another idea of the rarity: that is one pull, saved
-//! once more.
+//! from a source with another clock, another language, another channel number or another idea of the rarity: that is one
+//! pull, saved once more. When both sources show the order of the ten-pull, it has to fit as well.
 
-use super::items::{Trust, copies_among};
-use crate::{
-    identity::{Item, Names, Number, fold, same_item},
-    models::{Game, Pull, shared_wish_type},
+use super::{
+    clocks,
+    items::copies_among,
+    second::{self, Entry, TEN},
 };
+use crate::{
+    identity::{Item, Names, Number, RankFrom, fold, same_item},
+    models::{Game, Pull, shared_wish_type},
+    pull_id::{self, Form, Origin, Owner},
+};
+use std::cmp::Reverse;
 
 /// What older versions compared, as a row has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spelled {
+    time: String,
     wish_type: String,
     rank: u8,
     name: String,
@@ -26,6 +33,7 @@ impl Spelled {
     pub fn of(pull: &Pull, rank: u8) -> Self {
         let words = pull.name.split_whitespace().collect::<Vec<_>>().join(" ");
         Self {
+            time: pull.time.clone(),
             wish_type: pull.gacha_type.trim().to_owned(),
             rank,
             // Without a name they went by the number of the item.
@@ -49,48 +57,552 @@ pub fn check_the_number(names: &Names, game: Game, pull: &mut Pull) -> bool {
 }
 
 /// A row an older version saved, with what is known about it now.
-pub struct OldRow<'a> {
-    pub id: &'a str,
-    pub wish_type: &'a str,
-    pub spelled: &'a Spelled,
-    pub item: &'a Item,
+#[derive(Debug, Clone)]
+pub struct OldRow {
+    pub pull: Pull,
+    pub spelled: Spelled,
+    pub item: Item,
     /// Whether `item` is certain; see [`check_the_number`]. When it is not, only the names count.
     pub is_certain: bool,
-    pub trust: Trust,
+    /// Whether the others of its second show that the id is the one the game gave, although it looks rounded.
+    pub has_its_id: bool,
 }
 
-fn is_one_item(a: &OldRow<'_>, b: &OldRow<'_>) -> bool {
-    if a.is_certain && b.is_certain {
-        same_item(a.item, b.item)
-    } else {
-        fold(&a.spelled.name) == fold(&b.spelled.name)
-    }
-}
-
-/// Of the rows of one second, those that are the pull of another row once more: which row that is, for each of them.
-/// As many rows of an item stay as the spelling with the most of them has.
-pub fn second_copies(game: Game, rows: &[OldRow<'_>]) -> Vec<Option<usize>> {
-    let wish = |row: &OldRow<'_>| shared_wish_type(game.as_str(), row.wish_type).to_owned();
-    let mut copy_of = vec![None; rows.len()];
-    let mut of_items: Vec<Vec<usize>> = Vec::new();
-    for (at, row) in rows.iter().enumerate() {
-        let same = of_items.iter_mut().find(|others| {
-            let other = &rows[others[0]];
-            wish(other) == wish(row) && is_one_item(other, row)
-        });
-        match same {
-            Some(others) => others.push(at),
-            None => of_items.push(vec![at]),
+impl OldRow {
+    fn is_one_item_with(&self, other: &Self) -> bool {
+        if self.is_certain && other.is_certain {
+            same_item(&self.item, &other.item)
+        } else {
+            fold(&self.spelled.name) == fold(&other.spelled.name)
         }
     }
-    for places in of_items.iter().filter(|places| places.len() > 1) {
-        let compared: Vec<_> = places
+}
+
+/// Which rule an older version had for a pull that was there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joined {
+    /// Rows that are alike in what [`Spelled`] holds were made one.
+    WhatIsSpelledAlike,
+    /// The first versions compared nothing: they saved a Paimon.moe file beside the game's list, and every pull of both
+    /// is there twice.
+    Nothing,
+}
+
+/// Puts the pulls of one account in the order they were made in, each once, on the clock of `owner`, and with ids that
+/// keep the order. `clocks` are the others that some of its times can be on. Returns the rows with the number of those
+/// that went.
+pub fn settle(
+    owner: Owner<'_>,
+    clocks: &[i32],
+    mut rows: Vec<OldRow>,
+    joined: Joined,
+) -> (Vec<OldRow>, usize) {
+    put_on_one_clock(owner, clocks, &mut rows);
+    rows.sort_by(|a, b| {
+        let pool = |row: &'_ OldRow| {
+            shared_wish_type(owner.game.as_str(), &row.pull.gacha_type).to_owned()
+        };
+        let in_time = a.pull.time.cmp(&b.pull.time);
+        in_time.then_with(|| pool(a).cmp(&pool(b)))
+    });
+    let form = Form::of(owner);
+    let before = rows.len();
+    let mut settled = Vec::with_capacity(before);
+    let mut rows = rows.into_iter().peekable();
+    while let Some(first) = rows.next() {
+        let pool = shared_wish_type(owner.game.as_str(), &first.pull.gacha_type).to_owned();
+        let time = first.pull.time.clone();
+        let mut second = vec![first];
+        while let Some(next) = rows.next_if(|row| {
+            row.pull.time == time
+                && shared_wish_type(owner.game.as_str(), &row.pull.gacha_type) == pool
+        }) {
+            second.push(next);
+        }
+        settled.extend(settle_second(owner, &form, (&time, &pool), second, joined));
+    }
+    let copies = before - settled.len();
+    (settled, copies)
+}
+
+/// Older versions left every time as its source had it. A pull whose id shows that it is right on another clock than
+/// the account's is moved.
+fn put_on_one_clock(owner: Owner<'_>, clocks: &[i32], rows: &mut [OldRow]) {
+    // Without one that is right here, nothing shows how the ids of this account begin.
+    if !rows
+        .iter()
+        .any(|row| owner.is_of_the_hour(&row.pull.id, &row.pull.time))
+    {
+        return;
+    }
+    for other in clocks.iter().copied().filter(|other| *other != owner.zone) {
+        rows.sort_by(|a, b| a.pull.time.cmp(&b.pull.time));
+        let pulls: Vec<_> = rows
             .iter()
-            .map(|at| (rows[*at].trust, rows[*at].id, rows[*at].spelled))
+            .map(|row| {
+                let pull = &row.pull;
+                (
+                    pull.id.as_str(),
+                    pull.gacha_type.as_str(),
+                    pull.time.as_str(),
+                )
+            })
             .collect();
-        for (at, original) in places.iter().zip(copies_among(&compared, |a, b| a != b)) {
-            copy_of[*at] = original.map(|original| places[original]);
+        let on_the_other = clocks::are_on_the_other_clock(owner, other, &pulls);
+        let by = i64::from(owner.zone - other) * 3_600;
+        for (row, moves) in rows.iter_mut().zip(on_the_other) {
+            let pull = &mut row.pull;
+            if moves == Some(true)
+                && let Some((id, time)) =
+                    clocks::moved(owner, by, (&pull.id, &pull.gacha_type, &pull.time))
+            {
+                (pull.id, pull.time) = (id, time);
+            }
         }
     }
-    copy_of
+}
+
+/// Whether two rows of a second can be one pull that two sources had.
+fn can_be_one((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined: Joined) -> bool {
+    let are_two_sources = match joined {
+        Joined::WhatIsSpelledAlike => a.spelled != b.spelled,
+        Joined::Nothing => (x == Origin::Own) != (y == Origin::Own),
+    };
+    are_two_sources
+        && a.is_one_item_with(b)
+        && pull_id::can_be_one_pull((x, &a.pull.id), (y, &b.pull.id))
+}
+
+/// One real id in a hundred looks as if a tool had rounded it. It is whole when the others of its second are, and none of
+/// them can be the pull it was rounded from. Two of ten happen, but more than two are what a tool left.
+fn believe_what_the_others_show(rows: &mut [OldRow], origins: &mut [Origin], joined: Joined) {
+    let unclear: Vec<usize> = (0..rows.len())
+        .filter(|at| origins[*at] == Origin::Unclear)
+        .collect();
+    let whole = origins
+        .iter()
+        .filter(|origin| **origin == Origin::Game)
+        .count();
+    let are_enough = match unclear.len() {
+        1 => whole >= 2,
+        2 => whole >= 8,
+        _ => false,
+    };
+    if whole + unclear.len() > TEN || !are_enough {
+        return;
+    }
+    let is_another_too = |x: usize| {
+        (0..rows.len()).any(|y| {
+            x != y
+                && origins[y].is_the_games()
+                && can_be_one((&rows[x], origins[x]), (&rows[y], origins[y]), joined)
+        })
+    };
+    let shown: Vec<usize> = unclear
+        .into_iter()
+        .filter(|x| !is_another_too(*x))
+        .collect();
+    for at in shown {
+        origins[at] = Origin::Game;
+        rows[at].has_its_id = true;
+    }
+}
+
+/// Older versions filled the number of a pull into another one that had the same id. That only happened with ids that are
+/// none of the game's, or have been rounded. A name nobody knows there is that of a new item, although its number is one
+/// the catalog knows.
+fn trust_the_names(rows: &mut [OldRow], origins: &[Origin]) {
+    for (row, origin) in rows.iter_mut().zip(origins) {
+        let name = row.pull.name.trim();
+        let is_named_by_its_number = !row.is_certain && row.item.name != name;
+        if is_named_by_its_number && *origin > Origin::Game {
+            row.pull.item_id.clear();
+            row.item = Item {
+                item_id: String::new(),
+                name: name.to_owned(),
+                kind: row.item.kind.clone(),
+                rank: row.item.rank,
+                rank_from: RankFrom::File,
+                lang: row.pull.lang.trim().to_owned(),
+            };
+        }
+    }
+}
+
+/// The rows of a second that are one pull; the first one stays.
+type OnePull = Vec<usize>;
+
+fn settle_second(
+    owner: Owner<'_>,
+    form: &Form<'_>,
+    second: (&str, &str),
+    rows: Vec<OldRow>,
+    joined: Joined,
+) -> Vec<OldRow> {
+    let mut rows = rows;
+    let mut origins: Vec<Origin> = rows
+        .iter()
+        .map(|row| form.origin(&row.pull.id, &row.pull.gacha_type, &row.pull.time))
+        .collect();
+    believe_what_the_others_show(&mut rows, &mut origins, joined);
+    trust_the_names(&mut rows, &origins);
+    if rows.len() == 1 && origins[0] != Origin::Own {
+        // Nearly all of them.
+        return if origins[0] == Origin::None {
+            with_ids(owner, second, rows, &origins, vec![vec![0]], true)
+        } else {
+            rows
+        };
+    }
+    let can_be_one =
+        |x: usize, y: usize| can_be_one((&rows[x], origins[x]), (&rows[y], origins[y]), joined);
+    // The ids of the game, those of other tools and those of Wishtory sort the rows that have them. What a source with
+    // two languages has twice among them is one pull at once.
+    let of = |kind: fn(Origin) -> bool| -> Vec<OnePull> {
+        let mut these: Vec<usize> = (0..rows.len()).filter(|at| kind(origins[*at])).collect();
+        these.sort_by(|a, b| {
+            pull_id::order(&rows[*a].pull.id).cmp(&pull_id::order(&rows[*b].pull.id))
+        });
+        let compared: Vec<_> = these
+            .iter()
+            .map(|at| (origins[*at], rows[*at].pull.id.as_str(), *at))
+            .collect();
+        let copies = copies_among(&compared, |a, b| can_be_one(*a, *b));
+        let mut pulls: Vec<OnePull> = these.iter().map(|at| vec![*at]).collect();
+        for (at, original) in copies.iter().enumerate() {
+            if let Some(original) = original {
+                let copy = std::mem::take(&mut pulls[at]);
+                pulls[*original].extend(copy);
+            }
+        }
+        pulls.retain(|pull| !pull.is_empty());
+        pulls
+    };
+    let join = |a: &[OnePull], b: &[OnePull], in_order: bool| {
+        second::in_common((a.len(), b.len()), in_order, TEN, |x, y| {
+            let all = a[x]
+                .iter()
+                .all(|here| b[y].iter().all(|there| can_be_one(*here, *there)));
+            all.then_some(1)
+        })
+    };
+
+    let of_the_game = of(Origin::is_the_games);
+    let of_tools = of(|origin| matches!(origin, Origin::Tool | Origin::None));
+    let own = of(|origin| origin == Origin::Own);
+    let same_as_a_tool = join(&of_the_game, &of_tools, true);
+    let are_two_parts = same_as_a_tool.iter().all(Option::is_none);
+    let (mut pulls, mut is_sure) = if are_two_parts && !of_the_game.is_empty() {
+        // The game lists the newest pulls first. So of a ten-pull it did not send to the end, the first ones are missing.
+        let both = [of_tools.as_slice(), of_the_game.as_slice()].concat();
+        (both, of_tools.is_empty())
+    } else {
+        arrange((&of_the_game, true), &of_tools, &same_as_a_tool)
+    };
+    if !own.is_empty() {
+        let same = join(&pulls, &own, is_sure);
+        let together = arrange((&pulls, is_sure), &own, &same);
+        (pulls, is_sure) = if together.1 {
+            together
+        } else {
+            by_their_places(pulls, own, &same, &rows, is_sure)
+        };
+    }
+    if pulls.len() > TEN {
+        (pulls, is_sure) = without_what_is_too_much(pulls, &rows, &origins, is_sure);
+    }
+    let (of_game, of_tool) = (of_the_game.len(), of_tools.len());
+    let pairs = same_as_a_tool.iter().flatten().count();
+    if (2..TEN).contains(&pulls.len()) && pairs > 0 && of_game.min(of_tool) > pairs {
+        // Each has a pull that the other lacks, and together they have no ten. The one that is missing can be one of two
+        // that are alike: each source then lacks another of the two, and they are no copies.
+        let is_the_games = |at: &usize| origins[*at].is_the_games();
+        pulls = pulls
+            .into_iter()
+            .flat_map(|pull| {
+                let (a, b): (OnePull, OnePull) = pull.into_iter().partition(is_the_games);
+                [a, b]
+            })
+            .filter(|pull| !pull.is_empty())
+            .collect();
+        is_sure = false;
+    }
+    is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls);
+    let mut rows = with_ids(owner, second, rows, &origins, pulls, is_sure);
+    drop_the_numbers_of_two_names(&mut rows);
+    rows
+}
+
+/// Nobody can make more than ten pulls in a second. So more rows are copies, also those that are alike in everything, when
+/// one list of ten explains all of them: ten pulls with ids of the game, or ten that are all there equally often.
+fn without_what_is_too_much(
+    pulls: Vec<OnePull>,
+    rows: &[OldRow],
+    origins: &[Origin],
+    is_sure: bool,
+) -> (Vec<OnePull>, bool) {
+    let row = |pull: &OnePull| &rows[pull[0]];
+    let is_whole = |pull: &OnePull| pull.iter().any(|at| origins[*at] <= Origin::Game);
+    let (mut ten, others): (Vec<OnePull>, Vec<OnePull>) = pulls.iter().cloned().partition(is_whole);
+    if ten.len() == TEN {
+        // One of them has a name nobody knows yet.
+        let looks_like_it = |a: &OldRow, b: &OldRow| {
+            let is_open = a.item.item_id.is_empty() || b.item.item_id.is_empty();
+            is_open && second::looks_alike(&a.item, &b.item)
+        };
+        let mut left = false;
+        for other in &others {
+            // The one with its name before one that only looks like it.
+            let same = ten
+                .iter()
+                .position(|pull| row(pull).is_one_item_with(row(other)));
+            let same = same.or_else(|| {
+                ten.iter()
+                    .position(|pull| looks_like_it(row(pull), row(other)))
+            });
+            match same {
+                Some(at) => ten[at].extend(other),
+                None => left = true,
+            }
+        }
+        if !left {
+            return (ten, true);
+        }
+    }
+    let is_same = |a: &OnePull, b: &OnePull| row(a).is_one_item_with(row(b));
+    if let Some(kept) = list_with_parts_of_it(&pulls, TEN, is_same) {
+        return (kept, is_sure);
+    }
+    // So many rows of the ten have ids of the game that all others share the places that are left.
+    let has_one = |pull: &OnePull| pull.iter().any(|at| origins[*at].is_the_games());
+    let (of_the_game, others): (Vec<OnePull>, Vec<OnePull>) =
+        pulls.iter().cloned().partition(has_one);
+    if (1..TEN).contains(&of_the_game.len())
+        && let Some(kept) = list_with_parts_of_it(&others, TEN - of_the_game.len(), is_same)
+    {
+        return ([kept, of_the_game].concat(), false);
+    }
+    let times = pulls.len() / TEN;
+    let how_often = |pull: &OnePull| pulls.iter().filter(|other| is_same(pull, other)).count();
+    let are_all_so_often = pulls.len().is_multiple_of(TEN)
+        && pulls
+            .iter()
+            .all(|pull| how_often(pull).is_multiple_of(times));
+    if !are_all_so_often {
+        return (pulls, is_sure);
+    }
+    let mut kept: Vec<OnePull> = Vec::new();
+    for pull in pulls {
+        let is_it = |there: &&mut OnePull| is_same(there, &pull) && there.len() < times;
+        match kept.iter_mut().find(is_it) {
+            Some(there) => there.extend(pull),
+            None => kept.push(pull),
+        }
+    }
+    (kept, false)
+}
+
+/// Two files that both counted their pulls from 1 left one ten-pull after the other, one of them perhaps not to its end.
+/// When all that stands before and after `room` rows is there among them, in their order, and no other rows can be meant,
+/// they are the pulls. `room` is how many there can be.
+fn list_with_parts_of_it(
+    pulls: &[OnePull],
+    room: usize,
+    is_same: impl Fn(&OnePull, &OnePull) -> bool,
+) -> Option<Vec<OnePull>> {
+    if pulls.len() <= room {
+        return None;
+    }
+    if pulls.len() <= 2 * room {
+        // Two sources: of each item one of them has at least half of the rows. There are no more pulls when that fills
+        // the room.
+        let is_needed = |(at, pull): &(usize, &OnePull)| {
+            let in_all = pulls.iter().filter(|other| is_same(pull, other)).count();
+            let before = pulls[..*at]
+                .iter()
+                .filter(|other| is_same(pull, other))
+                .count();
+            before < in_all.div_ceil(2)
+        };
+        if pulls.iter().enumerate().filter(is_needed).count() != room {
+            return None;
+        }
+    }
+    (0..=pulls.len() - room).find_map(|from| {
+        let list = &pulls[from..from + room];
+        let mut kept = list.to_vec();
+        for part in [&pulls[..from], &pulls[from + room..]] {
+            let mut next = 0;
+            for pull in part {
+                let found = list[next..].iter().position(|there| is_same(there, pull))?;
+                kept[next + found].extend(pull);
+                next += found + 1;
+            }
+        }
+        Some(kept)
+    })
+}
+
+/// Two neighbours can have one rounded id, and older versions then saved only the first of them. The next source added
+/// what was missing, but as the last of its name and not as the one that was: so of two rows under one name, one from a
+/// tool that rounds and one from another source, nobody knows the places. Where the id of the first was even made of
+/// that of the other, it is not its own. Returns whether there are such rows.
+fn have_taken_a_place(rows: &mut [OldRow], origins: &mut [Origin], pulls: &[OnePull]) -> bool {
+    let best = |pull: &OnePull| pull.iter().copied().min_by_key(|at| origins[*at]);
+    let kept: Vec<usize> = pulls.iter().filter_map(best).collect();
+    let mut not_their_own = Vec::new();
+    let mut is_open = false;
+    for x in kept.iter().filter(|x| origins[**x] == Origin::Unclear) {
+        for y in kept
+            .iter()
+            .filter(|y| rows[*x].is_one_item_with(&rows[**y]))
+        {
+            is_open |= origins[*y] == Origin::Own;
+            let id = |at: usize| (origins[at], rows[at].pull.id.as_str());
+            if origins[*y] == Origin::Game && pull_id::can_be_one_pull(id(*x), id(*y)) {
+                not_their_own.push(*x);
+            }
+        }
+    }
+    is_open |= !not_their_own.is_empty();
+    for at in not_their_own {
+        rows[at].pull.id.clear();
+        origins[at] = Origin::None;
+    }
+    is_open
+}
+
+/// Two names with one item number that the catalog does not know stayed two pulls. While both have the number, everything
+/// after the upgrade takes them for one item that was pulled twice, and nothing would be left to compare when the catalog
+/// learns the names.
+fn drop_the_numbers_of_two_names(rows: &mut [OldRow]) {
+    let has_another_name = |row: &OldRow, other: &OldRow| {
+        let number = &other.item.item_id;
+        // An item the catalog knows has its name from there.
+        let is_unknown = !row.is_certain && fold(&row.item.name) == fold(&row.spelled.name);
+        is_unknown
+            && !number.is_empty()
+            && row.item.item_id == *number
+            && fold(&row.spelled.name) != fold(&other.spelled.name)
+    };
+    let unclear: Vec<usize> = (0..rows.len())
+        .filter(|at| rows.iter().any(|other| has_another_name(&rows[*at], other)))
+        .collect();
+    for at in unclear {
+        rows[at].pull.item_id.clear();
+        rows[at].item.item_id.clear();
+    }
+}
+
+/// Keeps the row of each pull with the id that is worth most, and gives it the id that keeps the order.
+fn with_ids(
+    owner: Owner<'_>,
+    second: (&str, &str),
+    rows: Vec<OldRow>,
+    origins: &[Origin],
+    mut pulls: Vec<OnePull>,
+    is_sure: bool,
+) -> Vec<OldRow> {
+    for pull in &mut pulls {
+        pull.sort_by_key(|at| {
+            let id = &rows[*at].pull.id;
+            (origins[*at], Reverse(id.len()), id.clone())
+        });
+    }
+    let mut rows: Vec<Option<OldRow>> = rows.into_iter().map(Some).collect();
+    let kept = pulls
+        .iter()
+        .filter_map(|pull| {
+            let at = *pull.first()?;
+            let mut row = rows[at].take()?;
+            let id = std::mem::take(&mut row.pull.id);
+            Some((row, id, origins[at]))
+        })
+        .collect();
+    second::with_ids(owner, second, kept, is_sure)
+        .into_iter()
+        .map(|(mut row, id)| {
+            row.pull.id = id;
+            row
+        })
+        .collect()
+}
+
+/// Joins two lists of pulls, both in their order.
+fn arrange(
+    (a, is_sure): (&[OnePull], bool),
+    b: &[OnePull],
+    same: &[Option<usize>],
+) -> (Vec<OnePull>, bool) {
+    let saved: Vec<usize> = (0..a.len()).collect();
+    let new: Vec<usize> = (0..b.len()).collect();
+    let (order, is_sure) = second::arrange((&saved, is_sure), (&new, true), same);
+    let pulls = order
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::New(y) => b[y].clone(),
+            Entry::Saved(x) => {
+                let there = same.iter().position(|found| *found == Some(x));
+                let there = there.map_or(&[][..], |y| b[y].as_slice());
+                [a[x].as_slice(), there].concat()
+            }
+        })
+        .collect();
+    (pulls, is_sure)
+}
+
+/// Older versions counted the places in their ids through all pulls of a Paimon.moe file that they knew the item of, also
+/// those that were saved already. So a place that is missing belongs to one of the other rows. One more row than there
+/// are places for is an item they did not know, and then it is not sure where it goes.
+fn by_their_places(
+    pulls: Vec<OnePull>,
+    own: Vec<OnePull>,
+    same: &[Option<usize>],
+    rows: &[OldRow],
+    was_sure: bool,
+) -> (Vec<OnePull>, bool) {
+    let number = |pull: &OnePull| pull_id::order(&rows[pull[0]].pull.id).1;
+    // The first versions counted through a whole wish, so the number of the first pull of the second is not known.
+    let has_a_number_of_the_wish = |pull: &&OnePull| !pull_id::is_usable(&rows[pull[0]].pull.id);
+    let of_the_wish = own.iter().filter(has_a_number_of_the_wish).map(number);
+    let first = of_the_wish.min();
+    let place = |pull: &OnePull| match first {
+        Some(first) if has_a_number_of_the_wish(&pull) => number(pull) - first,
+        _ => number(pull) % 1_000,
+    };
+    let mut free = Vec::new();
+    let mut placed: Vec<(u64, OnePull)> = Vec::new();
+    for (x, pull) in pulls.into_iter().enumerate() {
+        match same.iter().position(|found| *found == Some(x)) {
+            Some(y) => placed.push((place(&own[y]), [pull, own[y].clone()].concat())),
+            None => free.push(pull),
+        }
+    }
+    let is_sure = was_sure
+        && placed.is_sorted_by_key(|(place, _)| *place)
+        && (first.is_none() || free.is_empty());
+    for (y, pull) in own.into_iter().enumerate() {
+        if same[y].is_none() {
+            placed.push((place(&pull), pull));
+        }
+    }
+    placed.sort_by_key(|(place, _)| *place);
+    let (mut placed, mut free) = (placed.into_iter().peekable(), free.into_iter().peekable());
+    let mut order: Vec<OnePull> = Vec::new();
+    let mut ends_free = false;
+    loop {
+        let is_here = placed
+            .peek()
+            .is_some_and(|(place, _)| *place <= order.len() as u64);
+        ends_free = if is_here || free.peek().is_none() {
+            let Some((_, pull)) = placed.next() else {
+                return (order, is_sure && !ends_free);
+            };
+            order.push(pull);
+            false
+        } else {
+            order.extend(free.next());
+            true
+        };
+    }
 }

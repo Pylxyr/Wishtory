@@ -3,11 +3,11 @@
 use super::*;
 use crate::pull_id;
 
-const UID: &str = "800000009";
-const SECOND: &str = "2024-01-05 03:04:05";
+pub(super) const UID: &str = "800000009";
+pub(super) const SECOND: &str = "2024-01-05 03:04:05";
 
 /// A file of another tool, or of Wishtory with `app` as its name.
-fn file_of(app: &str, uid: &str, rows: &Value) -> String {
+pub(super) fn file_of(app: &str, uid: &str, rows: &Value) -> String {
     json!({
         "info": {"export_timestamp": 1, "export_app": app, "export_app_version": "0.8.1", "version": "v4.2"},
         "hk4e": [{"uid": uid, "timezone": 8, "lang": "en-us", "list": rows}]
@@ -15,25 +15,25 @@ fn file_of(app: &str, uid: &str, rows: &Value) -> String {
     .to_string()
 }
 
-fn row(id: &str, name: &str, rank: u8, time: &str) -> Value {
+pub(super) fn row(id: &str, name: &str, rank: u8, time: &str) -> Value {
     json!({
         "id": id, "gacha_type": "301", "uigf_gacha_type": "301", "name": name, "item_type": "Weapon",
         "rank_type": rank.to_string(), "time": time, "item_id": "", "count": "1"
     })
 }
 
-fn names(db: &Db, uid: &str) -> Vec<String> {
+pub(super) fn names(db: &Db, uid: &str) -> Vec<String> {
     let pulls = db.pulls_for("hk4e", uid).unwrap();
     pulls.into_iter().map(|p| p.name).collect()
 }
 
 /// An id Wishtory 0.8.1 gave a row of a Paimon.moe file; written down from that version.
-fn made(place: u32) -> String {
+pub(super) fn made(place: u32) -> String {
     // For the UID, second and pool above.
     format!("7304874609111952{place:03}")
 }
 
-fn from_the_game(id: &str, name: &str, rank: u8) -> Pull {
+pub(super) fn from_the_game(id: &str, name: &str, rank: u8) -> Pull {
     let mut pull = pull(id, "301", rank);
     (pull.uid, pull.time) = (UID.into(), SECOND.into());
     (pull.name, pull.item_id) = (name.into(), String::new());
@@ -164,7 +164,7 @@ fn the_name_counts_in_a_file_of_an_older_version_when_the_number_is_another_item
     assert_eq!(names(&db, UID), ["Jean"]);
 }
 
-fn paimon(keys: &[&str]) -> String {
+pub(super) fn paimon(keys: &[&str]) -> String {
     let rows: Vec<Value> = keys
         .iter()
         .map(|key| json!({"type": "weapon", "code": "301", "id": key, "time": SECOND, "pity": 1}))
@@ -609,7 +609,7 @@ fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
 }
 
 /// The bundled catalog with a new hero and a new sword, by all the names the tests below call them.
-fn that_knows_the_hero() -> Arc<Catalog> {
+pub(super) fn that_knows_the_hero() -> Arc<Catalog> {
     let mut catalog = Catalog::bundled();
     let jean = catalog.items.iter().find(|i| i.id == "10000003").unwrap();
     let mut hero = jean.clone();
@@ -974,7 +974,13 @@ fn a_file_cannot_add_a_copy_the_games_complete_list_does_not_have() {
             game: Game::Hk4e,
             uid: UID.into(),
             tz: 8,
-            pulls: vec![from_the_game("1704394800000000101", "Cool Steel", 3)],
+            pulls: vec![
+                Pull {
+                    time: "2024-01-04 03:04:05".into(),
+                    ..from_the_game("1704308400000000100", "Slingshot", 3)
+                },
+                from_the_game("1704394800000000101", "Cool Steel", 3),
+            ],
         };
         let marks = SyncMarks::from([("301".into(), "1704394800000000101".into())]);
         db.save_download(&Download::of(db, account, &marks))
@@ -996,7 +1002,7 @@ fn a_file_cannot_add_a_copy_the_games_complete_list_does_not_have() {
         let saved = download(&db);
         assert_eq!((saved.added.len(), saved.repeats_removed), (0, 0));
     }
-    assert_eq!(names(&db, UID), ["Cool Steel"]);
+    assert_eq!(names(&db, UID), ["Slingshot", "Cool Steel"]);
     // Nobody can say it of a second the game was never asked about.
     let earlier = paimon(&["cool_steel", "cool_steel"]).replace("2024-01-05", "2024-01-04");
     assert_eq!(import(&db, &earlier).unwrap().added, 2);
@@ -1029,4 +1035,41 @@ fn our_own_file_is_the_same_history_again() {
     // A file of somebody else with such a UID stays out.
     let other = import(&b, &file_of("other", "54321", &rows)).unwrap();
     assert_eq!((other.added, other.skipped), (0, 4));
+}
+
+#[test]
+fn a_clock_one_file_was_wrong_about_is_put_right_by_one_that_is_on_the_servers() {
+    // Many tools write 8 for every account. This one is in America, and its times are those of the server.
+    const UID: &str = "600000009";
+    let of_paimon = paimon(&["cool_steel", "raven_bow"]).replace(super::files::UID, UID);
+    let of_a_tool = |ids: [&str; 2], zone: i32| {
+        let rows = json!([
+            row(ids[0], "Cool Steel", 3, SECOND),
+            row(ids[1], "Raven Bow", 3, SECOND)
+        ]);
+        file_of("other", UID, &rows).replace("\"timezone\":8", &format!("\"timezone\":{zone}"))
+    };
+    let real = ["1704441600000000101", "1704441600000000102"];
+    let without = of_a_tool(["", ""], 8);
+    for (tag, right) in [
+        ("by-paimon", &of_paimon),
+        ("by-a-tool", &of_a_tool(["", ""], -5)),
+    ] {
+        let db = temp_db(tag);
+        assert_eq!(import(&db, &without).unwrap().added, 2);
+        assert_eq!(db.timezone_of(Game::Hk4e, UID).unwrap(), Some(8));
+        let summary = import(&db, right).unwrap();
+        assert_eq!((summary.added, summary.warnings.len()), (0, 0), "{tag}");
+        assert_eq!(db.timezone_of(Game::Hk4e, UID).unwrap(), Some(-5), "{tag}");
+        // So the ids of the game, which know the hour, find their pulls.
+        assert_eq!(import(&db, &of_a_tool(real, -5)).unwrap().added, 0, "{tag}");
+        let pulls = db.pulls_for("hk4e", UID).unwrap();
+        let saved: Vec<_> = pulls
+            .iter()
+            .map(|p| (p.id.as_str(), p.time.as_str()))
+            .collect();
+        assert_eq!(saved, real.map(|id| (id, SECOND)), "{tag}");
+        // The file that was wrong is still about these pulls.
+        assert_eq!(import(&db, &without).unwrap().added, 0, "{tag}");
+    }
 }

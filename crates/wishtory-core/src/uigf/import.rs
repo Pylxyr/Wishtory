@@ -1,22 +1,23 @@
 //! Reading UIGF and SRGF files.
 
 use super::{
-    APP_NAME, ImportSummary, coverage, is_newest_first, is_possible, normalize_lang, paimon,
-    text_of,
+    APP_NAME, ImportSummary, coverage,
+    export::{ID_IS_WHOLE, RANK_IS_WORKED_OUT},
+    is_newest_first, is_possible, normalize_lang, paimon, text_of,
 };
 use crate::{
     clock,
     db::{
-        AccountPulls, Db, FileAccount, OldRow, Said, Spelled, Trust, check_the_number,
-        copies_under_another_name, second_copies,
+        AccountPulls, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, check_the_number,
+        copies_under_another_name, settle,
     },
     error::AppError,
-    identity::{Item, Names},
+    identity::{Item, Names, RankFrom},
     models::{Game, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
-    pull_id::{self, Owner},
+    pull_id::{self, Form, OF_MANY_TOOLS, Owner},
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Reads a history file of any supported format and saves its pulls.
 pub fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
@@ -134,7 +135,11 @@ pub fn agreement<'a>(
     );
     let agrees = |pull: &&Pull| {
         owner.is_of_the_hour(&pull.id, &pull.time)
-            || said.agrees(&pull.time, pull, &names.describe(owner.game, pull, false))
+            || said.agrees(
+                &pull.time,
+                pull,
+                &names.describe(owner.game, pull, RankFrom::File),
+            )
     };
     Ok(pulls.filter(agrees).count())
 }
@@ -192,6 +197,7 @@ impl FileReader<'_> {
             file_zone,
             names: &names,
             shifted_ranks: game == Game::Nap && ranks_are_shifted(rows, &names),
+            is_ours: self.ours,
             is_older: self.ours && !coverage::is_stated(meta),
         };
         let mut best: Option<(usize, i32, Rows)> = None;
@@ -215,7 +221,21 @@ impl FileReader<'_> {
         let (_, clock, mut read) = best.unwrap_or_default();
         let zone = saved_zone.unwrap_or(clock);
         (reader.file_zone, reader.zone) = (clock, zone);
-        if stated.is_some_and(|stated| stated != clock) {
+        // Two files contradict each other about one list of times, and the server is on one of the two clocks. An id of
+        // the game that is right on the other is worth more than that.
+        let on_the_saved = Owner {
+            game,
+            uid: &uid,
+            zone: clock,
+        };
+        let shows_the_servers_clock = stated == Some(of_the_server)
+            && saved_zone == Some(clock)
+            && clock != of_the_server
+            && !read
+                .list
+                .iter()
+                .any(|row| on_the_saved.is_of_the_hour(&row.pull.id, &row.pull.time));
+        if stated.is_some_and(|stated| stated != clock) && !shows_the_servers_clock {
             self.file.summary.warnings.push(format!(
                 "The file says its times are in UTC{file_zone:+}, but the pulls of UID {uid} show that they are in UTC{clock:+}. They were read that way."
             ));
@@ -235,29 +255,47 @@ impl FileReader<'_> {
         // complete comes from a version that keeps each once, except those of an item nobody knew yet.
         let coverage = coverage::read(meta, game, &reader);
         let has_ids_of_ours = || read.list.iter().any(|row| row.own_id);
-        if reader.is_older || (coverage.is_none() && has_ids_of_ours()) {
-            let copies = read.drop_second_copies(&reader);
+        let is_older = reader.is_older || (coverage.is_none() && has_ids_of_ours());
+        let owner = Owner {
+            game,
+            uid: &uid,
+            zone,
+        };
+        if is_older {
+            let clocks = [clock, of_the_server, OF_MANY_TOOLS].map(|other| other + zone - clock);
+            let copies = read.settle(&reader, owner, &clocks);
             summary.leave_out(
                 copies,
                 &uid,
                 "the file has them twice, as two sources had them. Each was saved once.",
             );
         } else if self.ours {
-            let copies = read.drop_copies_under_another_name(&reader);
+            let copies = read.drop_copies_under_another_name(&reader, owner);
             summary.leave_out(
                 copies,
                 &uid,
                 "the file has them twice, under two names of an item nobody knew yet. Each was saved once.",
             );
         }
+        let places = |has: fn(&Row) -> bool| -> HashSet<usize> {
+            let rows = read.list.iter().enumerate();
+            rows.filter(|(_, row)| has(row)).map(|(at, _)| at).collect()
+        };
+        let worked_out = places(|row| row.note.rank_is_worked_out);
+        let whole_ids = places(|row| row.note.id_is_whole);
         self.file.keep(FileAccount {
             account: AccountPulls {
                 game,
                 tz: zone,
                 uid: uid.clone(),
-                pulls: read.into_pulls(),
+                pulls: read.list.into_iter().map(|row| row.pull).collect(),
             },
+            is_ours: self.ours || is_older,
+            is_in_order: read.is_in_order,
+            worked_out,
+            whole_ids,
             coverage: coverage.unwrap_or_default(),
+            shows_the_servers_clock,
         });
         Ok(true)
     }
@@ -267,51 +305,60 @@ impl FileReader<'_> {
 #[derive(Default)]
 struct Rows {
     list: Vec<Row>,
+    /// Whether the file shows that it has the pulls of one second in their order.
+    is_in_order: bool,
     unusable: usize,
     nameless: usize,
 }
 
 struct Row {
     pull: Pull,
-    /// Whether the id is one Wishtory made up. It is made again when the pull is saved.
+    /// Whether the id is one Wishtory made up.
     own_id: bool,
     spelled: Spelled,
     /// Whether it is certain which item it is.
     is_certain: bool,
+    /// What our own file says about it.
+    note: Note,
 }
 
 impl Rows {
-    /// Leaves out the second copies an older version wrote. Returns how many there were.
-    fn drop_second_copies(&mut self, reader: &RowReader<'_>) -> usize {
-        let items: Vec<Item> = self.list.iter().map(|row| reader.item_of(row)).collect();
-        let copies: Vec<bool> = self
-            .list
-            .iter()
-            .zip(&items)
-            .collect::<Vec<_>>()
-            .chunk_by(|(a, _), (b, _)| a.pull.time == b.pull.time)
-            .flat_map(|second| {
-                let second: Vec<_> = second
-                    .iter()
-                    .map(|(row, item)| OldRow {
-                        id: &row.pull.id,
-                        wish_type: &row.pull.gacha_type,
-                        spelled: &row.spelled,
-                        item,
-                        is_certain: row.is_certain,
-                        trust: row.trust(reader),
-                    })
-                    .collect();
-                second_copies(reader.game, &second)
+    /// Puts the rows of an older version in order and on one clock, each pull once. Returns how many went.
+    fn settle(&mut self, reader: &RowReader<'_>, owner: Owner<'_>, clocks: &[i32]) -> usize {
+        let rows = std::mem::take(&mut self.list);
+        let rows = rows.into_iter().map(|row| OldRow {
+            item: reader.item_of(&row),
+            pull: row.pull,
+            spelled: row.spelled,
+            is_certain: row.is_certain,
+            has_its_id: false,
+        });
+        let (rows, copies) = settle(owner, clocks, rows.collect(), Joined::WhatIsSpelledAlike);
+        self.list = rows
+            .into_iter()
+            .map(|row| Row {
+                own_id: false,
+                pull: row.pull,
+                spelled: row.spelled,
+                is_certain: row.is_certain,
+                note: Note {
+                    rank_is_worked_out: false, // no older version kept that
+                    id_is_whole: row.has_its_id,
+                },
             })
-            .map(|copy_of| copy_of.is_some())
             .collect();
-        self.drop_all(&copies)
+        copies
     }
 
     /// The same for pulls that were saved under two names while nobody knew that they are one item. The history the
     /// file is from still had them, and the catalog has learned the item since.
-    fn drop_copies_under_another_name(&mut self, reader: &RowReader<'_>) -> usize {
+    fn drop_copies_under_another_name(
+        &mut self,
+        reader: &RowReader<'_>,
+        owner: Owner<'_>,
+    ) -> usize {
+        let form = Form::of(owner);
+        let origin = |pull: &Pull| form.origin(&pull.id, &pull.gacha_type, &pull.time);
         // By second, pool and what the item is known as now.
         let mut places: HashMap<(&str, &str, String), Vec<usize>> = HashMap::new();
         for (at, row) in self.list.iter().enumerate() {
@@ -331,7 +378,7 @@ impl Rows {
                 .zip(&items)
                 .map(|(at, item)| {
                     let row = &self.list[*at];
-                    (row.trust(reader), row.pull.id.as_str(), item)
+                    (origin(&row.pull), row.pull.id.as_str(), item)
                 })
                 .collect();
             for (at, is_copy) in rows.iter().zip(copies_under_another_name(&compared)) {
@@ -347,31 +394,9 @@ impl Rows {
         self.list.retain(|_| copies.next() != Some(&true));
         before - self.list.len()
     }
-
-    fn into_pulls(self) -> Vec<Pull> {
-        let without_own_id = |mut row: Row| {
-            if row.own_id {
-                row.pull.id.clear();
-            }
-            row.pull
-        };
-        self.list.into_iter().map(without_own_id).collect()
-    }
 }
 
 impl Row {
-    fn trust(&self, reader: &RowReader<'_>) -> Trust {
-        if self.own_id {
-            return Trust::Own;
-        }
-        let owner = Owner {
-            game: reader.game,
-            uid: reader.uid,
-            zone: reader.zone,
-        };
-        Trust::of(&self.pull.id, &self.pull.gacha_type, &self.pull.time, owner)
-    }
-
     /// The item as the file calls it, whatever the catalog knows about it.
     fn as_written(&self) -> Item {
         let pull = &self.pull;
@@ -380,7 +405,7 @@ impl Row {
             name: pull.name.clone(),
             kind: pull.item_type.clone(),
             rank: pull.rank_type,
-            guessed: true,
+            rank_from: RankFrom::File,
             lang: pull.lang.clone(),
         }
     }
@@ -403,11 +428,20 @@ pub struct RowReader<'a> {
     names: &'a Names,
     /// Zenless ranks written as 2, 3 and 4 (B, A and S), as UIGF asks.
     shifted_ranks: bool,
+    is_ours: bool,
     /// Whether the file is from a version of Wishtory before data version 6.
     is_older: bool,
 }
 
 impl RowReader<'_> {
+    fn owner(&self) -> Owner<'_> {
+        Owner {
+            game: self.game,
+            uid: self.uid,
+            zone: self.zone,
+        }
+    }
+
     /// A time of the file, on the clock of the account. `None` when it cannot be read or cannot be right.
     pub fn time(&self, text: &str) -> Option<String> {
         let time = clock::read_on(text, self.file_zone, self.zone)?;
@@ -415,7 +449,7 @@ impl RowReader<'_> {
     }
 
     fn item_of(&self, row: &Row) -> Item {
-        self.names.describe(self.game, &row.pull, false)
+        self.names.describe(self.game, &row.pull, RankFrom::File)
     }
 
     fn read_all(&self, rows: &[Value]) -> Rows {
@@ -430,17 +464,12 @@ impl RowReader<'_> {
         // Rows without an id are saved in the order of the file, and some tools write the newest first.
         let pulls = read.list.iter().map(|row| &row.pull);
         let times = pulls.map(|p| (p.gacha_type.as_str(), p.time.as_str()));
-        if is_newest_first(self.game, times) {
+        let is_newest_first = is_newest_first(self.game, times);
+        if is_newest_first == Some(true) {
             read.list.reverse();
         }
-        // The ids of older versions were not written in the order they stand for.
-        read.list.sort_by(|a, b| {
-            let in_second = match (a.own_id, b.own_id) {
-                (true, true) => pull_id::order(&a.pull.id).cmp(&pull_id::order(&b.pull.id)),
-                (a, b) => b.cmp(&a),
-            };
-            a.pull.time.cmp(&b.pull.time).then(in_second)
-        });
+        read.is_in_order = is_newest_first.is_some();
+        read.list.sort_by(|a, b| a.pull.time.cmp(&b.pull.time));
         read
     }
 
@@ -452,9 +481,15 @@ impl RowReader<'_> {
             return Err(Unusable::NoTimeOrType); // without a wish type no counter can count it
         }
         let id = text_of(row, "id");
-        // Made from the time as it is in the file.
-        let own_id = clock::read(&written, self.file_zone)
-            .is_some_and(|time| pull_id::is_own(&id, self.game, self.uid, &wish_type, &time));
+        // Made from the time as it is in the file, and from the one it is saved with from now on.
+        let in_the_file = clock::read(&written, self.file_zone);
+        let own_id =
+            in_the_file.filter(|time| pull_id::is_own(&id, self.game, self.uid, &wish_type, time));
+        let id = match &own_id {
+            Some(from) => pull_id::moved(&id, self.owner(), &wish_type, from, &time),
+            None => id,
+        };
+        let own_id = own_id.is_some();
         // Our own files say which key another tool gave an item that has no id of the game yet.
         let mut item_id = text_of(row, "item_id");
         if item_id.is_empty() {
@@ -499,6 +534,11 @@ impl RowReader<'_> {
             own_id,
             spelled,
             is_certain,
+            note: Note {
+                rank_is_worked_out: self.is_ours
+                    && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,
+                id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
+            },
         })
     }
 

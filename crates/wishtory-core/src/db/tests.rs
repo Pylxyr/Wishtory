@@ -426,10 +426,11 @@ fn pulls_of_one_second_are_ordered_by_number_not_by_text() {
     )
     .unwrap();
     assert_eq!(ids(&db, "hk4e", "1"), ["9", "10", "100"]);
-    // Ids that are not numbers say nothing. Those pulls keep the order they came in.
+    // Ids that are not numbers say nothing. Those pulls keep the order they came in, and what the game did not send of a
+    // second is its beginning.
     db.merge_many(&file("1", 8, vec![pull("b", "Mona"), pull("a", "Qiqi")]))
         .unwrap();
-    let names: Vec<String> = db.pulls_for("hk4e", "1").unwrap()[3..]
+    let names: Vec<String> = db.pulls_for("hk4e", "1").unwrap()[..2]
         .iter()
         .map(|p| p.name.clone())
         .collect();
@@ -692,21 +693,21 @@ fn old_rows() -> Vec<Pull> {
         g("301", "pmoe-3-1", 5, "Jean", "2024-01-05 03:04:05"),
         g(
             "301",
-            "1704395045000000001",
+            "1704441600000000001",
             5,
             "ジン",
             "2024-01-05 03:04:05",
         ),
         g(
             "301",
-            "1704395045000000010",
+            "1704441600000000010",
             3,
             "Slingshot",
             "2024-01-05 03:04:05",
         ),
         g(
             "301",
-            "1704395045000000009",
+            "1704441600000000009",
             3,
             "Slingshot",
             "2024-01-05 03:04:05",
@@ -714,21 +715,21 @@ fn old_rows() -> Vec<Pull> {
         // A game that ran in Japanese, saved without an item id.
         g(
             "400",
-            "1704395046000000001",
+            "1704528000000000001",
             5,
             "ディルック",
             "2024-01-06 03:04:05",
         ),
         g(
             "302",
-            "1704395047000000001",
+            "1704614400000000001",
             4,
             "Something Nobody Knows",
             "2024-01-07 03:04:05",
         ),
         g(
             "999",
-            "1704395048000000001",
+            "1704700800000000001",
             3,
             "Slingshot",
             "2024-01-08 03:04:05",
@@ -828,9 +829,9 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
         // Names and ids are filled in, whatever language the game ran in.
         let genshin = db.pulls_for("hk4e", "600000001").unwrap();
         let of = |id: &str| genshin.iter().find(|p| p.id == id).unwrap();
-        assert_eq!(of("1704395046000000001").item_id, "10000016");
-        assert_eq!(of("1704395046000000001").name, "Diluc");
-        assert_eq!(of("1704395047000000001").name, "Something Nobody Knows");
+        assert_eq!(of("1704528000000000001").item_id, "10000016");
+        assert_eq!(of("1704528000000000001").name, "Diluc");
+        assert_eq!(of("1704614400000000001").name, "Something Nobody Knows");
         // One rank scale for every game.
         let zenless = db.pulls_for("nap", "1000000001").unwrap();
         assert_eq!(
@@ -874,16 +875,16 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
             time,
         )
     };
+    let id = |n: u32, time: &str| {
+        let hour = if time == one {
+            1_609_833_600
+        } else {
+            1_609_920_000
+        };
+        format!("{hour}00000000{n}")
+    };
     let game = |n: u32, time: &str, wish: &str, name: &str| {
-        old_pull(
-            "hk4e",
-            "600000001",
-            wish,
-            &format!("160981584500000000{n}"),
-            5,
-            name,
-            time,
-        )
+        old_pull("hk4e", "600000001", wish, &id(n, time), 5, name, time)
     };
     for (rows, left) in [
         // A game that ran in Japanese, on the second banner of the pool, with one item twice in a ten-pull.
@@ -894,7 +895,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(1, one, "400", "ジン"),
                 game(2, one, "400", "ジン"),
             ],
-            &["1609815845000000001", "1609815845000000002"][..],
+            &[id(1, one), id(2, one)][..],
         ),
         // One source knew one more than the other, either way round.
         (
@@ -903,7 +904,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 paimon(2, one, "301", "Jean"),
                 game(1, one, "301", "ジン"),
             ],
-            &["1609815845000000001", &own("301", 0)],
+            &[id(1, one), own("301", 1)],
         ),
         (
             vec![
@@ -911,7 +912,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(1, one, "301", "ジン"),
                 game(2, one, "301", "ジン"),
             ],
-            &["1609815845000000001", "1609815845000000002"],
+            &[id(1, one), id(2, one)],
         ),
         // Another item, second or pool is another pull, and so are two rows from the game.
         (
@@ -923,18 +924,28 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(4, one, "302", "Jean"),
             ],
             &[
-                &own("301", 0),
-                "1609815845000000001",
-                "1609815845000000003",
-                "1609815845000000004",
-                "1609815845000000002",
+                // Nothing says whether it was made before the other one.
+                pull_id::own_at(
+                    Game::Hk4e,
+                    "600000001",
+                    "301",
+                    one,
+                    pull_id::Place {
+                        at: 0,
+                        is_sure: false,
+                    },
+                ),
+                id(1, one),
+                id(3, one),
+                id(4, one),
+                id(2, two),
             ],
         ),
     ] {
         let folder = Folder::new("upgrade-twice");
         old_file(&folder, 5, &rows);
         let mut found = ids(&folder.open(), "hk4e", "600000001");
-        let mut left: Vec<String> = left.iter().map(ToString::to_string).collect();
+        let mut left = left.to_vec();
         found.sort();
         left.sort();
         assert_eq!(found, left);
@@ -987,12 +998,13 @@ fn a_download_with_a_gap_never_takes_a_file_row_for_a_repeat() {
     let second = stamped("pmoe-2", "Slingshot", t);
     db.merge_many(&file("1", 8, vec![first.clone(), second]))
         .unwrap();
-    let [block] = file("1", 8, vec![first]);
+    let older = stamped("1700000000000000000", "Cool Steel", "2024-02-01 10:00:00");
+    let [block] = file("1", 8, vec![older, first]);
     let saved = db
         .save_download(&Download::of(&db, block.clone(), &SyncMarks::new()))
         .unwrap();
-    assert_eq!((saved.added.len(), saved.repeats_removed), (0, 0));
-    assert_eq!(ids(&db, "hk4e", "1").len(), 2);
+    assert_eq!((saved.added.len(), saved.repeats_removed), (1, 0));
+    assert_eq!(ids(&db, "hk4e", "1").len(), 3);
     // Read without a gap, the second row is known to be a repeat.
     let marks = SyncMarks::from([("301".into(), "1700000000000000001".into())]);
     assert_eq!(
@@ -1019,18 +1031,27 @@ fn the_first_refresh_after_an_upgrade_removes_the_second_copies() {
         game: Game::Hk4e,
         uid: "600000001".into(),
         tz: -5,
-        pulls: old_rows()
-            .into_iter()
-            .filter(|p| p.game == "hk4e" && !p.id.starts_with("pmoe-"))
-            .collect(),
+        // The list goes further back: where it ends, it may not have the whole second.
+        pulls: [stamped(
+            "1704096000000000001",
+            "Slingshot",
+            "2024-01-01 03:04:05",
+        )]
+        .into_iter()
+        .chain(
+            old_rows()
+                .into_iter()
+                .filter(|p| p.game == "hk4e" && !p.id.starts_with("pmoe-")),
+        )
+        .collect(),
     };
-    let marks = SyncMarks::from([("301".into(), "1704395046000000001".into())]);
+    let marks = SyncMarks::from([("301".into(), "1704528000000000001".into())]);
     let saved = db
         .save_download(&Download::of(&db, block.clone(), &marks))
         .unwrap();
-    assert_eq!((saved.added.len(), saved.repeats_removed), (0, 1));
+    assert_eq!((saved.added.len(), saved.repeats_removed), (1, 1));
     let left = ids(&db, "hk4e", "600000001");
-    assert_eq!(left.len(), 6);
+    assert_eq!(left.len(), 7);
     assert!(!left.iter().any(|id| id == "1000000000000000001"));
     assert_eq!(db.sync_marks(Game::Hk4e, "600000001").unwrap(), marks);
 }

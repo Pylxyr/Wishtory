@@ -2,16 +2,17 @@
 
 use super::{
     coverage,
-    items::{ItemTable, Trust},
-    merge, older,
+    items::ItemTable,
+    older::{self, Joined, OldRow},
+    stored::Source,
 };
 use crate::{
     clock,
     error::AppError,
-    identity::{Item, Names, same_item},
+    identity::{Names, RankFrom},
     logging::Level,
     models::{Game, Pull, shared_wish_type},
-    pull_id::{self, Owner},
+    pull_id::{self, OF_MANY_TOOLS, Owner, Place},
 };
 use rusqlite::{
     Connection, Row, Statement, Transaction, params,
@@ -25,13 +26,13 @@ pub const VERSION: u32 = 6;
 // A pull is found by its place in time (the primary key, which is also how the table is laid out, so reading an
 // account is one walk) or by its id (the index). Both name the account by a number: the game and UID are written once.
 //
-// `seq` orders the pulls of one second. `official` is 1 for a pull the game's own history server returned, and 2 when
-// that list had every pull of the wish: such a pull can never be another official one, while a pull from a file, or one
-// saved before version 6 (which did not record where a pull came from), may be the same pull as one that arrives later
-// under another id.
+// `seq` is the place of a pull among those of its second and pool, from 0. `source` says who knows the pull, see `Source`.
+// What the game's own server returned can never be another record of the game, while a pull from a file, or one saved
+// before version 6 (which did not keep where a pull came from), may be the same pull as one that arrives later under
+// another id.
 //
-// `guessed` is 1 for an item whose rank is only what a file said, until the catalog knows the item. `coverage` holds the
-// stretches of time in which no pull is missing, in seconds on the server's clock.
+// `rank_from` says who knew the rarity of an item, see `RankFrom`; the catalog replaces the word of any other than the
+// game. `coverage` holds the stretches of time in which no pull is missing, in seconds on the server's clock.
 //
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
 //
@@ -49,14 +50,14 @@ const TABLES: &str = "
     CREATE TABLE items (
         id INTEGER PRIMARY KEY,
         game TEXT NOT NULL, item_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
-        rank INTEGER NOT NULL, guessed INTEGER NOT NULL, lang TEXT NOT NULL,
-        UNIQUE (game, item_id, name, kind, rank, guessed, lang)) STRICT;
+        rank INTEGER NOT NULL, rank_from INTEGER NOT NULL, lang TEXT NOT NULL,
+        UNIQUE (game, item_id, name, kind, rank, rank_from, lang)) STRICT;
     CREATE TABLE pulls (
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         time TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
         wish_type TEXT NOT NULL, gacha_id TEXT NOT NULL,
         item INTEGER NOT NULL REFERENCES items (id),
-        official INTEGER NOT NULL, count INTEGER NOT NULL,
+        source INTEGER NOT NULL, count INTEGER NOT NULL,
         PRIMARY KEY (account_id, time, seq, id)) STRICT, WITHOUT ROWID;
     CREATE UNIQUE INDEX pulls_by_id ON pulls (account_id, id);
     CREATE TABLE sync_marks (
@@ -301,44 +302,34 @@ fn carry_pulls(
             .first()
             .is_some_and(|first| (&first.pull.game, &first.pull.uid) != (&pull.game, &pull.uid))
         {
-            copies += save_account(tx, accounts, std::mem::take(&mut of_account))?;
+            let rows = std::mem::take(&mut of_account);
+            copies += save_account(tx, accounts, &mut items, rows)?;
         }
         let spelled = older::Spelled::of(&pull, pull.rank_type);
         let mut is_certain = true;
-        let (item, row) = if let Some(game) = Game::parse(&pull.game) {
+        // A game this version does not know keeps what it has; see `save_account`.
+        let game = Game::parse(&pull.game).unwrap_or(Game::Hk4e);
+        if Game::parse(&pull.game).is_some() {
             pull.rank_type = old_rank(game, pull.rank_type);
             is_certain = older::check_the_number(names, game, &mut pull);
-            let item = names.describe(game, &pull, false);
-            let row = items.save(tx, &pull.game, &item)?;
-            (item, row)
-        } else {
-            items.save_raw(tx, &pull)?
-        };
+        }
         of_account.push(OldRow {
+            item: names.describe(game, &pull, RankFrom::File),
             pull,
             spelled,
-            item,
             is_certain,
-            row,
+            has_its_id: false,
         });
     }
-    Ok(copies + save_account(tx, accounts, of_account)?)
+    Ok(copies + save_account(tx, accounts, &mut items, of_account)?)
 }
 
-struct OldRow {
-    pull: Pull,
-    spelled: older::Spelled,
-    item: Item,
-    is_certain: bool,
-    /// The number of the item.
-    row: i64,
-}
-
-/// Saves the old rows of one account, which are in the order of their times. Returns how many were second copies.
+/// Saves the pulls of one account. Returns how many rows were left out as second copies.
 fn save_account(
     tx: &Transaction,
     accounts: &mut Accounts,
-    mut rows: Vec<OldRow>,
+    items: &mut ItemTable,
+    rows: Vec<OldRow>,
 ) -> Result<usize, AppError> {
     let Some(first) = rows.first() else {
         return Ok(0);
@@ -347,31 +338,63 @@ fn save_account(
     // Pulls without their account row get one instead of being left behind.
     let account = add_account(tx, accounts, (code.clone(), uid.clone()), None)?;
     let mut insert = tx.prepare(
-        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, official, count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT DO NOTHING",
     )?;
     let Some(game) = Game::parse(&code) else {
         for (at, row) in rows.iter().enumerate() {
             let place = row.pull.id.parse();
             let place = place.unwrap_or_else(|_| i64::try_from(at).unwrap_or(0) - 1_000_000);
-            write(&mut insert, account, place, &row.pull.id, row)?;
+            let (_, item) = items.save_raw(tx, &row.pull)?;
+            write(&mut insert, (account, item), place, &row.pull.id, row)?;
         }
         return Ok(0);
     };
+    let stated: i32 = tx.query_row(
+        "SELECT timezone FROM accounts WHERE id = ?1",
+        [account],
+        |r| r.get(0),
+    )?;
     let owner = Owner {
         game,
         uid: &uid,
-        zone: settle_the_clock(tx, account, game, &uid, &mut rows)?,
+        zone: the_clock_of(game, &uid, stated, &rows),
     };
-    rows.sort_by(|a, b| {
-        let in_second = || pull_id::order(&a.pull.id).cmp(&pull_id::order(&b.pull.id));
-        a.pull.time.cmp(&b.pull.time).then_with(in_second)
-    });
-    let were_joined = version(tx)? >= FIRST_THAT_JOINED;
-    let mut left_out = 0;
-    for second in rows.chunk_by(|a, b| a.pull.time == b.pull.time) {
-        left_out += save_second(&mut insert, account, owner, second, were_joined)?;
+    if owner.zone != stated {
+        tx.execute(
+            "UPDATE accounts SET timezone = ?2 WHERE id = ?1",
+            params![account, owner.zone],
+        )?;
+    }
+    let joined = if version(tx)? >= FIRST_THAT_JOINED {
+        Joined::WhatIsSpelledAlike
+    } else {
+        Joined::Nothing
+    };
+    let clocks = [stated, game.server_zone(&uid), OF_MANY_TOOLS];
+    let (rows, left_out) = older::settle(owner, &clocks, rows, joined);
+    let is_one_second = |a: &OldRow, b: &OldRow| {
+        let pool = |row: &OldRow| shared_wish_type(&code, &row.pull.gacha_type).to_owned();
+        a.pull.time == b.pull.time && pool(a) == pool(b)
+    };
+    for second in rows.chunk_by(is_one_second) {
+        for (place, row) in second.iter().enumerate() {
+            let item = items.save(tx, &code, &row.item)?;
+            let seq = i64::try_from(place).unwrap_or(i64::MAX);
+            if write(&mut insert, (account, item), seq, &row.pull.id, row)? {
+                continue;
+            }
+            // The id belongs to a pull of another second. A number of Wishtory that is free says where this one goes.
+            for at in place.. {
+                let place = Place { at, is_sure: false };
+                let pull = &row.pull;
+                let id = pull_id::own_at(game, &uid, &pull.gacha_type, &pull.time, place);
+                if write(&mut insert, (account, item), seq, &id, row)? {
+                    break;
+                }
+            }
+        }
     }
     Ok(left_out)
 }
@@ -380,167 +403,25 @@ fn save_account(
 const FIRST_THAT_JOINED: u32 = 2;
 
 /// Older versions took over the clock the newest file stated and left every time as its source had it. The ids of the
-/// game know the hour of their pull: the account is on the server's clock when more of them are right there, and a pull
-/// that is right on another one is moved. Returns the clock.
-fn settle_the_clock(
-    tx: &Transaction,
-    account: i64,
-    game: Game,
-    uid: &str,
-    rows: &mut [OldRow],
-) -> Result<i32, AppError> {
-    let stated: i32 = tx.query_row(
-        "SELECT timezone FROM accounts WHERE id = ?1",
-        [account],
-        |r| r.get(0),
-    )?;
+/// game know the hour of their pull: the account is on the server's clock when more of them are right there.
+fn the_clock_of(game: Game, uid: &str, stated: i32, rows: &[OldRow]) -> i32 {
     let of_the_server = game.server_zone(uid);
-    let clocks = [stated, of_the_server, OF_MANY_TOOLS];
-    if clocks.iter().all(|clock| *clock == stated) {
-        return Ok(stated);
-    }
     let right_on = |zone| {
         let owner = Owner { game, uid, zone };
         let is_right = |row: &&OldRow| owner.is_of_the_hour(&row.pull.id, &row.pull.time);
         rows.iter().filter(is_right).count()
     };
-    let zone = if right_on(of_the_server) > right_on(stated) {
-        tx.execute(
-            "UPDATE accounts SET timezone = ?2 WHERE id = ?1",
-            params![account, of_the_server],
-        )?;
+    if of_the_server != stated && right_on(of_the_server) > right_on(stated) {
         of_the_server
     } else {
         stated
-    };
-    // Without one that is right here, nothing shows how the ids of this account begin.
-    if right_on(zone) == 0 {
-        return Ok(zone);
     }
-    let owner = Owner { game, uid, zone };
-    for other in clocks.into_iter().filter(|other| *other != zone) {
-        let pulls: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                (
-                    row.pull.id.as_str(),
-                    row.pull.gacha_type.as_str(),
-                    row.pull.time.as_str(),
-                )
-            })
-            .collect();
-        let on_the_other = merge::are_on_the_other_clock(owner, other, &pulls);
-        let by = i64::from(zone - other) * 3_600;
-        for (row, moves) in rows.iter_mut().zip(on_the_other) {
-            if moves == Some(true)
-                && let Some(at) = clock::parse(&row.pull.time)
-            {
-                let pull = &mut row.pull;
-                let time = clock::format(at + by);
-                pull.id = pull_id::moved(&pull.id, owner, &pull.gacha_type, &pull.time, &time);
-                pull.time = time;
-            }
-        }
-        rows.sort_by(|a, b| a.pull.time.cmp(&b.pull.time));
-    }
-    Ok(zone)
-}
-
-/// The clock of the servers in China. Some tools write every time on it, whatever server the account is on.
-const OF_MANY_TOOLS: i32 = 8;
-
-/// Writes the rows of one second, which are in the order of their ids, and leaves out those that are the pull of
-/// another row once more. Returns how many.
-///
-/// Ids that are no numbers, such as the `pmoe-` ones of the first versions, become the ones Wishtory makes now.
-fn save_second(
-    insert: &mut Statement<'_>,
-    account: i64,
-    owner: Owner<'_>,
-    rows: &[OldRow],
-    were_joined: bool,
-) -> Result<usize, AppError> {
-    let game = owner.game;
-    let is_own = |p: &Pull| pull_id::is_own(&p.id, game, owner.uid, &p.gacha_type, &p.time);
-    let is_copy: Vec<bool> = if were_joined {
-        let rows: Vec<_> = rows
-            .iter()
-            .map(|row| older::OldRow {
-                id: &row.pull.id,
-                wish_type: &row.pull.gacha_type,
-                spelled: &row.spelled,
-                item: &row.item,
-                is_certain: row.is_certain,
-                trust: Trust::of(&row.pull.id, &row.pull.gacha_type, &row.pull.time, owner),
-            })
-            .collect();
-        let copies = older::second_copies(game, &rows);
-        copies.iter().map(Option::is_some).collect()
-    } else {
-        let own: Vec<bool> = rows.iter().map(|row| is_own(&row.pull)).collect();
-        copies_of_the_first_versions(game, rows, &own)
-    };
-    let mut next: HashMap<&str, usize> = HashMap::new();
-    for (row, _) in rows.iter().zip(&is_copy).filter(|(_, is_copy)| !**is_copy) {
-        let pull = &row.pull;
-        if pull_id::is_usable(&pull.id)
-            && !is_own(pull)
-            && write(insert, account, pull_id::place(&pull.id), &pull.id, row)?
-        {
-            continue;
-        }
-        // Counted per pool, because the ids are. A number that is taken belongs to a row that was read with
-        // another type of value in its time, and the next one is free.
-        let next = next
-            .entry(shared_wish_type(game.as_str(), &pull.gacha_type))
-            .or_default();
-        let written = (*next..pull_id::MOST_IN_A_SECOND).find_map(|place| {
-            let id = pull_id::own(game, owner.uid, &pull.gacha_type, &pull.time, place);
-            match write(insert, account, pull_id::place(&id), &id, row) {
-                Ok(true) => Some(Ok(place)),
-                Ok(false) => None,
-                Err(e) => Some(Err(e)),
-            }
-        });
-        match written {
-            Some(place) => *next = place? + 1,
-            // More than a thousand in one second: the old id is as good as any.
-            None => {
-                write(insert, account, i64::MAX, &pull.id, row)?;
-            }
-        }
-    }
-    Ok(is_copy.iter().filter(|is_copy| **is_copy).count())
-}
-
-/// The first versions compared nothing: they saved a Paimon.moe file beside the game's list, and every pull of both is
-/// there twice. One row of the file goes for every other row that is the same item of the same wish and second. `own`
-/// tells which rows are from such a file.
-fn copies_of_the_first_versions(game: Game, rows: &[OldRow], own: &[bool]) -> Vec<bool> {
-    let wish = |row: &OldRow| shared_wish_type(game.as_str(), &row.pull.gacha_type).to_owned();
-    let mut used = vec![false; rows.len()];
-    rows.iter()
-        .zip(own)
-        .map(|(row, is_own)| {
-            let other = rows.iter().enumerate().position(|(at, other)| {
-                *is_own
-                    && !own[at]
-                    && !used[at]
-                    && wish(other) == wish(row)
-                    && same_item(&other.item, &row.item)
-            });
-            if let Some(at) = other {
-                used[at] = true;
-            }
-            other.is_some()
-        })
-        .collect()
 }
 
 /// Returns whether the row was written; it is not when its id is taken.
 fn write(
     insert: &mut Statement<'_>,
-    account: i64,
+    (account, item): (i64, i64),
     place: i64,
     id: &str,
     row: &OldRow,
@@ -553,7 +434,12 @@ fn write(
         id,
         pull.gacha_type,
         pull.gacha_id,
-        row.row,
+        item,
+        if row.has_its_id && row.pull.id == id {
+            Source::WholeId
+        } else {
+            Source::File
+        } as i64,
         pull.count
     ])? > 0)
 }
