@@ -85,7 +85,8 @@ fn a_counter_says_what_the_interface_needs_to_draw_it() {
         (90, Some(74), Some(55.0))
     );
     assert_eq!((c.guaranteed, c.incomplete), (Some(true), false));
-    assert_eq!((c.avg_five_pity, c.avg_four_pity), (Some(4.0), Some(5.0)));
+    assert_eq!((c.avg_five_pity, c.avg_five_runs), (Some(4.0), 1));
+    assert_eq!(c.avg_four_pity, None, "seven pulls since the first 4★");
     assert_eq!(c.rates.len(), 90);
     let four = &c.recent_fours[0];
     assert_eq!(
@@ -194,7 +195,10 @@ fn insights_add_up() {
     assert!(c.luck.is_none(), "7 pulls say nothing about luck");
     assert!((c.expected_pity - 62.5).abs() < 0.01);
     let f = c.featured.as_ref().unwrap();
-    assert_eq!((f.wins, f.losses, f.guaranteed), (0, 3, 0));
+    // The first was lost for certain, but it could only have been that or nothing: a won one would not be known. So it
+    // is no toss to measure luck on.
+    assert_eq!((f.wins, f.losses, f.guaranteed, f.left_out), (0, 2, 0, 1));
+    assert_eq!(f.record, [Outcome::Loss; 2]);
     assert_eq!(
         f.streak.as_ref().map(|s| (s.kind, s.length)),
         Some((StreakKind::Loss, 3))
@@ -204,9 +208,9 @@ fn insights_add_up() {
 
 #[test]
 fn a_record_is_measured_against_the_odds_of_its_own_time() {
-    // Half of these tosses were made before Capturing Radiance.
-    let mut pulls = history(Game::Hk4e, "301", [5, 5, 5, 5]);
-    for p in &mut pulls[2..] {
+    // The first is no toss, and half of the others were made before Capturing Radiance.
+    let mut pulls = history(Game::Hk4e, "301", [5, 5, 5, 5, 5]);
+    for p in &mut pulls[3..] {
         p.time.replace_range(..10, "2025-06-01");
     }
     let record = |pulls: &[Pull]| {
@@ -262,46 +266,64 @@ fn luck_is_measured_where_the_counter_is_known() {
     assert!(luck(&[start(), ("301", ranks(120, &[]))]).is_none());
 }
 
-/// The rule the numbers rest on, for a player whose counter was anywhere when the saved history begins.
+/// Players by the published chances, whose counter was anywhere when the saved history begins: 500 pulls that nobody
+/// saved, then as many as asked for.
+struct Players {
+    odds: PoolOdds,
+    state: u64,
+}
+
+impl Players {
+    fn new() -> Self {
+        let rules = crate::rules::RuleSet::bundled();
+        Self {
+            odds: PoolOdds::of(Game::Hk4e, Pool::Character, rules.game(Game::Hk4e)).unwrap(),
+            state: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+
+    /// A small generator of random numbers (xorshift), so the tests are the same every time.
+    fn chance(&mut self) -> f64 {
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 7;
+        self.state ^= self.state << 17;
+        #[expect(clippy::cast_precision_loss, reason = "a random number from 0 to 1")]
+        let of_one = (self.state >> 11) as f64 / (1u64 << 53) as f64;
+        of_one
+    }
+
+    /// One of them. Half of the open tosses are won.
+    fn next(&mut self, pulls: usize) -> PoolInsight {
+        let (mut pity, mut owed) = (0usize, false);
+        let (mut fives, mut lost) = (Vec::new(), Vec::new());
+        for _ in 0..500 + pulls {
+            let five = self.chance() < self.odds.rates[pity];
+            pity = if five { 0 } else { pity + 1 };
+            if five {
+                owed = !owed && self.chance() < 0.5;
+            }
+            fives.push(five);
+            lost.push(owed);
+        }
+        let ranks = with_fours(fives.into_iter()).split_off(500);
+        let mut pulls = history(Game::Hk4e, "301", ranks);
+        for (pull, lost) in pulls.iter_mut().zip(&lost[500..]) {
+            if pull.rank_type == 5 && !lost {
+                pull.item_id = "10000091".into(); // Navia, whose banner ran then
+            }
+        }
+        let insights = read(Game::Hk4e, &pulls).insights(quiet_day());
+        let mut pools = insights.pools.into_iter();
+        pools.find(|p| p.pool == Pool::Character).unwrap()
+    }
+}
+
 #[test]
 fn an_average_player_gets_an_average_luck_whatever_the_history_begins_with() {
-    let odds = PoolOdds::of(
-        Game::Hk4e,
-        Pool::Character,
-        crate::rules::RuleSet::bundled().game(Game::Hk4e),
-    )
-    .unwrap();
-    // A small generator of random numbers (xorshift), so the test is the same every time.
-    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-    let mut chance = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        #[allow(clippy::cast_precision_loss, reason = "a random number from 0 to 1")]
-        let of_one = (state >> 11) as f64 / (1u64 << 53) as f64;
-        of_one
-    };
+    let mut all = Players::new();
     let (mut sum, mut players) = (0.0, 0u32);
     for _ in 0..400 {
-        // 500 pulls nobody saved, then the 300 a server still lists.
-        let mut pity = 0usize;
-        let mut fives = Vec::new();
-        for _ in 0..800 {
-            let five = chance() < odds.rates[pity];
-            pity = if five { 0 } else { pity + 1 };
-            fives.push(five);
-        }
-        let i = read(
-            Game::Hk4e,
-            &history(
-                Game::Hk4e,
-                "301",
-                with_fours(fives.into_iter()).split_off(500),
-            ),
-        )
-        .insights(quiet_day());
-        let pool = i.pools.iter().find(|p| p.pool == Pool::Character).unwrap();
-        if let Some(luck) = &pool.luck {
+        if let Some(luck) = all.next(300).luck {
             sum += luck.percentile;
             players += 1;
         }
@@ -309,6 +331,33 @@ fn an_average_player_gets_an_average_luck_whatever_the_history_begins_with() {
     let average = sum / f64::from(players);
     assert!(players > 390, "{players}");
     assert!((average - 0.5).abs() < 0.03, "{average}");
+}
+
+/// Beside the published 62.5 and 50%, a number that is lower for everybody would tell everybody something untrue.
+#[test]
+fn the_average_and_the_record_of_all_players_are_the_published_ones() {
+    let mut all = Players::new();
+    for (pulls, people) in [(50, 800), (100, 500), (200, 300), (400, 150), (1_000, 60)] {
+        let mut averages = Vec::new();
+        let (mut wins, mut tosses) = (0u32, 0u32);
+        for _ in 0..people {
+            let pool = all.next(pulls);
+            averages.extend(pool.avg_five_pity);
+            let record = pool.featured.unwrap();
+            wins += record.wins;
+            tosses += record.wins + record.losses;
+        }
+        let shown = f64::from(u32::try_from(averages.len()).unwrap());
+        let average = averages.iter().sum::<f64>() / shown;
+        let spread = averages.iter().map(|a| (a - average).powi(2)).sum::<f64>() / shown;
+        let won = f64::from(wins) / f64::from(tosses) * 100.0;
+        println!("{pulls} pulls: {average:.1} for {shown} of {people}, {won:.1}% of {tosses} won");
+        // Three times as far as chance alone takes them in two of three cases.
+        let off = 3.0 * (spread / shown).sqrt();
+        assert!((average - 62.5).abs() < off, "{pulls}: {average}");
+        let off = 150.0 / f64::from(tosses).sqrt();
+        assert!((won - 50.0).abs() < off, "{pulls}: {won}");
+    }
 }
 
 #[test]
@@ -547,4 +596,37 @@ fn a_counter_says_up_to_when_it_knows_its_wish() {
         Some("2024-12-24 18:30:00")
     );
     assert_eq!(up_to(Pool::Weapon), None, "nobody has ever looked");
+}
+
+#[test]
+fn a_record_has_only_tosses_of_which_both_ends_were_possible() {
+    let record = |rows: &[(u8, &str)]| {
+        let pulls: Vec<Pull> = (rows.iter().enumerate())
+            .map(|(n, (rank, item))| pull(Game::Hk4e, "301", n, *rank, item))
+            .collect();
+        let insights = read(Game::Hk4e, &pulls).insights(quiet_day());
+        let mut pools = insights.pools.into_iter();
+        let pool = pools.find(|p| p.pool == Pool::Character).unwrap();
+        pool.featured.unwrap()
+    };
+    let (jean, navia) = ((5, "10000003"), (5, "10000091"));
+    let nobody = (5, "99999999");
+    let one = record(&[jean]);
+    assert_eq!((one.wins, one.losses, one.left_out), (0, 0, 1));
+    assert!(one.record.is_empty());
+    let one = record(&[navia]);
+    assert_eq!((one.wins, one.losses, one.left_out), (0, 0, 0));
+    // Won after a known one, then somebody the catalog does not know, and lost after that.
+    let some = record(&[jean, navia, navia, nobody, jean]);
+    assert_eq!((some.wins, some.losses, some.guaranteed), (1, 0, 1));
+    assert_eq!(some.left_out, 2);
+    // Two won ones with an unknown one between them are not known to follow each other.
+    let streak = |rows: &[(u8, &str)]| record(rows).streak.map(|s| (s.kind, s.length));
+    let two = [jean, navia, navia, nobody, navia, navia];
+    assert_eq!(streak(&two), Some((StreakKind::Win, 1)));
+    assert_eq!(streak(&two[..5]), None);
+    assert_eq!(
+        streak(&[navia, jean, navia, jean]),
+        Some((StreakKind::Loss, 2))
+    );
 }

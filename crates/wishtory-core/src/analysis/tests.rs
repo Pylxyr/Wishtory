@@ -80,6 +80,10 @@ fn of_seconds(rows: &[(usize, u8, &str)], change: impl Fn(usize, &mut SavedPull)
     Analysis::new(account, data)
 }
 
+fn five_average(run: &PoolRun) -> Option<f64> {
+    run.average_five(run.odds.as_ref().unwrap()).0
+}
+
 fn of_rows(game: Game, rows: &[Row<'_>]) -> Analysis {
     let pulls: Vec<Pull> = rows
         .iter()
@@ -476,21 +480,26 @@ fn a_gap_in_the_history_is_said_and_left_out_of_averages() {
         run.guaranteed, None,
         "whatever was guaranteed may have been used in the gap"
     );
-    assert_eq!(average(&run.fives), Some(2.0));
+    assert_eq!(five_average(run), Some(2.0));
 
     rows.push(("301", 5, LIMITED));
     rows.extend([("301", 3, "x"), ("301", 5, LIMITED)]);
     let a = of_rows(Game::Hk4e, &rows);
     let run = a.run(Pool::Character).unwrap();
     assert!(!run.fives[2].whole && run.fives[3].whole);
-    assert_eq!(average(&run.fives), Some(2.0));
+    assert_eq!(five_average(run), Some(2.0));
     assert_eq!(outcomes(&a, Pool::Character), [LOSS, SURE, NEVER, WIN]);
-    // A long run without a 4★ is a gap as well.
+    // A long run without a 4★ is a gap as well. The average of the 4★ begins with ten pulls, in which everybody has one.
     let mut rows = vec![("301", 4, "x"), ("301", 4, "x")];
     rows.extend([("301", 3, "x"); 12]);
     rows.push(("301", 4, "x"));
     let a = of_rows(Game::Hk4e, &rows);
-    assert_eq!(average(&a.run(Pool::Character).unwrap().fours), Some(1.0));
+    assert_eq!(a.run(Pool::Character).unwrap().average_four(), None);
+    let mut rows = vec![("301", 4, "x"), ("301", 4, "x")];
+    rows.extend([("301", 3, "x"); 8]);
+    rows.push(("301", 4, "x"));
+    let a = of_rows(Game::Hk4e, &rows);
+    assert_eq!(a.run(Pool::Character).unwrap().average_four(), Some(5.0));
 }
 
 /// 3★ with a 4★ on every tenth, as the games give them.
@@ -581,14 +590,14 @@ fn a_run_no_guarantee_allows_starts_again_where_it_became_impossible() {
     // The ninetieth is a 5★ for certain. This one is not, so a 5★ is missing somewhere before it.
     pulls.extend(plain(Game::Hk4e, "301", 90, 1));
     assert_eq!(state(&pulls), (1, true, true, None));
-    // Ten pulls without a 4★ happen when a 5★ comes in between, twenty never do.
+    // Nine 3★ in a row happen, ten never do.
     let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
     pulls.extend(plain(Game::Hk4e, "301", 1, 9));
     pulls.extend(plain(Game::Hk4e, "301", 10, 9));
-    assert_eq!(state(&pulls), (7, true, true, None));
+    assert_eq!(state(&pulls), (9, true, true, None));
     let a = read(Game::Hk4e, &pulls);
     let run = a.run(Pool::Character).unwrap();
-    assert_eq!((run.four_pity, run.four_at_least), (7, true));
+    assert_eq!((run.four_pity, run.four_at_least), (9, true));
 }
 
 #[test]
@@ -629,9 +638,9 @@ fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
             ("301", 5, JEAN),
         ],
     );
-    assert_eq!(average(&a.run(Pool::Character).unwrap().fives), Some(4.0));
+    assert_eq!(five_average(a.run(Pool::Character).unwrap()), Some(4.0));
     let a = of_rows(Game::Hk4e, &[("301", 3, "a"), ("301", 5, JEAN)]);
-    assert_eq!(average(&a.run(Pool::Character).unwrap().fives), None);
+    assert_eq!(five_average(a.run(Pool::Character).unwrap()), None);
 }
 
 // ---- What the signed data decides ----
@@ -728,17 +737,11 @@ fn of_a_second_with_more_rows_than_pulls_ten_count() {
         rows.push((2, 3, "b"));
         of_seconds(&rows, |_, pull| pull.is_complete = false)
     };
-    let a = with(3, "a");
-    let run = a.run(Pool::Character).unwrap();
-    assert_eq!((run.pity, run.at_least, run.incomplete), (11, false, false));
-    assert_eq!((run.guaranteed, run.total), (Some(true), 14));
     // Which place a 4★ or a 5★ had is not known.
     let a = with(4, "c");
     let run = a.run(Pool::Character).unwrap();
-    assert_eq!(
-        (run.pity, run.at_least, run.guaranteed),
-        (11, false, Some(true))
-    );
+    assert_eq!((run.pity, run.at_least, run.incomplete), (11, false, false));
+    assert_eq!((run.guaranteed, run.total), (Some(true), 14));
     assert_eq!((run.four_pity, run.four_at_least), (1, true));
     assert_eq!((run.fours[0].pity, run.fours[0].whole), (2, false));
     assert!(run.current_fours.is_empty());
@@ -746,6 +749,9 @@ fn of_a_second_with_more_rows_than_pulls_ten_count() {
     let run = a.run(Pool::Character).unwrap();
     assert_eq!((run.fives[1].pity, run.fives[1].whole), (1, false));
     assert_eq!((run.pity, run.at_least), (1, true));
+    // No ten-pull is without a 4★, so there is one among the pulls that are missing.
+    let a = with(3, "a");
+    assert!(a.run(Pool::Character).unwrap().incomplete);
 }
 
 #[test]
@@ -823,4 +829,57 @@ fn a_ten_pull_in_an_unknown_order_says_only_what_holds_for_every_order() {
     // How many 5★ there were among how many pulls does not depend on the order.
     let whole = run.longest_whole();
     assert_eq!((whole.pulls, whole.fives), (15, 2));
+}
+
+#[test]
+fn ten_three_stars_in_a_row_show_that_pulls_are_missing() {
+    let state = |threes: usize| {
+        let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+        rows.extend(vec![("301", 3, "b"); threes]);
+        let a = of_rows(Game::Hk4e, &rows);
+        let run = a.run(Pool::Character).unwrap();
+        (run.pity, run.at_least, run.incomplete, run.guaranteed)
+    };
+    assert_eq!(state(9), (10, false, false, Some(true)));
+    // A 4★ or better is certain in every ten.
+    assert_eq!(state(10), (1, true, true, None));
+    assert_eq!(state(12), (3, true, true, None));
+    // A 5★ is better, so with one among them it can take more than ten.
+    let mut rows = vec![("301", 4, "a")];
+    rows.extend([("301", 3, "b"); 9]);
+    rows.push(("301", 5, JEAN));
+    rows.push(("301", 4, "a"));
+    let a = of_rows(Game::Hk4e, &rows);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.fours[1].pity, run.fours[1].whole), (11, true));
+    assert!(!run.incomplete);
+}
+
+#[test]
+fn a_hole_found_late_takes_back_what_it_may_have_changed() {
+    // Thirteen pulls after the 4★ and no other: pulls are missing, before the last 5★ or after it.
+    let with = |last: &'static str| {
+        let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+        rows.extend([("301", 3, "b"); 7]);
+        rows.push(("301", 5, last));
+        rows.extend([("301", 3, "b"); 6]);
+        of_rows(Game::Hk4e, &rows)
+    };
+    let a = with(LIMITED);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(run.incomplete && run.guaranteed.is_none());
+    assert_eq!((run.fives[1].pity, run.fives[1].whole), (9, false));
+    let shown = &a.pulls[run.fives[1].pull];
+    assert_eq!((shown.pity, shown.at_least), (Some(9), true));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, NEVER]);
+    // A permanent character has lost whatever came before.
+    assert_eq!(outcomes(&with(JEAN), Pool::Character), [LOSS, LOSS]);
+
+    // Ninety pulls without a 5★: each of the 4★ since the last one can have the hole before it.
+    let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
+    pulls.extend(plain(Game::Hk4e, "301", 1, 90));
+    let a = read(Game::Hk4e, &pulls);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(run.incomplete);
+    assert!(run.fours.iter().all(|four| !four.whole));
 }

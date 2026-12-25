@@ -3,8 +3,7 @@
 //! What a history can and cannot tell:
 //!
 //! * The first run of a pool may have begun before the first saved pull (the games only keep a year), so its length is
-//!   "at least this many". It is shown, but it does not count in averages, unless the history reaches back to the
-//!   account's first days and has everything since. The Beginners' Wish and the Departure Warp say so when their pulls
+//!   "at least this many", unless the history reaches back to the account's first days and has everything since. The Beginners' Wish and the Departure Warp say so when their pulls
 //!   are the oldest there are: they are cheaper than any other and gone after a few ten-pulls, so they are made first.
 //! * Pulls are missing where one download or file ends before the next begins, and where a run is longer than the
 //!   guarantee allows. The counters start again at such a place, because a 5★ may be among the missing pulls: from
@@ -16,7 +15,10 @@
 //! * Two sources can have a ten-pull in different orders. Then the place of a 5★ or a 4★ in it is unknown, but not that
 //!   there were ten: a run that goes on through all of them is ten longer, and one that ends in it is at least one.
 //! * A pull that may be another one of its second once more is in no number.
-//! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is.
+//! * A hole can show long after it: at the ninetieth pull without a 5★, or at the thirteenth without a 4★. It may then be
+//!   anywhere since the last of these, so what came in between is no longer certain either.
+//! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is. One
+//!   that is not featured has lost in any case, but it says nothing about luck when a won one would not have been known.
 //! * A 5★ that the catalog does not know, or that does not belong on its banner, has no result, and leaves open
 //!   whether the next one is guaranteed.
 
@@ -30,11 +32,16 @@ use crate::{
     odds::PoolOdds,
     rules::RuleSet,
 };
+use parts::Parts;
 use serde::Serialize;
 use std::collections::HashMap;
 
+mod parts;
+
 /// A 4★ is certain within 10 pulls, and a 5★ on that pull pushes it back. Longer than this, pulls are missing.
 const LONGEST_FOUR_RUN: u32 = 12;
+/// A 4★ or better is certain in every ten pulls, so this many 3★ can follow each other.
+const MOST_THREES: u32 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +105,18 @@ pub struct Star {
     pub pity: u32,
     /// Whether every pull of its run is saved, as far as that can be told. If not, it took at least `pity` pulls.
     pub whole: bool,
+    pub outcome: Option<Outcome>,
+    /// It was known before it whether it was owed, so it could show either result.
+    pub was_open: bool,
+}
+
+impl Star {
+    /// Pulls may be missing before it. Lost is lost all the same.
+    fn doubt(&mut self) {
+        self.whole = false;
+        self.was_open = false;
+        self.outcome = self.outcome.filter(|outcome| *outcome == Outcome::Loss);
+    }
 }
 
 /// A part of a history that begins with an empty counter and in which no pull is missing.
@@ -270,9 +289,14 @@ pub struct PoolRun {
     /// The counters may be higher: the run began before the first saved pull, or pulls of it are missing.
     pub at_least: bool,
     pub four_at_least: bool,
-    /// The part since the counter was last known to be empty, and the longest one before.
-    since_known: Option<Whole>,
-    longest_whole: Whole,
+    /// What averages and luck are measured on.
+    five_parts: Parts,
+    four_parts: Parts,
+    /// The first of `fives` since the last 4★, and of `fours` since the last 5★: a hole that shows later can be before
+    /// it.
+    fives_in_doubt: usize,
+    fours_in_doubt: usize,
+    threes_in_a_row: u32,
     covered: Covered,
     /// The second of the last pull.
     second: Second,
@@ -323,8 +347,11 @@ impl PoolRun {
             incomplete: false,
             at_least: true,
             four_at_least: true,
-            since_known: None,
-            longest_whole: Whole::default(),
+            five_parts: Parts::default(),
+            four_parts: Parts::default(),
+            fives_in_doubt: 0,
+            fours_in_doubt: 0,
+            threes_in_a_row: 0,
             covered: Covered {
                 stretches,
                 current: 0,
@@ -361,12 +388,21 @@ impl PoolRun {
 
     /// The longest part that luck can be measured on.
     pub fn longest_whole(&self) -> Whole {
-        let since = self.since_known.unwrap_or_default();
-        if since.pulls >= self.longest_whole.pulls {
-            since
-        } else {
-            self.longest_whole
+        let part = self.five_parts.longest();
+        Whole {
+            pulls: part.whole_pulls(),
+            fives: part.stars,
         }
+    }
+
+    /// How many pulls a 5★ takes on average, and how many whole runs say so.
+    pub fn average_five(&self, odds: &PoolOdds) -> (Option<f64>, u32) {
+        (self.five_parts.average(&odds.rates), self.five_parts.runs())
+    }
+
+    /// The same for a 4★, which the published rules give no chances for.
+    pub fn average_four(&self) -> Option<f64> {
+        self.four_parts.average_from(f64::from(MOST_THREES) + 1.0)
     }
 
     /// Before the first pull, or for a pool without any (`first` is `None`).
@@ -374,15 +410,19 @@ impl PoolRun {
         if start.is_followed_to(first, &self.covered.stretches) {
             self.at_least = false;
             self.four_at_least = false;
-            self.since_known = Some(Whole::default());
+            self.five_parts.begin();
+            self.four_parts.begin();
             self.guaranteed = self.has_featured().then_some(false);
         }
     }
 
-    /// Pulls are missing here, and a 5★ or a 4★ may be among them.
+    /// Pulls may be missing here, and a 5★ or a 4★ may be among them.
     fn break_off(&mut self) {
-        self.longest_whole = self.longest_whole();
-        self.since_known = None;
+        self.five_parts.end();
+        self.four_parts.end();
+        self.fives_in_doubt = self.fives.len();
+        self.fours_in_doubt = self.fours.len();
+        self.threes_in_a_row = 0;
         self.pity = 0;
         self.four_pity = 0;
         self.current_fours.clear();
@@ -390,6 +430,30 @@ impl PoolRun {
         self.incomplete = true;
         self.at_least = true;
         self.four_at_least = true;
+    }
+
+    /// Looks whether the saved pulls can be all there were when one more comes, which can end a run or not. If they
+    /// cannot, the hole is somewhere since the last star of the counter that shows it. The one that shows the nearest
+    /// comes first: it explains what the others show as well.
+    fn find_a_hole(&mut self, rank: u8, ends_a_run: bool) {
+        let hard = self.odds.as_ref().map(|odds| odds.hard);
+        if rank == 3 && self.threes_in_a_row >= MOST_THREES {
+            self.five_parts.end_before_the_last(MOST_THREES);
+            self.four_parts.end_before_the_last(MOST_THREES);
+        } else if self.four_pity >= LONGEST_FOUR_RUN {
+            let since = &mut self.fives[self.fives_in_doubt..];
+            since.iter_mut().for_each(Star::doubt);
+            self.five_parts.end_at_the_other();
+            self.four_parts.end_at_the_last_star();
+        } else if hard.is_some_and(|hard| self.pity + u32::from(!ends_a_run) >= hard) {
+            let since = &mut self.fours[self.fours_in_doubt..];
+            since.iter_mut().for_each(Star::doubt);
+            self.five_parts.end_at_the_last_star();
+            self.four_parts.end_at_the_other();
+        } else {
+            return;
+        }
+        self.break_off();
     }
 
     /// Goes on to the next pull, or to the end. What is known after a ten-pull whose order is not: whether a 5★ or a 4★
@@ -404,12 +468,24 @@ impl PoolRun {
         }
         if ten.fives > 0 {
             (self.pity, self.at_least) = (0, true);
+            let rates = self.odds.as_ref().map(|odds| odds.rates.as_slice());
+            self.five_parts.stars_in_a_ten(ten.fives, rates);
         }
         if ten.fives > 1 {
             self.guaranteed = None;
         }
         if ten.fours > 0 {
             (self.four_pity, self.four_at_least) = (0, true);
+            self.four_parts.stars_in_a_ten(ten.fours, None);
+        }
+        // Nothing is missing inside the ten, so what shows later is behind them.
+        if ten.fives > 0 {
+            self.fours_in_doubt = self.fours.len();
+            self.four_parts.star_of_the_other();
+        }
+        if ten.fours > 0 {
+            self.fives_in_doubt = self.fives.len();
+            self.five_parts.star_of_the_other();
         }
     }
 
@@ -424,16 +500,11 @@ impl PoolRun {
             self.break_off();
         }
         // Whether the run ends here, or can have.
-        let is_last = match second {
-            Second::Shuffled(ten) => ten.fives > 0,
-            _ => rank == 5,
+        let (ends_five, any_star) = match second {
+            Second::Shuffled(ten) => (ten.fives > 0, ten.fives + ten.fours > 0),
+            _ => (rank == 5, rank > 3),
         };
-        let too_long = |odds: &PoolOdds| self.pity + u32::from(!is_last) >= odds.hard;
-        if self.four_pity >= LONGEST_FOUR_RUN || self.odds.as_ref().is_some_and(too_long) {
-            // Somewhere since the last 5★ or 4★, so nothing of that part is a measure of luck.
-            self.since_known = None;
-            self.break_off();
-        }
+        self.find_a_hole(if any_star { rank.max(4) } else { rank }, ends_five);
         self.total += 1;
         let (mut ends_five, mut ends_four) = (false, false);
         if let Second::Shuffled(ten) = second {
@@ -450,9 +521,13 @@ impl PoolRun {
         }
         self.pity += u32::from(!ends_five);
         self.four_pity += u32::from(!ends_four);
-        if let Some(whole) = &mut self.since_known {
-            whole.pulls += 1;
-        }
+        self.threes_in_a_row = if any_star {
+            0
+        } else {
+            self.threes_in_a_row + 1
+        };
+        self.five_parts.count_a_pull();
+        self.four_parts.count_a_pull();
     }
 
     /// After the last pull: whether later ones may be missing.
@@ -465,73 +540,70 @@ impl PoolRun {
         }
     }
 
-    fn five(&mut self, pull: usize) -> Star {
-        let star = if let Second::Shuffled(ten) = self.second {
+    /// The last pull was a 5★. `lost`: whether it is one that cannot be owed or won, where that is known.
+    fn five(&mut self, pull: usize, lost: Option<bool>) {
+        let (outcome, was_open) = self.decide(lost);
+        let is_in_place = !matches!(self.second, Second::Shuffled(_));
+        let (pity, whole) = match self.second {
             // The first of the ten, or a later one. Of two, one can come right after the other.
-            Star {
-                pull,
-                pity: if ten.fives == 1 { self.before.0 } else { 0 } + 1,
-                whole: false,
-            }
-        } else {
-            Star {
-                pull,
-                pity: std::mem::take(&mut self.pity),
-                whole: !std::mem::take(&mut self.at_least),
-            }
+            Second::Shuffled(ten) => (if ten.fives == 1 { self.before.0 } else { 0 } + 1, false),
+            _ => (
+                std::mem::take(&mut self.pity),
+                !std::mem::take(&mut self.at_least),
+            ),
         };
-        self.fives.push(star);
+        self.fives.push(Star {
+            pull,
+            pity,
+            whole,
+            outcome,
+            was_open,
+        });
         self.current_fours.clear();
-        // The first 5★ after an unknown start is not counted: it only says that the counter is empty now.
-        match &mut self.since_known {
-            Some(whole) => whole.fives += 1,
-            // In a ten-pull without an order it was empty at some place that nobody knows.
-            None if matches!(self.second, Second::Shuffled(_)) => {}
-            unknown => *unknown = Some(Whole::default()),
+        if is_in_place {
+            self.five_parts.star();
+            self.four_parts.star_of_the_other();
+            self.fours_in_doubt = self.fours.len();
         }
-        star
     }
 
-    fn four(&mut self, pull: usize) -> Star {
-        // A 5★ in between does not start this count again: the games guarantee a 4★ on a counter of its own.
-        let star = if let Second::Shuffled(ten) = self.second {
-            Star {
-                pull,
-                pity: if ten.fours == 1 { self.before.1 } else { 0 } + 1,
-                whole: false,
-            }
-        } else {
-            self.current_fours.push(self.pity);
-            Star {
-                pull,
-                pity: std::mem::take(&mut self.four_pity),
-                whole: !std::mem::take(&mut self.four_at_least),
-            }
+    /// The last pull was a 4★. A 5★ in between does not start this count again: the games guarantee a 4★ on a counter
+    /// of its own.
+    fn four(&mut self, pull: usize) {
+        let is_in_place = !matches!(self.second, Second::Shuffled(_));
+        let (pity, whole) = match self.second {
+            Second::Shuffled(ten) => (if ten.fours == 1 { self.before.1 } else { 0 } + 1, false),
+            _ => (
+                std::mem::take(&mut self.four_pity),
+                !std::mem::take(&mut self.four_at_least),
+            ),
         };
-        self.fours.push(star);
-        star
+        self.fours.push(Star {
+            pull,
+            pity,
+            whole,
+            outcome: None,
+            was_open: false,
+        });
+        if is_in_place {
+            self.current_fours.push(self.pity);
+            self.four_parts.star();
+            self.five_parts.star_of_the_other();
+            self.fives_in_doubt = self.fives.len();
+        }
     }
 
-    /// What a 5★ of a pool with a featured item was, and what that makes the next one.
-    fn decide(&mut self, lost: Option<bool>) -> Option<Outcome> {
+    /// What a 5★ of a pool with a featured item was, whether that was open before, and what it makes the next one.
+    fn decide(&mut self, lost: Option<bool>) -> (Option<Outcome>, bool) {
         let before = std::mem::replace(&mut self.guaranteed, lost);
-        match (lost?, before) {
+        let outcome = lost.and_then(|lost| match (lost, before) {
             (true, _) => Some(Outcome::Loss),
             (false, Some(true)) => Some(Outcome::Guaranteed),
             (false, Some(false)) => Some(Outcome::Win),
             (false, None) => None,
-        }
+        });
+        (outcome, before.is_some())
     }
-}
-
-/// The average length of the whole runs.
-pub fn average(stars: &[Star]) -> Option<f64> {
-    let (mut sum, mut count) = (0u32, 0u32);
-    for star in stars.iter().filter(|s| s.whole) {
-        sum += star.pity;
-        count += 1;
-    }
-    (count > 0).then(|| f64::from(sum) / f64::from(count))
 }
 
 impl Analysis {
@@ -582,30 +654,26 @@ impl Analysis {
             })
             .collect();
         let seconds = Second::of_each(&saved, &pools, |pull| items[pull.item].rank);
-        let mut results = Vec::with_capacity(saved.len());
         for (at, pull) in saved.iter().enumerate() {
             let pool = pools[at].filter(|_| !pull.maybe_twice);
             let Some(run) = pool.and_then(|pool| runs.iter_mut().find(|r| r.pool == pool)) else {
-                results.push((None, None));
                 continue;
             };
             let item = &items[pull.item];
             run.count(times[at], item.rank, start, seconds[at]);
-            results.push(match item.rank {
+            match item.rank {
                 5 => {
-                    let outcome = moment(at)
-                        .filter(|_| run.has_featured())
-                        .and_then(|moment| {
-                            // A weapon on a character banner is a mistake in the data and proves nothing.
-                            let fits = (item.kind == Kind::Weapon) == run.pool.gives_weapons();
-                            let lost = judge.lost(moment, &item.name, placed[at]);
-                            run.decide(lost.filter(|_| fits))
-                        });
-                    (Some(run.five(at)), outcome)
+                    // A weapon on a character banner is a mistake in the data and proves nothing.
+                    let fits = (item.kind == Kind::Weapon) == run.pool.gives_weapons();
+                    let moment = moment(at).filter(|_| fits && run.has_featured());
+                    run.five(
+                        at,
+                        moment.and_then(|moment| judge.lost(moment, &item.name, placed[at])),
+                    );
                 }
-                4 => (Some(run.four(at)), None),
-                _ => (None, None),
-            });
+                4 => run.four(at),
+                _ => {}
+            }
         }
         for run in &mut runs {
             run.finish(start);
@@ -623,24 +691,31 @@ impl Analysis {
                 }))
             })
             .collect();
-        let pulls = saved
+        let mut pulls: Vec<AnalysedPull> = saved
             .into_iter()
-            .zip(results)
             .zip(pools)
             .zip(banner_of)
-            .map(|(((pull, (star, outcome)), pool), banner)| AnalysedPull {
+            .map(|((pull, pool), banner)| AnalysedPull {
                 id: pull.id,
                 time: pull.time,
                 item: pull.item,
                 wish_type: pull.wish_type,
                 pool,
                 banner,
-                pity: star.map(|star: Star| star.pity),
-                at_least: star.is_some_and(|star| !star.whole),
-                outcome,
+                pity: None,
+                at_least: false,
+                outcome: None,
                 maybe_twice: pull.maybe_twice,
             })
             .collect();
+        for star in runs
+            .iter()
+            .flat_map(|run| run.fives.iter().chain(&run.fours))
+        {
+            let pull = &mut pulls[star.pull];
+            (pull.pity, pull.at_least) = (Some(star.pity), !star.whole);
+            pull.outcome = star.outcome;
+        }
         Self {
             stamp,
             game,

@@ -83,8 +83,11 @@ export type PoolPity = {
   total: number,
   five_stars: number,
   four_stars: number,
-  /** Average over the runs that are saved from their first pull to their last; null when there is none. */
+  /** How many pulls a 5★ takes this person on average: the average of the runs that are saved from their first pull to their last. As long as there is none, how many the open run will take on average by the published chances, so 50 pulls without a 5★ give 76. Runs on both sides of a gap count by the length of their part. null when the place of no pull in its run is known. */
   avg_five_pity: number | null,
+  /** How many runs that average is made of; with 0 it is the outlook for the open one. */
+  avg_five_runs: number,
+  /** Over whole runs only, from the tenth pull on that is known to be in its place. */
   avg_four_pity: number | null,
   /** Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left out of averages, and `guaranteed` is null until a later 5★ settles it. */
   incomplete: boolean,
@@ -153,8 +156,11 @@ export type FeaturedRecord = {
   wins: number,
   losses: number,
   guaranteed: number,
+  /** Lost ones that count nowhere above, because nobody knows whether they were owed: they could only be lost ones or nothing, and would make every record look worse than it is. The first 5★ of most histories is one. */
+  left_out: number,
+  /** The last ones that are known to have followed each other, one that was left out included. */
   streak: { kind: "win" | "loss", length: number, } | null,
-  /** Every decided 5★, oldest first. */
+  /** Every 5★ that is counted above, oldest first. */
   record: Array<PullOutcome>,
 };
 
@@ -169,7 +175,9 @@ export type PoolInsight = {
   rates: Array<number>,
   /** How many 5★ landed on pull 1, 2, … `hard_pity`. Only runs saved from their first pull to their last count. */
   histogram: Array<number>,
+  /** Same meaning as in `PoolPity`, and to be compared with `expected_pity`. */
   avg_five_pity: number | null,
+  avg_five_runs: number,
   /** Average pulls per 5★ by the published rates. */
   expected_pity: number,
   /** null with fewer than 50 pulls it can be measured on. */

@@ -130,6 +130,60 @@ fn average_run(rates: &[f64]) -> f64 {
     pulls
 }
 
+/// How long a run is on average that has gone on for so many pulls.
+pub fn expected_length(rates: &[f64], pulls: f64) -> f64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a count of pulls, never negative and never beyond the guarantee"
+    )]
+    let done = (pulls.max(0.0).round() as usize).min(rates.len());
+    pulls + average_run(&rates[done..])
+}
+
+/// Where the last of some stars was in a ten-pull, 1 to 10, when only their number is known. `run` has the chances of a
+/// run and how far it was before; without it every place is as likely as the others.
+pub fn last_of_ten(stars: usize, run: Option<(&[f64], f64)>) -> f64 {
+    const PLACES: usize = 10;
+    let stars = stars.clamp(1, PLACES);
+    let likely = run.and_then(|(rates, before)| {
+        // chance[n][last]: n stars so far, the last of them in this place; 0 when there was none.
+        let mut chance = vec![[0.0; PLACES + 1]; stars + 1];
+        chance[0][0] = 1.0;
+        for place in 1..=PLACES {
+            let so_far = std::mem::replace(&mut chance, vec![[0.0; PLACES + 1]; stars + 1]);
+            for (n, row) in so_far.iter().enumerate() {
+                for (last, here) in row.iter().enumerate().filter(|(_, here)| **here > 0.0) {
+                    let begun = if last == 0 { before } else { 0.0 };
+                    let rate = rate_after(rates, begun, place - 1 - last);
+                    chance[n][last] += here * (1.0 - rate);
+                    if n < stars {
+                        chance[n + 1][place] += here * rate;
+                    }
+                }
+            }
+        }
+        let all: f64 = chance[stars].iter().sum();
+        let places = (0u32..).map(f64::from).zip(&chance[stars]);
+        (all > 0.0).then(|| places.map(|(place, chance)| place * chance).sum::<f64>() / all)
+    });
+    likely.unwrap_or_else(|| {
+        let stars = f64::from(u32::try_from(stars).unwrap_or_default());
+        stars * 11.0 / (stars + 1.0)
+    })
+}
+
+/// The chance on the pull after `begun` and `more` pulls of a run.
+fn rate_after(rates: &[f64], begun: f64, more: usize) -> f64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a count of pulls, never negative and never beyond the guarantee"
+    )]
+    let begun = begun.max(0.0).round() as usize;
+    rates.get(begun + more).copied().unwrap_or(1.0)
+}
+
 /// The chance on every pull: `base` until soft pity, then rising by the same step each time, so that the average is
 /// `overall`. Without a soft pity it stays at `base` until the pull that is certain.
 fn curve(base: f64, overall: f64, soft: Option<u32>, hard: u32) -> Vec<f64> {
@@ -519,6 +573,42 @@ mod tests {
         assert!(luck(&rates, 90, 0).percentile < 1e-9);
         assert!((luck(&rates, 90, 90).percentile - 1.0).abs() < 1e-9);
         assert!(luck(&rates, 0, 0).percentile.is_finite());
+    }
+
+    #[test]
+    fn the_last_star_of_a_ten_pull_is_where_the_chances_put_it() {
+        let rates = odds(Game::Hk4e, Pool::Character).rates;
+        for before in [0usize, 40, 70, 78] {
+            // Every way ten pulls can go, one bit for each.
+            let mut sums = [[0.0; 2]; 11];
+            for ways in 0u32..1024 {
+                let (mut chance, mut age, mut last) = (1.0, before, 0);
+                for place in 1..=10u32 {
+                    let rate = rates.get(age).copied().unwrap_or(1.0);
+                    if ways & (1 << (place - 1)) == 0 {
+                        (chance, age) = (chance * (1.0 - rate), age + 1);
+                    } else {
+                        (chance, age, last) = (chance * rate, 0, place);
+                    }
+                }
+                let of = &mut sums[ways.count_ones() as usize];
+                of[0] += chance;
+                of[1] += chance * f64::from(last);
+            }
+            let start = f64::from(u32::try_from(before).unwrap());
+            for (stars, [all, places]) in sums.into_iter().enumerate().skip(1) {
+                let found = last_of_ten(stars, Some((&rates, start)));
+                assert!(
+                    (found - places / all).abs() < 1e-6,
+                    "{before} {stars}: {found}"
+                );
+            }
+        }
+        // In the middle when nothing is known, and at the end when they are all stars.
+        assert!((last_of_ten(1, None) - 5.5).abs() < 1e-12);
+        assert!((last_of_ten(10, None) - 10.0).abs() < 1e-12);
+        // Rows that cannot be do not make a strange number of it.
+        assert!((last_of_ten(1, Some((&rates, 500.0))) - 1.0).abs() < 1e-12);
     }
 
     #[test]

@@ -228,16 +228,16 @@ fn star_rail_keeps_a_warp_for_a_year_so_an_empty_list_proves_as_much() {
 
 #[test]
 fn a_silence_longer_than_pulls_are_kept_ends_what_a_source_shows() {
-    // A lost 5★ and five pulls in January 2024, six in June 2026, nothing between.
+    // A lost 5★ and five pulls in January 2024, four in June 2026, nothing between.
     let mut rows = pulls("301", day("2024-01-10"), 6, &[1]);
-    rows.extend(pulls("301", day("2026-06-10"), 6, &[]));
+    rows.extend(pulls("301", day("2026-06-10"), 4, &[]));
     let folder = Folder::new("silence-file");
     let db = folder.open();
     save_file(&db, rows.clone());
-    assert_eq!(state(&db, Pool::Character), (6, true, None));
+    assert_eq!(state(&db, Pool::Character), (4, true, None));
     let folder = Folder::new("silence-upgrade");
     old_file(&folder, 5, &rows);
-    assert_eq!(state(&folder.open(), Pool::Character), (6, true, None));
+    assert_eq!(state(&folder.open(), Pool::Character), (4, true, None));
     // Another wish shows that somebody refreshed in between.
     for on in [
         "2024-06-10",
@@ -251,7 +251,7 @@ fn a_silence_longer_than_pulls_are_kept_ends_what_a_source_shows() {
     let folder = Folder::new("no-silence");
     let db = folder.open();
     save_file(&db, rows);
-    assert_eq!(state(&db, Pool::Character), (11, false, Some(true)));
+    assert_eq!(state(&db, Pool::Character), (9, false, Some(true)));
 }
 
 #[test]

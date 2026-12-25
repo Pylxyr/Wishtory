@@ -2,7 +2,7 @@
 //! `src/lib/backend/types.gen.ts`.
 
 use crate::{
-    analysis::{Analysis, Outcome, PoolRun, ShownItem, Star, average},
+    analysis::{Analysis, Outcome, PoolRun, ShownItem, Star},
     clock,
     error::AppError,
     models::{Kind, Pool},
@@ -78,8 +78,14 @@ pub struct PoolPity {
     pub total: u32,
     pub five_stars: u32,
     pub four_stars: u32,
-    /// Average over the runs that are saved from their first pull to their last; null when there is none.
+    /// How many pulls a 5★ takes this person on average: the average of the runs that are saved from their first pull
+    /// to their last. As long as there is none, how many the open run will take on average by the published chances, so
+    /// 50 pulls without a 5★ give 76. Runs on both sides of a gap count by the length of their part. null when the
+    /// place of no pull in its run is known.
     pub avg_five_pity: Option<f64>,
+    /// How many runs that average is made of; with 0 it is the outlook for the open one.
+    pub avg_five_runs: u32,
+    /// Over whole runs only, from the tenth pull on that is known to be in its place.
     pub avg_four_pity: Option<f64>,
     /// Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left
     /// out of averages, and `guaranteed` is null until a later 5★ settles it.
@@ -164,9 +170,13 @@ pub struct FeaturedRecord {
     pub wins: u32,
     pub losses: u32,
     pub guaranteed: u32,
+    /// Lost ones that count nowhere above, because nobody knows whether they were owed: they could only be lost ones or
+    /// nothing, and would make every record look worse than it is. The first 5★ of most histories is one.
+    pub left_out: u32,
+    /// The last ones that are known to have followed each other, one that was left out included.
     #[cfg_attr(test, ts(inline))]
     pub streak: Option<Streak>,
-    /// Every decided 5★, oldest first.
+    /// Every 5★ that is counted above, oldest first.
     pub record: Vec<Outcome>,
 }
 
@@ -183,7 +193,9 @@ pub struct PoolInsight {
     pub rates: Vec<f64>,
     /// How many 5★ landed on pull 1, 2, … `hard_pity`. Only runs saved from their first pull to their last count.
     pub histogram: Vec<u32>,
+    /// Same meaning as in `PoolPity`, and to be compared with `expected_pity`.
     pub avg_five_pity: Option<f64>,
+    pub avg_five_runs: u32,
     /// Average pulls per 5★ by the published rates.
     pub expected_pity: f64,
     /// null with fewer than 50 pulls it can be measured on.
@@ -316,8 +328,9 @@ impl Analysis {
 
     /// The counters of the pools at `now` (UTC); see [`Analysis::counters`].
     pub fn pity(&self, now: i64) -> Vec<PoolPity> {
-        self.counters(now)
-            .map(|(run, odds)| PoolPity {
+        let pity_of = |(run, odds): (&PoolRun, &PoolOdds)| {
+            let (avg_five_pity, avg_five_runs) = run.average_five(odds);
+            PoolPity {
                 pool: run.pool,
                 label: run.label.clone(),
                 pity: run.pity,
@@ -333,8 +346,9 @@ impl Analysis {
                 total: run.total,
                 five_stars: small(run.fives.len()),
                 four_stars: small(run.fours.len()),
-                avg_five_pity: average(&run.fives),
-                avg_four_pity: average(&run.fours),
+                avg_five_pity,
+                avg_five_runs,
+                avg_four_pity: run.average_four(),
                 incomplete: run.incomplete,
                 complete_to: run.complete_to().map(clock::format),
                 recent_fives: newest(&run.fives, RECENT_FIVES)
@@ -343,8 +357,9 @@ impl Analysis {
                 recent_fours: newest(&run.fours, RECENT_FOURS)
                     .map(|s| self.four(s))
                     .collect(),
-            })
-            .collect()
+            }
+        };
+        self.counters(now).map(pity_of).collect()
     }
 
     /// Every 5★ or 4★ of one pool, oldest first.
@@ -507,6 +522,7 @@ impl Analysis {
         }
         let whole = || run.fives.iter().filter(|s| s.whole);
         let measured = run.longest_whole();
+        let (avg_five_pity, avg_five_runs) = run.average_five(odds);
         PoolInsight {
             pool: run.pool,
             label: run.label.clone(),
@@ -516,7 +532,8 @@ impl Analysis {
             soft_pity: odds.soft,
             rates: odds.rates.clone(),
             histogram,
-            avg_five_pity: average(&run.fives),
+            avg_five_pity,
+            avg_five_runs,
             expected_pity: odds.average_run(),
             luck: (measured.pulls >= LUCK_FROM)
                 .then(|| odds::luck(&odds.rates, measured.pulls, measured.fives)),
@@ -529,31 +546,38 @@ impl Analysis {
 
     fn featured_record(&self, run: &PoolRun, odds: &PoolOdds) -> Option<FeaturedRecord> {
         let now = odds.featured?;
-        let (mut chances, mut tosses) = (0.0, 0u32);
+        let (mut chances, mut tosses, mut left_out) = (0.0, 0u32, 0);
         let mut record = Vec::new();
         let mut streak: Option<Streak> = None;
         for star in &run.fives {
-            let pull = &self.pulls[star.pull];
-            let Some(outcome) = pull.outcome else {
+            if !star.was_open {
+                // Others may be missing before it.
+                streak = None;
+            }
+            let Some(outcome) = star.outcome else {
+                streak = None;
                 continue;
             };
-            record.push(outcome);
             let kind = match outcome {
-                Outcome::Win => StreakKind::Win,
-                Outcome::Loss => StreakKind::Loss,
-                Outcome::Guaranteed => continue, // nothing was left to chance
+                Outcome::Win => Some(StreakKind::Win),
+                Outcome::Loss => Some(StreakKind::Loss),
+                Outcome::Guaranteed => None, // nothing was left to chance
             };
-            chances += odds
-                .featured_at(clock::parse(&pull.time), self.timezone)
-                .unwrap_or(now);
-            tosses += 1;
-            streak = Some(match streak {
-                Some(streak) if streak.kind == kind => Streak {
-                    kind,
-                    length: streak.length + 1,
-                },
-                _ => Streak { kind, length: 1 },
-            });
+            if let Some(kind) = kind {
+                let before = streak.filter(|streak| streak.kind == kind);
+                let length = before.map_or(0, |streak| streak.length) + 1;
+                streak = Some(Streak { kind, length });
+            }
+            if !star.was_open {
+                left_out += 1;
+                continue;
+            }
+            record.push(outcome);
+            if kind.is_some() {
+                let at = clock::parse(&self.pulls[star.pull].time);
+                chances += odds.featured_at(at, self.timezone).unwrap_or(now);
+                tosses += 1;
+            }
         }
         let count = |outcome| small(record.iter().filter(|o| **o == outcome).count());
         Some(FeaturedRecord {
@@ -566,6 +590,7 @@ impl Analysis {
             wins: count(Outcome::Win),
             losses: count(Outcome::Loss),
             guaranteed: count(Outcome::Guaranteed),
+            left_out,
             streak,
             record,
         })
