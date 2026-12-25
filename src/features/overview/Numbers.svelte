@@ -65,13 +65,12 @@
 
 <style>
   /* Every pool has the room that most of them need, so the dial and the field stay where they are when another one comes. */
-  .numbers { --headline: var(--size-h2); --soft: 1rem; --last: 5.15rem; --wide: minmax(0, 20.5rem); display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
+  .numbers { --headline: var(--size-h2); --soft: 1rem; --last: 5.15rem; display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
   /* The dial takes the height its words leave, up to the size it has on this stage. */
   .dial { container-type: size; display: grid; place-items: center; }
   .dial > div { width: min(100cqw, 100cqh); }
   .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
   .says { display: grid; align-content: center; justify-items: center; gap: var(--space-1); min-height: calc(1.25 * var(--headline) + var(--space-1) + 1.5 * var(--soft)); }
-  .aside { --wide: auto; }
   .aside .says { min-height: 0; }
   .says p :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
   /* Sentences begin at one edge, all of them together under the middle of the dial. */
@@ -111,7 +110,7 @@
   @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container style(--under: 1) {
-    .numbers { grid-template: auto / minmax(0, var(--dial)) var(--wide); justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
+    .numbers { grid-template: auto / minmax(0, var(--dial)) minmax(0, 20.5rem); justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
     .row, .fours, .key, .marks { justify-content: start; }

@@ -682,7 +682,7 @@ for (const [width, height] of [[1440, 900], [960, 1008]]) {
   });
 
 }
-for (const [width, height] of [[1366, 768], [1440, 900], [960, 1008]]) {
+for (const [width, height] of [[1100, 760], [1366, 768], [1440, 900], [960, 1008]]) {
   check(`the dial and the pulls saved stay where they are when the pool changes, in ${width} by ${height}`, { width, height, still: true, mock: NOTE_PLACES }, async (page) => {
     for (const game of ['Genshin Impact', 'Honkai: Star Rail', 'Zenless Zone Zero']) {
       await page.getByRole('button', { name: game }).click();

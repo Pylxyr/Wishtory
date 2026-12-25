@@ -43,11 +43,11 @@
   /* A tab is as wide as its place in the strip, whatever comes to stand in it (see `.strip` in `Overview`): nobody clicks on a tab
      that moves away. What finds no room goes to a second line, and that one is not shown: the faces first, which stand on the stage
      as well, then the time where something else tells how it is with the pool. Nothing is ever shown in part. */
-  .pool { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 1rem var(--tab-inner, var(--space-3)); min-width: 0; height: max(var(--size, 3rem), 2.5rem); overflow: clip; }
-  .known { display: flex; align-items: center; gap: inherit; height: 100%; }
+  .pool { display: flex; flex: 1; flex-wrap: wrap; align-items: center; column-gap: var(--tab-inner, var(--space-3)); min-width: 0; height: max(var(--size, 3rem), 2.5rem); overflow: clip; }
+  .known { display: flex; align-items: center; column-gap: inherit; height: 100%; }
   .dial { flex: none; width: var(--size, 3rem); height: var(--size, 3rem); border-radius: 50%; overflow: hidden; }
   .words { display: grid; gap: 0.125rem; color: var(--text); line-height: 1.25; white-space: nowrap; }
-  .facts { display: flex; flex-wrap: wrap; gap: 1rem var(--space-3); height: 1.25em; overflow: clip; font-size: var(--size-small); }
+  .facts { display: flex; flex-wrap: wrap; column-gap: var(--space-3); height: 1.25em; overflow: clip; font-size: var(--size-small); }
   .gold { font-weight: 600; }
   .when { color: var(--muted); }
   .faces { display: flex; gap: var(--space-1); }
