@@ -63,12 +63,16 @@ fn refresh(db: &Db, now: i64, pulls: Vec<Pull>, lists: &[&str]) {
 const ALL: [&str; 5] = ["301", "302", "200", "500", "100"];
 
 fn run(db: &Db, pool: Pool) -> PoolRun {
+    run_of(db, Game::Hk4e, pool)
+}
+
+fn run_of(db: &Db, game: Game, pool: Pool) -> PoolRun {
     let data = GameData {
         names: &db.names(),
         banners: &BannerSet::bundled(),
         rules: &RuleSet::bundled(),
     };
-    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    let account = db.load(game, UID).unwrap().unwrap();
     Analysis::new(account, data).run(pool).unwrap().clone()
 }
 
@@ -93,7 +97,8 @@ fn a_counter_does_not_run_across_the_time_between_two_sources() {
     assert!(run(&db, Pool::Character).incomplete);
     // Another tool has the time between, and a 5★ in it.
     let mut between = early[35..].to_vec();
-    between.extend(pulls("301", day("2025-07-10"), 60, &[45]));
+    between.extend(pulls("301", day("2025-06-10"), 60, &[45]));
+    between.extend(pulls("200", day("2025-10-10"), 1, &[]));
     between.extend(late[..5].to_vec());
     save_file(&db, between);
     assert_eq!(state(&db, Pool::Character), (35, false, Some(true)));
@@ -126,6 +131,162 @@ fn two_refreshes_further_apart_than_the_server_remembers_leave_a_gap() {
         &ALL,
     );
     assert_eq!(state(&db, Pool::Character), (40, true, None));
+}
+
+/// A refresh as Star Rail's server answers it: every list was read to its end.
+fn star_rail(db: &Db, now: i64, pulls: Vec<Pull>) {
+    const LISTS: [&str; 6] = ["11", "12", "21", "22", "1", "2"];
+    let mut marks = SyncMarks::new();
+    for pull in &pulls {
+        marks.insert(pull.gacha_type.clone(), pull.id.clone());
+    }
+    let empty = LISTS.iter().filter(|list| !marks.contains_key(**list));
+    let empty = empty.map(ToString::to_string).collect();
+    let download = Download {
+        empty,
+        read_at: now - 8 * 3_600,
+        ..Download::of(db, of_star_rail(pulls), &marks)
+    };
+    db.save_download(&download).unwrap();
+}
+
+fn of_star_rail(pulls: Vec<Pull>) -> AccountPulls {
+    AccountPulls {
+        game: Game::Hkrpg,
+        uid: UID.into(),
+        tz: 8,
+        pulls,
+    }
+}
+
+/// Warps of Star Rail, with a 5★ of the loss pool for each number in `fives`.
+fn warps(wish: &str, from: i64, count: usize, fives: &[usize]) -> Vec<Pull> {
+    let mut warps = pulls(wish, from, count, fives);
+    for warp in &mut warps {
+        warp.game = "hkrpg".into();
+        let (name, kind) = match warp.rank_type {
+            5 if wish == "12" => ("Time Waits for No One", "Light Cone"),
+            5 => ("Himeko", "Character"),
+            4 => ("Arlan", "Character"),
+            _ => ("Arrows", "Light Cone"),
+        };
+        (warp.name, warp.item_type) = (name.into(), kind.into());
+    }
+    warps
+}
+
+fn star_rail_state(db: &Db, pool: Pool) -> (u32, bool, Option<bool>) {
+    let run = run_of(db, Game::Hkrpg, pool);
+    (run.pity, run.at_least, run.guaranteed)
+}
+
+#[test]
+fn a_warp_that_is_kept_longer_shows_nothing_about_the_others() {
+    // 30 warps after a lost one, then more than a year without a refresh. The collaboration is kept for two years, so one
+    // of its warps is still there. What came in October 2025 on the other warps is not.
+    let early = warps("11", day("2025-09-10"), 31, &[1]);
+    let collab = warps("21", day("2025-07-20"), 1, &[]);
+    let late = warps("11", day("2026-12-10"), 20, &[]);
+    let folder = Folder::new("collab-refresh");
+    let db = folder.open();
+    let first = [collab.clone(), early.clone()].concat();
+    star_rail(&db, day("2025-09-20"), first);
+    star_rail(
+        &db,
+        day("2026-12-20"),
+        [collab.clone(), late.clone()].concat(),
+    );
+    assert_eq!(star_rail_state(&db, Pool::Character), (20, true, None));
+
+    // The same out of a file of another tool that asked the server for everything.
+    let folder = Folder::new("collab-file");
+    let db = folder.open();
+    db.merge_many(&[of_star_rail(early)]).unwrap();
+    let standard = warps("1", day("2026-01-05"), 1, &[]);
+    let between = warps("1", day("2026-07-01"), 1, &[]);
+    let file = [collab, standard, between, late].concat();
+    db.merge_many(&[of_star_rail(file)]).unwrap();
+    assert_eq!(star_rail_state(&db, Pool::Character), (20, true, None));
+}
+
+#[test]
+fn star_rail_keeps_a_warp_for_a_year_so_an_empty_list_proves_as_much() {
+    let folder = Folder::new("quiet");
+    let db = folder.open();
+    let cones = warps("12", day("2025-11-10"), 31, &[1]);
+    star_rail(&db, day("2026-04-10"), cones);
+    assert_eq!(star_rail_state(&db, Pool::Weapon), (30, false, Some(true)));
+    // More than 180 days later, and only other warps since.
+    let other = warps("11", day("2026-12-01"), 5, &[]);
+    star_rail(&db, day("2026-12-10"), other);
+    assert_eq!(star_rail_state(&db, Pool::Weapon), (30, false, Some(true)));
+    // More than a year later nobody knows.
+    let other = warps("11", day("2028-01-01"), 5, &[]);
+    star_rail(&db, day("2028-01-10"), other);
+    assert_eq!(star_rail_state(&db, Pool::Weapon), (0, true, None));
+}
+
+#[test]
+fn a_silence_longer_than_pulls_are_kept_ends_what_a_source_shows() {
+    // A lost 5★ and five pulls in January 2024, six in June 2026, nothing between.
+    let mut rows = pulls("301", day("2024-01-10"), 6, &[1]);
+    rows.extend(pulls("301", day("2026-06-10"), 6, &[]));
+    let folder = Folder::new("silence-file");
+    let db = folder.open();
+    save_file(&db, rows.clone());
+    assert_eq!(state(&db, Pool::Character), (6, true, None));
+    let folder = Folder::new("silence-upgrade");
+    old_file(&folder, 5, &rows);
+    assert_eq!(state(&folder.open(), Pool::Character), (6, true, None));
+    // Another wish shows that somebody refreshed in between.
+    for on in [
+        "2024-06-10",
+        "2024-11-10",
+        "2025-04-10",
+        "2025-09-10",
+        "2026-02-10",
+    ] {
+        rows.extend(pulls("200", day(on), 1, &[]));
+    }
+    let folder = Folder::new("no-silence");
+    let db = folder.open();
+    save_file(&db, rows);
+    assert_eq!(state(&db, Pool::Character), (11, false, Some(true)));
+}
+
+#[test]
+fn a_stretch_ends_when_the_server_was_asked_and_not_later() {
+    let folder = Folder::new("until");
+    let db = folder.open();
+    let few = pulls("301", day("2026-06-10"), 5, &[1]);
+    refresh(&db, day("2026-06-20"), few, &ALL);
+    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    assert_eq!(account.coverage.len(), ALL.len());
+    // The last two hours are left out: a pull does not show up in the list at once.
+    let until = day("2026-06-20") - 7_200;
+    assert!(account.coverage.iter().all(|stretch| stretch.to == until));
+}
+
+#[test]
+fn a_wish_that_was_read_in_part_is_known_from_there_on() {
+    let folder = Folder::new("in-part");
+    let db = folder.open();
+    let early = pulls("301", day("2026-05-10"), 40, &[5]);
+    refresh(&db, day("2026-06-01"), early, &ALL);
+    // Of 60 newer pulls the 20 newest came, with a 5★ among them that ended a run of nobody knows how many.
+    let newest = pulls("301", day("2026-06-10"), 60, &[45])[40..].to_vec();
+    let from = clock::parse(&newest[0].time).unwrap();
+    let [account] = file(UID, 8, newest);
+    let download = Download {
+        parts: vec![("301".into(), from)],
+        read_at: day("2026-06-20") - 8 * 3_600,
+        ..Download::of(&db, account, &SyncMarks::new())
+    };
+    db.save_download(&download).unwrap();
+    assert_eq!(state(&db, Pool::Character), (15, false, Some(true)));
+    // Another pull of the second of the oldest one may be missing.
+    let fives = run(&db, Pool::Character).fives;
+    assert_eq!((fives[1].pity, fives[1].whole), (4, false));
 }
 
 #[test]

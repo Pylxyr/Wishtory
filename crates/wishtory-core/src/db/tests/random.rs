@@ -23,7 +23,7 @@ use super::*;
 use crate::{
     analysis::{Analysis, GameData},
     catalog::BannerSet,
-    models::is_rerun_gacha_type,
+    models::{Pool, is_rerun_gacha_type},
     rules::RuleSet,
     uigf,
 };
@@ -37,6 +37,9 @@ use std::{
     },
 };
 use world::{Counter, DAY, LEARNED, Made, Random, TODAY, WORLDS, World, bundled};
+
+/// Star Rail's post about how long it keeps warps.
+static SAID_SO: LazyLock<i64> = LazyLock::new(|| clock::parse("2026-08-26 00:00:00").unwrap());
 
 /// From one moment to another, both included. Every pull of a second is in it or none.
 type Span = (i64, i64);
@@ -94,7 +97,7 @@ enum Step {
 struct Case {
     world: usize,
     uid: &'static str,
-    /// How long the game's server keeps a pull.
+    /// How long the game's server keeps a pull, as long as nothing official says how long.
     keeps: i64,
     made: Vec<Made>,
     /// With the moment of each, on the server's clock.
@@ -135,6 +138,20 @@ impl Case {
         case
     }
 
+    /// What the server still has at some moment. Star Rail keeps the collaboration twice as long as the rest.
+    fn listed(&self, at: i64) -> Vec<Made> {
+        let world = &WORLDS[self.world];
+        let is_there = |m: &&Made| {
+            let kept = match world.game.pool(m.wish) {
+                _ if world.game != Game::Hkrpg || at < *SAID_SO => self.keeps,
+                Some(Pool::Collab | Pool::CollabWeapon) => 730 * DAY,
+                _ => 365 * DAY,
+            };
+            (at - kept..=at).contains(&m.at)
+        };
+        self.made.iter().filter(is_there).copied().collect()
+    }
+
     fn step(&self, random: &mut Random, from: i64, at: i64) -> Step {
         let world = &WORLDS[self.world];
         let is_genshin = world.game == Game::Hk4e;
@@ -155,7 +172,7 @@ impl Case {
                 tool: tool(random, world, world.game.server_zone(self.uid)),
             },
             45..73 => {
-                let listed = part(&self.made, (at - self.keeps, at));
+                let listed = self.listed(at);
                 let unreadable = random.chance(10) && !listed.is_empty();
                 Step::Refresh {
                     full: random.chance(20),
@@ -552,7 +569,7 @@ impl<'a> Play<'a> {
         fails: Option<usize>,
         unreadable: Option<i64>,
     ) -> Download {
-        let listed = part(&self.case.made, (at - self.case.keeps, at));
+        let listed = self.case.listed(at);
         self.whose
             .download(self.db(), &listed, at, full, fails, unreadable)
     }
@@ -852,8 +869,7 @@ impl<'a> Play<'a> {
                     && !known.channelled.contains(&m.id)
             })
             || known.left_out.iter().any(|id| !known.seen.contains(id))
-            || (first > 0
-                && world.game.pool(made[first].wish) == Some(crate::models::Pool::Beginner));
+            || (first > 0 && world.game.pool(made[first].wish) == Some(Pool::Beginner));
         if is_misled {
             self.compared.1 += 1;
             return Ok(());

@@ -116,7 +116,12 @@ fn auth_errors_are_recognised() {
 
 #[test]
 fn pagination_rejects_repeated_or_missing_cursors_instead_of_calling_them_complete() {
-    assert_eq!(next_cursor(&page((1..=19).rev()), "0").unwrap(), None);
+    // A short page can be one that was cut off.
+    assert_eq!(
+        next_cursor(&page((1..=19).rev()), "0").unwrap(),
+        Some("1".into())
+    );
+    assert_eq!(next_cursor(&[], "1").unwrap(), None);
     assert_eq!(
         next_cursor(&page((20..=39).rev()), "0").unwrap(),
         Some("20".into())
@@ -292,6 +297,16 @@ struct Pretend {
     garbled: Vec<&'static str>,
     /// A rank nobody can read, for this id.
     unreadable: Option<u64>,
+    /// For so many answers about a wish, records with a lower id than this do not come.
+    hides: Vec<(&'static str, usize, u64)>,
+    /// After so many answers about a wish something is in the way.
+    breaks: Option<(&'static str, usize)>,
+    /// Another UID than that of the account, for this id.
+    of_another: Option<(u64, &'static str)>,
+    /// A wish type that is answered without a history, and without an error.
+    without_data: Option<&'static str>,
+    /// When the answers are sent, if not at [`DATE`].
+    date: Option<&'static str>,
 }
 
 fn answer(pretend: &mut Pretend, query: &str) -> String {
@@ -306,15 +321,35 @@ fn answer(pretend: &mut Pretend, query: &str) -> String {
     if let Some((_, message)) = pretend.refuse.iter().find(|(wish, _)| *wish == channel) {
         return serde_json::json!({"retcode": -1, "message": message, "data": null}).to_string();
     }
+    if pretend.without_data == Some(channel) {
+        return r#"{"retcode": 0, "message": "OK", "data": null}"#.into();
+    }
     if pretend.garbled.contains(&channel) {
         return "<html>Sign in to this network</html>".into();
+    }
+    if let Some((wish, answers)) = &mut pretend.breaks
+        && *wish == channel
+    {
+        if *answers == 0 {
+            return r#"{"retcode": -1, "message": "system busy", "data": null}"#.into();
+        }
+        *answers -= 1;
+    }
+    let mut from = 0;
+    if let Some((_, answers, lowest)) = pretend.hides.iter_mut().find(|h| h.0 == channel)
+        && *answers > 0
+    {
+        *answers -= 1;
+        from = *lowest;
     }
     let end: u64 = q["end_id"].parse().unwrap();
     let mut found: Vec<&Record> = pretend
         .records
         .iter()
         .filter(|(wish, id, _)| {
-            (*wish == channel || (*wish == "400" && channel == "301")) && (end == 0 || *id < end)
+            (*wish == channel || (*wish == "400" && channel == "301"))
+                && (end == 0 || *id < end)
+                && *id >= from
         })
         .collect();
     found.sort_by_key(|(_, id, _)| std::cmp::Reverse(*id));
@@ -323,8 +358,10 @@ fn answer(pretend: &mut Pretend, query: &str) -> String {
         .take(PAGE_SIZE)
         .map(|(wish, id, name)| {
             let rank = if pretend.unreadable == Some(*id) { "x" } else { "3" };
+            let of_another = pretend.of_another.filter(|(other, _)| other == id);
+            let uid = of_another.map_or("800000009", |(_, uid)| uid);
             serde_json::json!({
-                "uid": "800000009", "gacha_type": wish, "item_id": "", "count": "1", "name": name, "lang": q["lang"],
+                "uid": uid, "gacha_type": wish, "item_id": "", "count": "1", "name": name, "lang": q["lang"],
                 "item_type": "Weapon", "rank_type": rank, "id": id.to_string(),
                 "time": clock::format(1_700_000_000 + i64::try_from(*id).unwrap())
             })
@@ -332,6 +369,9 @@ fn answer(pretend: &mut Pretend, query: &str) -> String {
         .collect();
     serde_json::json!({"retcode": 0, "message": "OK", "data": {"list": list, "region_time_zone": 8}}).to_string()
 }
+
+/// When every answer is sent: an hour after the first second a pull can have here.
+const DATE: &str = "Tue, 14 Nov 2023 23:13:20 GMT";
 
 async fn serve(pretend: Pretend) -> (Server, Arc<Mutex<Pretend>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -356,8 +396,9 @@ async fn serve(pretend: Pretend) -> (Server, Arc<Mutex<Pretend>>) {
                 .map_or("", |(_, query)| query)
                 .to_owned();
             let body = answer(&mut state.lock().unwrap(), &query);
+            let date = state.lock().unwrap().date.unwrap_or(DATE);
             let head = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ndate: {date}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len()
             );
             let _ = stream.write_all((head + &body).as_bytes()).await;
@@ -379,8 +420,13 @@ const LINK: &str =
     "https://gs.hoyoverse.com/log?authkey=secretkey123&game_biz=hk4e_global&region=os_asia&lang=ja";
 
 async fn read(server: &Server, marks: SyncMarks) -> Result<Fetched, AppError> {
+    let still_kept = SyncMarks::new();
+    read_knowing(server, Known { marks, still_kept }).await
+}
+
+async fn read_knowing(server: &Server, known: Known) -> Result<Fetched, AppError> {
     let link = Link::parse(Game::Hk4e, LINK).unwrap();
-    read_all(server, Game::Hk4e, &link, &|_, _| {}, &|_| marks.clone()).await
+    read_all(server, Game::Hk4e, &link, &|_, _| {}, &|_, _| known.clone()).await
 }
 
 fn weapons(ids: std::ops::RangeInclusive<u64>) -> Vec<Record> {
@@ -412,7 +458,8 @@ async fn a_download_reads_every_page_and_marks_how_far_each_wish_is_complete() {
         done.marks,
         SyncMarks::from([("302".into(), "45".into()), ("301".into(), "101".into())])
     );
-    assert_eq!(asked_of(&state, "302"), 3);
+    // Three pages with pulls, and one that shows that there are no more.
+    assert_eq!(asked_of(&state, "302"), 4);
     assert!(
         state
             .lock()
@@ -426,7 +473,192 @@ async fn a_download_reads_every_page_and_marks_how_far_each_wish_is_complete() {
     // The next one stops at the page that reaches the mark.
     let again = read(&server, done.marks).await.unwrap();
     assert_eq!(again.pulls.len(), 22);
-    assert_eq!(asked_of(&state, "302"), 4);
+    assert_eq!(asked_of(&state, "302"), 5);
+}
+
+fn database(tag: &str) -> (std::path::PathBuf, Db) {
+    let folder = std::env::temp_dir().join(format!("wishtory-fetch-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let db = Db::open(&folder.join("wishtory.db")).unwrap();
+    (folder, db)
+}
+
+/// A refresh as the app does it. Returns the warning.
+async fn refresh(server: &Server, db: &Db, full: bool) -> Option<String> {
+    let link = Link::parse(Game::Hk4e, LINK).unwrap();
+    let known = |uid: &str, now: i64| Known::of(db, (Game::Hk4e, uid), now, full);
+    let fetched = read_all(server, Game::Hk4e, &link, &|_, _| {}, &known)
+        .await
+        .unwrap();
+    let warning = fetched.warning.clone();
+    let download = fetched.into_download(Game::Hk4e, db.begin_download());
+    db.save_download(&download).unwrap();
+    warning
+}
+
+fn saved(db: &Db) -> usize {
+    db.pulls_for("hk4e", "800000009").unwrap().len()
+}
+
+#[tokio::test]
+async fn a_page_that_is_too_short_is_not_the_end_of_the_list() {
+    // The first answer has ten records, and the list goes on behind them.
+    let (server, state) = serve(Pretend {
+        records: weapons(1..=60),
+        hides: vec![("302", 1, 51)],
+        ..Pretend::default()
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    assert_eq!((done.pulls.len(), done.warning), (60, None));
+    // Ten, twenty, twenty, ten, and the one with nothing on it.
+    assert_eq!(asked_of(&state, "302"), 5);
+}
+
+#[tokio::test]
+async fn a_list_that_ends_above_a_pull_it_must_have_is_read_again() {
+    let (server, state) = serve(Pretend {
+        records: weapons(1..=45),
+        ..Pretend::default()
+    })
+    .await;
+    let (folder, db) = database("short");
+    assert_eq!(refresh(&server, &db, false).await, None);
+    let mark = db.sync_marks(Game::Hk4e, "800000009").unwrap();
+    // 115 pulls later the server shows only the ten newest, once.
+    state.lock().unwrap().records = weapons(1..=160);
+    state.lock().unwrap().hides = vec![("302", 2, 151)];
+    assert_eq!(refresh(&server, &db, false).await, None);
+    assert_eq!(saved(&db), 160);
+    assert_ne!(db.sync_marks(Game::Hk4e, "800000009").unwrap(), mark);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test]
+async fn a_list_that_stays_too_short_is_saved_and_not_called_complete() {
+    for (tag, lowest, comes) in [("cut", 151, 10), ("empty", 1_000, 0)] {
+        let mut records = weapons(1..=45);
+        records.push(("301", 500, "Slingshot"));
+        let (server, state) = serve(Pretend {
+            records,
+            ..Pretend::default()
+        })
+        .await;
+        let (folder, db) = database(tag);
+        assert_eq!(refresh(&server, &db, false).await, None);
+        let mark = db.sync_marks(Game::Hk4e, "800000009").unwrap();
+        state.lock().unwrap().records.extend(weapons(46..=160));
+        state.lock().unwrap().hides = vec![("302", 100, lowest)];
+        for full in [false, true] {
+            let warning = refresh(&server, &db, full).await.unwrap();
+            assert!(
+                warning.starts_with("The server's list of Weapon Event Wish ended too early"),
+                "{warning}"
+            );
+            assert_eq!(saved(&db), 46 + comes, "{tag}");
+            assert_eq!(
+                db.sync_marks(Game::Hk4e, "800000009").unwrap()["302"],
+                mark["302"]
+            );
+        }
+        // What it leaves out is there the next time, and nothing is left to say.
+        state.lock().unwrap().hides.clear();
+        assert_eq!(refresh(&server, &db, false).await, None);
+        assert_eq!(saved(&db), 161, "{tag}");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_ends_where_the_server_has_forgotten_the_rest_is_complete() {
+    let (server, state) = serve(Pretend {
+        records: weapons(1..=45),
+        ..Pretend::default()
+    })
+    .await;
+    let (folder, db) = database("forgotten");
+    assert_eq!(refresh(&server, &db, false).await, None);
+    // Seven months later. By the clock of this PC everything here is years old, which must not matter.
+    let later = 210 * 86_400;
+    state.lock().unwrap().records = weapons(later..=later + 9);
+    state.lock().unwrap().date = Some("Wed, 12 Jun 2024 23:13:20 GMT");
+    assert_eq!(refresh(&server, &db, false).await, None);
+    assert_eq!(saved(&db), 55);
+    let mark = db.sync_marks(Game::Hk4e, "800000009").unwrap()["302"].clone();
+    assert_eq!(mark, (later + 9).to_string());
+    drop(db);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test]
+async fn what_came_before_a_wish_broke_off_is_saved() {
+    let mut records = weapons(1..=60);
+    records.push(("200", 100, "Slingshot"));
+    let (server, state) = serve(Pretend {
+        records,
+        breaks: Some(("302", 2)),
+        ..Pretend::default()
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    assert_eq!(done.pulls.len(), 41);
+    assert_eq!(done.marks, SyncMarks::from([("200".into(), "100".into())]));
+    // From the 21st pull on everything is there. That one is the last that came, so others of its second may be missing.
+    assert_eq!(done.parts, [("302".to_owned(), 1_700_000_021)]);
+    assert!(!done.empty.contains(&"302".to_owned()));
+    let warning = done.warning.unwrap();
+    assert!(
+        warning.starts_with("Weapon Event Wish could be read only in part. "),
+        "{warning}"
+    );
+    // The next one reads all of it.
+    state.lock().unwrap().breaks = None;
+    let (folder, db) = database("part");
+    assert_eq!(refresh(&server, &db, false).await, None);
+    assert_eq!(saved(&db), 61);
+    drop(db);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test]
+async fn a_record_of_nobody_or_of_somebody_else_does_not_decide_whose_history_it_is() {
+    // The newest record without a name, and one in the middle.
+    for (id, other) in [(5, ""), (3, ""), (3, "800000001")] {
+        let (server, _) = serve(Pretend {
+            records: weapons(1..=5),
+            of_another: Some((id, other)),
+            ..Pretend::default()
+        })
+        .await;
+        let done = read(&server, SyncMarks::new()).await.unwrap();
+        let account = (done.uid.as_str(), done.pulls.len());
+        assert_eq!(account, ("800000009", 4), "{id} {other}");
+        assert!(done.marks.is_empty(), "the wish is not complete");
+        assert_eq!(done.gaps.len(), 1);
+        assert!(done.warning.unwrap().contains("1 pull could not be read"));
+    }
+}
+
+#[tokio::test]
+async fn an_answer_without_a_history_is_told_in_whole_sentences() {
+    let (server, _) = serve(Pretend {
+        records: weapons(1..=5),
+        without_data: Some("301"),
+        ..Pretend::default()
+    })
+    .await;
+    let warning = read(&server, SyncMarks::new())
+        .await
+        .unwrap()
+        .warning
+        .unwrap();
+    assert_eq!(
+        warning,
+        "Character Event Wish could not be read. The server returned an error: the answer had no history in it. Everything else was saved."
+    );
 }
 
 #[tokio::test]
@@ -437,10 +669,7 @@ async fn pulls_known_only_from_a_file_do_not_end_a_download_early() {
         ..Pretend::default()
     })
     .await;
-    let folder = std::env::temp_dir().join(format!("wishtory-fetch-d7-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let db = crate::db::Db::open(&folder.join("wishtory.db")).unwrap();
+    let (folder, db) = database("file");
     let download = async || {
         read(&server, db.sync_marks(Game::Hk4e, "800000009").unwrap())
             .await
@@ -512,9 +741,11 @@ async fn a_rerun_channel_is_not_read_when_the_ordinary_one_could_not_be() {
     .await;
     let link = LINK.replace("hk4e", "nap");
     let link = Link::parse(Game::Nap, &link).unwrap();
-    let done = read_all(&server, Game::Nap, &link, &|_, _| {}, &|_| SyncMarks::new())
-        .await
-        .unwrap();
+    let done = read_all(&server, Game::Nap, &link, &|_, _| {}, &|_, _| {
+        Known::default()
+    })
+    .await
+    .unwrap();
     let mut saved: Vec<&str> = done.pulls.iter().map(|p| p.gacha_type.as_str()).collect();
     saved.sort_unstable();
     assert_eq!(saved, ["1", "103"]);
@@ -538,7 +769,8 @@ async fn a_key_that_expires_half_way_ends_the_download_and_names_what_is_missing
     let asked: Vec<usize> = ["301", "302", "200", "500", "100"]
         .map(|wish| asked_of(&state, wish))
         .into();
-    assert_eq!(asked.iter().sum::<usize>(), 2, "{asked:?}");
+    // Twice for the first wish: a list ends with a page that has nothing on it.
+    assert_eq!(asked.iter().sum::<usize>(), 3, "{asked:?}");
     let warning = done.warning.unwrap();
     for pool in &Game::Hk4e.pools()[1..] {
         assert!(warning.contains(pool.name), "{warning}");
@@ -586,6 +818,8 @@ fn the_servers_words_are_shown_without_the_key_and_not_at_any_length() {
         "bad key 9fJ2kQ0zAa&#43;keyPart7&#x2F;123==",
         "bad key 9fJ2kQ0zAa keyPart7/123==",
         "bad key 9fJ2kQ0zAa...",
+        "bad key 9fJ2kQ0z...",
+        "bad key ...J2kQ0zAa+ke",
     ] {
         assert_eq!(quoted(repeats), None, "{repeats}");
     }
@@ -648,7 +882,14 @@ async fn an_expired_link_is_reported_as_one() {
 async fn a_cancelled_download_returns_nothing() {
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let result = fetch_all(Game::Hk4e, LINK, &|_, _| {}, &|_| SyncMarks::new(), &cancel).await;
+    let result = fetch_all(
+        Game::Hk4e,
+        LINK,
+        &|_, _| {},
+        &|_, _| Known::default(),
+        &cancel,
+    )
+    .await;
     assert!(matches!(result, Err(AppError::Cancelled)));
 }
 
@@ -666,7 +907,7 @@ async fn a_download_can_be_stopped_while_it_runs() {
             cancel.cancel();
         }
     };
-    let known = |_: &str| SyncMarks::new();
+    let known = |_: &str, _: i64| Known::default();
     let result = read_until_cancelled(&server, Game::Hk4e, &link, &report, &known, &cancel).await;
     assert!(matches!(result, Err(AppError::Cancelled)));
     let pages = asked_of(&state, "302");
@@ -689,9 +930,11 @@ async fn progress_names_the_wish_and_counts_across_all_of_them() {
         assert!(!message.contains("secretkey123"));
         lines.lock().unwrap().push(progress.unwrap());
     };
-    read_all(&server, Game::Hk4e, &link, &report, &|_| SyncMarks::new())
-        .await
-        .unwrap();
+    read_all(&server, Game::Hk4e, &link, &report, &|_, _| {
+        Known::default()
+    })
+    .await
+    .unwrap();
     let lines = lines.into_inner().unwrap();
     assert_eq!(
         (lines[0].pool_index, lines[0].pool_count, lines[0].pulls),

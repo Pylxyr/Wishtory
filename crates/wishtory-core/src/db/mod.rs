@@ -410,6 +410,7 @@ impl Db {
             marks: SyncMarks::new(),
             empty: Vec::new(),
             gaps: Vec::new(),
+            parts: Vec::new(),
             read_at: clock::utc_now(),
             began: self.begin_download(),
         };
@@ -506,6 +507,16 @@ impl Db {
         )?;
         let rows = query.query_map(params![game.as_str(), uid], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The oldest id of each wish type that came from the server and that it must still have, at a moment in seconds of
+    /// UTC.
+    pub fn still_kept(&self, game: Game, uid: &str, now: i64) -> Result<SyncMarks, AppError> {
+        let conn = self.reader();
+        let Some((account, zone)) = stored::account_of(&conn, game, uid)? else {
+            return Ok(SyncMarks::new());
+        };
+        coverage::still_kept(&conn, (account, game), now + i64::from(zone) * 3_600)
     }
 
     // ---- Accounts ----

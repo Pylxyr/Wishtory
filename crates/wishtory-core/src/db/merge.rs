@@ -45,7 +45,9 @@ pub struct Download {
     pub empty: Vec<String>,
     /// The wish types that were read except for single records, and the moment of each, in seconds on the server's clock.
     pub gaps: Vec<(String, i64)>,
-    /// When it was read, in seconds of UTC.
+    /// The wish types that were read only from now back to this moment, in seconds on the server's clock.
+    pub parts: Vec<(String, i64)>,
+    /// When the first of it was read, in seconds of UTC.
     pub read_at: i64,
     /// From before the first look at what is saved; see [`super::Db::begin_download`].
     pub began: Ticket,
@@ -60,6 +62,7 @@ impl Download {
             marks: marks.clone(),
             empty: Vec::new(),
             gaps: Vec::new(),
+            parts: Vec::new(),
             read_at: clock::utc_now(),
             began: db.begin_download(),
         }

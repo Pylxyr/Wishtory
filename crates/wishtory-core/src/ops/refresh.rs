@@ -1,10 +1,10 @@
 //! Downloading a history and saving it.
 
 use crate::{
-    authkey, clock,
-    db::{AccountPulls, Db, Download, SyncMarks, Ticket},
+    authkey,
+    db::{AccountPulls, Db, Ticket},
     error::AppError,
-    fetch::{self, Fetched, Report},
+    fetch::{self, Fetched, Known, Report},
     logging::Level,
     models::Game,
 };
@@ -121,14 +121,8 @@ impl Refresh<'_> {
     }
 
     async fn download(&self, game: Game, url: &str) -> Result<Fetched, AppError> {
-        // One small query; it runs while the first page is being processed.
-        let known = |uid: &str| {
-            if self.full {
-                SyncMarks::new()
-            } else {
-                self.db.sync_marks(game, uid).unwrap_or_default()
-            }
-        };
+        // Two small queries; they run while the first page is being processed.
+        let known = |uid: &str, now: i64| Known::of(self.db, (game, uid), now, self.full);
         fetch::fetch_all(game, url, self.report, &known, self.cancel).await
     }
 
@@ -141,20 +135,8 @@ impl Refresh<'_> {
         began: Ticket,
     ) -> Result<Refreshed, AppError> {
         self.say(format!("Saving {} pulls to this PC…", fetched.pulls.len()));
-        let warning = fetched.warning;
-        let download = Download {
-            account: AccountPulls {
-                game,
-                uid: fetched.uid,
-                tz: fetched.timezone,
-                pulls: fetched.pulls,
-            },
-            marks: fetched.marks,
-            empty: fetched.empty,
-            gaps: fetched.gaps,
-            read_at: clock::utc_now(),
-            began,
-        };
+        let warning = fetched.warning.clone();
+        let download = fetched.into_download(game, began);
         self.db
             .run(move |db| {
                 let saved = db.save_download(&download)?;

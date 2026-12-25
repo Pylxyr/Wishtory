@@ -11,7 +11,7 @@ use crate::{
     models::Game,
     pull_id::{self, Form, Origin, Owner},
 };
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::collections::HashSet;
 
 /// Who said that a pull was made.
@@ -252,11 +252,11 @@ pub fn numbered<T>(
 
 /// The number and clock of an account that is saved.
 pub fn account_of(
-    tx: &Transaction<'_>,
+    conn: &Connection,
     game: Game,
     uid: &str,
 ) -> Result<Option<(i64, i32)>, AppError> {
-    Ok(tx
+    Ok(conn
         .query_row(
             "SELECT id, timezone FROM accounts WHERE game = ?1 AND uid = ?2",
             params![game.as_str(), uid],

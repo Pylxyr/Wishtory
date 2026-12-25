@@ -4,10 +4,10 @@
 
 use crate::{
     clock,
-    db::SyncMarks,
+    db::{AccountPulls, Db, Download, SyncMarks, Ticket},
     error::AppError,
     logging::Level,
-    models::{Game, PoolSpec, Pull, shared_wish_type},
+    models::{Game, PoolSpec, Pull, is_uid, shared_wish_type},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -40,9 +40,33 @@ pub struct RefreshProgress {
 /// Receives short status lines and how far the download is. Never a link or authkey.
 pub type Report<'a> = &'a (dyn Fn(String, Option<RefreshProgress>) + Send + Sync);
 
-/// Up to where the account behind the link is completely saved, given its UID; empty to download everything the
-/// server still keeps.
-pub type KnownMarks<'a> = &'a (dyn Fn(&str) -> SyncMarks + Send + Sync);
+/// What is saved of the account behind the link.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// Up to which id each wish type is complete. A wish type without one is read as far as the server goes.
+    pub marks: SyncMarks,
+    /// The oldest saved id of each wish type that came from the server and that it must still have. A list that ends above
+    /// it ended too early.
+    pub still_kept: SyncMarks,
+}
+
+impl Known {
+    /// For a download that begins at this moment, in seconds of UTC; a `full` one is read as far as the server goes.
+    pub fn of(db: &Db, (game, uid): (Game, &str), now: i64, full: bool) -> Self {
+        let marks = if full {
+            SyncMarks::new()
+        } else {
+            db.sync_marks(game, uid).unwrap_or_default()
+        };
+        Self {
+            marks,
+            still_kept: db.still_kept(game, uid, now).unwrap_or_default(),
+        }
+    }
+}
+
+/// Asked once, with the UID and the present moment in seconds of UTC.
+pub type AskKnown<'a> = &'a (dyn Fn(&str, i64) -> Known + Send + Sync);
 
 pub struct Fetched {
     pub uid: String,
@@ -54,8 +78,32 @@ pub struct Fetched {
     pub empty: Vec<String>,
     /// Where a record of a wish type could not be read, in seconds on the server's clock.
     pub gaps: Vec<(String, i64)>,
-    /// Set when something is missing. Only wishes that were read to their end are in `pulls`.
+    /// The wish types that were read only in part: from now back to this moment, in seconds on the server's clock.
+    pub parts: Vec<(String, i64)>,
+    /// When the server gave its first answer, in seconds of UTC and by its own clock.
+    pub read_at: i64,
+    /// Set when something is missing.
     pub warning: Option<String>,
+}
+
+impl Fetched {
+    /// Ready to be saved, for a download that began with this ticket.
+    pub fn into_download(self, game: Game, began: Ticket) -> Download {
+        Download {
+            account: AccountPulls {
+                game,
+                uid: self.uid,
+                tz: self.timezone,
+                pulls: self.pulls,
+            },
+            marks: self.marks,
+            empty: self.empty,
+            gaps: self.gaps,
+            parts: self.parts,
+            read_at: self.read_at,
+            began,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -271,6 +319,7 @@ impl Link {
     /// The server's own words as far as they may be shown: at a length somebody reads, and not at all when they
     /// repeat the key. A server that quotes the address does it in one encoding or another, but every encoding leaves
     /// letters and digits as they are, so the key is known by its runs of those.
+    /// A part of a run is enough to know it by, because a server may shorten what it quotes.
     fn quote(&self, words: &str) -> Option<String> {
         const LONGEST: usize = 200;
         const TELLING: usize = 8;
@@ -281,8 +330,12 @@ impl Link {
             .flat_map(|(_, key)| key.split(|c: char| !c.is_ascii_alphanumeric()));
         let longest = runs.clone().map(str::len).max().unwrap_or(0);
         let repeats_key = runs
-            .filter(|run| run.len() >= longest.min(TELLING))
-            .any(|run| words.contains(run));
+            .filter(|run| run.len() >= longest.clamp(1, TELLING))
+            .flat_map(|run| {
+                (0..=run.len().saturating_sub(TELLING))
+                    .map(|at| run[at..].get(..TELLING).unwrap_or(run))
+            })
+            .any(|part| words.contains(part));
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         if words.is_empty() || repeats_key {
             return None;
@@ -322,6 +375,7 @@ struct Source<'a> {
     game: Game,
     link: &'a Link,
     report: Report<'a>,
+    known: AskKnown<'a>,
 }
 
 /// Downloads the history behind a link. Dropped at once, with nothing returned, when `cancel` is triggered.
@@ -329,7 +383,7 @@ pub async fn fetch_all(
     game: Game,
     history_url: &str,
     report: Report<'_>,
-    known: KnownMarks<'_>,
+    known: AskKnown<'_>,
     cancel: &CancellationToken,
 ) -> Result<Fetched, AppError> {
     if cancel.is_cancelled() {
@@ -345,7 +399,7 @@ async fn read_until_cancelled(
     game: Game,
     link: &Link,
     report: Report<'_>,
-    known: KnownMarks<'_>,
+    known: AskKnown<'_>,
     cancel: &CancellationToken,
 ) -> Result<Fetched, AppError> {
     cancel
@@ -354,38 +408,99 @@ async fn read_until_cancelled(
         .unwrap_or(Err(AppError::Cancelled))
 }
 
-/// The wishes that could not be read to their end.
+/// The wishes that could not be read to their end, by the reason.
 #[derive(Default)]
-struct Failures(Vec<(AppError, Vec<&'static PoolSpec>)>);
+struct Failures(Vec<Failure>);
+
+struct Failure {
+    error: AppError,
+    missing: Vec<&'static PoolSpec>,
+    in_part: Vec<&'static PoolSpec>,
+}
 
 impl Failures {
-    fn add(&mut self, error: AppError, wish: &'static PoolSpec) {
-        match self.0.last_mut() {
-            Some((last, wishes)) if last.to_string() == error.to_string() => wishes.push(wish),
-            _ => self.0.push((error, vec![wish])),
+    fn add(&mut self, error: AppError) -> &mut Failure {
+        let is_last = |last: &Failure| last.error.to_string() == error.to_string();
+        if !self.0.last().is_some_and(is_last) {
+            self.0.push(Failure {
+                error,
+                missing: Vec::new(),
+                in_part: Vec::new(),
+            });
         }
+        let last = self.0.len() - 1;
+        &mut self.0[last]
     }
 
-    /// The wishes that are missing for the same reason as this one, if it is missing.
-    fn like(&mut self, channel: &str) -> Option<&mut Vec<&'static PoolSpec>> {
+    /// Why this wish is missing, or a part of it.
+    fn of(&mut self, channel: &str) -> Option<&mut Failure> {
+        let is_it = |wish: &&PoolSpec| wish.wish_types[0] == channel;
         self.0
             .iter_mut()
-            .map(|(_, wishes)| wishes)
-            .find(|wishes| wishes.iter().any(|wish| wish.wish_types[0] == channel))
+            .find(|failure| failure.missing.iter().chain(&failure.in_part).any(is_it))
     }
 
     /// Which wishes are missing, and why.
     fn notes(&self) -> impl Iterator<Item = String> {
-        self.0.iter().map(|(error, wishes)| {
-            let names: Vec<&str> = wishes.iter().map(|wish| wish.name).collect();
-            let names = match &names[..] {
-                [first @ .., last] if !first.is_empty() => {
-                    format!("{} and {last}", first.join(", "))
-                }
-                names => names.concat(),
+        self.0.iter().map(|failure| {
+            let what = match (&failure.missing[..], &failure.in_part[..]) {
+                (missing, []) => format!("{} could not be read.", names_of(missing)),
+                ([], part) => format!("{} could be read only in part.", names_of(part)),
+                (missing, part) => format!(
+                    "{} could not be read, and {} only in part.",
+                    names_of(missing),
+                    names_of(part)
+                ),
             };
-            format!("{names} could not be read. {error}")
+            let why = failure.error.to_string();
+            let stop = if why.ends_with(['.', '!', '?', '…']) {
+                ""
+            } else {
+                "."
+            };
+            format!("{what} {why}{stop}")
         })
+    }
+}
+
+fn names_of(wishes: &[&PoolSpec]) -> String {
+    let names: Vec<&str> = wishes.iter().map(|wish| wish.name).collect();
+    match &names[..] {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        names => names.concat(),
+    }
+}
+
+/// What the answers say about the account as a whole.
+#[derive(Default)]
+struct Answers {
+    /// An authkey belongs to exactly one account, so the first record that names one names it for all.
+    uid: Option<String>,
+    timezone: Option<i32>,
+    /// When the first of them came, in seconds of UTC.
+    began: Option<i64>,
+    known: Known,
+}
+
+/// A wish that was read, whole or not.
+struct Reading {
+    pool: &'static PoolSpec,
+    step: Step,
+    channel: Channel,
+}
+
+impl Reading {
+    fn wish_type(&self) -> &'static str {
+        self.pool.wish_types[0]
+    }
+
+    /// Whether the list ended although the server must have more: a pull that it once sent, and that is not old enough to
+    /// be forgotten, did not come.
+    fn ended_too_early(&self, known: &Known) -> bool {
+        let kept = known.still_kept.get(self.wish_type());
+        let kept = kept.and_then(|id| id.parse::<u64>().ok());
+        matches!(self.channel.end, End::List)
+            && kept.is_some_and(|kept| self.channel.oldest.is_none_or(|oldest| oldest > kept))
     }
 }
 
@@ -394,110 +509,194 @@ async fn read_all(
     game: Game,
     link: &Link,
     report: Report<'_>,
-    known: KnownMarks<'_>,
+    known: AskKnown<'_>,
 ) -> Result<Fetched, AppError> {
     let source = Source {
         server,
         game,
         link,
         report,
+        known,
     };
-    let mut pulls: Vec<Pull> = Vec::new();
-    let mut marks = SyncMarks::new();
-    let mut empty: Vec<String> = Vec::new();
-    // Asked once, when the first record says whose history this is.
-    let mut saved: Option<SyncMarks> = None;
-    let mut tz: Option<i32> = None;
+    let mut answers = Answers::default();
+    let mut readings: Vec<Reading> = Vec::new();
     let mut failures = Failures::default();
     // Whether the server answered when the wish before this one was read.
-    let mut answers = false;
-    // Things worth telling the person besides.
-    let mut notes: Vec<String> = Vec::new();
-    let mut unreadable = 0usize;
-    let mut gaps: Vec<(String, i64)> = Vec::new();
+    let mut is_there = false;
     let pools = game.pools();
     for (done, pool) in pools.iter().enumerate() {
         let channel = pool.wish_types[0];
         // What came back for a rerun channel cannot be judged without the ordinary one; see
         // `drop_unseparable_rerun_channels`.
-        if let Some(missing) =
-            rerun_base_channel(game, channel).and_then(|base| failures.like(base))
+        if let Some(failure) = rerun_base_channel(game, channel).and_then(|base| failures.of(base))
         {
-            missing.push(pool);
+            failure.missing.push(pool);
             continue;
         }
         let step = Step {
             name: pool.name,
             index: done,
-            before: pulls.len(),
+            before: readings.iter().map(|r| r.channel.pulls.len()).sum(),
         };
         source.say(&step, "starting", 0);
-        match fetch_channel(&source, channel, &step, known, &mut saved).await {
-            Ok(read) => {
-                answers = true;
-                unreadable += read.skipped;
-                gaps.extend(read.gaps.iter().map(|at| (channel.to_owned(), *at)));
-                source.say(
-                    &step,
-                    &format!("done, {}", count(read.pulls.len())),
-                    read.pulls.len(),
-                );
-                wlog!(
-                    Level::Debug,
-                    "{}: banner {channel} read ({} pulls)",
-                    game.as_str(),
-                    read.pulls.len()
-                );
-                tz = tz.or(read.tz);
-                // With a record missing the wish is not complete, so the next refresh reads it again.
-                match read.newest {
-                    Some(id) if read.skipped == 0 => {
-                        marks.insert(channel.to_owned(), id);
-                    }
-                    None if read.skipped == 0 => empty.push(channel.to_owned()),
-                    _ => {}
+        let mut read = fetch_channel(&source, channel, &step, &mut answers).await;
+        let pulls = read.pulls.len();
+        // The other wishes are still read: one the server cannot answer for would keep them out every time.
+        let no_use = if let Some(error) = read.end.take_error() {
+            wlog!(
+                Level::Warn,
+                "{}: banner {channel} could not be read, or only {pulls} pull(s) of it: {error}",
+                game.as_str()
+            );
+            source.say(&step, "could not be read", pulls);
+            let no_use = match error {
+                AppError::AuthExpired => true,
+                // Without a connection, or while the server wants to be left alone, one wish more is one wait
+                // more. After a wish that worked it is worth a second try.
+                AppError::Network(_) | AppError::RateLimited => {
+                    !std::mem::replace(&mut is_there, false)
                 }
-                pulls.extend(read.pulls);
-            }
-            // The other wishes are still read: one the server cannot answer for would keep them out every time.
-            Err(e) => {
-                wlog!(
-                    Level::Warn,
-                    "{}: banner {channel} could not be read: {e}",
-                    game.as_str()
-                );
-                source.say(&step, "could not be read", 0);
-                let no_use = match e {
-                    AppError::AuthExpired => true,
-                    // Without a connection, or while the server wants to be left alone, one wish more is one wait
-                    // more. After a wish that worked it is worth a second try.
-                    AppError::Network(_) | AppError::RateLimited => {
-                        !std::mem::replace(&mut answers, false)
-                    }
-                    _ => {
-                        answers = true;
-                        false
-                    }
-                };
-                failures.add(e, pool);
-                if no_use {
-                    if let Some((_, wishes)) = failures.0.last_mut() {
-                        wishes.extend(&pools[done + 1..]);
-                    }
-                    break;
+                _ => {
+                    is_there = true;
+                    false
                 }
+            };
+            let failure = failures.add(error);
+            if pulls == 0 {
+                failure.missing.push(pool);
+            } else {
+                failure.in_part.push(pool);
             }
+            if no_use {
+                failure.missing.extend(&pools[done + 1..]);
+            }
+            no_use
+        } else {
+            is_there = true;
+            source.say(&step, &format!("done, {}", count(pulls)), pulls);
+            wlog!(
+                Level::Debug,
+                "{}: banner {channel} read ({pulls} pulls)",
+                game.as_str()
+            );
+            false
+        };
+        readings.push(Reading {
+            pool,
+            step,
+            channel: read,
+        });
+        if no_use {
+            break;
         }
         if done + 1 < pools.len() {
             sleep(server.pause).await; // nothing follows the last one
         }
     }
-    notes.extend(unreadable_note(unreadable));
+    let cut_short = read_again_what_ended_too_early(&source, &mut readings, &mut answers).await;
+    collect(game, link, answers, readings, (failures, cut_short))
+}
 
+/// Whether a list is as long as it has to be can be told only when the account is known, so this comes after all of
+/// them. One that is too short is read a second time. Returns the wishes that were too short then as well.
+async fn read_again_what_ended_too_early(
+    source: &Source<'_>,
+    readings: &mut Vec<Reading>,
+    answers: &mut Answers,
+) -> Vec<&'static PoolSpec> {
+    let mut cut_short: Vec<&'static PoolSpec> = Vec::new();
+    for reading in readings.iter_mut() {
+        if !reading.ended_too_early(&answers.known) {
+            continue;
+        }
+        let (wish_type, step) = (reading.wish_type(), &reading.step);
+        wlog!(
+            Level::Warn,
+            "{}: the list of banner {wish_type} ended too early, reading it once more",
+            source.game.as_str()
+        );
+        source.say(step, "the list ended too early, reading it once more", 0);
+        sleep(source.server.pause).await;
+        let again = fetch_channel(source, wish_type, step, answers).await;
+        let first = std::mem::replace(&mut reading.channel, again);
+        reading.channel.add_missing(first.pulls);
+        if matches!(reading.channel.end, End::Error(_)) || reading.ended_too_early(&answers.known) {
+            reading.channel.end = End::TooEarly;
+            cut_short.push(reading.pool);
+        }
+    }
+    // Without the whole list of the ordinary channel a rerun channel cannot be judged.
+    let game = source.game;
+    readings.retain(|reading| {
+        let base = rerun_base_channel(game, reading.wish_type());
+        let is_there = |wish_type| {
+            let is_it = |wish: &&PoolSpec| wish.wish_types[0] == wish_type;
+            !cut_short.iter().any(is_it)
+        };
+        let can_be_judged = base.is_none_or(is_there);
+        if !can_be_judged && is_there(reading.wish_type()) {
+            cut_short.push(reading.pool);
+        }
+        can_be_judged
+    });
+    cut_short
+}
+
+/// Puts the wishes together.
+fn collect(
+    game: Game,
+    link: &Link,
+    answers: Answers,
+    readings: Vec<Reading>,
+    (mut failures, cut_short): (Failures, Vec<&'static PoolSpec>),
+) -> Result<Fetched, AppError> {
+    let mut pulls: Vec<Pull> = Vec::new();
+    let mut marks = SyncMarks::new();
+    let mut empty: Vec<String> = Vec::new();
+    let mut gaps: Vec<(String, i64)> = Vec::new();
+    let mut parts: Vec<(String, i64)> = Vec::new();
+    let mut unreadable = 0usize;
+    for reading in readings {
+        let wish_type = reading.wish_type();
+        let read = reading.channel;
+        unreadable += read.skipped;
+        let is_whole = matches!(read.end, End::Mark | End::List);
+        if is_whole || matches!(read.end, End::Error(_)) {
+            gaps.extend(read.gaps.iter().map(|at| (wish_type.to_owned(), *at)));
+        }
+        match read.newest {
+            // With a record missing the wish is not complete, so the next refresh reads it again.
+            _ if read.skipped > 0 && is_whole => {}
+            Some(id) if is_whole => {
+                marks.insert(wish_type.to_owned(), id);
+            }
+            None if is_whole => empty.push(wish_type.to_owned()),
+            _ => {}
+        }
+        if matches!(read.end, End::Error(_)) {
+            let oldest = read
+                .pulls
+                .iter()
+                .filter_map(|p| clock::parse(&p.time))
+                .min();
+            parts.extend(oldest.map(|at| (wish_type.to_owned(), at)));
+        }
+        pulls.extend(read.pulls);
+    }
+    // Things worth telling the person besides.
+    let mut notes: Vec<String> = Vec::new();
+    notes.extend(unreadable_note(unreadable));
+    if !cut_short.is_empty() {
+        notes.push(format!(
+            "The server's list of {} ended too early, so pulls are missing there. The next refresh reads it again.",
+            names_of(&cut_short)
+        ));
+    }
     for (channel, name) in drop_unseparable_rerun_channels(game, &mut pulls) {
         // Nothing is known about how far it is complete, so the mark of the last time stays.
         marks.remove(channel);
         gaps.retain(|(wish_type, _)| wish_type != channel);
+        parts.retain(|(wish_type, _)| wish_type != channel);
         wlog!(
             Level::Warn,
             "{}: channel {channel} repeated another channel's records and was not saved",
@@ -510,25 +709,27 @@ async fn read_all(
 
     if !failures.0.is_empty() {
         if pulls.is_empty() {
-            return Err(failures.0.swap_remove(0).0);
+            return Err(failures.0.swap_remove(0).error);
         }
         notes.extend(failures.notes());
         notes.push("Everything else was saved.".into());
     }
 
-    let uid = pulls
-        .first()
-        .map(|p| p.uid.clone())
+    let uid = answers
+        .uid
+        .filter(|_| !pulls.is_empty())
         .ok_or_else(|| AppError::Api("No pulls were returned for this account yet.".into()))?;
-    // An authkey belongs to exactly one account. Anything else would corrupt the database.
-    pulls.retain(|p| p.uid == uid);
     Ok(Fetched {
         uid,
-        timezone: tz.unwrap_or_else(|| tz_from_region(&link.region)),
+        timezone: answers
+            .timezone
+            .unwrap_or_else(|| tz_from_region(&link.region)),
         pulls,
         marks,
         empty,
         gaps,
+        parts,
+        read_at: answers.began.unwrap_or_else(clock::utc_now),
         warning: (!notes.is_empty()).then(|| notes.join(" ")),
     })
 }
@@ -572,64 +773,115 @@ impl Source<'_> {
     }
 }
 
-/// One wish type, read to its end or to where it was saved already.
+/// How the reading of a wish type ended.
+enum End {
+    /// Where everything older is saved already.
+    Mark,
+    /// Where the server has nothing more.
+    List,
+    /// There too, although it must have more.
+    TooEarly,
+    /// Before that. What came until then is worth saving all the same: by the next refresh the server may have forgotten
+    /// it.
+    Error(Option<AppError>),
+}
+
+impl End {
+    fn take_error(&mut self) -> Option<AppError> {
+        match self {
+            End::Error(error) => error.take(),
+            _ => None,
+        }
+    }
+}
+
+/// One wish type.
 struct Channel {
     pulls: Vec<Pull>,
-    tz: Option<i32>,
     /// `None` when the server has nothing for this wish type.
     newest: Option<String>,
+    /// The oldest id that came.
+    oldest: Option<u64>,
     /// Records that could not be read.
     skipped: usize,
     /// Their moments. For one without a time, that of the pull beside it.
     gaps: Vec<i64>,
+    end: End,
+}
+
+impl Channel {
+    /// Adds what an earlier reading had and this one has not.
+    fn add_missing(&mut self, pulls: Vec<Pull>) {
+        let here: HashSet<String> = self.pulls.iter().map(|pull| pull.id.clone()).collect();
+        self.pulls
+            .extend(pulls.into_iter().filter(|pull| !here.contains(&pull.id)));
+    }
 }
 
 /// History arrives newest first. A finished download leaves a mark: the newest id up to which this wish type is
 /// completely saved. The next one stops at the page that reaches the mark, so it costs one request per wish instead of
 /// the whole history. Seeing saved pulls proves nothing by itself: they may come from a file that holds only the newest
-/// ones. A wish is only kept once it was read to that point, so a counter never starts in the middle of a half-read
-/// one.
+/// ones.
 async fn fetch_channel(
     source: &Source<'_>,
     channel: &str,
     step: &Step,
-    known: KnownMarks<'_>,
-    saved: &mut Option<SyncMarks>,
-) -> Result<Channel, AppError> {
+    answers: &mut Answers,
+) -> Channel {
     let game = source.game;
     let mut read = Channel {
         pulls: Vec::new(),
-        tz: None,
         newest: None,
+        oldest: None,
         skipped: 0,
         gaps: Vec::new(),
+        end: End::List,
     };
     // Whether nothing of the list could be read so far, not even a time.
     let mut newest_is_unknown = false;
     let mut end_id = "0".to_string();
     for page in 1..=MAX_PAGES {
-        let (list, tz) = request_page(source, channel, (page, &end_id), &|message| {
-            source.say(step, message, read.pulls.len());
-        })
-        .await?;
-        read.tz = read.tz.or(tz);
-        let next = next_cursor(&list, &end_id)?;
+        let so_far = read.pulls.len();
+        let say = |message: &str| source.say(step, message, so_far);
+        let asked = request_page(source, channel, (page, &end_id), &say);
+        let Page {
+            list,
+            timezone,
+            sent,
+        } = match asked.await {
+            Ok(page) => page,
+            Err(error) => {
+                read.end = End::Error(Some(error));
+                break;
+            }
+        };
+        answers.timezone = answers.timezone.or(timezone);
+        let now = sent.unwrap_or_else(clock::utc_now);
+        answers.began.get_or_insert(now);
+        if answers.uid.is_none()
+            && let Some(named) = list.iter().find(|i| is_uid(&i.uid))
+        {
+            answers.known = (source.known)(&named.uid, now);
+            answers.uid = Some(named.uid.clone());
+        }
+        let next = next_cursor(&list, &end_id);
         if read.newest.is_none() {
             read.newest = list
                 .first()
                 .map(|i| i.id.clone())
                 .filter(|id| !id.is_empty());
         }
-        let mark = list.iter().find(|i| !i.uid.is_empty()).and_then(|i| {
-            let marks = saved.get_or_insert_with(|| known(&i.uid));
-            marks.get(channel).cloned()
-        });
-        let reached = mark.is_some_and(|mark| reaches(&list, &mark));
+        let ids = list.iter().filter_map(|i| i.id.parse().ok());
+        read.oldest = ids.chain(read.oldest).min();
+        let mark = answers.known.marks.get(channel);
+        let reached = mark.is_some_and(|mark| reaches(&list, mark));
         for it in list {
             let rank_type = stored_rank(game, &it.rank_type);
             let at = clock::parse(&it.time);
-            // An unreadable rarity must not be stored as 3-star.
-            let (Some(rank_type), Some(_), false) = (rank_type, at, it.id.is_empty()) else {
+            // An unreadable rarity must not be stored as 3-star, and a pull of nobody, or of somebody else, not as one of
+            // this account.
+            let is_whole = !it.id.is_empty() && answers.uid.as_ref() == Some(&it.uid);
+            let (Some(rank_type), Some(_), true) = (rank_type, at, is_whole) else {
                 read.skipped += 1;
                 match at.or_else(|| clock::parse(&read.pulls.last()?.time)) {
                     Some(at) => read.gaps.push(at),
@@ -662,29 +914,35 @@ async fn fetch_channel(
         );
         if reached {
             source.say(step, "everything older is already saved", read.pulls.len());
+            read.end = End::Mark;
             break;
         }
-        match next {
-            Some(id) if page < MAX_PAGES => end_id = id,
-            Some(_) => {
-                return Err(AppError::Api(
+        end_id = match next {
+            Ok(None) => break,
+            Ok(Some(id)) if page < MAX_PAGES => id,
+            Ok(Some(_)) => {
+                read.end = End::Error(Some(AppError::Api(
                     "This wish exceeds the 100,000-pull safety limit and was not fully fetched."
                         .into(),
-                ));
+                )));
+                break;
             }
-            None => break,
-        }
+            Err(error) => {
+                read.end = End::Error(Some(error));
+                break;
+            }
+        };
         sleep(source.server.pause).await; // be polite to the API
     }
     if read.skipped > 0 {
         wlog!(
             Level::Warn,
-            "{}: {} pull(s) of banner {channel} were skipped (unreadable rarity, id or time)",
+            "{}: {} pull(s) of banner {channel} were skipped (unreadable rarity, id, time or account)",
             game.as_str(),
             read.skipped
         );
     }
-    Ok(read)
+    read
 }
 
 /// Whether a page goes back to the mark or past it. Ids only grow, and the mark itself may be gone by now: the server
@@ -697,13 +955,18 @@ fn reaches(page: &[Item], mark: &str) -> bool {
         .any(|i| i.id.parse::<u64>().is_ok_and(|id| id <= mark))
 }
 
-/// Where the next page starts, or `None` after the last one.
+/// Where the next page starts, or `None` after the last one. A page with fewer records than were asked for is not taken
+/// for the last: only one with none is. That is one request more for a wish that is read to its end, and without it a page
+/// that came too short would lose everything behind it.
 fn next_cursor(page: &[Item], current: &str) -> Result<Option<String>, AppError> {
     let last = match page {
-        [.., last] if page.len() >= PAGE_SIZE => &last.id,
-        _ => return Ok(None),
+        [.., last] => &last.id,
+        [] => return Ok(None),
     };
     if last.is_empty() {
+        if page.len() < PAGE_SIZE {
+            return Ok(None);
+        }
         return Err(AppError::Api(
             "The server returned a full history page without a usable cursor.".into(),
         ));
@@ -745,12 +1008,19 @@ fn drop_unseparable_rerun_channels(
     dropped
 }
 
+struct Page {
+    list: Vec<Item>,
+    timezone: Option<i32>,
+    /// When the server sent it, by its own clock, in seconds of UTC. That of this PC may be wrong.
+    sent: Option<i64>,
+}
+
 async fn request_page(
     source: &Source<'_>,
     channel: &str,
     cursor: (u32, &str),
     say: &(dyn Fn(&str) + Send + Sync),
-) -> Result<(Vec<Item>, Option<i32>), AppError> {
+) -> Result<Page, AppError> {
     let (page, end_id) = cursor;
     let mut net_attempts = 0u32;
     let mut rate_attempts = 0u32;
@@ -801,6 +1071,8 @@ async fn request_page(
             }
             Err(e) => return Err(e.into()),
         };
+        let sent = resp.headers().get(reqwest::header::DATE);
+        let sent = sent.and_then(|date| clock::from_http(date.to_str().ok()?));
         let body: Resp = resp.json().await.map_err(|_| {
             AppError::Network("the server sent a response Wishtory could not read".into())
         })?;
@@ -808,8 +1080,12 @@ async fn request_page(
             0 => {
                 let d = body
                     .data
-                    .ok_or_else(|| AppError::Api("empty response".into()))?;
-                return Ok((d.list, d.region_time_zone));
+                    .ok_or_else(|| AppError::Api("the answer had no history in it".into()))?;
+                return Ok(Page {
+                    list: d.list,
+                    timezone: d.region_time_zone,
+                    sent,
+                });
             }
             c if looks_like_auth_error(c, &body.message) => return Err(AppError::AuthExpired),
             -110 if rate_attempts < 2 => {

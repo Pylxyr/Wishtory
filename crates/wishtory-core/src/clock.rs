@@ -88,6 +88,20 @@ pub fn format(at: i64) -> String {
     )
 }
 
+/// Reads the `Date` of an HTTP answer, like `Sun, 06 Nov 1994 08:49:37 GMT`, as seconds of UTC.
+pub fn from_http(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (_, date) = text.split_once(", ")?;
+    let parts: Vec<&str> = date.split(' ').collect();
+    let [day, month, year, time, "GMT"] = parts[..] else {
+        return None;
+    };
+    let month = MONTHS.iter().position(|name| *name == month)? + 1;
+    parse(&format!("{year}-{month:02}-{day} {time}"))
+}
+
 /// The seconds an offset such as `Z`, `+08:00`, `-0500` or `+8` stands for.
 fn offset(text: &str) -> Option<i64> {
     if text == "Z" || text == "z" {
@@ -162,6 +176,21 @@ pub fn utc_now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_date_of_an_answer_is_read_and_nothing_else() {
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+        assert_eq!(from_http(date), Some(784_111_777));
+        for wrong in [
+            "",
+            "Sunday, 06-Nov-94 08:49:37 GMT",
+            "Sun Nov  6 08:49:37 1994",
+            "Sun, 06 Nov 1994 08:49:37 +0800",
+            "Sun, 31 Feb 1994 08:49:37 GMT",
+        ] {
+            assert_eq!(from_http(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn seconds_and_text_are_inverses_over_leap_years_and_centuries() {
