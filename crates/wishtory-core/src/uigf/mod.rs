@@ -185,7 +185,7 @@ impl ImportSummary {
         self.leave_out(
             saved.not_in_the_games_list,
             uid,
-            "the game's own history of the same moment is complete and does not have them.",
+            "the game has told all pulls of the same moment, and these are not among them.",
         );
         self.leave_out(
             saved.contradicting,

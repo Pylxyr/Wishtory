@@ -4,6 +4,7 @@
 //! its row.
 
 use super::{
+    file_rows::greatest_common_divisor,
     second::{self, Compared, Entry, Side, TEN, is_one_item},
     stored::{self, Placed, Source, Stored},
 };
@@ -375,10 +376,15 @@ impl Meeting<'_> {
                 }
             }
         }
-        let is_ruled_out = from == From::File
-            && saved
-                .iter()
-                .any(|placed| placed.row.source == Source::CompleteList);
+        let from_a_whole_list = |placed: &Placed| placed.row.source == Source::CompleteList;
+        let is_ruled_out = from == From::File && saved.iter().any(from_a_whole_list);
+        // Ten pulls with ten ids of the game are all there were. A list without such ids that has some of them, each as
+        // often as the others, has them more than once. One that says anything else contradicts them, and nothing shows
+        // which of the two is right.
+        let is_part_of_them = from == From::File
+            && saved.len() == TEN
+            && saved.iter().all(|placed| placed.origin <= Origin::Game)
+            && has_them_more_than_once(&new.list, &saved);
         let mut room =
             MOST_IN_A_SECOND.saturating_sub(stays.iter().filter(|stays| **stays).count());
         let mut takes_part = Vec::with_capacity(new.list.len());
@@ -386,7 +392,7 @@ impl Meeting<'_> {
             if again.contains(&y) {
                 continue;
             }
-            if known.is_none() && is_ruled_out {
+            if known.is_none() && (is_ruled_out || is_part_of_them) {
                 met.refused += 1;
             } else if known.is_none() && room == 0 {
                 met.too_many += 1;
@@ -470,19 +476,36 @@ impl Meeting<'_> {
             };
             second::only_one_can_be_it(order.len(), takes_part.len(), is_it)
         } else {
-            // Where the order does not say it, a rounded id that several pulls have in the file stays with the one it was
-            // given to. Else it would go to another one each time.
-            let is_with_another = |y: &usize| {
-                let has_it = |(x, row): (usize, &Placed)| {
-                    row.row.id == new.list[*y].row.id && saved_of[*y] != Some(x)
+            // Where the order does not say it, a row can be any pull of its item. There have to be as many rows as pulls
+            // then.
+            let is_certain = |y: &usize| {
+                let row = &new.list[*y];
+                let is_it = |other: &Placed| {
+                    let [a, b] = [other, row].map(|one| (one.origin, one.row.id.as_str()));
+                    is_one_item(&other.row.item, &row.row.item) && pull_id::can_be_one_pull(a, b)
                 };
-                saved.iter().enumerate().any(has_it)
+                let pulls = order.iter().filter(|entry| match entry {
+                    Entry::New(other) => is_it(&new.list[*other]),
+                    Entry::Saved(x) => is_it(&saved[*x]),
+                });
+                let rows = takes_part
+                    .iter()
+                    .filter(|other| is_one_item(&new.list[**other].row.item, &row.row.item));
+                pulls.count() <= rows.count()
             };
-            takes_part.iter().map(|y| !is_with_another(y)).collect()
+            takes_part.iter().map(is_certain).collect()
+        };
+        // A rounded id that a pull has already stays with that one, or it would go from one to another with every file.
+        let has_another_it = |y: usize| {
+            let is_it = |(x, other): (usize, &Placed)| {
+                stays[x] && other.row.id == new.list[y].row.id && saved_of[y] != Some(x)
+            };
+            saved.iter().enumerate().any(is_it)
         };
         let has_its_id = |y: usize| {
             let row = takes_part.iter().position(|other| *other == y);
-            new.list[y].origin != Origin::Unclear || row.is_none_or(|row| is_certain[row])
+            new.list[y].origin != Origin::Unclear
+                || (row.is_none_or(|row| is_certain[row]) && !has_another_it(y))
         };
         let mut rows = Vec::with_capacity(order.len());
         // Marked rows that are one of the new pulls.
@@ -561,11 +584,24 @@ impl Meeting<'_> {
         let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
         doubts.leave_open(open.iter().filter_map(other));
         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
-        // It says so from now on, or a file that lists it twice would mark it again.
-        let mut both = saved.iter().chain(&new.list);
-        let was_alone =
-            rows.len() == 1 && (new.is_alone || both.any(|placed| placed.row.was_alone));
-        let is_settled = is_complete || is_ruled_out || was_alone;
+        // That is saved with them, or a file that has one twice would mark it again, and two names that turn out to be one
+        // item would. Five pulls listed twice look like ten.
+        let is_whole = match rows.len() {
+            1 => new.is_alone,
+            TEN => {
+                new.is_one_list
+                    && new.list.len() == TEN
+                    && again.is_empty()
+                    && times_listed(&new.list) == 1
+            }
+            _ => false,
+        };
+        let are_flagged = |rows: &[Placed]| {
+            [1, TEN].contains(&rows.len()) && rows.iter().all(|placed| placed.row.is_proven)
+        };
+        let has_as_many = |list: &[Placed]| list.len() == rows.len() && are_flagged(list);
+        let are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
+        let is_settled = is_complete || is_ruled_out || are_proven;
         let room = if is_settled {
             0
         } else {
@@ -578,7 +614,7 @@ impl Meeting<'_> {
         rows.extend(doubts.saved.into_iter().map(|placed| (placed, false)));
         rows.extend(doubts.new.into_iter().map(|placed| (placed, true)));
         for (mut row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
-            row.was_alone = was_alone;
+            row.is_proven = are_proven;
             if is_new && !row.maybe_twice {
                 met.added.push(row.id.clone());
             }
@@ -679,4 +715,25 @@ impl Meeting<'_> {
             origin: Origin::Record,
         }
     }
+}
+
+/// How many times a list can have each of its pulls: twice when every item is there an even number of times. Ids of the
+/// game show that each is a pull of its own.
+fn times_listed(list: &[Placed]) -> usize {
+    if list.iter().any(|row| row.origin <= Origin::Game) {
+        return 1;
+    }
+    list.iter().fold(0, |times, row| {
+        greatest_common_divisor(times, count_of(list, &row.row.item))
+    })
+}
+
+/// Whether a list has some of these pulls, every one of them more than once.
+fn has_them_more_than_once(list: &[Placed], pulls: &[Placed]) -> bool {
+    let times = times_listed(list);
+    let is_there = |row: &Placed| {
+        let item = &row.row.item;
+        count_of(list, item) / times <= count_of(pulls, item)
+    };
+    times > 1 && list.iter().all(is_there)
 }

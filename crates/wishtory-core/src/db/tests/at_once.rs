@@ -191,7 +191,7 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
         }],
         shows_the_servers_clock: false,
         maybe_twice: HashSet::new(),
-        alone: HashSet::new(),
+        proven: HashSet::new(),
     };
     db.merge("hk4e", "1", -5, &[stamped("10", "Jean", on_the_servers)])
         .unwrap();

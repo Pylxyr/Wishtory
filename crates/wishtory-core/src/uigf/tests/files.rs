@@ -1055,7 +1055,7 @@ fn a_file_cannot_add_a_copy_the_games_complete_list_does_not_have() {
         let summary = import(&db, &file).unwrap();
         assert_eq!((summary.added, summary.skipped), (0, 1));
         assert!(
-            summary.warnings[0].contains("game's own history"),
+            summary.warnings[0].contains("the game has told all pulls of the same moment"),
             "{:?}",
             summary.warnings
         );

@@ -77,8 +77,8 @@ pub struct FileAccount {
     pub whole_ids: HashSet<usize>,
     /// The places of the pulls that may be another one of the file once more; see [`stored::Stored::maybe_twice`].
     pub maybe_twice: HashSet<usize>,
-    /// The places of the pulls that are known to have been made alone; see [`stored::Stored::was_alone`].
-    pub alone: HashSet<usize>,
+    /// The places of the pulls that a list with every pull of their second has; see [`stored::Stored::is_proven`].
+    pub proven: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
     /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
@@ -96,7 +96,7 @@ impl FileAccount {
             worked_out: HashSet::new(),
             whole_ids: HashSet::new(),
             maybe_twice: HashSet::new(),
-            alone: HashSet::new(),
+            proven: HashSet::new(),
             coverage: Vec::new(),
             shows_the_servers_clock: false,
         }
@@ -156,8 +156,8 @@ pub struct Note {
     pub id_is_whole: bool,
     /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
     pub maybe_twice: bool,
-    /// It was made alone; see [`stored::Stored::was_alone`].
-    pub was_alone: bool,
+    /// A list with every pull of its second has it; see [`stored::Stored::is_proven`].
+    pub is_proven: bool,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -904,9 +904,9 @@ impl Db {
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
-            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.was_alone
+            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.is_proven
              FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
-             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice OR p.was_alone)",
+             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice OR p.is_proven)",
         )?;
         let (counters, whole) = (RankFrom::Counters as i64, Source::WholeId as i64);
         let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
@@ -915,7 +915,7 @@ impl Db {
                 rank_is_worked_out: r.get(1)?,
                 id_is_whole: r.get::<_, bool>(2)? && pull_id::looks_rounded(&id),
                 maybe_twice: r.get(3)?,
-                was_alone: r.get(4)?,
+                is_proven: r.get(4)?,
             };
             Ok((id, note))
         })?;

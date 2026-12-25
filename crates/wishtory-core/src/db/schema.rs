@@ -60,7 +60,7 @@ const TABLES: &str = "
         wish_type TEXT NOT NULL, gacha_id TEXT NOT NULL,
         item INTEGER NOT NULL REFERENCES items (id),
         source INTEGER NOT NULL, count INTEGER NOT NULL, maybe_twice INTEGER NOT NULL,
-        was_alone INTEGER NOT NULL DEFAULT 0,
+        is_proven INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, time, seq, id)) STRICT, WITHOUT ROWID;
     CREATE UNIQUE INDEX pulls_by_id ON pulls (account_id, id);
     CREATE TABLE sync_marks (

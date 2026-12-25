@@ -170,7 +170,7 @@ fn read_account(
         worked_out: read.worked_out,
         shows_the_servers_clock,
         maybe_twice: HashSet::new(),
-        alone: HashSet::new(),
+        proven: HashSet::new(),
         ..FileAccount::of(AccountPulls {
             game: Game::Hk4e,
             uid,

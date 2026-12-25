@@ -1249,3 +1249,178 @@ fn a_rounded_id_that_several_pulls_have_stays_with_the_one_it_was_given_to() {
     import(&db, &rounded).unwrap();
     assert_eq!(saved(&db), first);
 }
+
+#[test]
+fn ten_pulls_that_one_list_had_stay_ten_when_two_names_turn_out_to_be_one_item() {
+    // Two heroes one after the other. The first list has the id of the second one, and the next has rounded ids for all:
+    // by these one hero can be the other one, and only the lists show that there were two.
+    let id = |end: u32| format!("17043948000000{end}");
+    let ends = [
+        60_309, 60_609, 60_809, 61_209, 61_309, 61_509, 61_909, 62_109, 62_509, 62_609,
+    ];
+    let of = |heroes: [&str; 2], id_of: &dyn Fn(u32) -> String| {
+        let rows = ends.iter().zip(TEN).zip(0..).map(|((end, name), at)| {
+            let (name, rank) = match at {
+                3 | 4 => (heroes[at - 3], 5),
+                _ => (name, rank_of(name)),
+            };
+            row(&id_of(*end), name, rank, SECOND)
+        });
+        let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+        rows.chain([later]).collect::<Vec<Value>>()
+    };
+    let db = temp_db("proven-ten");
+    let heroes = ["新しい英雄", "Brand New Hero"];
+    let only_one = |end| {
+        if end == 61_309 {
+            id(end)
+        } else {
+            String::new()
+        }
+    };
+    give(&db, &of(heroes, &only_one));
+    give(&db, &of(heroes, &|end| id((end + 128) / 256 * 256)));
+    assert_eq!(ids(&db)[3..5], [id(61_184), id(61_309)]);
+    let there = temp_db("proven-ten-there");
+    let (ours, _) = export(&db, ExportFormat::Uigf4, None, Some(UID)).unwrap();
+    import(&there, &ours).unwrap();
+    for db in [&db, &there] {
+        let heroes = |db: &Db| {
+            let names = names(db, UID);
+            let is_hero =
+                |name: &&String| ["Brand New Hero", "新しい英雄"].contains(&name.as_str());
+            (
+                names.len(),
+                names.iter().filter(is_hero).count(),
+                doubts(db),
+            )
+        };
+        assert_eq!(heroes(db), (11, 2, 0));
+        db.use_catalog(that_knows_the_hero()).unwrap();
+        assert_eq!(heroes(db), (11, 2, 0));
+    }
+    // Our own file, read where the hero is known already.
+    let later = temp_db("proven-ten-later");
+    later.use_catalog(that_knows_the_hero()).unwrap();
+    import(&later, &ours).unwrap();
+    assert_eq!((names(&later, UID).len(), doubts(&later)), (11, 0));
+}
+
+/// Five pulls of the ten-pull above, every one listed twice, by a tool that has no ids.
+fn five_of_ten_twice() -> Vec<Value> {
+    let list = ten(without_ids());
+    let five = [0, 1, 4, 7, 9].map(|at| list[at].clone());
+    [five.clone(), five].concat()
+}
+
+#[test]
+fn five_pulls_listed_twice_add_nothing_to_the_ten_they_are_of() {
+    // Ten rows of one second look like a whole ten-pull. Beside ten pulls with the ids of the game they cannot be one.
+    let db = temp_db("five-twice");
+    give(&db, &ten(of_the_game(101, 100)));
+    let said = give(&db, &five_of_ten_twice());
+    assert_eq!((said.added, doubts(&db)), (0, 0));
+    assert_eq!(names(&db, UID), TEN);
+    assert!(
+        said.warnings[0].contains("the game has told all pulls of the same moment"),
+        "{:?}",
+        said.warnings
+    );
+}
+
+#[test]
+fn ten_rows_that_can_be_five_pulls_twice_prove_nothing() {
+    let is_proven = |rows: &[Value]| {
+        let db = temp_db("five-or-ten");
+        give(&db, rows);
+        let (ours, _) = export(&db, ExportFormat::Uigf4, None, Some(UID)).unwrap();
+        ours.matches("\"proven\"").count()
+    };
+    assert_eq!(is_proven(&ten(without_ids())), 10);
+    assert_eq!(is_proven(&five_of_ten_twice()), 0);
+    // With the ids of the game they are ten, whatever the items are.
+    let mut five = five_of_ten_twice();
+    for (row, id) in five.iter_mut().zip(of_the_game(101, 100)) {
+        row["id"] = id.into();
+    }
+    assert_eq!(is_proven(&five), 10);
+}
+
+/// Every file is read and then read again, and in the end all of them once more, which must not change a thing. All lack
+/// pulls of one ten-pull, and of the ids only the end is given. The first one shows no order when `is_in_order` is false.
+fn read_every_file_twice(name: &str, is_in_order: bool, files: &[&[(&str, &str)]]) {
+    let db = temp_db(name);
+    let saved = |db: &Db| -> Vec<(String, String)> {
+        let pulls = db.pulls_for("hk4e", UID).unwrap();
+        pulls.into_iter().map(|pull| (pull.id, pull.name)).collect()
+    };
+    let rows_of = |(at, file): (usize, &&[(&str, &str)])| {
+        let mut rows = in_order(file);
+        if at == 0 && !is_in_order {
+            rows.pop();
+        }
+        let with_id = file.iter().map(|(end, _)| end);
+        for (row, end) in rows
+            .iter_mut()
+            .zip(with_id)
+            .filter(|(_, end)| !end.is_empty())
+        {
+            row["id"] = format!("17043948000000{end}").into();
+        }
+        rows
+    };
+    let files: Vec<Vec<Value>> = files.iter().enumerate().map(rows_of).collect();
+    for (at, file) in files.iter().enumerate() {
+        give(&db, file);
+        let first = saved(&db);
+        give(&db, file);
+        assert_eq!(saved(&db), first, "file {at}");
+    }
+    let all = saved(&db);
+    for (at, file) in files.iter().enumerate() {
+        give(&db, file);
+        assert_eq!(saved(&db), all, "file {at} in the end");
+    }
+}
+
+#[test]
+fn a_rounded_id_goes_to_no_other_of_equal_pulls_when_the_file_is_read_again() {
+    let [sling, steel] = ["Slingshot", "Cool Steel"];
+    let without = [sling, sling, sling, sling, sling, steel, sling].map(|name| ("", name));
+    let rounded = [
+        ("76032", sling),
+        ("76032", "Diona"),
+        ("76288", sling),
+        ("76288", steel),
+        ("76544", sling),
+        ("76800", steel),
+    ];
+    read_every_file_twice("equal-pulls-again", true, &[&without, &rounded]);
+}
+
+#[test]
+fn a_rounded_id_that_one_pull_has_is_not_given_to_its_neighbour() {
+    let [bow, steel] = ["Raven Bow", "Cool Steel"];
+    let without = [bow, steel, steel, "Diona", steel, bow].map(|name| ("", name));
+    let some = [
+        ("80896", bow),
+        ("81152", steel),
+        ("81152", steel),
+        ("81152", "Diona"),
+        ("81408", bow),
+        ("81664", bow),
+    ];
+    let more = [
+        ("80896", bow),
+        ("80896", steel),
+        ("81152", steel),
+        ("81152", "Diona"),
+        ("81408", bow),
+        ("81664", steel),
+        ("81664", bow),
+    ];
+    read_every_file_twice("neighbours-again", false, &[&without, &some, &more]);
+    // Once a list without ids has shown the order, it is certain that the swords can have it too.
+    let all = more.map(|(_, name)| ("", name));
+    read_every_file_twice("neighbours-in-order", false, &[&without, &some, &all]);
+}

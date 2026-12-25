@@ -348,6 +348,22 @@ impl Known {
         held
     }
 
+    /// Five pulls that are left of a ten-pull and listed twice are ten rows, as those of a whole one. Only the rest of
+    /// the file can show it, and one or two seconds are not enough.
+    fn cannot_tell_five_twice_from_ten(&mut self, every: &[Made], given: &[Made]) {
+        let seconds: Vec<&[Made]> = given.chunk_by(|a, b| a.at == b.at).collect();
+        if seconds.len() < 3 && seconds.iter().all(|second| [1, 5].contains(&second.len())) {
+            let of_five = seconds.iter().filter(|second| second.len() == 5);
+            for second in of_five {
+                let at = second[0].at;
+                self.maybe_twice.extend(second.iter().map(|m| m.id));
+                self.torn.remove(&at);
+                let ten = every.iter().filter(|m| m.at == at);
+                self.left_out.extend(ten.map(|m| m.id));
+            }
+        }
+    }
+
     fn without_holes(made: &[Made], numbered: bool, channelled: bool) -> Self {
         let ids = |when: bool| made.iter().filter(move |_| when).map(|m| m.id).collect();
         // A number that looks as if a tool had rounded it shows by the others of its ten-pull that nobody has.
@@ -582,6 +598,9 @@ impl<'a> Play<'a> {
                 let is_real = tool.ids == Ids::Real;
                 let mut held = Known::of(made, &given, is_real, self.game() != Game::Nap);
                 held.lose(&every, &given);
+                if tool.twice {
+                    held.cannot_tell_five_twice_from_ten(&every, &given);
+                }
                 self.import(self.whose.file(&given, *tool), held)?;
             }
             Step::Refresh {

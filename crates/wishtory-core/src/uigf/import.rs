@@ -2,7 +2,7 @@
 
 use super::{
     APP_NAME, ImportSummary, Impossible, Possible, coverage,
-    export::{ID_IS_WHOLE, MAYBE_TWICE, RANK_IS_WORKED_OUT, WAS_ALONE, nicknames_in},
+    export::{ID_IS_WHOLE, IS_PROVEN, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in},
     is_newest_first, normalize_lang, paimon, text_of,
 };
 use crate::{
@@ -294,7 +294,7 @@ impl FileReader<'_> {
         let worked_out = places(|row| row.note.rank_is_worked_out);
         let whole_ids = places(|row| row.note.id_is_whole);
         let maybe_twice = places(|row| row.note.maybe_twice);
-        let alone = places(|row| row.note.was_alone);
+        let proven = places(|row| row.note.is_proven);
         self.file.keep(FileAccount {
             account: AccountPulls {
                 game,
@@ -307,7 +307,7 @@ impl FileReader<'_> {
             worked_out,
             whole_ids,
             maybe_twice,
-            alone,
+            proven,
             coverage: coverage.unwrap_or_default(),
             shows_the_servers_clock,
         });
@@ -361,7 +361,7 @@ impl Rows {
                     rank_is_worked_out: false, // no older version kept that
                     id_is_whole: row.has_its_id,
                     maybe_twice: row.maybe_twice,
-                    was_alone: false,
+                    is_proven: false,
                 },
             })
             .collect();
@@ -380,6 +380,7 @@ impl Rows {
         // By second, pool and what the item is known as now.
         let mut places: HashMap<(&str, &str, String), Vec<usize>> = HashMap::new();
         let mut seconds: HashMap<(&str, &str), Vec<(&str, Origin)>> = HashMap::new();
+        let mut unproven: HashSet<(&str, &str)> = HashSet::new();
         for (at, row) in self.list.iter().enumerate() {
             let pull = &row.pull;
             let pool = shared_wish_type(reader.game.as_str(), &pull.gacha_type);
@@ -389,6 +390,9 @@ impl Rows {
             let item = reader.item_of(row);
             let of_the_second = seconds.entry((pull.time.as_str(), pool)).or_default();
             of_the_second.push((pull.id.as_str(), origin(pull)));
+            if !row.note.is_proven {
+                unproven.insert((pull.time.as_str(), pool));
+            }
             if !item.item_id.is_empty() {
                 let place = (pull.time.as_str(), pool, item.item_id);
                 places.entry(place).or_default().push(at);
@@ -406,7 +410,7 @@ impl Rows {
                 })
                 .collect();
             let of_the_second = &seconds[&(time, pool)];
-            let are_all_pulls = are_all_pulls(of_the_second);
+            let are_all_pulls = are_all_pulls(of_the_second) || !unproven.contains(&(time, pool));
             let others = of_the_second.len() - rows.len();
             let twice = copies_under_another_name(&compared, others, are_all_pulls);
             for (at, is_copy) in rows.iter().zip(twice) {
@@ -582,7 +586,7 @@ impl RowReader<'_> {
                     && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,
                 id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
                 maybe_twice: self.is_ours && text_of(row, "wishtory_pull") == MAYBE_TWICE,
-                was_alone: self.is_ours && text_of(row, "wishtory_pull") == WAS_ALONE,
+                is_proven: self.is_ours && text_of(row, "wishtory_pull") == IS_PROVEN,
             },
         })
     }

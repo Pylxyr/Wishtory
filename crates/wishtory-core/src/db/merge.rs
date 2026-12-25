@@ -294,7 +294,7 @@ impl Merge<'_> {
                 },
                 count: pull.count,
                 maybe_twice: false,
-                was_alone: false,
+                is_proven: false,
                 item_row: 0,
                 item: self.names.describe(game, pull, RankFrom::Game),
             },

@@ -65,9 +65,9 @@ pub struct Stored {
     /// Whether it may be another pull of the same item in its second once more. That second lacks pulls, and nothing
     /// shows whether this is one of them. It stays behind the others until a source tells.
     pub maybe_twice: bool,
-    /// Whether a list that goes on around it has shown that it was made alone. Then a second row of it is no other pull of
-    /// a ten-pull, whichever source has it.
-    pub was_alone: bool,
+    /// Whether one list has shown every pull of its second, this one among them: ten, or one with others around it. Then no
+    /// row there is another one once more, and whatever else a source has of these items is not a pull more.
+    pub is_proven: bool,
     pub item_row: i64,
     pub item: Item,
 }
@@ -89,7 +89,7 @@ impl Stored {
             && self.gacha_id == other.gacha_id
             && self.source == other.source
             && self.maybe_twice == other.maybe_twice
-            && self.was_alone == other.was_alone
+            && self.is_proven == other.is_proven
             && self.item_row == other.item_row
     }
 
@@ -116,7 +116,7 @@ pub struct Placed {
 
 const STORED: &str =
     "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.source, p.count, p.maybe_twice,
-        p.was_alone, p.item, i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
+        p.is_proven, p.item, i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
      FROM pulls p JOIN items i ON i.id = p.item";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
@@ -129,7 +129,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
         source: Source::read(row.get(5)?),
         count: row.get(6)?,
         maybe_twice: row.get(7)?,
-        was_alone: row.get(8)?,
+        is_proven: row.get(8)?,
         item_row: row.get(9)?,
         item: items::read(row, 10)?,
     })
@@ -173,7 +173,7 @@ pub fn delete(tx: &Transaction<'_>, account: i64, id: &str) -> Result<(), AppErr
 
 pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), AppError> {
     tx.prepare_cached(
-        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice, was_alone)
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice, is_proven)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
     )?
     .execute(params![
@@ -187,7 +187,7 @@ pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), Ap
         row.source as u8,
         row.count,
         row.maybe_twice,
-        row.was_alone
+        row.is_proven
     ])?;
     Ok(())
 }

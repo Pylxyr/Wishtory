@@ -657,7 +657,7 @@ impl<'a> Reader<'a> {
                 source: Source::of_file(row.id, row.origin),
                 count: pull.count,
                 maybe_twice,
-                was_alone: self.from.alone.contains(&row.at),
+                is_proven: self.from.proven.contains(&row.at),
                 item_row: 0,
                 item: row.item.clone(),
             },
@@ -690,7 +690,7 @@ fn merged(first: &[usize], second: &[usize], same: &[Option<usize>]) -> (Vec<Vec
     (pulls, is_in_order)
 }
 
-fn greatest_common_divisor(a: usize, b: usize) -> usize {
+pub fn greatest_common_divisor(a: usize, b: usize) -> usize {
     if b == 0 {
         a
     } else {

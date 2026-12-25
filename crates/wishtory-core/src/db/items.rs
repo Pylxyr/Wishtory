@@ -190,7 +190,7 @@ pub enum Twice {
 /// `others` is how many pulls of other items the second has. It holds one pull or ten. So when fewer than ten would stay,
 /// each source can have lost another one of the item, and only what is beyond ten is a copy for certain.
 ///
-/// `are_all_pulls` says that the ids show it; see [`second::are_all_pulls`]. Sources with one pull under two names have
+/// `are_all_pulls` says that the ids show it, see [`second::are_all_pulls`], or a list with every pull did. Sources with one pull under two names have
 /// both in one place, and then nobody knows which comes first.
 pub fn copies_under_another_name(
     rows: &[(Origin, &str, &Item)],
@@ -343,7 +343,8 @@ fn keep_once(
         })
         .collect();
     let (_, is_sure) = stored::order_of(&rows);
-    let are_all_pulls = stored::are_all_pulls(&rows);
+    let are_proven = |placed: &Placed| placed.row.is_proven || placed.row.maybe_twice;
+    let are_all_pulls = stored::are_all_pulls(&rows) || rows.iter().all(are_proven);
     let pulls = rows.iter().filter(|placed| !placed.row.maybe_twice).count();
     let of_the_item: Vec<usize> = (0..rows.len())
         .filter(|at| names.iter().any(|name| name.row == before[*at].item_row))
