@@ -236,13 +236,22 @@ pub fn replace(
 pub fn order_of(rows: &[Placed]) -> (Vec<usize>, bool) {
     let (doubts, pulls): (Vec<usize>, Vec<usize>) =
         (0..rows.len()).partition(|at| rows[*at].row.maybe_twice);
-    let ids: Vec<(&str, Origin)> = pulls
-        .iter()
-        .map(|at| (rows[*at].row.id.as_str(), rows[*at].origin))
-        .collect();
-    let (order, is_sure) = second::order_by_ids(&ids);
+    let (order, is_sure) = second::order_by_ids(&ids_of(rows));
     let order = order.into_iter().map(|at| pulls[at]).chain(doubts);
     (order.collect(), is_sure)
+}
+
+/// See [`second::are_all_pulls`].
+pub fn are_all_pulls(rows: &[Placed]) -> bool {
+    second::are_all_pulls(&ids_of(rows))
+}
+
+/// The ids of the rows that are certain to be pulls.
+fn ids_of(rows: &[Placed]) -> Vec<(&str, Origin)> {
+    rows.iter()
+        .filter(|placed| !placed.row.maybe_twice)
+        .map(|placed| (placed.row.id.as_str(), placed.origin))
+        .collect()
 }
 
 /// The pulls of a second as they are saved: with ids that keep their order, and with their places. The ones given are

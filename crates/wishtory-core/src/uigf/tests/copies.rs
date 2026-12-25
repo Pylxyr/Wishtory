@@ -1012,3 +1012,57 @@ fn a_list_that_contradicts_and_adds_changes_nothing_the_second_time() {
     give(&db, &other);
     assert_eq!((ids(&db), names(&db, UID)), before);
 }
+
+#[test]
+fn two_ids_of_our_own_that_are_the_same_place_in_two_lists_do_not_say_which_of_equal_pulls_it_is() {
+    // The hero was before one of the four slingshots that another history has, and nothing shows before which. Both
+    // histories have a slingshot at their fourth place, and so with one id.
+    let great = "Bloodtainted Greatsword";
+    let first = [
+        great,
+        "Cool Steel",
+        "Jean",
+        "Slingshot",
+        great,
+        "Cool Steel",
+    ];
+    let second = [
+        great,
+        "Diona",
+        "Cool Steel",
+        "Slingshot",
+        "Slingshot",
+        "Slingshot",
+        "Slingshot",
+        great,
+        "Cool Steel",
+    ];
+    let rows = |names: &[&'static str]| -> Vec<Value> {
+        in_order(&names.iter().map(|name| ("", *name)).collect::<Vec<_>>())
+    };
+    let (db, other) = (temp_db("our-places-a"), temp_db("our-places-b"));
+    give(&db, &rows(&first));
+    give(&other, &rows(&second));
+    let (ours, _) = export(&other, ExportFormat::Uigf4, None, None).unwrap();
+    import(&db, &ours).unwrap();
+    let pulls = db.load(Game::Hk4e, UID).unwrap().unwrap().pulls;
+    assert_eq!(pulls.len(), 11);
+    assert!(pulls[..10].iter().all(|pull| !pull.is_in_place));
+}
+
+#[test]
+fn a_rounded_id_beside_the_one_it_can_be_made_of_is_no_pull_of_its_own() {
+    // One pull, which the first file has without an id, the second with a rounded one and another name for the hero, and
+    // the third with the real one. That is as low as an id can be that is rounded to the second, so the two are in order.
+    let db = temp_db("rounded-as-far-as-it-goes");
+    let real = "1704394800000061312";
+    assert_eq!(rounded(real), "1704394800000061400");
+    let one = |id: &str, name: &str| give(&db, &[row(id, name, 5, SECOND)]);
+    one("", "Brand New Hero");
+    one(&rounded(real), "新しい英雄");
+    one(real, "Brand New Hero");
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 0));
+    // No wish makes two pulls. One explains everything, and that is what every source had.
+    db.use_catalog(that_knows_the_hero()).unwrap();
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (1, 0));
+}

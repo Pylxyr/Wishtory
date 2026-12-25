@@ -161,15 +161,15 @@ pub enum Twice {
 /// `others` is how many pulls of other items the second has. It holds one pull or ten. So when fewer than ten would stay,
 /// each source can have lost another one of the item, and only what is beyond ten is a copy for certain.
 ///
-/// `is_in_order` says that the place of every pull is known. Sources with one pull under two names have both in one
-/// place, and then nobody knows which comes first. So all of them are pulls.
+/// `are_all_pulls` says that the ids show it; see [`second::are_all_pulls`]. Sources with one pull under two names have
+/// both in one place, and then nobody knows which comes first.
 pub fn copies_under_another_name(
     rows: &[(Origin, &str, &Item)],
     others: usize,
-    is_in_order: bool,
+    are_all_pulls: bool,
 ) -> Vec<Twice> {
     let all = rows.len() + others;
-    if is_in_order && all <= TEN {
+    if are_all_pulls && all <= TEN {
         return vec![Twice::No; rows.len()];
     }
     let copies = copies_among(rows, |a, b| !same_item(a, b));
@@ -314,6 +314,7 @@ fn keep_once(
         })
         .collect();
     let (_, is_sure) = stored::order_of(&rows);
+    let are_all_pulls = stored::are_all_pulls(&rows);
     let pulls = rows.iter().filter(|placed| !placed.row.maybe_twice).count();
     let of_the_item: Vec<usize> = (0..rows.len())
         .filter(|at| names.iter().any(|name| name.row == before[*at].item_row))
@@ -330,7 +331,7 @@ fn keep_once(
     } else {
         pulls - of_the_item.len()
     };
-    let twice = copies_under_another_name(&compared, others, is_sure);
+    let twice = copies_under_another_name(&compared, others, are_all_pulls);
     let mut gone = Vec::new();
     for (at, twice) in of_the_item.iter().zip(twice) {
         match twice {

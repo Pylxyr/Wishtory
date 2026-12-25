@@ -78,6 +78,23 @@ pub fn order_by_ids(rows: &[(&str, Origin)]) -> (Vec<usize>, bool) {
     }
 }
 
+/// Whether the ids of a second show that each row is a pull of its own. They do when they give each a place, unless the
+/// places are those of the game's ids and one of them can be another one rounded: as low or as high as that goes, the two
+/// are in order and one pull all the same.
+pub fn are_all_pulls(rows: &[(&str, Origin)]) -> bool {
+    let has_a_place = |row: &(&str, Origin)| row.1 == Origin::Own;
+    let can_be_another = |(at, (id, origin)): (usize, &(&str, Origin))| {
+        let mut others = rows[at + 1..].iter();
+        others.any(|(other, of)| {
+            origin.is_the_games()
+                && of.is_the_games()
+                && pull_id::can_be_one_pull((*origin, id), (*of, other))
+        })
+    };
+    order_by_ids(rows).1
+        && (rows.iter().any(has_a_place) || !rows.iter().enumerate().any(can_be_another))
+}
+
 /// Which way a list goes that does not show it itself: `Greater` when it has the oldest pull first, `Less` when it has the
 /// newest first. The saved pulls tell, as far as their order is known: when all ten are there, by the only way in which
 /// the saved ones can be found among them, else by those that both sides have once.
@@ -221,16 +238,18 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         found = better;
     }
     let is_one_way = in_order && a.len().max(b.len()) < TEN;
+    // Of several pairs only an id of the game says which it is. A rounded one speaks for the neighbours as well, and one
+    // of Wishtory is the place in a list that can lack something.
+    let proven = |x: usize, y: usize| {
+        worth(x, y).map(|worth| if worth == CERTAIN { CERTAIN } else { POSSIBLE })
+    };
     let mut open = if is_one_way {
-        // A rounded id speaks for a pull, and for its neighbours as well.
-        what_stays_open(a, b, &mut found, |x, y| {
-            worth(x, y).map(|worth| if worth == CERTAIN { CERTAIN } else { POSSIBLE })
-        })
+        what_stays_open(a, b, &mut found, proven)
     } else {
         Vec::new()
     };
     let late = is_one_way
-        .then(|| in_one_order_from_behind(a.len(), b.len(), guesses, worth, guess))
+        .then(|| in_one_order_from_behind(a.len(), b.len(), guesses, proven, guess))
         .filter(|late| *late != found && open.is_empty());
     let is_shown = |x: usize, y: usize| is_alike(x, y) || worth(x, y).is_some();
     let copies = join(a, b, &mut found, is_shown);

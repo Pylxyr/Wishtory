@@ -9,7 +9,7 @@ use crate::{
     clock,
     db::{
         AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
-        check_the_number, copies_under_another_name, order_by_ids, settle,
+        are_all_pulls, check_the_number, copies_under_another_name, settle,
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
@@ -393,9 +393,9 @@ impl Rows {
                 })
                 .collect();
             let of_the_second = &seconds[&(time, pool)];
-            let (_, is_in_order) = order_by_ids(of_the_second);
+            let are_all_pulls = are_all_pulls(of_the_second);
             let others = of_the_second.len() - rows.len();
-            let twice = copies_under_another_name(&compared, others, is_in_order);
+            let twice = copies_under_another_name(&compared, others, are_all_pulls);
             for (at, is_copy) in rows.iter().zip(twice) {
                 copies[*at] = is_copy;
             }

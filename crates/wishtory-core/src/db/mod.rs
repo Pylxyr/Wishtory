@@ -24,7 +24,7 @@ pub use items::{Twice, copies_under_another_name};
 pub use merge::{Download, Saved, SyncMarks, Ticket};
 pub use older::{Copies, Joined, OldRow, Spelled, check_the_number, settle};
 pub use safety::{LastImport, SafetyCopy, SafetyReason, UpgradeNotice};
-pub use second::{TEN, order_by_ids};
+pub use second::{TEN, are_all_pulls};
 
 use crate::{
     catalog::Catalog,
