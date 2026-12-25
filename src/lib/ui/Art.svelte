@@ -11,6 +11,8 @@
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
   import ArtEmblem from './ArtEmblem.svelte';
+  import ArtPrint from './ArtPrint.svelte';
+  import { sample } from './halftone';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -40,17 +42,20 @@
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
   const layers = $derived([...new Set([current, wanted])].filter((url) => url !== null));
   const bare = $derived(!current && (!wanted || late));
+  /** The colours of the small pictures that stand in front of a print of themselves, by address. */
+  let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
 
   $effect(() => {
     const waitingFor = who, timer = setTimeout(() => { lateFor = waitingFor; }, PATIENCE);
     return () => clearTimeout(timer);
   });
 
-  /** How long a picture waits to be measured before it is shown as it is. */
+  /** How long a picture waits to be measured or printed before it is shown as it is. */
   const MEASURING = 500;
+  const soon = <T,>(answer: Promise<T | null>) => Promise.race([answer, new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
   /** Files of weapons are mostly empty around a narrow blade, so the blade is measured and that fills the place. */
   async function frame(img: HTMLImageElement, url: string) {
-    const measured = await Promise.race([measureArt(url), new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
+    const measured = await soon(measureArt(url));
     const { x0, y0, x1, y1 } = measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
     const box = { ratio: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, bottom: y1 };
     for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
@@ -62,6 +67,10 @@
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
     if (artShape(url) === 'thing') await frame(img, url);
+    if (game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
+      const pixels = await soon(sample(artSrc(url)));
+      if (pixels) prints = { ...prints, [url]: pixels };
+    }
     pictures.loaded(url);
     if (img.isConnected && url === wanted) shown = { url, who }; // the place itself can be gone by now
   }
@@ -73,14 +82,15 @@
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
   style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
-  {#if bare || (current && artShape(current) === 'small')}
+  {#if bare || (current && artShape(current) === 'small' && !prints[current])}
     <div class="emblem" transition:fade={{ duration: motionOn() ? 200 : 0 }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known }]}
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known, printed: prints[url] }]}
       out:fade={{ duration: motionOn() ? 200 : 0 }}>
+      {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
       <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
         onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
     </div>
@@ -126,6 +136,8 @@
   .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
   .emblem { position: absolute; inset: auto 0 0; margin: 0 auto; width: var(--emblem); aspect-ratio: 1; }
   .small img { inset: auto 0 calc(var(--emblem) * 0.19); margin: 0 auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  /* In front of its own print it needs no more than twice the size of the file, and is sharp. */
+  .printed img { bottom: 0; width: clamp(min(62cqw, 62cqh, 9rem), min(46cqw, 42cqh), max(15rem, 290px)); }
   /* Some of Genshin's icons are cut off square in the file, so the ring of the emblem holds them. */
   .genshin.small img { border-radius: 50%; }
 </style>

@@ -39,7 +39,7 @@ async function launch() {
 /** A picture for an address: an ellipse on nothing, in a colour of its own, with the proportions of the real files. */
 const SHAPES = [
   [/UI_Gacha_AvatarImg_/, 512, 256], [/AvatarDrawCard/, 512, 512], [/IconRole\d/, 270, 476], [/characters\/full/, 512, 256],
-  [/UI_Gacha_EquipIcon_/, 128, 256], [/LightConeMaxFigures/, 226, 315], [/./, 64, 64]
+  [/UI_Gacha_EquipIcon_/, 128, 256], [/LightConeMaxFigures/, 226, 315], [/zzz\/Weapon_/, 156, 156], [/./, 64, 64]
 ];
 const drawn = new Map();
 function draw(url) {

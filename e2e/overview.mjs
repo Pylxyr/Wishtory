@@ -13,10 +13,11 @@ const pool = (page, name) => strip(page).getByRole('tab', { name: new RegExp(` $
 const stage = (page) => page.getByRole('tabpanel').last();
 /** Who stands on the chosen stage, by name. */
 const who = (page) => stage(page).getByRole('heading', { level: 2 }).allTextContents();
-/** What stands in each place of the chosen stage: the picture that is seen ("full/danica.png"), or the letter of the emblem. */
+/** What stands in each place of the chosen stage: the picture that is seen ("ui/UI_Gacha_AvatarImg_Danica.png"), or the letter of the emblem. */
 const seen = (page) => stage(page).locator('.art').evaluateAll((all) => all.map((art) =>
   art.querySelector('.picture.visible img')?.src.split('/').slice(-2).join('/') ?? art.querySelector('.emblem')?.textContent.trim() ?? null));
-const PEOPLE = ['full/anastasya.png', 'full/danica.png'], THINGS = ['weapons/silverdawn.png', 'weapons/torrents_of_spring.png'];
+const PEOPLE = ['ui/UI_Gacha_AvatarImg_Anastasya.png', 'ui/UI_Gacha_AvatarImg_Danica.png'];
+const THINGS = ['ui/UI_Gacha_EquipIcon_Bow_Ullr.png', 'ui/UI_Gacha_EquipIcon_Claymore_Anchor.png'];
 const words = (page) => stage(page).innerText();
 const says = async (page, text) => { await stage(page).getByText(text).first().waitFor(); };
 const saysNot = async (page, text) => assert.doesNotMatch(await words(page), text);
@@ -121,7 +122,7 @@ for (const [how, then] of [['before the next one has come', () => sleep(150)], [
 }
 
 let late = true;
-const slow = async (url) => { while (late && /full/.test(url)) await sleep(20); return true; };
+const slow = async (url) => { while (late && /AvatarImg/.test(url)) await sleep(20); return true; };
 check('nobody stands under the name of somebody else for long', { width: 1360, pictures: slow, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
   await becomes(() => seen(page), THINGS);
   await pool(page, 'Character').click();
@@ -138,15 +139,43 @@ check('without the picture host the page stands on initials, and asks nobody twi
   page.on('request', (request) => { if (/enka|githubusercontent/.test(request.url())) asked.push(request.url()); });
   await pool(page, 'Standard').click();
   await becomes(() => seen(page), ['M']);
+  // Every portrait has tried all that it knows.
+  await becomes(async () => { const before = asked.length; await sleep(300); return asked.length === before; }, true);
   asked.length = 0;
   await pool(page, 'Character').click();
   await becomes(() => seen(page), ['A', 'D']);
   assert.deepEqual(asked, []);
 });
 
-check('one picture that is refused gives way to the next best, and no others to it', { width: 1360, pictures: (url) => !/full\/danica/.test(url) }, async (page) => {
-  await becomes(() => seen(page), [PEOPLE[0], 'characters/danica.png']);
+check('one picture that is refused gives way to the next best, and no others to it', { width: 1360, pictures: (url) => !/AvatarImg_Danica/.test(url) }, async (page) => {
+  await becomes(() => seen(page), [PEOPLE[0], 'full/danica.png']);
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
+});
+
+const engines = { width: 1360, pictures: true, ...at('zenless'), prefs: { poolOf: { zenless: 'weapon' } } };
+/** How much of each print on the stage has ink, from 0 to 1. */
+const ink = (page) => stage(page).locator('.picture.visible canvas').evaluateAll((all) => all.map((canvas) => {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  return data.filter((v, i) => i % 4 === 3 && v > 0).length / (canvas.width * canvas.height);
+}));
+check('a small picture is not stretched: it stands in front of a print of itself that is sharp at every size', engines, async (page) => {
+  const prints = async () => { const all = await ink(page); return all.length === 2 && all.every((share) => share > 0.1 && share < 0.95); };
+  await becomes(prints, true);
+  for (const [width, height] of [[1360, 900], [2560, 1440]]) {
+    await page.setViewportSize({ width, height });
+    await becomes(() => stage(page).locator('.picture canvas').evaluateAll((all) => all.every((one) => one.width === Math.round(one.clientWidth * devicePixelRatio))), true);
+    assert.equal(await prints(), true);
+    const large = await stage(page).locator('.picture img').evaluateAll((all) => Math.max(...all.map((img) => img.clientWidth / img.naturalWidth)));
+    assert.ok(large <= 2, `it is shown at ${large.toFixed(1)} times its size`);
+  }
+});
+
+check('a small picture whose colours cannot be read has the emblem behind it', { ...engines, mock: () => {
+  CanvasRenderingContext2D.prototype.getImageData = () => { throw new DOMException('The canvas has been tainted by cross-origin data.', 'SecurityError'); };
+} }, async (page) => {
+  await becomes(async () => (await seen(page)).every((one) => /^zzz\/Weapon_S_\d+\.png$/.test(one)), true);
+  await becomes(() => stage(page).locator('.emblem').count(), 2);
+  assert.equal(await stage(page).locator('canvas').count(), 0);
 });
 
 // ---- Time ----
