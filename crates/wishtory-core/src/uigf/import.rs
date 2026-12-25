@@ -8,8 +8,8 @@ use super::{
 use crate::{
     clock,
     db::{
-        AccountPulls, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, check_the_number,
-        copies_under_another_name, settle,
+        AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled,
+        check_the_number, copies_under_another_name, settle,
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
@@ -262,11 +262,13 @@ impl FileReader<'_> {
             uid: &uid,
             zone,
         };
+        let mut maybe_twice = 0;
         if is_older {
             let clocks = [clock, of_the_server, OF_MANY_TOOLS].map(|other| other + zone - clock);
             let copies = read.settle(&reader, owner, &clocks);
+            maybe_twice = copies.kept;
             summary.leave_out(
-                copies,
+                copies.dropped,
                 &uid,
                 "the file has them twice, as two sources had them. Each was saved once.",
             );
@@ -295,6 +297,7 @@ impl FileReader<'_> {
             is_in_order: read.is_in_order,
             worked_out,
             whole_ids,
+            maybe_twice,
             coverage: coverage.unwrap_or_default(),
             shows_the_servers_clock,
         });
@@ -324,8 +327,8 @@ struct Row {
 }
 
 impl Rows {
-    /// Puts the rows of an older version in order and on one clock, each pull once. Returns how many went.
-    fn settle(&mut self, reader: &RowReader<'_>, owner: Owner<'_>, clocks: &[i32]) -> usize {
+    /// Puts the rows of an older version in order and on one clock, each pull once.
+    fn settle(&mut self, reader: &RowReader<'_>, owner: Owner<'_>, clocks: &[i32]) -> Copies {
         let rows = std::mem::take(&mut self.list);
         let rows = rows.into_iter().map(|row| OldRow {
             item: reader.item_of(&row),

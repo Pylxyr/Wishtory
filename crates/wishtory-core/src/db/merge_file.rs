@@ -76,7 +76,10 @@ pub fn save_file(
     }
     merge.take_to_their_seconds(&mut seconds);
     let changed = merge.save(seconds)?;
-    let done = merge.done;
+    let mut done = merge.done;
+    if !done.added.is_empty() {
+        done.maybe_twice = done.maybe_twice.max(from.maybe_twice);
+    }
     if coverage::add_file(tx, account, from)? || changed {
         stored::raise_revision(tx, account)?;
     }

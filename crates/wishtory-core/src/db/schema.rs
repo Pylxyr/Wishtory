@@ -3,8 +3,7 @@
 use super::{
     coverage,
     items::ItemTable,
-    older::{self, Joined, OldRow},
-    second::TEN,
+    older::{self, Copies, Joined, OldRow},
     stored::Source,
 };
 use crate::{
@@ -179,21 +178,6 @@ fn number<T: TryFrom<i64>>(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<
 }
 
 type Accounts = HashMap<(String, String), i64>;
-
-/// Second copies of pulls in an older history.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Copies {
-    dropped: usize,
-    /// So many rows are too many for their seconds, but nothing shows which ones.
-    kept: usize,
-}
-
-impl std::ops::AddAssign for Copies {
-    fn add_assign(&mut self, more: Self) {
-        self.dropped += more.dropped;
-        self.kept += more.kept;
-    }
-}
 
 /// Copies every pull of an older history into the new tables, in its old order, and fills in the item ids the
 /// catalog can tell.
@@ -397,14 +381,12 @@ fn save_account(
         Joined::Nothing
     };
     let clocks = [stated, game.server_zone(&uid), OF_MANY_TOOLS];
-    let (rows, dropped) = older::settle(owner, &clocks, rows, joined);
-    let mut copies = Copies { dropped, kept: 0 };
+    let (rows, copies) = older::settle(owner, &clocks, rows, joined);
     let is_one_second = |a: &OldRow, b: &OldRow| {
         let pool = |row: &OldRow| shared_wish_type(&code, &row.pull.gacha_type).to_owned();
         a.pull.time == b.pull.time && pool(a) == pool(b)
     };
     for second in rows.chunk_by(is_one_second) {
-        copies.kept += second.len().saturating_sub(TEN);
         for (place, row) in second.iter().enumerate() {
             let item = items.save(tx, &code, &row.item)?;
             let seq = i64::try_from(place).unwrap_or(i64::MAX);

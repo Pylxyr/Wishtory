@@ -94,8 +94,8 @@ pub struct SafetyCopy {
 pub struct UpgradeNotice {
     /// Pulls that were there twice, as two sources had them, and are now there once.
     pub pulls_saved_twice: u32,
-    /// Pulls that may still be there twice: a second has more of them than anybody can make, and nothing shows which are
-    /// the copies. All were kept. A refresh or a complete file puts it right.
+    /// Pulls that may still be there twice: two sources had them, but nothing proves that they are the same. All were kept.
+    /// A refresh or a file that has every pull puts it right.
     pub pulls_maybe_twice: u32,
     /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
     pub safety_copy_id: String,

@@ -163,6 +163,7 @@ fn read_account(
         is_in_order: true,
         worked_out: read.worked_out,
         shows_the_servers_clock,
+        maybe_twice: 0,
         ..FileAccount::of(AccountPulls {
             game: Game::Hk4e,
             uid,

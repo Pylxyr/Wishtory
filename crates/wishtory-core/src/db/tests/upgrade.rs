@@ -1,6 +1,7 @@
 //! Odd histories of older versions: whatever is in them, the app opens and no pull is lost.
 
 use super::*;
+use std::collections::BTreeMap;
 
 const TIME: &str = "2024-01-05 03:04:05";
 const UID: &str = "800000009";
@@ -134,9 +135,16 @@ fn two_rows_an_older_version_kept_under_one_name_are_two_pulls() {
         let (left, copies) = upgraded(&format!("upgrade-one-name-{version}"), version, &rows);
         assert_eq!((left.len(), copies), (5, 0), "{version}: {left:?}");
     }
-    // The first versions joined nothing.
-    let (left, copies) = upgraded("upgrade-one-name-1", 1, &rows);
-    assert_eq!((left.len(), copies), (3, 2), "{left:?}");
+    // The first versions joined nothing. So with seven others, these are ten pulls and two of them once more.
+    let others = [
+        "Diluc", "Mona", "Keqing", "Qiqi", "Tighnari", "Dehya", "Klee",
+    ];
+    let others = others.iter().zip(21..);
+    let others: Vec<Pull> = others
+        .map(|(name, id)| paimon(&id.to_string(), name))
+        .collect();
+    let (left, copies) = upgraded("upgrade-one-name-1", 1, &[&rows[..], &others].concat());
+    assert_eq!((left.len(), copies), (10, 2), "{left:?}");
 }
 
 #[test]
@@ -150,6 +158,17 @@ fn a_pull_an_older_version_had_under_two_names_stays_once() {
     let mut new_as_the_game_said = paimon(game.0, "Brand New Hero");
     new_as_the_game_said.rank_type = 5;
     let only = |id: &str, name: &str| vec![(id.to_owned(), name.to_owned())];
+    let names = [
+        "Slingshot",
+        "Slingshot",
+        "Cool Steel",
+        "Cool Steel",
+        "Raven Bow",
+    ];
+    let ten = names.iter().cycle().zip(1..=10);
+    let ten: Vec<Pull> = ten
+        .map(|(name, at)| paimon(&format!("17043948000000001{at:02}"), name))
+        .collect();
     for (at, (rows, left)) in [
         // A tool's file in French, then the game in English.
         (
@@ -170,17 +189,12 @@ fn a_pull_an_older_version_had_under_two_names_stays_once() {
             vec![new, new_as_the_game_said],
             only(game.0, "Brand New Hero"),
         ),
-        // As many stay as the name with the most rows has.
+        // As many stay of a ten-pull as the name with the most rows has.
         (
-            vec![
-                french("1", "Lance-pierres"),
-                paimon(game.0, "Slingshot"),
-                paimon(game.1, "Slingshot"),
-            ],
-            vec![
-                (game.0.into(), "Slingshot".into()),
-                (game.1.into(), "Slingshot".into()),
-            ],
+            [vec![french("1", "Lance-pierres")], ten.clone()].concat(),
+            ten.iter()
+                .map(|row| (row.id.clone(), row.name.clone()))
+                .collect(),
         ),
     ]
     .into_iter()
@@ -514,6 +528,99 @@ fn a_ten_pull_that_is_there_twice_word_for_word_is_one() {
     assert_eq!((found.len(), copies), (12, 0));
 }
 
+/// The rows of a second as one source has them: ids and names.
+fn rows_of(rows: &[(&str, &str)]) -> Vec<Pull> {
+    rows.iter().map(|(id, name)| paimon(id, name)).collect()
+}
+
+/// How often each name is left.
+fn how_often(left: &[(String, String)]) -> BTreeMap<&str, usize> {
+    let mut count = BTreeMap::new();
+    for (_, name) in left {
+        *count.entry(name.as_str()).or_default() += 1;
+    }
+    count
+}
+
+#[test]
+fn a_new_item_with_two_names_pushes_no_known_one_out_of_a_ten_pull() {
+    // A tool that counts, in German, has all ten. One that rounds has eight: two ids of neighbours fell together.
+    let german = [
+        ("1", "新しい英雄"),
+        ("2", "Drachenblutschwert"),
+        ("3", "Steinschleuder"),
+        ("4", "新しい英雄"),
+        ("5", "Drachenblutschwert"),
+        ("6", "진"),
+        ("7", "Hoja Fría"),
+        ("8", "Drachenblutschwert"),
+        ("9", "Steinschleuder"),
+        ("10", "Rabenbogen"),
+    ];
+    let english = [
+        ("1704394800000060416", "Brand New Hero"),
+        ("1704394800000060928", "Slingshot"),
+        ("1704394800000061184", "Brand New Hero"),
+        ("1704394800000061440", "Jean"),
+        ("1704394800000061696", "Cool Steel"),
+        ("1704394800000062208", "Bloodtainted Greatsword"),
+        ("1704394800000062464", "Slingshot"),
+        ("1704394800000062976", "Raven Bow"),
+    ];
+    let rows = [rows_of(&german), rows_of(&english)].concat();
+    let (left, copies) = upgraded("upgrade-new-in-ten", 5, &rows);
+    assert_eq!((left.len(), copies), (10, 8), "{left:?}");
+    let count = how_often(&left);
+    assert_eq!(count["Bloodtainted Greatsword"], 3, "{left:?}");
+    assert_eq!((count["Slingshot"], count["Brand New Hero"]), (2, 2));
+
+    // The same with two tools that both round, each in its way.
+    let other = [
+        ("1704394800000060400", "新しい英雄"),
+        ("1704394800000060500", "Drachenblutschwert"),
+        ("1704394800000060900", "Steinschleuder"),
+        ("1704394800000061100", "新しい英雄"),
+        ("1704394800000061300", "Drachenblutschwert"),
+        ("1704394800000061400", "진"),
+        ("1704394800000061800", "Hoja Fría"),
+        ("1704394800000062200", "Drachenblutschwert"),
+        ("1704394800000062500", "Steinschleuder"),
+        ("1704394800000062900", "Rabenbogen"),
+    ];
+    let rows = [rows_of(&other), rows_of(&english)].concat();
+    let (left, copies) = upgraded("upgrade-new-in-ten-rounded", 5, &rows);
+    assert_eq!((left.len(), copies), (10, 8), "{left:?}");
+    assert_eq!(how_often(&left)["Bloodtainted Greatsword"], 3, "{left:?}");
+}
+
+#[test]
+fn a_ten_pull_that_no_source_has_whole_keeps_every_row_that_can_be_a_pull_of_its_own() {
+    // Ten pulls were made, with the bow three times. One tool has two of them. The one the other tool has can be the third,
+    // and nothing shows that it is one of the two once more.
+    let one = [
+        ("1704394800000063300", "Favonius Codex"),
+        ("1704394800000063900", "Raven Bow"),
+        ("1704394800000064200", "Slingshot"),
+        ("1704394800000064700", "Raven Bow"),
+        ("1704394800000065000", "Bloodtainted Greatsword"),
+    ];
+    let other = [
+        ("1704394800000063232", "Codice di Favonius"),
+        ("1704394800000064256", "Sapan"),
+        ("1704394800000064768", "Kuzgun Yayı"),
+        ("1704394800000065024", "Kanlı Büyük Kılıç"),
+    ];
+    let rows = [rows_of(&one), rows_of(&other)].concat();
+    let folder = Folder::new("upgrade-no-whole");
+    old_file(&folder, 5, &rows);
+    let db = folder.open();
+    let left = db.pulls_for("hk4e", UID).unwrap();
+    let bows = left.iter().filter(|pull| pull.name == "Raven Bow").count();
+    assert_eq!((left.len(), bows), (9, 3), "{left:?}");
+    let notice = db.upgrade_notice().unwrap().unwrap();
+    assert_eq!((notice.pulls_saved_twice, notice.pulls_maybe_twice), (0, 4));
+}
+
 #[test]
 fn an_upgrade_says_that_some_pulls_may_be_there_twice() {
     let rows = [ten(1), ten(11)].concat();
@@ -600,7 +707,8 @@ fn two_sources_that_both_lack_pulls_can_lack_different_ones() {
     let counted = ten(1).split_off(3);
     let rows = [rounded(&[0, 8]), counted.clone()].concat();
     let (found, copies) = upgraded("upgrade-both-lack-one", 5, &rows);
-    assert_eq!((found.len(), copies), (15, 0));
+    // Of the bow and the slingshot both have two, and there can have been three, but not four.
+    assert_eq!((found.len(), copies), (13, 2));
     // Together they have all ten.
     let rows = [rounded(&[8]), counted].concat();
     let (found, copies) = upgraded("upgrade-both-have-all", 5, &rows);

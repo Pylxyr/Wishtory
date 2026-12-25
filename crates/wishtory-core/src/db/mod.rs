@@ -22,7 +22,7 @@ pub use clocks::Said;
 pub use coverage::Stretch;
 pub use items::copies_under_another_name;
 pub use merge::{Download, Saved, SyncMarks, Ticket};
-pub use older::{Joined, OldRow, Spelled, check_the_number, settle};
+pub use older::{Copies, Joined, OldRow, Spelled, check_the_number, settle};
 pub use safety::{LastImport, SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{
@@ -74,6 +74,8 @@ pub struct FileAccount {
     pub worked_out: HashSet<usize>,
     /// The places of the pulls whose id looks rounded, but was shown to be the one the game gave.
     pub whole_ids: HashSet<usize>,
+    /// Pulls of a file of an older version that may be another one of it once more; see [`Copies`].
+    pub maybe_twice: usize,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
     /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
@@ -90,6 +92,7 @@ impl FileAccount {
             is_in_order: true,
             worked_out: HashSet::new(),
             whole_ids: HashSet::new(),
+            maybe_twice: 0,
             coverage: Vec::new(),
             shows_the_servers_clock: false,
         }

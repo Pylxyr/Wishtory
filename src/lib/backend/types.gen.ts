@@ -548,7 +548,7 @@ export type LastImport = {
 export type UpgradeNotice = {
   /** Pulls that were there twice, as two sources had them, and are now there once. */
   pulls_saved_twice: number,
-  /** Pulls that may still be there twice: a second has more of them than anybody can make, and nothing shows which are the copies. All were kept. A refresh or a complete file puts it right. */
+  /** Pulls that may still be there twice: two sources had them, but nothing proves that they are the same. All were kept. A refresh or a file that has every pull puts it right. */
   pulls_maybe_twice: number,
   /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
   safety_copy_id: string,

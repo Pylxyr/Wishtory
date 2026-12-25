@@ -442,9 +442,7 @@ impl<'a> Play<'a> {
         for (at, step) in steps {
             let before = self.known.clone();
             self.step(*at, step)?;
-            for copy in self.db().list_safety_copies() {
-                self.copies.entry(copy.id).or_insert_with(|| before.clone());
-            }
+            self.note_copies(&before);
             self.check(*at)?;
         }
         self.finale()?;
@@ -575,6 +573,7 @@ impl<'a> Play<'a> {
     }
 
     fn save(&mut self, download: &Download) -> Result<(), Broken> {
+        let before = self.known.clone();
         let ids: BTreeSet<i64> = download
             .account
             .pulls
@@ -594,6 +593,7 @@ impl<'a> Play<'a> {
             .torn
             .extend(download.gaps.iter().map(|(_, at)| *at));
         self.db().save_download(download)?;
+        self.note_copies(&before);
         let zone = self.db().timezone_of(self.game(), self.case.uid)?;
         if zone != Some(self.whose.zone) {
             return broken("the server knows its clock", format!("{zone:?}"));
@@ -601,8 +601,22 @@ impl<'a> Play<'a> {
         Ok(())
     }
 
+    /// The copies that were made just now, of what was there before.
+    fn note_copies(&mut self, before: &Known) {
+        for copy in self.db().list_safety_copies() {
+            self.copies.entry(copy.id).or_insert_with(|| before.clone());
+        }
+    }
+
     /// Returns whether there was anything to do.
     fn remove(&mut self, removal: Removal) -> Result<bool, Broken> {
+        let before = self.known.clone();
+        let removed = self.remove_now(removal)?;
+        self.note_copies(&before);
+        Ok(removed)
+    }
+
+    fn remove_now(&mut self, removal: Removal) -> Result<bool, Broken> {
         match removal {
             Removal::Clear => {
                 self.db().clear_all_history()?;
@@ -628,12 +642,6 @@ impl<'a> Play<'a> {
                 let id = &copies[number % copies.len()].id;
                 let held = self.copies[id].clone();
                 self.db().restore_safety_copy(id)?;
-                // The copy that was made just now, of what was there.
-                for copy in self.db().list_safety_copies() {
-                    self.copies
-                        .entry(copy.id)
-                        .or_insert_with(|| self.known.clone());
-                }
                 self.known = held;
             }
         }

@@ -70,9 +70,11 @@ pub fn can_be_one_pull((a, id): (Origin, &str), (b, other): (Origin, &str)) -> b
     };
     match (a, b) {
         (Origin::Unclear, Origin::Unclear) => {
-            // Two tools have rounded in two ways, or one has and the other did not need to.
+            // Two tools have rounded in two ways, or one has and the other did not need to. What one way made two
+            // numbers of was two numbers before.
+            let one_way = way_it_was_written(x).filter(|way| way_it_was_written(y) == Some(*way));
             let (x, y) = (made_of(x), made_of(y));
-            x.start() <= y.end() && y.start() <= x.end()
+            one_way.is_none() && x.start() <= y.end() && y.start() <= x.end()
         }
         (Origin::Unclear, _) => is_rounded_from(x, y),
         (_, Origin::Unclear) => is_rounded_from(y, x),
@@ -97,9 +99,35 @@ fn as_float(id: i64) -> i64 {
     id as f64 as i64
 }
 
+/// Whether this is how a tool writes all digits of such a number.
+fn is_float(id: i64) -> bool {
+    as_float(id) == id
+}
+
+/// Whether this is how a tool writes such a number with the fewest digits.
+fn is_float_text(id: i64) -> bool {
+    id % 100 == 0 && as_float_text(id) == Some(id)
+}
+
+/// The ways to write a floating-point number that show in its digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    WithAllDigits,
+    WithTheFewest,
+}
+
+/// `None` when more than one way leads to this number. A spreadsheet leaves four zeros.
+fn way_it_was_written(rounded: i64) -> Option<Written> {
+    match (is_float(rounded), is_float_text(rounded)) {
+        (true, false) => Some(Written::WithAllDigits),
+        (false, true) if zeros_at_the_end(rounded) < 10_000 => Some(Written::WithTheFewest),
+        _ => None,
+    }
+}
+
 /// Whether a tool that rounds could have written this number.
 fn can_be_rounded(id: i64) -> bool {
-    as_float(id) == id || (id % 100 == 0 && as_float_text(id) == Some(id))
+    is_float(id) || is_float_text(id)
 }
 
 /// Whether a tool could have written `rounded` for the pull with this id.

@@ -697,7 +697,8 @@ fn old_rows() -> Vec<Pull> {
         old_pull("hk4e", "600000001", wish, id, rank, name, time)
     };
     let mut rows = vec![
-        // The same second: a Paimon row, its live copy in another language, and a ten-pull with one weapon twice.
+        // The same second: a Paimon row and its live copy in another language. Then a ten-pull with one weapon twice, of
+        // which the rest is gone.
         g("301", "pmoe-3-1", 5, "Jean", "2024-01-05 03:04:05"),
         g(
             "301",
@@ -711,14 +712,14 @@ fn old_rows() -> Vec<Pull> {
             "1704441600000000010",
             3,
             "Slingshot",
-            "2024-01-05 03:04:05",
+            "2024-01-05 03:04:06",
         ),
         g(
             "301",
             "1704441600000000009",
             3,
             "Slingshot",
-            "2024-01-05 03:04:05",
+            "2024-01-05 03:04:06",
         ),
         // A game that ran in Japanese, saved without an item id.
         g(
@@ -871,7 +872,10 @@ fn upgrade_from_every_older_schema_keeps_every_pull() {
 fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
     // Older versions matched copies by name. This also has to reach pulls too old for the game to send again.
     let (one, two) = ("2021-01-05 03:04:05", "2021-01-06 03:04:05");
-    let own = |wish: &str, place| pull_id::own(Game::Hk4e, "600000001", wish, one, place);
+    let unsure = |wish: &str, at| {
+        let place = pull_id::Place { at, is_sure: false };
+        pull_id::own_at(Game::Hk4e, "600000001", wish, one, place)
+    };
     let paimon = |n: u32, time: &str, wish: &str, name: &str| {
         old_pull(
             "hk4e",
@@ -889,38 +893,76 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
         } else {
             1_609_920_000
         };
-        format!("{hour}00000000{n}")
+        format!("{hour}0000000{n:02}")
     };
     let game = |n: u32, time: &str, wish: &str, name: &str| {
         old_pull("hk4e", "600000001", wish, &id(n, time), 5, name, time)
     };
+    // Of a ten-pull with one item twice, what the two are not.
+    let eight = |wish: &str| -> Vec<Pull> {
+        let names = [
+            "Diluc", "Mona", "Keqing", "Qiqi", "Tighnari", "Dehya", "Klee", "Venti",
+        ];
+        let numbered = names.iter().zip(11..);
+        numbered.map(|(name, n)| game(n, one, wish, name)).collect()
+    };
+    let with_eight = |ids: &[String]| -> Vec<String> {
+        let all = (11..19).map(|n| id(n, one));
+        all.chain(ids.iter().cloned()).collect()
+    };
     for (rows, left) in [
         // A game that ran in Japanese, on the second banner of the pool, with one item twice in a ten-pull.
         (
-            vec![
-                paimon(1, one, "301", "Jean"),
-                paimon(2, one, "301", "Jean"),
-                game(1, one, "400", "ジン"),
-                game(2, one, "400", "ジン"),
-            ],
-            &[id(1, one), id(2, one)][..],
+            [
+                vec![
+                    paimon(1, one, "301", "Jean"),
+                    paimon(2, one, "301", "Jean"),
+                    game(21, one, "400", "ジン"),
+                    game(22, one, "400", "ジン"),
+                ],
+                eight("400"),
+            ]
+            .concat(),
+            with_eight(&[id(21, one), id(22, one)]),
         ),
         // One source knew one more than the other, either way round.
         (
-            vec![
-                paimon(1, one, "301", "Jean"),
-                paimon(2, one, "301", "Jean"),
-                game(1, one, "301", "ジン"),
-            ],
-            &[id(1, one), own("301", 1)],
+            [
+                vec![
+                    paimon(1, one, "301", "Jean"),
+                    paimon(2, one, "301", "Jean"),
+                    game(21, one, "301", "ジン"),
+                ],
+                eight("301"),
+            ]
+            .concat(),
+            with_eight(&[id(21, one), unsure("301", 0)]),
         ),
+        (
+            [
+                vec![
+                    paimon(1, one, "301", "Jean"),
+                    game(21, one, "301", "ジン"),
+                    game(22, one, "301", "ジン"),
+                ],
+                eight("301"),
+            ]
+            .concat(),
+            with_eight(&[id(21, one), id(22, one)]),
+        ),
+        // A single pull that both have.
+        (
+            vec![paimon(1, two, "301", "Jean"), game(1, two, "301", "ジン")],
+            vec![id(1, two)],
+        ),
+        // Of these ten pulls nobody has more than three. So the second source may have had a third one.
         (
             vec![
                 paimon(1, one, "301", "Jean"),
                 game(1, one, "301", "ジン"),
                 game(2, one, "301", "ジン"),
             ],
-            &[id(1, one), id(2, one)],
+            vec![unsure("301", 1), id(1, one), id(2, one)],
         ),
         // Another item, second or pool is another pull, and so are two rows from the game.
         (
@@ -931,18 +973,9 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(3, one, "302", "Jean"),
                 game(4, one, "302", "Jean"),
             ],
-            &[
+            vec![
                 // Nothing says whether it was made before the other one.
-                pull_id::own_at(
-                    Game::Hk4e,
-                    "600000001",
-                    "301",
-                    one,
-                    pull_id::Place {
-                        at: 0,
-                        is_sure: false,
-                    },
-                ),
+                unsure("301", 0),
                 id(1, one),
                 id(3, one),
                 id(4, one),
@@ -953,7 +986,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
         let folder = Folder::new("upgrade-twice");
         old_file(&folder, 5, &rows);
         let mut found = ids(&folder.open(), "hk4e", "600000001");
-        let mut left = left.to_vec();
+        let mut left = left;
         found.sort();
         left.sort();
         assert_eq!(found, left);
