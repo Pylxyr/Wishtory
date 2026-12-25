@@ -1133,10 +1133,19 @@ impl<'a> Play<'a> {
         let after = self.text_of(self.case.uid);
         for (file, _) in files {
             uigf::import(self.db(), &file)?;
-            if self.text_of(self.case.uid) != after {
+            let now = self.text_of(self.case.uid);
+            if now != after {
+                let only_in = |a: &str, b: &str| -> Vec<String> {
+                    let of_both = |line: &&str| !b.lines().any(|other| other == *line);
+                    a.lines().filter(of_both).map(str::to_owned).collect()
+                };
                 return broken(
                     "in the end no source has anything to add",
-                    file.chars().take(300).collect::<String>(),
+                    format!(
+                        "was {:#?}\nis {:#?}\n{file:.300}",
+                        only_in(&after, &now),
+                        only_in(&now, &after)
+                    ),
                 );
             }
         }
@@ -1211,7 +1220,9 @@ fn shrink(mut case: Case, rule: &str) -> (Case, String) {
         let why = why.filter(|why| why.rule == rule);
         why.map(|why| how = why.how).is_some()
     };
-    fails(&case);
+    if !fails(&case) {
+        return (case, how);
+    }
     loop {
         let mut changed = false;
         for at in (0..case.steps.len()).rev() {

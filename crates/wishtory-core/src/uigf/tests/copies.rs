@@ -1129,7 +1129,8 @@ fn a_list_that_goes_on_around_a_pull_shows_that_it_was_made_alone() {
         ("holes", true, 7, 1),
     ] {
         let db = temp_db(&format!("made-alone-{tag}"));
-        import(&db, &file_of("other", UID, &json!([single, single]))).unwrap();
+        let twice = file_of("other", UID, &json!([single, single]));
+        import(&db, &twice).unwrap();
         assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
         let mut list = [vec![alone.clone()], rest(ten)].concat();
         if has_one_before {
@@ -1137,6 +1138,19 @@ fn a_list_that_goes_on_around_a_pull_shows_that_it_was_made_alone() {
         }
         import(&db, &file_of("other", UID, &json!(list))).unwrap();
         assert_eq!(doubts(&db), marks, "{tag}");
+        // Nobody asks again, here or where our own file is read.
+        let there = temp_db(&format!("made-alone-{tag}-there"));
+        let (ours, _) = export(&db, ExportFormat::Uigf4, None, Some(UID)).unwrap();
+        import(&there, &ours).unwrap();
+        for db in [&db, &there] {
+            import(db, &twice).unwrap();
+            assert_eq!(doubts(db), marks, "{tag}");
+        }
+        // Another pull of that second is still one.
+        let with_another = json!([single, row("", "Amber", 4, SECOND)]);
+        import(&db, &file_of("other", UID, &with_another)).unwrap();
+        assert!(names(&db, UID).contains(&"Amber".to_owned()), "{tag}");
+        assert!(doubts(&db) > 0, "{tag}");
     }
 }
 
@@ -1201,4 +1215,37 @@ fn two_names_of_a_new_item_are_one_pull_when_only_one_source_says_how_rare_it_is
     assert_eq!(import(&db, &second).unwrap().added, 0);
     let pulls = db.pulls_for("hk4e", UID).unwrap();
     assert_eq!((pulls.len(), pulls[7].rank_type), (10, 5));
+}
+
+#[test]
+fn a_rounded_id_that_several_pulls_have_stays_with_the_one_it_was_given_to() {
+    // Two sources that both lack pulls of one ten-pull. The second one rounded, and all its rows have one id.
+    let of = |id: &str, names: &[&str]| {
+        let rows = names.iter().map(|name| match *name {
+            "Diona" => row(id, name, 4, SECOND),
+            _ => row(id, name, 3, SECOND),
+        });
+        // It shows that the list has its oldest pull first.
+        let later = row("1704481200000064256", "Jean", 5, "2024-01-06 03:04:05");
+        file_of("other", UID, &rows.chain([later]).collect())
+    };
+    let [bow, slingshot, great] = ["Raven Bow", "Slingshot", "Bloodtainted Greatsword"];
+    let db = temp_db("one-id-for-all");
+    import(
+        &db,
+        &of("", &[great, bow, bow, bow, slingshot, bow, "Diona"]),
+    )
+    .unwrap();
+    let rounded = of(
+        "1704394800000064256",
+        &[bow, slingshot, bow, "Diona", slingshot],
+    );
+    let saved = |db: &Db| -> Vec<(String, String)> {
+        let pulls = db.pulls_for("hk4e", UID).unwrap();
+        pulls.into_iter().map(|pull| (pull.id, pull.name)).collect()
+    };
+    import(&db, &rounded).unwrap();
+    let first = saved(&db);
+    import(&db, &rounded).unwrap();
+    assert_eq!(saved(&db), first);
 }

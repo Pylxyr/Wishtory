@@ -2,7 +2,7 @@
 
 use super::{
     APP_NAME, ImportSummary, Impossible, Possible, coverage,
-    export::{ID_IS_WHOLE, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in},
+    export::{ID_IS_WHOLE, MAYBE_TWICE, RANK_IS_WORKED_OUT, WAS_ALONE, nicknames_in},
     is_newest_first, normalize_lang, paimon, text_of,
 };
 use crate::{
@@ -294,6 +294,7 @@ impl FileReader<'_> {
         let worked_out = places(|row| row.note.rank_is_worked_out);
         let whole_ids = places(|row| row.note.id_is_whole);
         let maybe_twice = places(|row| row.note.maybe_twice);
+        let alone = places(|row| row.note.was_alone);
         self.file.keep(FileAccount {
             account: AccountPulls {
                 game,
@@ -306,6 +307,7 @@ impl FileReader<'_> {
             worked_out,
             whole_ids,
             maybe_twice,
+            alone,
             coverage: coverage.unwrap_or_default(),
             shows_the_servers_clock,
         });
@@ -359,6 +361,7 @@ impl Rows {
                     rank_is_worked_out: false, // no older version kept that
                     id_is_whole: row.has_its_id,
                     maybe_twice: row.maybe_twice,
+                    was_alone: false,
                 },
             })
             .collect();
@@ -579,6 +582,7 @@ impl RowReader<'_> {
                     && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,
                 id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
                 maybe_twice: self.is_ours && text_of(row, "wishtory_pull") == MAYBE_TWICE,
+                was_alone: self.is_ours && text_of(row, "wishtory_pull") == WAS_ALONE,
             },
         })
     }

@@ -657,6 +657,7 @@ impl<'a> Reader<'a> {
                 source: Source::of_file(row.id, row.origin),
                 count: pull.count,
                 maybe_twice,
+                was_alone: self.from.alone.contains(&row.at),
                 item_row: 0,
                 item: row.item.clone(),
             },

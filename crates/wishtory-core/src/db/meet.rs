@@ -470,7 +470,15 @@ impl Meeting<'_> {
             };
             second::only_one_can_be_it(order.len(), takes_part.len(), is_it)
         } else {
-            vec![true; takes_part.len()]
+            // Where the order does not say it, a rounded id that several pulls have in the file stays with the one it was
+            // given to. Else it would go to another one each time.
+            let is_with_another = |y: &usize| {
+                let has_it = |(x, row): (usize, &Placed)| {
+                    row.row.id == new.list[*y].row.id && saved_of[*y] != Some(x)
+                };
+                saved.iter().enumerate().any(has_it)
+            };
+            takes_part.iter().map(|y| !is_with_another(y)).collect()
         };
         let has_its_id = |y: usize| {
             let row = takes_part.iter().position(|other| *other == y);
@@ -553,7 +561,11 @@ impl Meeting<'_> {
         let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
         doubts.leave_open(open.iter().filter_map(other));
         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
-        let is_settled = is_complete || is_ruled_out || (new.is_alone && rows.len() == 1);
+        // It says so from now on, or a file that lists it twice would mark it again.
+        let mut both = saved.iter().chain(&new.list);
+        let was_alone =
+            rows.len() == 1 && (new.is_alone || both.any(|placed| placed.row.was_alone));
+        let is_settled = is_complete || is_ruled_out || was_alone;
         let room = if is_settled {
             0
         } else {
@@ -565,7 +577,8 @@ impl Meeting<'_> {
         met.refused += if is_ruled_out { listed } else { 0 };
         rows.extend(doubts.saved.into_iter().map(|placed| (placed, false)));
         rows.extend(doubts.new.into_iter().map(|placed| (placed, true)));
-        for (row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
+        for (mut row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
+            row.was_alone = was_alone;
             if is_new && !row.maybe_twice {
                 met.added.push(row.id.clone());
             }

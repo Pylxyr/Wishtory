@@ -19,6 +19,7 @@ const UIGF_VERSION: &str = "v4.2";
 pub const RANK_IS_WORKED_OUT: &str = "worked out";
 pub const ID_IS_WHOLE: &str = "whole";
 pub const MAYBE_TWICE: &str = "maybe twice";
+pub const WAS_ALONE: &str = "alone";
 
 /// Writes the chosen accounts (all when `game` and `uid` are `None`), and says what the file holds. Every format but
 /// UIGF v4 holds exactly one account.
@@ -183,6 +184,8 @@ fn row(game: Game, pull: &Pull, account_lang: &str, note: Note) -> Value {
     }
     if note.maybe_twice {
         add("wishtory_pull", MAYBE_TWICE);
+    } else if note.was_alone {
+        add("wishtory_pull", WAS_ALONE);
     }
     if game == Game::Hk4e {
         add("uigf_gacha_type", shared);

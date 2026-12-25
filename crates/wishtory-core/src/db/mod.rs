@@ -77,6 +77,8 @@ pub struct FileAccount {
     pub whole_ids: HashSet<usize>,
     /// The places of the pulls that may be another one of the file once more; see [`stored::Stored::maybe_twice`].
     pub maybe_twice: HashSet<usize>,
+    /// The places of the pulls that are known to have been made alone; see [`stored::Stored::was_alone`].
+    pub alone: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
     /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
@@ -94,6 +96,7 @@ impl FileAccount {
             worked_out: HashSet::new(),
             whole_ids: HashSet::new(),
             maybe_twice: HashSet::new(),
+            alone: HashSet::new(),
             coverage: Vec::new(),
             shows_the_servers_clock: false,
         }
@@ -141,7 +144,11 @@ pub struct SavedFile {
 }
 
 /// What our own files say about a pull in fields of their own.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a field of its own in the file"
+)]
 pub struct Note {
     /// No source has stated the rarity of the item; it follows from the counters of a file.
     pub rank_is_worked_out: bool,
@@ -149,6 +156,8 @@ pub struct Note {
     pub id_is_whole: bool,
     /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
     pub maybe_twice: bool,
+    /// It was made alone; see [`stored::Stored::was_alone`].
+    pub was_alone: bool,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -895,27 +904,26 @@ impl Db {
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
-            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice
+            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.was_alone
              FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
-             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice)",
+             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice OR p.was_alone)",
         )?;
         let (counters, whole) = (RankFrom::Counters as i64, Source::WholeId as i64);
         let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            let id: String = r.get(0)?;
+            let note = Note {
+                rank_is_worked_out: r.get(1)?,
+                id_is_whole: r.get::<_, bool>(2)? && pull_id::looks_rounded(&id),
+                maybe_twice: r.get(3)?,
+                was_alone: r.get(4)?,
+            };
+            Ok((id, note))
         })?;
         let mut notes = HashMap::new();
         for row in rows {
-            let (id, rank_is_worked_out, is_whole, maybe_twice): (String, bool, bool, bool) = row?;
-            let id_is_whole = is_whole && pull_id::looks_rounded(&id);
-            if rank_is_worked_out || id_is_whole || maybe_twice {
-                notes.insert(
-                    id,
-                    Note {
-                        rank_is_worked_out,
-                        id_is_whole,
-                        maybe_twice,
-                    },
-                );
+            let (id, note) = row?;
+            if note != Note::default() {
+                notes.insert(id, note);
             }
         }
         Ok(notes)
