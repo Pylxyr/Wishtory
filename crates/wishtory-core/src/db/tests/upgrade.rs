@@ -913,3 +913,49 @@ fn a_list_of_all_ten_pulls_shows_the_copy_an_older_version_had() {
     assert_eq!(names(&db)[..10], expected);
     assert_eq!(names(&db).len(), 11);
 }
+
+#[test]
+fn two_files_that_count_their_pulls_do_not_mix_up_a_ten_pull() {
+    // Two files with one ten-pull, the second in other languages and with numbers that go on after the first. The game
+    // itself had seven of them. The hero is so new that no catalog knows either of her names.
+    let ten = [
+        ("Brand New Hero", "新英雄", ""),
+        ("Slingshot", "Nỏ Kéo", "弾弓"),
+        ("Cool Steel", "Lama fredda", "Lâmina Fria"),
+        ("Cool Steel", "Lama fredda", "Lâmina Fria"),
+        ("Diluc", "Дилюк", "迪卢克"),
+        ("Amber", "アンバー", ""),
+        ("Cool Steel", "Lama fredda", "Lâmina Fria"),
+        ("Jean", "ジン", ""),
+        (
+            "Bloodtainted Greatsword",
+            "Kiếm Huyết Rồng",
+            "龍血を浴びた剣",
+        ),
+        ("Raven Bow", "Cung Lông Quạ", "鴉羽の弓"),
+    ];
+    let row = |id: String, name: &str, of: &str| {
+        let rank = match of {
+            "Brand New Hero" | "Diluc" | "Jean" => 5,
+            "Amber" => 4,
+            _ => 3,
+        };
+        let mut row = old_pull("hk4e", UID, "301", &id, rank, name, TIME);
+        row.item_type = if rank == 3 { "Weapon" } else { "Character" }.into();
+        row
+    };
+    let mut rows = Vec::new();
+    for (at, (first, second, of_the_game)) in ten.iter().enumerate() {
+        rows.push(row((at + 1).to_string(), first, first));
+        rows.push(row((at + 11).to_string(), second, first));
+        if !of_the_game.is_empty() {
+            let id = format!("17043948000000{}68", 601 + 4 * at);
+            rows.push(row(id, of_the_game, first));
+        }
+    }
+    let (left, _) = upgraded("upgrade-two-files-that-count", 5, &rows);
+    let count = how_often(&left);
+    let heroes = count.get("Brand New Hero").or(count.get("新英雄"));
+    assert_eq!((left.len(), heroes), (10, Some(&1)), "{left:?}");
+    assert_eq!(count["Raven Bow"], 1, "{left:?}");
+}

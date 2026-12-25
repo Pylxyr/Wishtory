@@ -348,14 +348,21 @@ fn with_as_few_as_there_were(
     let in_one_order =
         |one_item: &[Pair]| put_together(rows, origins, joined, one_item, usize::MAX);
     let in_any_order = |one_item: &[Pair]| put_together(rows, origins, joined, one_item, TEN);
-    for way in [&in_one_order as Way<'_>, &in_any_order] {
+    let ways = [&in_one_order as Way<'_>, &in_any_order];
+    for way in ways {
         let (pulls, is_sure) = way(&[]);
         if pulls.len() <= TEN {
             // With two names of a new item for one, one more can be missing.
             let fewest = new_items.fewest(way).min(pulls.len());
             return (pulls, is_sure, fewest);
         }
-        if let Some((pulls, is_sure)) = new_items.ten(way) {
+        if let Some((pulls, is_sure)) = new_items.ten(way, &new_items.of_new) {
+            return (pulls, is_sure, TEN);
+        }
+    }
+    // Only when nothing else explains the rows is an item that everybody knows taken for one with another name.
+    for way in ways {
+        if let Some((pulls, is_sure)) = new_items.ten(way, &new_items.of_all) {
             return (pulls, is_sure, TEN);
         }
     }
@@ -425,19 +432,16 @@ impl<'a> NewItems<'a> {
         counts.min().unwrap_or(usize::MAX)
     }
 
-    /// The ten pulls there were. `None` when no way leads to ten, or two ways to different ones.
-    fn ten(&self, way: Way<'_>) -> Option<InOrder> {
-        [&self.of_new, &self.of_all].into_iter().find_map(|ways| {
-            let tens = ways.iter().map(|pairs| (pairs.len(), way(pairs)));
-            let mut tens = tens.filter(|(_, (pulls, _))| pulls.len() == TEN);
-            let (names, ten) = tens.next()?;
-            let items = self.items_of(&ten.0);
-            Some(
-                tens.take_while(|(more, _)| *more == names)
-                    .all(|(_, (pulls, _))| self.items_of(&pulls) == items)
-                    .then_some(ten),
-            )
-        })?
+    /// The ten pulls there were, with some of these names taken for one. `None` when that never leads to ten, or in two
+    /// ways to different ones.
+    fn ten(&self, way: Way<'_>, names: &[Vec<Pair>]) -> Option<InOrder> {
+        let tens = names.iter().map(|pairs| (pairs.len(), way(pairs)));
+        let mut tens = tens.filter(|(_, (pulls, _))| pulls.len() == TEN);
+        let (fewest, ten) = tens.next()?;
+        let items = self.items_of(&ten.0);
+        tens.take_while(|(more, _)| *more == fewest)
+            .all(|(_, (pulls, _))| self.items_of(&pulls) == items)
+            .then_some(ten)
     }
 
     fn items_of(&self, pulls: &[OnePull]) -> Vec<usize> {
@@ -553,6 +557,7 @@ fn put_together(
     };
     let of_the_game = of(Origin::is_the_games);
     let of_tools = of(|origin| matches!(origin, Origin::Tool | Origin::None));
+    let of_tools = in_the_order_of_their_files(of_tools, |at| pull_id::order(&rows[at].pull.id));
     let own = of(|origin| origin == Origin::Own);
     let same_as_a_tool = join(&of_the_game, &of_tools, true);
     let are_two_parts = same_as_a_tool.iter().all(Option::is_none);
@@ -580,6 +585,52 @@ fn put_together(
         is_sure &= clear;
     }
     (pulls, is_sure)
+}
+
+/// Files of tools that count their pulls can have one ten-pull each, with numbers that go on from file to file or begin
+/// again. A row of a pull that came before in the numbers begins the next file. Each file has the pulls in their order,
+/// so together they say more than the numbers of the rows that happened to stay.
+fn in_the_order_of_their_files<K: Ord>(
+    pulls: Vec<OnePull>,
+    number_of: impl Fn(usize) -> K,
+) -> Vec<OnePull> {
+    let mut numbers: Vec<(K, usize)> = Vec::new();
+    for (pull, rows) in pulls.iter().enumerate() {
+        numbers.extend(rows.iter().map(|at| (number_of(*at), pull)));
+    }
+    numbers.sort();
+    let mut files: Vec<Vec<usize>> = vec![Vec::new()];
+    for (_, pull) in numbers {
+        if files.last().is_some_and(|file| file.contains(&pull)) {
+            files.push(Vec::new());
+        }
+        if let Some(file) = files.last_mut() {
+            file.push(pull);
+        }
+    }
+    let mut files = files.into_iter();
+    let mut order = files.next().unwrap_or_default();
+    for file in files {
+        let same: Vec<Option<usize>> = file
+            .iter()
+            .map(|pull| order.iter().position(|there| there == pull))
+            .collect();
+        let (saved, new): (Vec<usize>, Vec<usize>) =
+            ((0..order.len()).collect(), (0..file.len()).collect());
+        let (together, _) = second::arrange((&saved, true), (&new, true), &same);
+        order = together
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Saved(at) => order[at],
+                Entry::New(at) => file[at],
+            })
+            .collect();
+    }
+    let mut pulls: Vec<Option<OnePull>> = pulls.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|pull| pulls[pull].take())
+        .collect()
 }
 
 /// A second holds one pull or ten. When there are fewer than ten, `missing` ones are in no source, and two rows that were
