@@ -347,6 +347,11 @@ impl PoolRun {
         self.incomplete && self.at_least
     }
 
+    /// The end of the last stretch without a gap.
+    pub fn complete_to(&self) -> Option<i64> {
+        self.covered.stretches.last().map(|stretch| stretch.to)
+    }
+
     /// Star Rail's Departure Warp ends after its 50 pulls, and only one 5★ of it is certain.
     pub fn is_over(&self) -> bool {
         let last = self.odds.as_ref().map(|odds| odds.hard);

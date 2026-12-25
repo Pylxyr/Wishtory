@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    analysis::tests::{pull, quiet_day, read},
+    analysis::tests::{pull, quiet_day, read, read_covered},
     models::{Game, Pull},
 };
 
@@ -319,6 +319,7 @@ fn accounts_with_next_to_nothing_get_true_numbers_and_no_nan() {
         "featured_odds",
         "avg_five_pity",
         "avg_four_pity",
+        "complete_to",
         "outcome",
         "first",
         "last",
@@ -404,22 +405,39 @@ fn with_fours(is_five: impl Iterator<Item = bool>) -> Vec<u8> {
 }
 
 #[test]
-fn a_plan_promises_nothing_when_pulls_are_missing() {
-    // 95 pulls without a 5★: one is missing among them, so the real counter may be 0.
+fn a_plan_starts_from_what_is_proven_when_pulls_are_missing() {
     let read = |wish: &str, ranks: Vec<u8>| read(Game::Hk4e, &history(Game::Hk4e, wish, ranks));
-    for (wish, pool, next) in [
-        ("200", Pool::Standard, 0.006),
-        ("301", Pool::Character, 0.0033),
+    // 95 pulls without a 5★ up to the end of the guarantee: one is missing among them, and five came after that.
+    for (wish, pool, longest) in [
+        ("200", Pool::Standard, 84),
+        ("301", Pool::Character, 84 + 90),
     ] {
-        let plan = read(wish, ranks(95, &[])).plan(pool, 1).unwrap();
-        assert_eq!((plan.pity, plan.incomplete, plan.at_least), (0, true, true));
+        let a = read(wish, ranks(95, &[]));
+        let plan = a.plan(pool, 1).unwrap();
+        assert_eq!((plan.pity, plan.incomplete, plan.at_least), (6, true, true));
+        assert_eq!(of_pool(&a.pity(quiet_day()), pool).pity, plan.pity);
         assert_eq!(plan.guaranteed, None);
-        assert!(
-            (plan.cdf[1] - next).abs() < 1e-9,
-            "{pool:?} {}",
-            plan.cdf[1]
-        );
+        assert_eq!(plan.cdf.len(), longest + 1, "{pool:?}");
     }
+    // Two parts with a silence between them that nobody has read. The 75 pulls after it are proven, so a 5★ is at most
+    // fifteen away.
+    let mut pulls = history(Game::Hk4e, "301", ranks(85, &[1]));
+    for pull in &mut pulls[10..] {
+        pull.time.replace_range(..10, "2026-06-01");
+    }
+    let covered = [
+        ("301", "2023-06-01 00:00:00", "2024-01-02 00:00:00"),
+        ("301", "2025-12-01 00:00:00", "2026-06-02 00:00:00"),
+    ];
+    let plan = read_covered(Game::Hk4e, &pulls, &covered)
+        .plan(Pool::Character, 1)
+        .unwrap();
+    assert_eq!(
+        (plan.pity, plan.incomplete, plan.at_least),
+        (75, true, true)
+    );
+    assert_eq!((plan.guaranteed, plan.cdf.len()), (None, 15 + 90 + 1));
+    assert!(plan.cdf[1] > 0.05, "{}", plan.cdf[1]);
     // A history that begins in the middle: the counter is at least this, and nobody knows about a guarantee. It is
     // planned as if there were none.
     let plan = read("301", ranks(40, &[]))
@@ -508,4 +526,25 @@ fn history_of_50k_pulls_is_columns_and_under_4_mb() {
     let json = serde_json::to_string(&table).unwrap();
     assert!(json.len() < 4_000_000, "{} bytes", json.len());
     assert!(table.items.len() <= 6);
+}
+
+#[test]
+fn a_counter_says_up_to_when_it_knows_its_wish() {
+    let pulls = history(Game::Hk4e, "301", [5, 3, 3]);
+    let covered = [
+        ("301", "2023-06-01 00:00:00", "2024-03-10 08:00:00"),
+        ("200", "2023-06-01 00:00:00", "2024-12-24 18:30:00"),
+    ];
+    let pools = read_covered(Game::Hk4e, &pulls, &covered).pity(quiet_day());
+    let up_to = |pool| of_pool(&pools, pool).complete_to.clone();
+    // The refresh of December could read the other wish only.
+    assert_eq!(
+        up_to(Pool::Character).as_deref(),
+        Some("2024-03-10 08:00:00")
+    );
+    assert_eq!(
+        up_to(Pool::Standard).as_deref(),
+        Some("2024-12-24 18:30:00")
+    );
+    assert_eq!(up_to(Pool::Weapon), None, "nobody has ever looked");
 }

@@ -84,6 +84,10 @@ pub struct PoolPity {
     /// Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left
     /// out of averages, and `guaranteed` is null until a later 5★ settles it.
     pub incomplete: bool,
+    /// Up to this moment (server time) every pull of this pool is known, except for the gaps that `incomplete` names.
+    /// Older than that of another pool when this one could not be read, so its counters say how things stood then. null
+    /// when no source has ever had a whole list of it.
+    pub complete_to: Option<String>,
     /// Newest first: at most 50 and 20. `get_pool_stars` returns the rest.
     pub recent_fives: Vec<FiveStar>,
     pub recent_fours: Vec<FourStar>,
@@ -250,13 +254,14 @@ pub struct PullPlan {
     pub copies: u32,
     /// The most copies this pool can be planned for: 7, or 1 for Star Rail's Departure Warp. More is an error.
     pub most_copies: u32,
-    /// Where the plan starts from: the account's own counter, or 0 when pulls are missing in it.
+    /// Where the plan starts from: the same counter as in `PoolPity`.
     pub pity: u32,
-    /// The counter may be higher than `pity`, so fewer pulls may do.
+    /// The counter may be higher than `pity`. Every chance in `cdf` is then at least so high, and the last entry is the
+    /// most pulls it can take.
     pub at_least: bool,
-    /// Pulls are missing in the open run, so the plan starts from 0 and with nothing guaranteed.
+    /// Pulls are missing in the open run: `pity` counts from there on.
     pub incomplete: bool,
-    /// null when it is not known; the plan then counts on none. Also null for a pool without a featured item.
+    /// null when it is not known; the plan then counts on none, which makes its chances the least there are. Also null for a pool without a featured item.
     pub guaranteed: Option<bool>,
     /// `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1.
     pub cdf: Vec<f64>,
@@ -331,6 +336,7 @@ impl Analysis {
                 avg_five_pity: average(&run.fives),
                 avg_four_pity: average(&run.fours),
                 incomplete: run.incomplete,
+                complete_to: run.complete_to().map(clock::format),
                 recent_fives: newest(&run.fives, RECENT_FIVES)
                     .map(|s| self.five(s))
                     .collect(),
@@ -590,17 +596,15 @@ impl Analysis {
                 format!("Choose between 1 and {MOST_COPIES} copies.")
             }));
         }
-        // What was before the missing pulls says nothing about the counter now.
-        let pity = if run.is_broken() { 0 } else { run.pity };
         Ok(PullPlan {
             pool,
             copies,
             most_copies,
-            pity,
+            pity: run.pity,
             at_least: run.at_least,
             incomplete: run.is_broken(),
             guaranteed: run.guaranteed,
-            cdf: odds::plan(odds, copies, pity, run.guaranteed == Some(true)),
+            cdf: odds::plan(odds, copies, run.pity, run.guaranteed == Some(true)),
             featured: run.has_featured(),
         })
     }

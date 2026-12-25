@@ -88,6 +88,8 @@ export type PoolPity = {
   avg_four_pity: number | null,
   /** Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left out of averages, and `guaranteed` is null until a later 5★ settles it. */
   incomplete: boolean,
+  /** Up to this moment (server time) every pull of this pool is known, except for the gaps that `incomplete` names. Older than that of another pool when this one could not be read, so its counters say how things stood then. null when no source has ever had a whole list of it. */
+  complete_to: string | null,
   /** Newest first: at most 50 and 20. `get_pool_stars` returns the rest. */
   recent_fives: Array<FiveStar>,
   recent_fours: Array<FourStar>,
@@ -216,13 +218,13 @@ export type PullPlan = {
   copies: number,
   /** The most copies this pool can be planned for: 7, or 1 for Star Rail's Departure Warp. More is an error. */
   most_copies: number,
-  /** Where the plan starts from: the account's own counter, or 0 when pulls are missing in it. */
+  /** Where the plan starts from: the same counter as in `PoolPity`. */
   pity: number,
-  /** The counter may be higher than `pity`, so fewer pulls may do. */
+  /** The counter may be higher than `pity`. Every chance in `cdf` is then at least so high, and the last entry is the most pulls it can take. */
   at_least: boolean,
-  /** Pulls are missing in the open run, so the plan starts from 0 and with nothing guaranteed. */
+  /** Pulls are missing in the open run: `pity` counts from there on. */
   incomplete: boolean,
-  /** null when it is not known; the plan then counts on none. Also null for a pool without a featured item. */
+  /** null when it is not known; the plan then counts on none, which makes its chances the least there are. Also null for a pool without a featured item. */
   guaranteed: boolean | null,
   /** `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1. */
   cdf: Array<number>,
