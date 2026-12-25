@@ -114,6 +114,9 @@ pub struct HistoryItem {
     pub name: String,
     pub kind: Kind,
     pub rank: u8,
+    /// False while neither a source nor the game catalog knows how rare it is; `rank` is 3 until then, and the pull can be
+    /// anything.
+    pub rank_is_known: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -403,6 +406,7 @@ impl Analysis {
                     name: item.name.clone(),
                     kind: item.kind,
                     rank: item.rank,
+                    rank_is_known: item.rank_is_known,
                 });
                 small(table.items.len() - 1)
             }));

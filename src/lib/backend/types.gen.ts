@@ -111,6 +111,8 @@ export type HistoryItem = {
   name: string,
   kind: ItemKind,
   rank: number,
+  /** False while neither a source nor the game catalog knows how rare it is; `rank` is 3 until then, and the pull can be anything. */
+  rank_is_known: boolean,
 };
 
 export type HistoryBanner = {
@@ -564,6 +566,8 @@ export type UpgradeNotice = {
   pulls_maybe_twice: number,
   /** Pulls that the older version had left out of a ten-pull, because the row of another one had their id. That row still said which item they were. */
   pulls_brought_back: number,
+  /** Pulls of items that neither the old history nor the game catalog says the rarity of. They are saved, and a catalog that knows them, a refresh or a file puts it right. Until then no counter runs across them. */
+  pulls_without_rarity: number,
   /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
   safety_copy_id: string,
 };

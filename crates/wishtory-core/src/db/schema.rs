@@ -2,8 +2,9 @@
 
 use super::{
     coverage,
-    items::ItemTable,
+    items::{self, ItemTable},
     older::{self, Copies, Joined, OldRow},
+    safety,
     stored::Source,
 };
 use crate::{
@@ -72,7 +73,7 @@ const TABLES: &str = "
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         pulls_saved_twice INTEGER NOT NULL, pulls_maybe_twice INTEGER NOT NULL,
-        pulls_brought_back INTEGER NOT NULL,
+        pulls_brought_back INTEGER NOT NULL, pulls_without_rarity INTEGER NOT NULL,
         safety_copy_id TEXT NOT NULL) STRICT;
     CREATE TABLE last_steps (
         step TEXT PRIMARY KEY,
@@ -119,17 +120,19 @@ pub fn upgrade(
     let tx = conn.transaction()?;
     if old {
         let found = carry_over(&tx, names)?;
-        if found != Copies::default()
+        let without_rarity = items::without_rarity(&tx, None)?;
+        let without_rarity: usize = without_rarity.iter().map(|(_, pulls)| pulls).sum();
+        if (found != Copies::default() || without_rarity > 0)
             && let Some(safety_copy) = safety_copy
         {
-            let [dropped, kept, back] = [found.dropped, found.kept, found.brought_back]
-                .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
-            tx.execute(
-                "INSERT INTO upgrade_notice
-                    (id, pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id)
-                 VALUES (1, ?1, ?2, ?3, ?4)",
-                params![dropped, kept, back, safety_copy],
-            )?;
+            let counts = [
+                found.dropped,
+                found.kept,
+                found.brought_back,
+                without_rarity,
+            ]
+            .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
+            safety::write_notice(&tx, counts, safety_copy)?;
         }
     } else {
         tx.execute_batch(TABLES)?;
@@ -320,7 +323,7 @@ fn carry_pulls(
         // A game this version does not know keeps what it has; see `save_account`.
         let game = Game::parse(&pull.game).unwrap_or(Game::Hk4e);
         if Game::parse(&pull.game).is_some() {
-            pull.rank_type = old_rank(game, pull.rank_type);
+            pull.rank_type = old_rank(game, pull.rank_type).unwrap_or(0);
             checked = older::check_the_number(names, game, &mut pull);
         }
         of_account.push(OldRow {
@@ -459,11 +462,10 @@ fn write(
 
 /// The rank on the 3, 4, 5 scale, for an item the catalog does not know; it settles the others. Zenless rows were
 /// stored as they came: 2, 3, 4 from the game and most files, but 3, 4, 5 from others, and a 5 can only be the second
-/// scale. A rank that is none counts as the lowest until the catalog knows the item.
-fn old_rank(game: Game, stored: u8) -> u8 {
+/// scale. `None` when it is no rank.
+fn old_rank(game: Game, stored: u8) -> Option<u8> {
     match game {
-        Game::Nap if (2..=4).contains(&stored) => stored + 1,
-        _ if (3..=5).contains(&stored) => stored,
-        _ => 3,
+        Game::Nap if (2..=4).contains(&stored) => Some(stored + 1),
+        _ => (3..=5).contains(&stored).then_some(stored),
     }
 }

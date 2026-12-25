@@ -17,6 +17,8 @@
 //! * A pull that may be another one of its second once more is in no number.
 //! * A hole can show long after it: at the ninetieth pull without a 5★, or at the thirteenth without a 4★. It may then be
 //!   anywhere since the last of these, so what came in between is no longer certain either.
+//! * A pull of which nobody knows the rarity can have been a 5★ or a 4★, so the counters start again behind it. Nothing is
+//!   missing there.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is. One
 //!   that is not featured has lost in any case, but it says nothing about luck when a won one would not have been known.
 //! * A 5★ that the catalog does not know, or that does not belong on its banner, has no result, and leaves open
@@ -27,7 +29,7 @@ use crate::{
     catalog::{BannerEntry, BannerSet},
     clock,
     db::{SavedAccount, SavedPull, Stamp, Stretch, TEN},
-    identity::Names,
+    identity::{Item, Names, rank_among},
     models::{Game, Kind, Pool, PoolSpec},
     odds::PoolOdds,
     rules::RuleSet,
@@ -67,7 +69,15 @@ pub struct ShownItem {
     pub item_id: String,
     pub name: String,
     pub kind: Kind,
+    /// 3 as long as nobody knows it.
     pub rank: u8,
+    pub rank_is_known: bool,
+}
+
+impl ShownItem {
+    fn known_rank(&self) -> Option<u8> {
+        self.rank_is_known.then_some(self.rank)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +146,8 @@ enum Second {
     HasAHole,
     /// Ten pulls, but not in which order.
     Shuffled(Shuffled),
+    /// The same, and nobody knows how rare one of them is.
+    Unclear,
 }
 
 /// A row of a ten-pull in an unknown order. More than ten rows hold copies, and it is unknown which they are.
@@ -154,7 +166,7 @@ impl Second {
     fn of_each(
         pulls: &[SavedPull],
         pools: &[Option<Pool>],
-        rank: impl Fn(&SavedPull) -> u8,
+        rank: impl Fn(&SavedPull) -> Option<u8>,
     ) -> Vec<Self> {
         #[derive(Default)]
         struct Rows {
@@ -164,6 +176,7 @@ impl Second {
             fours: usize,
             is_complete: bool,
             is_shuffled: bool,
+            of_unknown_rarity: usize,
             has_doubts: bool,
         }
         let mut seconds: HashMap<(&str, Pool), Rows> = HashMap::new();
@@ -179,8 +192,9 @@ impl Second {
             rows.count += 1;
             rows.is_complete |= pull.is_complete;
             rows.is_shuffled |= !pull.is_in_place;
-            rows.fives += usize::from(rank(pull) == 5);
-            rows.fours += usize::from(rank(pull) == 4);
+            rows.of_unknown_rarity += usize::from(rank(pull).is_none());
+            rows.fives += usize::from(rank(pull) == Some(5));
+            rows.fours += usize::from(rank(pull) == Some(4));
         }
         let mut of_each = Vec::with_capacity(pulls.len());
         for (pull, pool) in pulls.iter().zip(pools) {
@@ -198,6 +212,10 @@ impl Second {
                 1 if rows.has_doubts => Self::HasAHole,
                 count if count > TEN && rows.fives > 1 => Self::HasAHole,
                 count if count > TEN || (count == TEN && rows.is_shuffled) => {
+                    if rows.of_unknown_rarity > 0 {
+                        of_each.push(Self::Unclear);
+                        continue;
+                    }
                     Self::Shuffled(Shuffled {
                         is_first: rows.seen == 1,
                         counts: rows.seen <= TEN,
@@ -210,6 +228,14 @@ impl Second {
         }
         of_each
     }
+}
+
+/// Whether the counters go on behind a pull.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastPull {
+    OfKnownRarity,
+    /// It can have been a 5★ or a 4★, or one was near it, and nobody knows.
+    CanBeAStar,
 }
 
 /// The beginning of the account, when its oldest saved pull is one of its first.
@@ -298,6 +324,7 @@ pub struct PoolRun {
     fours_in_doubt: usize,
     threes_in_a_row: u32,
     covered: Covered,
+    last: LastPull,
     /// The second of the last pull.
     second: Second,
     /// The counters before that second, while the order in it is unknown.
@@ -357,6 +384,7 @@ impl PoolRun {
                 current: 0,
                 holds_the_last: false,
             },
+            last: LastPull::OfKnownRarity,
             second: Second::Whole,
             before: (0, 0),
             seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
@@ -418,6 +446,12 @@ impl PoolRun {
 
     /// Pulls may be missing here, and a 5★ or a 4★ may be among them.
     fn break_off(&mut self) {
+        self.start_again();
+        self.incomplete = true;
+    }
+
+    /// There may have been a 5★ or a 4★ here. From now on the counters say what is proven.
+    fn start_again(&mut self) {
         self.five_parts.end();
         self.four_parts.end();
         self.fives_in_doubt = self.fives.len();
@@ -427,7 +461,6 @@ impl PoolRun {
         self.four_pity = 0;
         self.current_fours.clear();
         self.guaranteed = None;
-        self.incomplete = true;
         self.at_least = true;
         self.four_at_least = true;
     }
@@ -435,9 +468,9 @@ impl PoolRun {
     /// Looks whether the saved pulls can be all there were when one more comes, which can end a run or not. If they
     /// cannot, the hole is somewhere since the last star of the counter that shows it. The one that shows the nearest
     /// comes first: it explains what the others show as well.
-    fn find_a_hole(&mut self, rank: u8, ends_a_run: bool) {
+    fn find_a_hole(&mut self, any_star: bool, ends_a_run: bool) {
         let hard = self.odds.as_ref().map(|odds| odds.hard);
-        if rank == 3 && self.threes_in_a_row >= MOST_THREES {
+        if !any_star && self.threes_in_a_row >= MOST_THREES {
             self.five_parts.end_before_the_last(MOST_THREES);
             self.four_parts.end_before_the_last(MOST_THREES);
         } else if self.four_pity >= LONGEST_FOUR_RUN {
@@ -489,8 +522,8 @@ impl PoolRun {
         }
     }
 
-    /// Counts one more pull.
-    fn count(&mut self, at: Option<i64>, rank: u8, start: Start, second: Second) {
+    /// Counts one more pull. `rank` is `None` when nobody knows how rare it is.
+    fn count(&mut self, at: Option<i64>, rank: Option<u8>, start: Start, second: Second) {
         if self.total == 0 {
             self.begin(at, start);
         }
@@ -499,12 +532,21 @@ impl PoolRun {
         if (self.covered.crosses_a_gap(at) && self.total > 0) || has_a_hole {
             self.break_off();
         }
+        let this = if second == Second::Unclear || rank.is_none() {
+            LastPull::CanBeAStar
+        } else {
+            LastPull::OfKnownRarity
+        };
+        let before = std::mem::replace(&mut self.last, this);
+        if before == LastPull::CanBeAStar || second == Second::Unclear {
+            self.start_again();
+        }
         // Whether the run ends here, or can have.
         let (ends_five, any_star) = match second {
             Second::Shuffled(ten) => (ten.fives > 0, ten.fives + ten.fours > 0),
-            _ => (rank == 5, rank > 3),
+            _ => rank.map_or((true, true), |rank| (rank == 5, rank > 3)),
         };
-        self.find_a_hole(if any_star { rank.max(4) } else { rank }, ends_five);
+        self.find_a_hole(any_star, ends_five);
         self.total += 1;
         let (mut ends_five, mut ends_four) = (false, false);
         if let Second::Shuffled(ten) = second {
@@ -526,6 +568,10 @@ impl PoolRun {
         } else {
             self.threes_in_a_row + 1
         };
+        if self.last == LastPull::CanBeAStar {
+            self.five_parts.end();
+            self.four_parts.end();
+        }
         self.five_parts.count_a_pull();
         self.four_parts.count_a_pull();
     }
@@ -533,6 +579,9 @@ impl PoolRun {
     /// After the last pull: whether later ones may be missing.
     fn finish(&mut self, start: Start) {
         self.leave_the_last_second(Second::Whole);
+        if self.last == LastPull::CanBeAStar {
+            self.start_again();
+        }
         if self.total == 0 {
             self.begin(None, start);
         } else if self.covered.goes_on() && !self.is_over() {
@@ -618,7 +667,7 @@ impl Analysis {
         } = account;
         let items: Vec<ShownItem> = stored
             .iter()
-            .map(|item| show(game, item, data.names))
+            .map(|item| show(game, item, rank_among(item, &stored), data.names))
             .collect();
         let index = BannerIndex::new(&data.banners.banners, game, timezone);
         let judge = Judge::new(data.rules.game(game), &index, timezone);
@@ -653,14 +702,14 @@ impl Analysis {
                 PoolRun::new(spec, game, data.rules, &index, of_pool)
             })
             .collect();
-        let seconds = Second::of_each(&saved, &pools, |pull| items[pull.item].rank);
+        let seconds = Second::of_each(&saved, &pools, |pull| items[pull.item].known_rank());
         for (at, pull) in saved.iter().enumerate() {
             let pool = pools[at].filter(|_| !pull.maybe_twice);
             let Some(run) = pool.and_then(|pool| runs.iter_mut().find(|r| r.pool == pool)) else {
                 continue;
             };
             let item = &items[pull.item];
-            run.count(times[at], item.rank, start, seconds[at]);
+            run.count(times[at], item.known_rank(), start, seconds[at]);
             match item.rank {
                 5 => {
                     // A weapon on a character banner is a mistake in the data and proves nothing.
@@ -751,11 +800,12 @@ impl Analysis {
     }
 }
 
-fn show(game: Game, item: &crate::identity::Item, names: &Names) -> ShownItem {
+fn show(game: Game, item: &Item, rank: Option<u8>, names: &Names) -> ShownItem {
     // An item saved before the catalog knew it is recognised here too, so a release can be judged by what it would
     // change before it is applied.
     let better = names.identify(game, item);
     let item = better.as_ref().unwrap_or(item);
+    let rank = rank_among(item, []).or(rank);
     let known = names.get(game, &item.item_id);
     ShownItem {
         item_id: known.map_or_default(|i| i.id.clone()),
@@ -775,7 +825,8 @@ fn show(game: Game, item: &crate::identity::Item, names: &Names) -> ShownItem {
             .and_then(|i| Kind::parse(&i.kind))
             .or_else(|| Kind::parse(&item.kind))
             .unwrap_or(Kind::Weapon),
-        rank: item.rank,
+        rank: rank.unwrap_or(3),
+        rank_is_known: rank.is_some(),
     }
 }
 

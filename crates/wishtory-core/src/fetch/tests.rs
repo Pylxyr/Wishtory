@@ -144,14 +144,14 @@ fn a_page_reaches_the_mark_even_when_the_marked_pull_is_gone() {
 #[test]
 fn zenless_ranks_are_moved_to_the_scale_of_the_other_games() {
     for (game, reported, stored) in [
-        (Game::Hk4e, "5", Some(5)),
-        (Game::Hk4e, "3", Some(3)),
-        (Game::Hk4e, "2", None),
-        (Game::Nap, "4", Some(5)),
-        (Game::Nap, "2", Some(3)),
-        (Game::Nap, "5", None),
-        (Game::Nap, "", None),
-        (Game::Nap, "255", None),
+        (Game::Hk4e, "5", 5),
+        (Game::Hk4e, "3", 3),
+        (Game::Hk4e, "2", 0),
+        (Game::Nap, "4", 5),
+        (Game::Nap, "2", 3),
+        (Game::Nap, "5", 0),
+        (Game::Nap, "", 0),
+        (Game::Nap, "255", 0),
     ] {
         assert_eq!(stored_rank(game, reported), stored, "{game:?} {reported}");
     }
@@ -295,8 +295,10 @@ struct Pretend {
     refuse: Vec<(&'static str, &'static str)>,
     /// Wish types something on the way answers for instead of the server.
     garbled: Vec<&'static str>,
-    /// A rank nobody can read, for this id.
+    /// The record with this id does not say whose it is.
     unreadable: Option<u64>,
+    /// Nor this one how rare its item is.
+    without_rarity: Option<u64>,
     /// For so many answers about a wish, records with a lower id than this do not come.
     hides: Vec<(&'static str, usize, u64)>,
     /// After so many answers about a wish something is in the way.
@@ -357,9 +359,10 @@ fn answer(pretend: &mut Pretend, query: &str) -> String {
         .into_iter()
         .take(PAGE_SIZE)
         .map(|(wish, id, name)| {
-            let rank = if pretend.unreadable == Some(*id) { "x" } else { "3" };
+            let rank = if pretend.without_rarity == Some(*id) { "x" } else { "3" };
             let of_another = pretend.of_another.filter(|(other, _)| other == id);
             let uid = of_another.map_or("800000009", |(_, uid)| uid);
+            let uid = if pretend.unreadable == Some(*id) { "" } else { uid };
             serde_json::json!({
                 "uid": uid, "gacha_type": wish, "item_id": "", "count": "1", "name": name, "lang": q["lang"],
                 "item_type": "Weapon", "rank_type": rank, "id": id.to_string(),
@@ -863,6 +866,22 @@ async fn a_wish_with_an_unreadable_record_is_read_again_next_time() {
         "so that no counter runs across the place"
     );
     assert!(done.warning.unwrap().contains("1 pull could not be read"));
+}
+
+#[tokio::test]
+async fn a_record_without_a_readable_rarity_is_saved_without_one() {
+    let (server, _) = serve(Pretend {
+        records: weapons(1..=5),
+        without_rarity: Some(3),
+        ..Pretend::default()
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    let ranks: Vec<u8> = done.pulls.iter().map(|pull| pull.rank_type).collect();
+    assert_eq!(
+        (ranks, done.gaps, done.warning),
+        (vec![3, 3, 0, 3, 3], vec![], None)
+    );
 }
 
 #[tokio::test]

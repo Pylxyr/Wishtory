@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::AppError,
-    identity::{Item, Names, RankFrom, same_item},
+    identity::{self, Item, Names, RankFrom, same_item},
     logging::Level,
     models::{Game, Pull, shared_wish_type},
     pull_id::{self, Form, Origin, Owner},
@@ -26,6 +26,35 @@ pub fn read(row: &Row<'_>, from: usize) -> rusqlite::Result<Item> {
         rank_from: RankFrom::read(row.get(from + 4)?),
         lang: row.get(from + 5)?,
     })
+}
+
+/// The items of which neither a source nor the catalog has said yet how rare they are, with the number of their pulls, of
+/// one account or of all.
+pub fn without_rarity(
+    conn: &Connection,
+    account: Option<i64>,
+) -> Result<Vec<(Item, usize)>, AppError> {
+    let mut query = conn.prepare_cached(
+        "SELECT p.account_id, i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang, COUNT(*)
+         FROM pulls p JOIN items i ON i.id = p.item
+         WHERE ?1 IS NULL OR p.account_id = ?1 GROUP BY p.account_id, i.id",
+    )?;
+    let rows = query.query_map([account], |r| {
+        Ok((r.get::<_, i64>(0)?, read(r, 1)?, r.get::<_, i64>(7)?))
+    })?;
+    let mut of_account: BTreeMap<i64, Vec<(Item, usize)>> = BTreeMap::new();
+    for row in rows {
+        let (account, item, pulls) = row?;
+        let pulls = usize::try_from(pulls).unwrap_or_default();
+        of_account.entry(account).or_default().push((item, pulls));
+    }
+    let mut found = Vec::new();
+    for items in of_account.into_values() {
+        let nobody_knows =
+            |item: &Item| identity::rank_among(item, items.iter().map(|(item, _)| item)).is_none();
+        found.extend(items.iter().filter(|(item, _)| nobody_knows(item)).cloned());
+    }
+    Ok(found)
 }
 
 /// The row number of every item, so saving a thousand pulls looks each item up in memory.

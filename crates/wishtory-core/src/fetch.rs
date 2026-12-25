@@ -188,15 +188,12 @@ fn stored_gacha_type(game: Game, channel: &str, reported: String) -> String {
     }
 }
 
-/// The rank on the 3, 4, 5 scale every saved pull uses. Zenless numbers its B, A and S ranks 2, 3 and 4.
-fn stored_rank(game: Game, reported: &str) -> Option<u8> {
-    let rank: u8 = reported.parse().ok()?;
-    let rank = if game == Game::Nap {
-        rank.checked_add(1)?
-    } else {
-        rank
-    };
-    (3..=5).contains(&rank).then_some(rank)
+/// The rank on the 3, 4, 5 scale every saved pull uses. Zenless numbers its B, A and S ranks 2, 3 and 4. 0 when it is none
+/// of these: then the catalog says how rare the item is, or nobody does yet.
+fn stored_rank(game: Game, reported: &str) -> u8 {
+    let rank: u8 = reported.parse().unwrap_or_default();
+    let rank = rank.saturating_add(u8::from(game == Game::Nap));
+    if (3..=5).contains(&rank) { rank } else { 0 }
 }
 
 /// ZZZ uses an internal channel id plus its normalized channel id. The endpoint
@@ -876,12 +873,10 @@ async fn fetch_channel(
         let mark = answers.known.marks.get(channel);
         let reached = mark.is_some_and(|mark| reaches(&list, mark));
         for it in list {
-            let rank_type = stored_rank(game, &it.rank_type);
             let at = clock::parse(&it.time);
-            // An unreadable rarity must not be stored as 3-star, and a pull of nobody, or of somebody else, not as one of
-            // this account.
+            // A pull of nobody, or of somebody else, must not be stored as one of this account.
             let is_whole = !it.id.is_empty() && answers.uid.as_ref() == Some(&it.uid);
-            let (Some(rank_type), Some(_), true) = (rank_type, at, is_whole) else {
+            let (Some(_), true) = (at, is_whole) else {
                 read.skipped += 1;
                 match at.or_else(|| clock::parse(&read.pulls.last()?.time)) {
                     Some(at) => read.gaps.push(at),
@@ -901,7 +896,7 @@ async fn fetch_channel(
                 item_id: it.item_id,
                 name: it.name,
                 item_type: it.item_type,
-                rank_type,
+                rank_type: stored_rank(game, &it.rank_type),
                 time: it.time,
                 lang: it.lang,
                 count: it.count.parse().unwrap_or(1),
@@ -937,7 +932,7 @@ async fn fetch_channel(
     if read.skipped > 0 {
         wlog!(
             Level::Warn,
-            "{}: {} pull(s) of banner {channel} were skipped (unreadable rarity, id, time or account)",
+            "{}: {} pull(s) of banner {channel} were skipped (unreadable id, time or account)",
             game.as_str(),
             read.skipped
         );

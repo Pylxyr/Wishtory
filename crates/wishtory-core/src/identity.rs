@@ -53,7 +53,7 @@ pub struct Item {
     pub name: String,
     /// [`Kind::as_str`], or the record's own word when it is not one the app knows.
     pub kind: String,
-    /// 5, 4 or 3 in every game.
+    /// 5, 4 or 3 in every game, and 0 as long as nobody knows it.
     pub rank: u8,
     pub rank_from: RankFrom,
     /// The language `name` is in, as the record had it.
@@ -69,6 +69,8 @@ pub enum RankFrom {
     File = 1,
     /// Nobody: it was worked out from the counters in a Paimon.moe file.
     Counters = 2,
+    /// Nobody yet. The rank is 0.
+    Nobody = 3,
 }
 
 impl RankFrom {
@@ -76,7 +78,8 @@ impl RankFrom {
         match stored {
             0 => Self::Game,
             1 => Self::File,
-            _ => Self::Counters,
+            2 => Self::Counters,
+            _ => Self::Nobody,
         }
     }
 }
@@ -225,23 +228,21 @@ impl Names {
     /// What to store for the item of a record. A record of the game's own history is right about its rarity; in a
     /// file the catalog knows better.
     pub fn describe(&self, game: Game, pull: &Pull, rank_from: RankFrom) -> Item {
-        match self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
-            Some(item) => Item {
-                rank: if rank_from == RankFrom::Game && (3..=5).contains(&pull.rank_type) {
-                    pull.rank_type
-                } else {
-                    item.rarity
-                },
+        let stated = Some(pull.rank_type).filter(|rank| (3..=5).contains(rank));
+        if let Some(item) = self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
+            let of_the_game = stated.filter(|_| rank_from == RankFrom::Game);
+            return Item {
+                rank: of_the_game.unwrap_or(item.rarity),
                 ..known(item)
-            },
-            None => Item {
-                item_id: stated_id(&pull.item_id).into(),
-                name: pull.name.trim().into(),
-                kind: kind_word(&pull.item_type),
-                rank: pull.rank_type,
-                rank_from,
-                lang: pull.lang.trim().into(),
-            },
+            };
+        }
+        Item {
+            item_id: stated_id(&pull.item_id).into(),
+            name: pull.name.trim().into(),
+            kind: kind_word(&pull.item_type),
+            rank: stated.unwrap_or(0),
+            rank_from: stated.map_or(RankFrom::Nobody, |_| rank_from),
+            lang: pull.lang.trim().into(),
         }
     }
 
@@ -258,7 +259,6 @@ impl Names {
 }
 
 /// A catalog item as it is stored.
-/// The item as the catalog has it.
 pub fn known(item: &CatalogItem) -> Item {
     Item {
         item_id: item.id.clone(),
@@ -278,6 +278,16 @@ fn stated_id(item_id: &str) -> &str {
     } else {
         item_id
     }
+}
+
+/// How rare an item is. Where one source did not say it, another one of the same account can have.
+pub fn rank_among<'a>(item: &Item, others: impl IntoIterator<Item = &'a Item>) -> Option<u8> {
+    if item.rank > 0 {
+        return Some(item.rank);
+    }
+    let mut others = others.into_iter();
+    let known = others.find(|other| other.rank > 0 && same_item(other, item));
+    known.map(|other| other.rank)
 }
 
 /// Whether two stored items are one item. Without an id on both sides the names decide.

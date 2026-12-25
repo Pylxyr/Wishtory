@@ -874,6 +874,23 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The items of an account of which nobody has said yet how rare they are, with the number of their pulls.
+    pub fn items_without_rarity(
+        &self,
+        game: Game,
+        uid: &str,
+    ) -> Result<Vec<(Item, usize)>, AppError> {
+        let conn = self.reader();
+        let account = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE game = ?1 AND uid = ?2",
+                params![game.as_str(), uid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        account.map_or(Ok(Vec::new()), |id| items::without_rarity(&conn, Some(id)))
+    }
+
     /// What is known about some pulls that no format of other tools has a place for, by the ids of the pulls.
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
         let conn = self.reader();
@@ -921,21 +938,7 @@ impl Db {
 
     /// What the upgrade of this history did that the person has not dismissed yet.
     pub fn upgrade_notice(&self) -> Result<Option<UpgradeNotice>, AppError> {
-        Ok(self
-            .reader()
-            .query_row(
-                "SELECT pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id FROM upgrade_notice",
-                [],
-                |r| {
-                    Ok(UpgradeNotice {
-                        pulls_saved_twice: r.get(0)?,
-                        pulls_maybe_twice: r.get(1)?,
-                        pulls_brought_back: r.get(2)?,
-                        safety_copy_id: r.get(3)?,
-                    })
-                },
-            )
-            .optional()?)
+        UpgradeNotice::read(&self.reader())
     }
 
     pub fn dismiss_upgrade_notice(&self) -> Result<(), AppError> {

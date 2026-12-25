@@ -692,11 +692,11 @@ fn v4_import_fills_name_kind_and_rank_from_the_item_id() {
     let summary = import(&db, &v4("hk4e", "800000001", &rows)).unwrap();
     assert_eq!(
         (summary.accounts, summary.added, summary.skipped),
-        (1, 2, 1)
+        (1, 3, 0)
     );
     assert!(
-        summary.warnings[0].contains("does not know it yet"),
-        "without a rank no counter is right: {:?}",
+        summary.warnings[0].contains("how rare the item is: 10999999"),
+        "{:?}",
         summary.warnings
     );
     let found = db.pulls_for("hk4e", "800000001").unwrap();

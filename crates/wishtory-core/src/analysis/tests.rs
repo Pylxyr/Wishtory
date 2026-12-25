@@ -883,3 +883,63 @@ fn a_hole_found_late_takes_back_what_it_may_have_changed() {
     assert!(run.incomplete);
     assert!(run.fours.iter().all(|four| !four.whole));
 }
+
+#[test]
+fn a_pull_of_which_nobody_knows_the_rarity_ends_what_the_counters_know() {
+    let state = |after: usize| {
+        let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+        rows.extend([("301", 3, "b"); 6]);
+        rows.push(("301", 0, "new"));
+        rows.extend(vec![("301", 3, "b"); after]);
+        of_rows(Game::Hk4e, &rows)
+    };
+    // It can have been a 5★ or a 4★. But no pull is missing.
+    for after in [0, 5, 9] {
+        let a = state(after);
+        let run = a.run(Pool::Character).unwrap();
+        let counters = (run.pity as usize, run.four_pity as usize);
+        assert_eq!(counters, (after, after));
+        assert!(run.at_least && run.four_at_least && !run.incomplete);
+        assert_eq!((run.guaranteed, run.total as usize), (None, 9 + after));
+        let item = &a.items[a.pulls[8].item];
+        assert_eq!((item.rank, item.rank_is_known), (3, false));
+    }
+    // Nor does it show that some are, as the tenth 3★ in a row would.
+    let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+    rows.extend([("301", 3, "b"); 9]);
+    rows.push(("301", 0, "new"));
+    let a = of_rows(Game::Hk4e, &rows);
+    assert!(!a.run(Pool::Character).unwrap().incomplete);
+}
+
+#[test]
+fn a_rarity_that_one_pull_of_an_item_shows_counts_for_the_others() {
+    let mut pulls: Vec<Pull> = (0..3)
+        .map(|at| pull(Game::Hk4e, "301", at, 3, "b"))
+        .collect();
+    (pulls[0].item_id, pulls[0].rank_type) = ("new".into(), 5);
+    (pulls[2].item_id, pulls[2].rank_type) = ("new".into(), 0);
+    let a = read(Game::Hk4e, &pulls);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.fives.len(), run.pity), (2, 0));
+}
+
+#[test]
+fn one_pull_of_unknown_rarity_leaves_a_ten_pull_in_no_order_open() {
+    // She can be a 5★, and she can be the last of the ten as well as the first.
+    let mut rows = vec![(0, 5, JEAN), (1, 4, "a"), (2, 0, "new")];
+    rows.extend([(2, 3, "b"); 4]);
+    rows.push((2, 4, "a"));
+    rows.extend([(2, 3, "b"); 4]);
+    rows.push((3, 3, "b"));
+    let of = |is_in_place: bool| {
+        let a = of_seconds(&rows, |_, pull| {
+            (pull.is_complete, pull.is_in_place) = (is_in_place, is_in_place);
+        });
+        let run = a.run(Pool::Character).unwrap();
+        assert!(run.at_least && !run.incomplete && run.guaranteed.is_none());
+        (run.pity, run.four_pity, run.four_at_least)
+    };
+    assert_eq!(of(true), (10, 5, false));
+    assert_eq!(of(false), (1, 1, true));
+}

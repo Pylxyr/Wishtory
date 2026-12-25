@@ -8,7 +8,7 @@ use super::{
     stored::{self, Placed, Source, Stored},
 };
 use crate::{
-    identity::{Item, Names, same_item},
+    identity::{Item, Names, RankFrom, same_item},
     models::{Game, is_rerun_gacha_type, shared_wish_type},
     pull_id::{self, Form, MOST_IN_A_SECOND, Origin, Owner},
 };
@@ -654,6 +654,10 @@ impl Meeting<'_> {
                 rank_from: record.item.rank_from,
                 ..saved.item.clone()
             };
+        }
+        // Nor how rare the item is.
+        if record.item.rank_from == RankFrom::Nobody && same_item(&saved.item, &record.item) {
+            (row.item.rank, row.item.rank_from) = (saved.item.rank, saved.item.rank_from);
         }
         row.source = saved.source.max(record.source);
         row.count = saved.count;

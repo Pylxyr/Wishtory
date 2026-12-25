@@ -1184,3 +1184,21 @@ fn an_unknown_name_is_no_other_one_against_the_order_of_the_ids() {
         (expected.iter().map(|name| (*name).to_owned()).collect(), 0)
     );
 }
+
+#[test]
+fn two_names_of_a_new_item_are_one_pull_when_only_one_source_says_how_rare_it_is() {
+    let of = |name: &str, rank: Option<u8>, first_id: u64| {
+        let mut rows = ten((0..10).map(|at| (first_id + 100 * at).to_string()));
+        rows[7]["name"] = name.into();
+        if rank.is_none() {
+            rows[7].as_object_mut().unwrap().remove("rank_type");
+        }
+        file_of("other", UID, &json!(rows))
+    };
+    let db = temp_db("one-says-the-rarity");
+    import(&db, &of("Brand New Hero", None, 1)).unwrap();
+    let second = of("新しい英雄", Some(5), 1_704_394_800_000_071_068);
+    assert_eq!(import(&db, &second).unwrap().added, 0);
+    let pulls = db.pulls_for("hk4e", UID).unwrap();
+    assert_eq!((pulls.len(), pulls[7].rank_type), (10, 5));
+}

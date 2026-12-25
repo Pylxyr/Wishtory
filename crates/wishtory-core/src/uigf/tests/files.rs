@@ -1205,3 +1205,49 @@ fn a_paimon_file_has_no_pull_that_may_be_there_twice() {
     assert_eq!(import(&db, &text).unwrap().added, 0);
     assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
 }
+
+#[test]
+fn a_pull_without_a_rarity_is_saved_and_counts_once_somebody_knows_it() {
+    // UIGF does not ask for the rarity, and the newest hero is in files before he is in the catalog.
+    let mut hero = row("7", "Brand New Hero", 5, SECOND);
+    hero["item_id"] = "10009999".into();
+    hero.as_object_mut().unwrap().remove("rank_type");
+    let list = json!([row("6", "Cool Steel", 3, "2024-01-04 03:04:05"), hero]);
+    let db = temp_db("no-rarity");
+    let summary = import(&db, &file_of("other", UID, &list)).unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 0));
+    let says_it = |w: &String| w.contains("Brand New Hero") && w.contains("1 pull of UID");
+    assert!(
+        summary.warnings.iter().any(says_it),
+        "{:?}",
+        summary.warnings
+    );
+    let ranks = |db: &Db| -> Vec<u8> {
+        let pulls = db.pulls_for("hk4e", UID).unwrap();
+        pulls.iter().map(|pull| pull.rank_type).collect()
+    };
+    assert_eq!(ranks(&db), [3, 0]);
+    // Our own file does not make a 3★ of it either.
+    let (text, _) = export(&db, ExportFormat::Uigf4, None, Some(UID)).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(written["hk4e"][0]["list"][1].get("rank_type"), None);
+    let other = temp_db("no-rarity-2");
+    import(&other, &text).unwrap();
+    assert_eq!(ranks(&other), [3, 0]);
+    // A file that says it is believed.
+    let mut hero = row("7", "Brand New Hero", 5, SECOND);
+    hero["item_id"] = "10009999".into();
+    import(&db, &file_of("other", UID, &json!([hero]))).unwrap();
+    assert_eq!(ranks(&db), [3, 5]);
+    // And the game takes nothing back when it does not say it.
+    let hero = Pull {
+        uid: UID.into(),
+        name: "Brand New Hero".into(),
+        item_id: "10009999".into(),
+        item_type: "Weapon".into(),
+        time: SECOND.into(),
+        ..pull("1704394800000071068", "301", 0)
+    };
+    db.merge("hk4e", UID, 8, &[hero]).unwrap();
+    assert_eq!(ranks(&db), [3, 5]);
+}

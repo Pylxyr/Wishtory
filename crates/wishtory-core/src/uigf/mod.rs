@@ -15,7 +15,7 @@ use crate::{
     clock,
     db::{Db, Saved},
     error::AppError,
-    identity::Names,
+    identity::{Item, Names},
     models::{Game, shared_wish_type},
 };
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,35 @@ impl ImportSummary {
             );
             self.leave_out(times.len(), uid, &why);
         }
+    }
+
+    /// Says of which items nobody knows yet how rare they are.
+    fn without_rarity(&mut self, items: &[(Item, usize)], uid: &str) {
+        const NAMED: usize = 3;
+        if items.is_empty() {
+            return;
+        }
+        let count: usize = items.iter().map(|(_, pulls)| pulls).sum();
+        let mut names: Vec<&str> = (items.iter())
+            .map(|(item, _)| {
+                [&item.name, &item.item_id]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+            })
+            .map(|name| name.map_or("an item without a name", String::as_str))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let others = names.len().saturating_sub(NAMED);
+        names.truncate(NAMED);
+        let mut names = names.join(", ");
+        if others > 0 {
+            names = format!("{names} and {others} more");
+        }
+        self.warnings.push(format!(
+            "{} of UID {uid} saved, but neither the file nor the game catalog says how rare the item is: {names}. The counters begin again after such a pull, until a refresh or a newer catalog says it.",
+            pulls(count)
+        ));
     }
 
     /// Says that an older version had left out pulls that its file still shows.

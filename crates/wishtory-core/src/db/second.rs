@@ -626,8 +626,7 @@ fn by_the_ids_of_the_game(a: &[Row<'_>], rows: impl IntoIterator<Item = usize>) 
 /// Whether kind and rarity allow that two names are one item.
 pub fn looks_alike(a: &Item, b: &Item) -> bool {
     let kinds = Kind::parse(&a.kind).zip(Kind::parse(&b.kind));
-    let ranks = (a.rank_from != RankFrom::Counters && b.rank_from != RankFrom::Counters)
-        .then_some((a.rank, b.rank));
+    let ranks = (a.rank_from.max(b.rank_from) <= RankFrom::File).then_some((a.rank, b.rank));
     kinds.is_none_or(|(a, b)| a == b) && ranks.is_none_or(|(a, b)| a == b)
 }
 

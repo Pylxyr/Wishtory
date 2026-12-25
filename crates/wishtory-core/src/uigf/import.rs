@@ -32,6 +32,9 @@ pub fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
     let saved = db.save_file(&file.accounts, &nicknames_in(&root))?;
     for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
         file.summary.saved(&from.account.uid, saved);
+        let nobody_knows = db.items_without_rarity(from.account.game, &from.account.uid)?;
+        file.summary
+            .without_rarity(&nobody_knows, &from.account.uid);
     }
     file.summary.safety_copy_id = saved.safety_copy_id;
     Ok(file.summary)
@@ -257,11 +260,6 @@ impl FileReader<'_> {
             "no wish type, or a time that cannot be read or cannot be right.",
         );
         summary.not_yet(&read.not_yet, &uid);
-        summary.leave_out(
-            read.nameless,
-            &uid,
-            "the file does not say how rare the item is and the game catalog does not know it yet. Check for a catalog update in Settings, then import the file again.",
-        );
         // A file of an older version can hold a pull twice, as its history did. One that says for which times it is
         // complete comes from a version that keeps each once, except those of an item nobody knew yet.
         let coverage = coverage::read(meta, game, &reader);
@@ -324,7 +322,6 @@ struct Rows {
     unusable: usize,
     /// The times of the pulls that are dated in the future.
     not_yet: Vec<String>,
-    nameless: usize,
 }
 
 struct Row {
@@ -447,8 +444,6 @@ enum Unusable {
     NoTimeOrType,
     /// With the time, which has not come yet.
     NotYet(String),
-    /// Neither the file nor the catalog knows the rarity, without which no counter is right.
-    NoRank,
 }
 
 pub struct RowReader<'a> {
@@ -502,7 +497,6 @@ impl RowReader<'_> {
                 Ok(row) => read.list.push(row),
                 Err(Unusable::NoTimeOrType) => read.unusable += 1,
                 Err(Unusable::NotYet(time)) => read.not_yet.push(time),
-                Err(Unusable::NoRank) => read.nameless += 1,
             }
         }
         // Rows without an id are saved in the order of the file, and some tools write the newest first.
@@ -546,10 +540,8 @@ impl RowReader<'_> {
             Some(rank) if self.shifted_ranks && (2..=4).contains(&rank) => rank + 1,
             Some(rank @ 1..=5) => rank,
             _ => {
-                self.names
-                    .find(self.game, &item_id, &name, 0)
-                    .ok_or(Unusable::NoRank)?
-                    .rarity
+                let known = self.names.find(self.game, &item_id, &name, 0);
+                known.map_or(0, |item| item.rarity)
             }
         };
         // UIGF has one language for the whole account; ours and older files also have one for a pull.

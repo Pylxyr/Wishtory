@@ -157,14 +157,17 @@ fn row(game: Game, pull: &Pull, account_lang: &str, note: Note) -> Value {
     let mut row = json!({
         "gacha_type": if game == Game::Nap { shared } else { pull.gacha_type.as_str() },
         "item_id": if is_id { pull.item_id.as_str() } else { "" }, "count": pull.count.to_string(),
-        "time": pull.time, "name": pull.name, "item_type": pull.item_type,
-        "rank_type": rank.to_string(), "id": pull.id
+        "time": pull.time, "name": pull.name, "item_type": pull.item_type, "id": pull.id
     });
     let mut add = |key: &str, value: &str| {
         if let Some(fields) = row.as_object_mut() {
             fields.insert(key.into(), Value::from(value));
         }
     };
+    // Not when nobody knows it: every format can do without it.
+    if rank > 0 {
+        add("rank_type", &rank.to_string());
+    }
     // Other tools ignore the fields of our own; an import of our own file is then the same history again.
     if !is_id {
         add("wishtory_item_id", &pull.item_id);

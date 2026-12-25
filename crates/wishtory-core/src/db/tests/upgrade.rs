@@ -1319,3 +1319,30 @@ fn the_only_pull_without_an_id_of_the_game_can_be_a_copy_when_a_tool_gave_that_i
     assert_eq!((left.len(), notice.unwrap().pulls_maybe_twice), (10, 0));
     assert_eq!(how_often(&left)["Slingshot"], 2, "{left:?}");
 }
+
+#[test]
+fn a_rarity_nobody_can_read_is_said_and_is_no_three_star() {
+    let folder = Folder::new("upgrade-no-rarity");
+    let hero = old_pull("hk4e", UID, "301", "2", 5, "Brand New Hero", TIME);
+    old_file(&folder, 5, &[hero, paimon("1", "Raven Bow")]);
+    let change = "UPDATE pulls SET rank_type = 'five'";
+    let conn = Connection::open(folder.file()).unwrap();
+    conn.execute_batch(change).unwrap();
+    drop(conn);
+    let db = folder.open();
+    let ranks = |db: &Db| -> Vec<u8> {
+        let pulls = db.pulls_for("hk4e", UID).unwrap();
+        pulls.iter().map(|pull| pull.rank_type).collect()
+    };
+    // The catalog knows the bow, but not the hero.
+    let mut found = ranks(&db);
+    found.sort_unstable();
+    assert_eq!(found, [0, 3]);
+    let notice = db.upgrade_notice().unwrap().unwrap();
+    assert_eq!(notice.pulls_without_rarity, 1);
+    db.use_catalog(with_a_new_hero(&["Brand New Hero"]))
+        .unwrap();
+    found = ranks(&db);
+    found.sort_unstable();
+    assert_eq!(found, [3, 5]);
+}

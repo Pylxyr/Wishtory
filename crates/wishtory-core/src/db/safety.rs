@@ -100,8 +100,56 @@ pub struct UpgradeNotice {
     /// Pulls that the older version had left out of a ten-pull, because the row of another one had their id. That row
     /// still said which item they were.
     pub pulls_brought_back: u32,
+    /// Pulls of items that neither the old history nor the game catalog says the rarity of. They are saved, and a catalog
+    /// that knows them, a refresh or a file puts it right. Until then no counter runs across them.
+    pub pulls_without_rarity: u32,
     /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
     pub safety_copy_id: String,
+}
+
+impl UpgradeNotice {
+    pub fn read(conn: &Connection) -> Result<Option<Self>, AppError> {
+        let count = |count: i64| u32::try_from(count).unwrap_or(u32::MAX);
+        let notice = read_notice(conn)?;
+        Ok(notice.map(|(counts, safety_copy_id)| {
+            let [twice, maybe, back, without_rarity] = counts.map(count);
+            Self {
+                pulls_saved_twice: twice,
+                pulls_maybe_twice: maybe,
+                pulls_brought_back: back,
+                pulls_without_rarity: without_rarity,
+                safety_copy_id,
+            }
+        }))
+    }
+}
+
+/// The counts of a notice in the order of its fields, and the safety copy.
+type Notice = ([i64; 4], String);
+
+fn read_notice(conn: &Connection) -> Result<Option<Notice>, AppError> {
+    Ok(conn
+        .query_row(
+            "SELECT pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, pulls_without_rarity, safety_copy_id
+             FROM upgrade_notice",
+            [],
+            |r| Ok(([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?], r.get(4)?)),
+        )
+        .optional()?)
+}
+
+pub fn write_notice(
+    conn: &Connection,
+    [twice, maybe, back, without_rarity]: [i64; 4],
+    safety_copy: &str,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO upgrade_notice
+            (id, pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, pulls_without_rarity, safety_copy_id)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5)",
+        params![twice, maybe, back, without_rarity, safety_copy],
+    )?;
+    Ok(())
 }
 
 /// An import that can be undone: nothing has been saved since.
@@ -472,25 +520,10 @@ fn bring_back(
     keep_present(conn, folder, id)?;
     // Pulls that were there twice are settled again by the upgrade. The person was told when it happened first, so
     // the notice stays as it is: still there, or dismissed.
-    let notice = conn
-        .query_row(
-            "SELECT pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id FROM upgrade_notice",
-            [],
-            |r| {
-                let counts: [i64; 3] = [r.get(0)?, r.get(1)?, r.get(2)?];
-                Ok((counts, r.get::<_, String>(3)?))
-            },
-        )
-        .optional()
-        .unwrap_or_default(); // the present history may be damaged
+    let notice = read_notice(conn).unwrap_or_default(); // the present history may be damaged
     copy.execute("DELETE FROM upgrade_notice", [])?;
-    if let Some(([twice, maybe, back], copy_id)) = notice {
-        copy.execute(
-            "INSERT INTO upgrade_notice
-                (id, pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id)
-             VALUES (1, ?1, ?2, ?3, ?4)",
-            params![twice, maybe, back, copy_id],
-        )?;
+    if let Some((counts, copy_id)) = notice {
+        write_notice(&copy, counts, &copy_id)?;
     }
     note(&copy, RESTORED, id, 0)?;
     // Page by page in one transaction, so it does not matter in which state the present file is.
