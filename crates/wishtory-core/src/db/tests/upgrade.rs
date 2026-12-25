@@ -1149,3 +1149,37 @@ fn a_pull_that_only_one_of_two_ways_to_read_the_rows_has_stays_with_a_mark() {
     );
     assert_eq!((left.len(), notice.unwrap().pulls_maybe_twice), (11, 2));
 }
+
+#[test]
+fn two_rows_that_no_file_can_have_had_both_are_one_pull_for_certain_and_one_perhaps() {
+    // Files that count their pulls. 0.8.1 took another pull with the number 1 for the bow it had, and then saved the bow
+    // of the second file once more. A file has the ten pulls of a second under numbers that are at most nine apart, and
+    // a second with nothing but one item in it was one pull, or a ten-pull that nearly all is missing of.
+    let rows = |numbered: &[(u32, &str)]| -> Vec<Pull> {
+        let rows = numbered.iter();
+        rows.map(|(number, name)| paimon(&number.to_string(), name))
+            .collect()
+    };
+    let bow = "Raven Bow";
+    for (at, (numbered, marked)) in [
+        (vec![(1, bow), (11, bow)], 1),
+        (vec![(21, bow), (22, bow)], 1),
+        (vec![(3, bow), (4, "Slingshot"), (5, "Jean"), (17, bow)], 1),
+        // One file can have had these.
+        (vec![(3, bow), (4, "Slingshot"), (5, "Jean"), (7, bow)], 0),
+        (vec![(1, bow), (11, "Slingshot")], 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let folder = Folder::new(&format!("upgrade-no-file-has-both-{at}"));
+        old_file(&folder, 5, &rows(&numbered));
+        let db = folder.open();
+        let saved = db.load(Game::Hk4e, UID).unwrap().unwrap().pulls;
+        let marks = saved.iter().filter(|pull| pull.maybe_twice).count();
+        assert_eq!((saved.len(), marks), (numbered.len(), marked), "{at}");
+        let notice = db.upgrade_notice().unwrap();
+        let said = notice.map_or(0, |notice| notice.pulls_maybe_twice);
+        assert_eq!(said, u32::try_from(marked).unwrap(), "{at}");
+    }
+}

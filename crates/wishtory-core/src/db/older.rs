@@ -409,13 +409,16 @@ fn settle_second(
         open: mut doubts,
         ..
     } = together;
+    let of_another_file = that_no_file_had_beside_another(&mut pulls, &rows, &origins);
     if pulls.len() > 1 {
+        let fewest = fewest.saturating_sub(of_another_file.len());
         doubts.extend(that_can_be_missing(
             &mut pulls,
             &rows,
             second::missing(fewest),
         ));
     }
+    doubts.extend(of_another_file);
     is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls) && !has_two_with_one_id;
     let doubts: Vec<_> = doubts
         .into_iter()
@@ -644,6 +647,15 @@ fn best_name(pull: &OnePull, rows: &[OldRow], origins: &[Origin]) -> usize {
     pull.iter().copied().min_by_key(order).unwrap_or_default()
 }
 
+/// The row whose id is worth most.
+fn best_row(pull: &OnePull, rows: &[OldRow], origins: &[Origin]) -> usize {
+    let order = |at: &usize| {
+        let id = &rows[*at].pull.id;
+        (origins[*at], Reverse(id.len()), id.clone())
+    };
+    pull.iter().copied().min_by_key(order).unwrap_or_default()
+}
+
 /// The pulls that the rows of a second are. `one_item` are rows with two names that are taken for one item. When there are
 /// more than `most` in the order of the ids, the order does not count.
 fn put_together(
@@ -727,7 +739,7 @@ fn put_together(
             .enumerate()
             .filter_map(|(y, pair)| {
                 if is_open.contains(&y) {
-                    open.extend(&pair.0);
+                    open.push(best_row(&pair.0, rows, origins));
                     None
                 } else {
                     Some(pair)
@@ -853,6 +865,63 @@ fn that_can_be_missing(pulls: &mut [OnePull], rows: &[OldRow], missing: usize) -
         more[at].1 += count;
         out.extend(pull.split_off(pull.len() - count));
     }
+    out
+}
+
+/// Rows of tools that count their pulls can be alike in everything and one pull all the same: older versions took another
+/// pull with the number of the first one for it, and then found nothing that was like the second one. A file has the pulls
+/// of a second under numbers that follow each other, so of rows that are further apart it did not have both. And where
+/// there is nothing but one item, it was a single pull, or a ten-pull of which even the 4★ is missing. Takes the rows out
+/// of the pulls that so may be another one once more.
+fn that_no_file_had_beside_another(
+    pulls: &mut Vec<OnePull>,
+    rows: &[OldRow],
+    origins: &[Origin],
+) -> Vec<usize> {
+    let of_tools = pulls.iter().flatten();
+    let is_alone = of_tools
+        .clone()
+        .all(|at| origins[*at] == Origin::Tool && rows[*at].is_one_item_with(&rows[pulls[0][0]]));
+    if !(2..TEN).contains(&pulls.len()) {
+        return Vec::new();
+    }
+    let of_tools: Vec<usize> = of_tools
+        .copied()
+        .filter(|at| origins[*at] == Origin::Tool)
+        .collect();
+    let mut out = Vec::new();
+    for first in 0..of_tools.len() {
+        let is_like_it = |at: &usize| rows[*at].spelled == rows[of_tools[first]].spelled;
+        if of_tools[..first].iter().any(is_like_it) {
+            continue;
+        }
+        let mut alike: Vec<(u64, usize)> = of_tools
+            .iter()
+            .copied()
+            .filter(is_like_it)
+            .map(|at| (pull_id::order(&rows[at].pull.id).1, at))
+            .collect();
+        alike.sort_unstable();
+        // The most of them that one file can have.
+        let from = |(number, _): &(u64, usize)| {
+            let count = alike
+                .iter()
+                .filter(|(other, _)| (*number..*number + TEN as u64).contains(other));
+            count.count()
+        };
+        let most = alike.iter().map(from).max().unwrap_or(0);
+        let begins = alike.iter().position(|row| from(row) == most).unwrap_or(0);
+        let kept = begins..begins + if is_alone { 1 } else { most };
+        let others = alike.iter().enumerate();
+        out.extend(
+            others
+                .filter(|(place, _)| !kept.contains(place))
+                .map(|(_, (_, at))| *at),
+        );
+    }
+    // One that another source has too can be a pull of its own by that.
+    out.retain(|at| pulls.contains(&vec![*at]));
+    pulls.retain(|pull| pull.len() > 1 || !out.contains(&pull[0]));
     out
 }
 
