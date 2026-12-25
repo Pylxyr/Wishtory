@@ -295,12 +295,15 @@ pub fn same_item(a: &Item, b: &Item) -> bool {
     if !a.item_id.is_empty() && a.item_id == b.item_id {
         return true;
     }
-    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit());
-    if numeric(&a.item_id) && numeric(&b.item_id) {
-        return false;
-    }
     let name = fold(&a.name);
-    !name.is_empty() && name == fold(&b.name)
+    can_be_one_item(a, b) && !name.is_empty() && name == fold(&b.name)
+}
+
+/// Whether nothing shows that two stored items are different ones. Only two numbers of the game do: a source can have a
+/// name of its own for an item the catalog does not know.
+pub fn can_be_one_item(a: &Item, b: &Item) -> bool {
+    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit());
+    a.item_id == b.item_id || !numeric(&a.item_id) || !numeric(&b.item_id)
 }
 
 #[cfg(test)]

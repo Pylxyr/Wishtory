@@ -137,6 +137,22 @@ fn a_banner_that_was_open_on_the_saved_clock_too_leaves_that_one() {
 }
 
 #[test]
+fn a_new_item_shows_the_clock_by_its_second_whatever_a_source_calls_it() {
+    // Nobody pulls in the same second of another half day. The catalog does not know the hero under either name.
+    let db = temp_db("clock-of-a-new-hero");
+    let time = "2024-01-05 03:04:05";
+    import(&db, &on_asias_clock(&[row("1", "新英雄", 5, time)])).unwrap();
+    assert_eq!(saved(&db), (Some(8), vec![time.into()]));
+    let paimon = json!({"wish-uid": UID, "wish-counter-character-event": {"pulls": [
+        {"type": "character", "code": "301", "id": "brand_new_hero", "time": time, "pity": 1},
+    ]}});
+    import(&db, &paimon.to_string()).unwrap();
+    let (clock, times) = saved(&db);
+    assert_eq!(clock, Some(-5));
+    assert!(times.iter().all(|at| at == time), "{times:?}");
+}
+
+#[test]
 fn a_five_star_shows_the_clock_of_every_pull_on_its_banner() {
     // Version 4.5 of Star Rail opened everywhere at once, on 25 August 2026 at 22:00 in America. The first pull was made
     // in that hour, and only the 5★ days later shows whose banner has this number.

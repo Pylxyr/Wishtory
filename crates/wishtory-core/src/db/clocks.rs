@@ -3,7 +3,7 @@
 
 use crate::{
     clock,
-    identity::{Item, same_item},
+    identity::{Item, can_be_one_item},
     models::{Game, Pull, shared_wish_type},
     pull_id::{self, Owner},
 };
@@ -73,13 +73,14 @@ impl<'a> Said<'a> {
         said
     }
 
-    /// Whether the pull is there at this time, by its id or by its item and pool.
+    /// Whether the pull is there at this time, by its id or by its item and pool. Nobody pulls in the same second of
+    /// another half day, so an item that may be the same is enough.
     pub fn agrees(&self, time: &str, pull: &Pull, item: &Item) -> bool {
         let wish = shared_wish_type(self.game.as_str(), &pull.gacha_type);
         (!pull.id.is_empty() && self.ids.contains(&(time, pull.id.as_str())))
             || self
                 .seconds
                 .get(&(time, wish))
-                .is_some_and(|there| there.iter().any(|other| same_item(other, item)))
+                .is_some_and(|there| there.iter().any(|other| can_be_one_item(other, item)))
     }
 }
