@@ -85,17 +85,7 @@ pub async fn import_text(
     _banners: &BannerStore,
     text: String,
 ) -> Result<ImportSummary, AppError> {
-    db.run(move |db| {
-        let summary = import(db, &text)?;
-        // A cloud backup also carries nicknames, which UIGF has no place for.
-        match uigf::restore_backup_extras(db, &text) {
-            Ok(0) => {}
-            Ok(n) => wlog!(Level::Info, "restore: {n} nickname(s) filled in"),
-            Err(e) => wlog!(Level::Warn, "restore: nicknames were not applied: {e}"),
-        }
-        Ok(summary)
-    })
-    .await
+    db.run(move |db| import(db, &text)).await
 }
 
 fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {

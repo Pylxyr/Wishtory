@@ -24,6 +24,8 @@ pub struct Refreshed {
     pub repeats_removed: usize,
     /// Present when something is missing; the saved part is still usable.
     pub warning: Option<String>,
+    /// The copy of the history from before, when saved pulls were changed or removed.
+    pub safety_copy_id: Option<String>,
 }
 
 /// What a refresh works with besides the game.
@@ -172,6 +174,7 @@ impl Refresh<'_> {
                     added: saved.added,
                     repeats_removed: saved.repeats_removed,
                     warning,
+                    safety_copy_id: saved.safety_copy_id,
                 })
             })
             .await

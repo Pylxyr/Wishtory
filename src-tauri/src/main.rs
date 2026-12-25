@@ -68,6 +68,8 @@ fn main() {
             commands::get_catalog_history,
             commands::set_catalog_auto_apply,
             commands::import_file,
+            commands::get_last_import,
+            commands::undo_import,
             commands::export_file,
             commands::cloud_status,
             commands::cloud_sign_in,

@@ -186,6 +186,7 @@ async fn a_finished_refresh_names_the_new_five_stars() {
             added: saved.added,
             repeats_removed: saved.repeats_removed,
             warning: None,
+            safety_copy_id: saved.safety_copy_id,
         }
     };
     let first = save(vec![pull("1", 5, "Jean")]);

@@ -194,7 +194,10 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
     db.merge("hk4e", "1", -5, &[stamped("10", "Jean", on_the_servers)])
         .unwrap();
     for added in [1, 0] {
-        let saved = db.save_file(std::slice::from_ref(&read_before)).unwrap();
+        let saved = db
+            .save_file(std::slice::from_ref(&read_before), &[])
+            .unwrap()
+            .accounts;
         assert_eq!(saved[0].added.len(), added);
     }
     let times: Vec<String> = db

@@ -2,7 +2,7 @@
 
 use super::{
     APP_NAME, ImportSummary, coverage,
-    export::{ID_IS_WHOLE, RANK_IS_WORKED_OUT},
+    export::{ID_IS_WHOLE, RANK_IS_WORKED_OUT, nicknames_in},
     is_newest_first, is_possible, normalize_lang, paimon, text_of,
 };
 use crate::{
@@ -28,11 +28,12 @@ pub fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
         read(db, &root)?
     };
     // Every account of the file is read first and stored in one transaction, so a file that fails halfway never
-    // leaves a partial import behind.
-    let saved = db.save_file(&file.accounts)?;
-    for (from, saved) in file.accounts.iter().zip(&saved) {
+    // leaves a partial import behind. A cloud backup also has nicknames, which UIGF has no place for.
+    let saved = db.save_file(&file.accounts, &nicknames_in(&root))?;
+    for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
         file.summary.saved(&from.account.uid, saved);
     }
+    file.summary.safety_copy_id = saved.safety_copy_id;
     Ok(file.summary)
 }
 

@@ -81,8 +81,13 @@ impl ItemTable {
 }
 
 /// Looks again at every saved item the catalog may know better by now, and points its pulls to the item it turned out
-/// to be. Returns how many items were named.
-pub fn identify(conn: &mut Connection, names: &Names) -> Result<usize, AppError> {
+/// to be. Returns how many items were named. `before_dropping` runs before anything is saved when pulls turned out to be
+/// there twice and one row of each goes; an error of it leaves everything as it was.
+pub fn identify(
+    conn: &mut Connection,
+    names: &Names,
+    before_dropping: impl FnOnce() -> Result<(), AppError>,
+) -> Result<usize, AppError> {
     let mut table = ItemTable::load(conn)?;
     let saved: Vec<SavedItem> = table
         .0
@@ -117,6 +122,9 @@ pub fn identify(conn: &mut Connection, names: &Names) -> Result<usize, AppError>
             [old.row, known],
         )?;
         tx.execute("DELETE FROM items WHERE id = ?1", [old.row])?;
+    }
+    if copies > 0 {
+        before_dropping()?;
     }
     tx.commit()?;
     if copies > 0 {

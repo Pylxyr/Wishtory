@@ -515,6 +515,16 @@ fn a_ten_pull_that_is_there_twice_word_for_word_is_one() {
 }
 
 #[test]
+fn an_upgrade_says_that_some_pulls_may_be_there_twice() {
+    let rows = [ten(1), ten(11)].concat();
+    let folder = Folder::new("upgrade-maybe");
+    old_file(&folder, 5, &[&rows[..7], &rows[13..18]].concat());
+    let notice = folder.open().upgrade_notice().unwrap().unwrap();
+    // Twelve, of which ten can be there.
+    assert_eq!((notice.pulls_saved_twice, notice.pulls_maybe_twice), (0, 2));
+}
+
+#[test]
 fn rows_that_are_there_twice_are_one_when_the_ids_of_the_game_leave_no_more_room() {
     // Seven pulls with rounded ids, and the other three from two files that counted their pulls.
     let of_the_game = ten(0).into_iter().enumerate().skip(3).map(|(at, mut row)| {

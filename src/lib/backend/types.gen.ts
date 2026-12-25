@@ -256,6 +256,8 @@ export type FetchSummary = {
   warning: string | null,
   /** The 5★ among the added pulls, oldest first. */
   highlights: Array<Highlight>,
+  /** The history as it was before, when the refresh changed or removed pulls that were saved. It is among the safety copies. Null after an ordinary refresh, which only adds pulls. */
+  safety_copy_id: string | null,
 };
 
 /** Which wish a refresh is reading. */
@@ -492,6 +494,8 @@ export type ImportSummary = {
   skipped: number,
   /** What the person should know about pulls that were left out or could not be read in full. */
   warnings: Array<string>,
+  /** The history as it was before; null when the file changed nothing. `undo_import` takes it as long as nothing else is saved after the import, and after that it is among the safety copies. */
+  safety_copy_id: string | null,
 };
 
 /** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. */
@@ -519,7 +523,7 @@ export type CloudBackup = {
   pulls: number | null,
 };
 
-/** A copy of the database the app made on its own before something that cannot be undone. */
+/** A copy of the database the app made on its own before it changed something. */
 export type SafetyCopy = {
   id: string,
   /** UTC, like `2026-12-22T09:36:00Z`. */
@@ -527,13 +531,25 @@ export type SafetyCopy = {
   size: number,
   /** How many pulls are in it; null when the file cannot be read, which means it is damaged. */
   pulls: number | null,
-  reason: "upgrade" | "clear" | "delete_account" | "restore",
+  reason: "upgrade" | "clear" | "delete_account" | "restore" | "import" | "refresh" | "catalog",
+};
+
+/** An import that can be undone: nothing has been saved since. */
+export type LastImport = {
+  /** The history as it was before; what `undo_import` takes. */
+  safety_copy_id: string,
+  /** When it was imported, in UTC, like `2026-12-22T09:36:00Z`. */
+  created: string,
+  /** How many pulls came with it. */
+  added: number,
 };
 
 /** What an upgrade did that the person should know. Kept until it is dismissed. Bringing the copy back upgrades it again, with the same result. Only the file itself still holds the rows as they were, for an older Wishtory or another tool to read. */
 export type UpgradeNotice = {
   /** Pulls that were there twice, as two sources had them, and are now there once. */
   pulls_saved_twice: number,
+  /** Pulls that may still be there twice: a second has more of them than anybody can make, and nothing shows which are the copies. All were kept. A refresh or a complete file puts it right. */
+  pulls_maybe_twice: number,
   /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
   safety_copy_id: string,
 };

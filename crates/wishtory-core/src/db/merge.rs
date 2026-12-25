@@ -19,7 +19,7 @@ use super::{
     items::ItemTable,
     meet::{self, From, Meeting, Rows, Second},
     second::{TEN, order_by_ids},
-    stored::{self, Placed, Source, Stored},
+    stored::{self, Placed, Source, Stored, Written},
 };
 use crate::{
     clock,
@@ -87,21 +87,24 @@ pub struct Saved {
     pub contradicting: usize,
     /// Rows of a file beyond any number of pulls that one second can be sorted with.
     pub too_many_in_a_second: usize,
+    /// The copy of the history from before a download that changed or removed saved pulls.
+    pub safety_copy_id: Option<String>,
 }
 
-/// Saves a download and raises the revision of its account when anything changed.
+/// Saves a download and raises the revision of its account when anything changed. Says what became of the pulls that were
+/// saved before.
 pub fn save_download(
     tx: &Transaction<'_>,
     names: &Names,
     download: &Download,
-) -> Result<Saved, AppError> {
+) -> Result<(Saved, Written), AppError> {
     let block = &download.account;
     let known = stored::account_of(tx, block.game, &block.uid)?;
     if known.is_none() && block.pulls.is_empty() {
-        return Ok(Saved::default()); // nothing to remember an account for
+        return Ok(Default::default()); // nothing to remember an account for
     }
     let mut items = ItemTable::load(tx)?;
-    let (mut changed, mut repeats_removed) = (false, 0);
+    let (mut written, mut repeats_removed) = (Written::Nothing, 0);
     let account = if let Some((account, zone)) = known {
         // Only the server knows its own clock for sure.
         if zone != block.tz {
@@ -111,7 +114,7 @@ pub fn save_download(
                 "UPDATE accounts SET timezone = ?2 WHERE id = ?1",
                 params![account, block.tz],
             )?;
-            changed = true;
+            written = Written::Overwritten;
         }
         account
     } else {
@@ -134,9 +137,9 @@ pub fn save_download(
             ..Saved::default()
         },
     };
-    changed |= merge.save(&block.pulls, known.is_some())?;
+    written = written.max(merge.save(&block.pulls, known.is_some())?);
     let done = merge.done;
-    changed |= coverage::add_download(tx, account, download)?;
+    let says_more = coverage::add_download(tx, account, download)?;
     for (wish_type, id) in &download.marks {
         tx.execute(
             "INSERT INTO sync_marks (account_id, wish_type, complete_to) VALUES (?1, ?2, ?3)
@@ -144,10 +147,10 @@ pub fn save_download(
             params![account, wish_type, id],
         )?;
     }
-    if changed {
+    if says_more || written != Written::Nothing {
         stored::raise_revision(tx, account)?;
     }
-    Ok(done)
+    Ok((done, written))
 }
 
 struct Merge<'a> {
@@ -163,8 +166,7 @@ struct Merge<'a> {
 }
 
 impl Merge<'_> {
-    /// Returns whether anything changed.
-    fn save(&mut self, pulls: &[Pull], is_saved: bool) -> Result<bool, AppError> {
+    fn save(&mut self, pulls: &[Pull], is_saved: bool) -> Result<Written, AppError> {
         let game = self.owner.game;
         let mut seen = HashSet::new();
         let mut seconds: BTreeMap<Second, Vec<&Pull>> = BTreeMap::new();
@@ -174,15 +176,17 @@ impl Merge<'_> {
             seconds.entry(second).or_default().push(pull);
         }
         let Some(((first, _), _)) = seconds.first_key_value() else {
-            return Ok(false);
+            return Ok(Written::Nothing);
         };
-        let mut changed = false;
+        let mut written = Written::Nothing;
         if is_saved {
             let records = pulls.iter().map(|p| (p.id.as_str(), p.time.as_str()));
             let form = Form::of(self.owner).as_seen_in(records);
             let rows = stored::since(self.tx, self.account, first)?;
             self.saved = meet::by_second(&form, game, rows);
-            changed = self.bring_to_their_seconds(&seconds)?;
+            if self.bring_to_their_seconds(&seconds)? {
+                written = Written::Overwritten;
+            }
         }
         // A list can end in the middle of a ten-pull. It has all of its oldest second only when that is ten.
         let mut oldest: HashMap<&str, &str> = HashMap::new();
@@ -198,9 +202,9 @@ impl Merge<'_> {
                 .iter()
                 .all(|pull| self.is_complete(&pull.gacha_type))
                 && !ends_there(second, records.len());
-            changed |= self.save_second(second, &records, is_complete)?;
+            written = written.max(self.save_second(second, &records, is_complete)?);
         }
-        Ok(changed)
+        Ok(written)
     }
 
     /// Whether the download holds everything the server has of this wish. A record it could not read may be the very
@@ -268,7 +272,7 @@ impl Merge<'_> {
         second: &Second,
         records: &[&Pull],
         is_complete: bool,
-    ) -> Result<bool, AppError> {
+    ) -> Result<Written, AppError> {
         let game = self.owner.game;
         let list = records.iter().map(|pull| Placed {
             row: Stored {

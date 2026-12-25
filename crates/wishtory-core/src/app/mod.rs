@@ -13,7 +13,7 @@ use crate::{
     clock,
     cloud::Cloud,
     contract::{BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog},
-    db::{Db, SafetyCopy, UpgradeNotice},
+    db::{Db, LastImport, SafetyCopy, UpgradeNotice},
     discover,
     error::{ApiError, AppError},
     fetch::RefreshProgress,
@@ -64,6 +64,9 @@ pub struct FetchSummary {
     pub warning: Option<String>,
     /// The 5★ among the added pulls, oldest first.
     pub highlights: Vec<Highlight>,
+    /// The history as it was before, when the refresh changed or removed pulls that were saved. It is among the safety
+    /// copies. Null after an ordinary refresh, which only adds pulls.
+    pub safety_copy_id: Option<String>,
 }
 
 /// What a refresh reports while it runs. The last event is always `Finished`, `Failed` or `Cancelled`.
@@ -246,6 +249,7 @@ impl App {
             repeats_removed: done.repeats_removed,
             warning: done.warning,
             highlights,
+            safety_copy_id: done.safety_copy_id,
         }
     }
 
@@ -335,7 +339,7 @@ impl App {
             .run(|db| {
                 let folder = db.safety_folder().ok_or_else(|| {
                     AppError::Message(
-                        "There are no safety copies yet. Wishtory makes one before it deletes or converts anything."
+                        "There are no safety copies yet. Wishtory makes one before it imports, deletes or converts anything."
                             .into(),
                     )
                 })?;
@@ -495,6 +499,24 @@ impl App {
 
     pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
         ops::import_file(&self.db, path).await
+    }
+
+    /// The last import, also one of a cloud backup, while it can be undone. That ends as soon as anything else is saved.
+    pub async fn last_import(&self) -> Result<Option<LastImport>, AppError> {
+        self.db.run(|db| Ok(db.last_import())).await
+    }
+
+    /// Brings back the history as it was before the last import, named by its safety copy. The history with the import in
+    /// it becomes a safety copy itself.
+    pub async fn undo_import(&self, id: String) -> Result<(), AppError> {
+        self.db
+            .run(move |db| {
+                db.undo_import(&id)
+                    .inspect(|()| wlog!(Level::Info, "undid an import with the safety copy {id}"))
+                    .inspect_err(|e| wlog!(Level::Error, "the import was not undone: {e}"))
+            })
+            .await
+            .inspect(|()| self.stop_reading_for_nothing())
     }
 
     /// `game` and `uid` select one account, or both `None` for everything.

@@ -4,7 +4,7 @@ use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, pai
 use crate::{
     catalog::Catalog,
     clock,
-    db::{Db, Note},
+    db::{Db, Nickname, Note},
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, shared_wish_type},
 };
@@ -225,12 +225,6 @@ pub fn export_backup(db: &Db, _catalog: &Catalog) -> Result<String, AppError> {
 }
 
 #[derive(Deserialize)]
-struct BackupExtras {
-    #[serde(default)]
-    wishtory: Option<BackupSection>,
-}
-
-#[derive(Deserialize)]
 struct BackupSection {
     #[serde(default)]
     nicknames: Vec<BackupNickname>,
@@ -243,23 +237,19 @@ struct BackupNickname {
     nickname: String,
 }
 
-/// Applies the `wishtory` section of a restored backup and returns how many nicknames it set. A nickname only
-/// goes to a saved account that has none, so a restore never replaces what the person chose here, and each is
-/// checked like any other. Text that is not a backup, or has no such section, is not an error.
-pub fn restore_backup_extras(db: &Db, text: &str) -> Result<usize, AppError> {
-    let Ok(BackupExtras {
-        wishtory: Some(section),
-    }) = serde_json::from_str::<BackupExtras>(text)
-    else {
-        return Ok(0);
+/// The nicknames in the `wishtory` section of a backup. A file without one, or with something else in its place, has none.
+pub fn nicknames_in(root: &Value) -> Vec<Nickname> {
+    let section = root.get(BACKUP_SECTION);
+    let Some(Ok(section)) = section.map(BackupSection::deserialize) else {
+        return Vec::new();
     };
-    let mut applied = 0;
-    for n in section.nicknames.into_iter().take(MAX_BACKUP_NICKNAMES) {
-        if let Some(game) = Game::parse(&n.game)
-            && db.fill_nickname(game, &n.uid, &n.nickname)?
-        {
-            applied += 1;
-        }
-    }
-    Ok(applied)
+    let nicknames = section.nicknames.into_iter().take(MAX_BACKUP_NICKNAMES);
+    let known = nicknames.filter_map(|n| {
+        Some(Nickname {
+            game: Game::parse(&n.game)?,
+            uid: n.uid,
+            nickname: n.nickname,
+        })
+    });
+    known.collect()
 }

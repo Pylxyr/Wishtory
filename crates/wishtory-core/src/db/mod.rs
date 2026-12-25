@@ -23,7 +23,7 @@ pub use coverage::Stretch;
 pub use items::copies_under_another_name;
 pub use merge::{Download, Saved, SyncMarks, Ticket};
 pub use older::{Joined, OldRow, Spelled, check_the_number, settle};
-pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
+pub use safety::{LastImport, SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{
     catalog::Catalog,
@@ -43,7 +43,7 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
-use stored::Source;
+use stored::{Source, Written};
 
 /// Read-only connections next to the writer. The database is in WAL mode, so a refresh's merge
 /// does not block a read, and two reads do not wait for each other.
@@ -117,6 +117,23 @@ impl FileAccount {
         }
         moved
     }
+}
+
+/// The nickname a cloud backup has for an account.
+#[derive(Debug, Clone)]
+pub struct Nickname {
+    pub game: Game,
+    pub uid: String,
+    pub nickname: String,
+}
+
+/// What became of a file.
+#[derive(Debug, Default)]
+pub struct SavedFile {
+    /// For each of its accounts.
+    pub accounts: Vec<Saved>,
+    /// The copy of the history from before, when the file changed anything; see [`Db::undo_import`].
+    pub safety_copy_id: Option<String>,
 }
 
 /// What our own files say about a pull in fields of their own.
@@ -289,7 +306,13 @@ impl Db {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         schema::upgrade(&mut conn, &names, safety_copy.as_deref())?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-        items::identify(&mut conn, &names)?;
+        items::identify(&mut conn, &names, || {
+            // The one made before the upgrade holds the same history.
+            if safety_copy.is_none() {
+                safety::create_before_commit(path, SafetyReason::Catalog)?;
+            }
+            Ok(())
+        })?;
         let mut readers = Vec::with_capacity(READERS);
         for _ in 0..READERS {
             let reader = Connection::open_with_flags(
@@ -356,7 +379,9 @@ impl Db {
         // Changed while nothing can be saved, so that no pull is saved with the old one after this has looked.
         let mut conn = self.conn();
         *self.names.write().unwrap_or_else(PoisonError::into_inner) = names.clone();
-        items::identify(&mut conn, &names)
+        items::identify(&mut conn, &names, || {
+            safety::create_before_commit(&self.path, SafetyReason::Catalog).map(|_| ())
+        })
     }
 
     // ---- Saving ----
@@ -391,7 +416,8 @@ impl Db {
         Ok(self.save_download(&download)?.added.len())
     }
 
-    /// Saves a download and, in the same transaction, how far each finished wish type is now complete.
+    /// Saves a download and, in the same transaction, how far each finished wish type is now complete. When that changes
+    /// or removes a pull that was saved before, the history is copied first.
     ///
     /// # Errors
     /// [`AppError::Cancelled`] when the account or the history was removed or replaced while it ran.
@@ -408,23 +434,57 @@ impl Db {
         }
         let names = self.names();
         let tx = conn.transaction()?;
-        let saved = merge::save_download(&tx, &names, download)?;
+        let (mut saved, written) = merge::save_download(&tx, &names, download)?;
+        if written == Written::Overwritten {
+            let copy = safety::create_before_commit(&self.path, SafetyReason::Refresh)?;
+            saved.safety_copy_id = Some(copy);
+        }
         tx.commit()?;
         Ok(saved)
     }
 
     /// Saves the accounts of a file in one transaction: either everything is stored or nothing is. An account without
-    /// a pull is not created. Returns what became of each.
-    pub fn save_file(&self, accounts: &[FileAccount]) -> Result<Vec<Saved>, AppError> {
+    /// a pull is not created. A nickname goes to a saved account that has none, so that it never replaces what the
+    /// person chose here; one that is not allowed is left out. When this changes anything, the history is copied first.
+    pub fn save_file(
+        &self,
+        accounts: &[FileAccount],
+        nicknames: &[Nickname],
+    ) -> Result<SavedFile, AppError> {
         let mut conn = self.conn();
         let names = self.names();
         let tx = conn.transaction()?;
-        let saved = accounts
+        let before = safety::state(&tx)?;
+        let accounts: Vec<Saved> = accounts
             .iter()
             .map(|account| merge_file::save_file(&tx, &names, account))
             .collect::<Result<_, _>>()?;
+        for Nickname {
+            game,
+            uid,
+            nickname,
+        } in nicknames
+        {
+            let Ok(nickname) = clean_nickname(nickname) else {
+                continue;
+            };
+            tx.execute(
+                "UPDATE accounts SET nickname = ?1 WHERE game = ?2 AND uid = ?3 AND nickname = ''",
+                params![nickname, game.as_str(), uid],
+            )?;
+        }
+        let mut safety_copy_id = None;
+        if safety::state(&tx)? != before {
+            let copy = safety::create_before_commit(&self.path, SafetyReason::Import)?;
+            let added = accounts.iter().map(|saved| saved.added.len()).sum();
+            safety::note_import(&tx, &copy, added)?;
+            safety_copy_id = Some(copy);
+        }
         tx.commit()?;
-        Ok(saved)
+        Ok(SavedFile {
+            accounts,
+            safety_copy_id,
+        })
     }
 
     /// The same for pulls that come with nothing else. Returns the number that was not saved before.
@@ -433,8 +493,8 @@ impl Db {
             .iter()
             .map(|account| FileAccount::of(account.clone()))
             .collect();
-        let saved = self.save_file(&accounts)?;
-        Ok(saved.iter().map(|saved| saved.added.len()).sum())
+        let saved = self.save_file(&accounts, &[])?;
+        Ok(saved.accounts.iter().map(|saved| saved.added.len()).sum())
     }
 
     /// Up to which id each wish type of an account is completely saved.
@@ -559,22 +619,6 @@ impl Db {
             ));
         }
         Ok(())
-    }
-
-    /// Gives an account a nickname only when it has none (used when a cloud backup is restored, which must
-    /// never replace what was chosen here). Something refused or blank is skipped. Returns whether it did.
-    pub fn fill_nickname(&self, game: Game, uid: &str, nickname: &str) -> Result<bool, AppError> {
-        let Ok(name) = clean_nickname(nickname) else {
-            return Ok(false);
-        };
-        if name.is_empty() {
-            return Ok(false);
-        }
-        let changed = self.conn().execute(
-            "UPDATE accounts SET nickname = ?1 WHERE game = ?2 AND uid = ?3 AND nickname = ''",
-            params![name, game.as_str(), uid],
-        )?;
-        Ok(changed > 0)
     }
 
     // ---- Reading ----
@@ -756,9 +800,11 @@ impl Db {
 
     // ---- Safety copies ----
 
-    /// Newest first.
+    /// Newest first. The copy made before the very first import has nothing in it and is not among them.
     pub fn list_safety_copies(&self) -> Vec<SafetyCopy> {
-        safety::list(&safety::folder(&self.path))
+        let mut copies = safety::list(&safety::folder(&self.path));
+        copies.retain(|copy| copy.pulls != Some(0));
+        copies
     }
 
     /// The folder the safety copies lie in, once there is one.
@@ -772,12 +818,13 @@ impl Db {
         Ok(self
             .reader()
             .query_row(
-                "SELECT pulls_saved_twice, safety_copy_id FROM upgrade_notice",
+                "SELECT pulls_saved_twice, pulls_maybe_twice, safety_copy_id FROM upgrade_notice",
                 [],
                 |r| {
                     Ok(UpgradeNotice {
                         pulls_saved_twice: r.get(0)?,
-                        safety_copy_id: r.get(1)?,
+                        pulls_maybe_twice: r.get(1)?,
+                        safety_copy_id: r.get(2)?,
                     })
                 },
             )
@@ -789,9 +836,31 @@ impl Db {
         Ok(())
     }
 
+    /// The last import, as long as it can be undone: nothing has been saved since, and the copy made before it is there.
+    /// After it was undone this is the one before it, if nothing was saved between the two.
+    pub fn last_import(&self) -> Option<LastImport> {
+        safety::last_import(&self.reader(), &safety::folder(&self.path))
+    }
+
+    /// Takes back the last import, which has to be the one whose copy has this id. The history with the import in it is
+    /// copied first, so this can be undone too.
+    pub fn undo_import(&self, id: &str) -> Result<(), AppError> {
+        let conn = self.conn();
+        let last = safety::last_import(&conn, &safety::folder(&self.path));
+        if last.is_none_or(|last| last.safety_copy_id != id) {
+            return Err(AppError::Message(
+                "Something else has been saved since this import, so it cannot be undone on its own any more. The history from before it is among the safety copies in Settings.".into(),
+            ));
+        }
+        self.bring_back(conn, id)
+    }
+
     /// Replaces the whole history with a safety copy. The present one is copied first, so this can be undone too.
     pub fn restore_safety_copy(&self, id: &str) -> Result<(), AppError> {
-        let mut conn = self.conn();
+        self.bring_back(self.conn(), id)
+    }
+
+    fn bring_back(&self, mut conn: MutexGuard<'_, Connection>, id: &str) -> Result<(), AppError> {
         let names = self.names();
         let restored = safety::restore(&mut conn, &safety::folder(&self.path), id, &names);
         self.generation.fetch_add(1, Ordering::AcqRel);

@@ -92,14 +92,22 @@ fn nicknames_are_checked_survive_refreshes_and_are_never_overwritten() {
     // An account that is not saved is an error, not a silent no-op.
     assert!(db.set_nickname(Game::Hk4e, "999", "Nobody").is_err());
     assert!(db.set_nickname(Game::Hkrpg, "1", "Wrong game").is_err());
-    // fill_nickname never replaces a nickname, and skips what is blank or refused.
-    assert!(!db.fill_nickname(Game::Hk4e, "1", "Other").unwrap());
+    // That of a backup never replaces a nickname, and one that is blank or refused is skipped. Nothing has changed then.
+    let fill = |nickname: &str| {
+        let nickname = Nickname {
+            game: Game::Hk4e,
+            uid: "1".into(),
+            nickname: nickname.into(),
+        };
+        db.save_file(&[], &[nickname]).unwrap().safety_copy_id
+    };
+    assert_eq!(fill("Other"), None);
     assert_eq!(nick(&db), "Lumine ✦");
     db.set_nickname(Game::Hk4e, "1", "   ").unwrap();
     assert_eq!(nick(&db), "", "a blank nickname clears it");
-    assert!(!db.fill_nickname(Game::Hk4e, "1", "bad\u{200B}").unwrap());
-    assert!(!db.fill_nickname(Game::Hk4e, "1", "  ").unwrap());
-    assert!(db.fill_nickname(Game::Hk4e, "1", "Restored").unwrap());
+    assert_eq!(fill("bad\u{200B}"), None);
+    assert_eq!(fill("  "), None);
+    assert!(fill("Restored").is_some());
     assert_eq!(nick(&db), "Restored");
     // Text that looks like SQL is only text.
     db.set_nickname(Game::Hk4e, "1", "x'); DROP TABLE accounts;--")

@@ -8,7 +8,7 @@ mod paimon;
 #[cfg(test)]
 mod tests;
 
-pub use export::{export, export_backup, restore_backup_extras};
+pub use export::{export, export_backup};
 pub use import::import;
 
 use crate::{
@@ -60,6 +60,9 @@ pub struct ImportSummary {
     pub skipped: usize,
     /// What the person should know about pulls that were left out or could not be read in full.
     pub warnings: Vec<String>,
+    /// The history as it was before; null when the file changed nothing. `undo_import` takes it as long as nothing else is
+    /// saved after the import, and after that it is among the safety copies.
+    pub safety_copy_id: Option<String>,
 }
 
 /// The name this app has in its own files.

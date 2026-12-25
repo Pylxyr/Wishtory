@@ -11,7 +11,7 @@ use wishtory_core::{
         self, BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog, GameMeta,
         LogEntry,
     },
-    db::{SafetyCopy, UpgradeNotice},
+    db::{LastImport, SafetyCopy, UpgradeNotice},
     error::{ApiError, AppError},
     impact::AffectedPull,
     insights::{HistoryTable, Insights, PoolPity, PoolStars, PullPlan},
@@ -275,6 +275,18 @@ pub async fn set_catalog_auto_apply(shell: State<'_, Shell>, enabled: bool) -> R
 #[tauri::command]
 pub async fn import_file(shell: State<'_, Shell>, path: String) -> Reply<ImportSummary> {
     Ok(shell.app()?.import_file(path).await?)
+}
+
+/// The last import, while it can still be undone.
+#[tauri::command]
+pub async fn get_last_import(shell: State<'_, Shell>) -> Reply<Option<LastImport>> {
+    Ok(shell.app()?.last_import().await?)
+}
+
+/// `id` is the safety copy that the import named.
+#[tauri::command]
+pub async fn undo_import(shell: State<'_, Shell>, id: String) -> Reply<()> {
+    Ok(shell.app()?.undo_import(id).await?)
 }
 
 /// `game` and `uid` select one account, or both null for everything.

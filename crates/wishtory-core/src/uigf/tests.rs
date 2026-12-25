@@ -128,13 +128,18 @@ fn backups_carry_nicknames_but_standard_exports_do_not() {
     let b = temp_db("nick-b");
     let s = import(&b, &backup).unwrap();
     assert_eq!((s.accounts, s.added), (1, 1));
-    assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 1);
     let nick = |db: &Db| db.list_accounts().unwrap()[0].nickname.clone();
     assert_eq!(nick(&b), "Lumine");
 
-    // Restoring again changes nothing, and never replaces a nickname chosen here.
+    // Restoring again changes nothing, and never replaces a nickname chosen here. A nickname that comes alone can be
+    // undone like everything else a file brings.
+    b.set_nickname(Game::Hk4e, "800000001", "").unwrap();
+    let copy = import(&b, &backup).unwrap().safety_copy_id.unwrap();
+    assert_eq!(nick(&b), "Lumine");
+    b.undo_import(&copy).unwrap();
+    assert_eq!(nick(&b), "");
     b.set_nickname(Game::Hk4e, "800000001", "Mine").unwrap();
-    assert_eq!(restore_backup_extras(&b, &backup).unwrap(), 0);
+    assert_eq!(import(&b, &backup).unwrap().safety_copy_id, None);
     assert_eq!(nick(&b), "Mine");
 }
 
@@ -143,19 +148,23 @@ fn restore_ignores_bad_nicknames_and_files_that_are_not_backups() {
     let db = temp_db("nick-bad");
     db.merge("hk4e", "800000001", 8, &[pull("1", "301", 5)])
         .unwrap();
-    let hostile = r#"{"info":{},"wishtory":{"nicknames":[
-        {"game":"hk4e","uid":"800000001","nickname":"evil\u202Ename"},
-        {"game":"hk4e","uid":"123","nickname":"No such account"},
-        {"game":"hk4e","uid":"800000001","nickname":""}]}}"#;
-    assert_eq!(restore_backup_extras(&db, hostile).unwrap(), 0);
-    assert_eq!(db.list_accounts().unwrap()[0].nickname, "");
-    for text in [
-        "not json at all",
-        r#"{"wishtory":5}"#,
-        r#"{"wishtory":{"nicknames":"x"}}"#,
-        r#"{"info":{}}"#,
+    let mut file: Value =
+        serde_json::from_str(&export(&db, ExportFormat::Uigf4, None, None).unwrap().0).unwrap();
+    import(&db, &file.to_string()).unwrap();
+    for section in [
+        json!({"nicknames": [
+            {"game": "hk4e", "uid": "800000001", "nickname": "evil\u{202E}name"},
+            {"game": "hk4e", "uid": "123", "nickname": "No such account"},
+            {"game": "hk4e", "uid": "800000001", "nickname": ""}]}),
+        json!(5),
+        json!({"nicknames": "x"}),
+        Value::Null,
     ] {
-        assert_eq!(restore_backup_extras(&db, text).unwrap(), 0);
+        file[BACKUP_SECTION] = section;
+        let summary = import(&db, &file.to_string()).unwrap();
+        assert_eq!((summary.accounts, summary.added), (1, 0));
+        assert_eq!(summary.safety_copy_id, None, "nothing changed");
+        assert_eq!(db.list_accounts().unwrap()[0].nickname, "");
     }
 }
 

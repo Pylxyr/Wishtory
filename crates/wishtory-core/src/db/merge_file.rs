@@ -6,7 +6,7 @@ use super::{
     meet::{self, From, Meeting, Rows, Second},
     merge::{Saved, move_to_the_servers_clock},
     second::{TEN, is_one_item},
-    stored::{self, Placed, Stored},
+    stored::{self, Placed, Stored, Written},
 };
 use crate::{
     error::AppError,
@@ -245,13 +245,9 @@ impl FileMerge<'_> {
             self.taken
                 .extend(met.after.iter().map(|row| row.id.clone()));
             let game = self.meeting.owner.game;
-            changed |= stored::replace(
-                self.tx,
-                self.account,
-                &before,
-                &mut met.after,
-                (&mut items, game),
-            )?;
+            let items = (&mut items, game);
+            let written = stored::replace(self.tx, self.account, &before, &mut met.after, items)?;
+            changed |= written != Written::Nothing;
             // Beyond ten there are copies for certain, only not which rows. A whole ten-pull has none.
             self.done.maybe_twice += match met.after.len() {
                 count if count > TEN => count - TEN,

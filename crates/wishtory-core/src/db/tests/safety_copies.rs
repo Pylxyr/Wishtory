@@ -89,6 +89,191 @@ fn a_copy_made_before_a_restore_pushes_out_none_made_before_a_deletion() {
     }
 }
 
+/// `count` pulls from a file, which is its own kind of copy.
+fn import(db: &Db, from: usize, count: usize) -> Option<String> {
+    let account = AccountPulls {
+        game: Game::Hk4e,
+        uid: "1".into(),
+        tz: 8,
+        pulls: pulls(from, count),
+    };
+    db.save_file(&[FileAccount::of(account)], &[])
+        .unwrap()
+        .safety_copy_id
+}
+
+fn count(db: &Db) -> i64 {
+    let accounts = db.list_accounts().unwrap();
+    accounts.iter().map(|account| account.pull_count).sum()
+}
+
+#[test]
+fn an_import_can_be_undone_as_long_as_nothing_else_was_saved() {
+    let folder = Folder::new("undo");
+    let db = folder.open();
+    assert_eq!(db.last_import(), None);
+    // The very first one, and one after it.
+    let first = import(&db, 0, 5).unwrap();
+    assert!(db.list_safety_copies().is_empty(), "there was nothing yet");
+    let second = import(&db, 5, 3).unwrap();
+    let last = db.last_import().unwrap();
+    assert_eq!((last.safety_copy_id.as_str(), last.added), (&*second, 3));
+    // The same file again brings nothing, so there is nothing to undo about it.
+    assert_eq!(import(&db, 5, 3), None);
+    assert_eq!(db.last_import(), Some(last));
+
+    // Also after a restart. The one before it can be undone then.
+    drop(db);
+    let db = folder.open();
+    assert!(db.undo_import(&first).is_err());
+    db.undo_import(&second).unwrap();
+    assert_eq!(count(&db), 5);
+    assert_eq!(db.last_import().unwrap().safety_copy_id, first);
+    db.undo_import(&first).unwrap();
+    assert_eq!((count(&db), db.last_import()), (0, None));
+    // And that can be undone as well.
+    let all = db.list_safety_copies();
+    let all = all.iter().find(|copy| copy.pulls == Some(8)).unwrap();
+    db.restore_safety_copy(&all.id).unwrap();
+    assert_eq!(count(&db), 8);
+
+    // A pull that came later would go with the import, so the offer ends.
+    let third = import(&db, 20, 1).unwrap();
+    save(&db, 30, 1);
+    assert_eq!(db.last_import(), None);
+    let error = db.undo_import(&third).unwrap_err().to_string();
+    assert!(error.contains("among the safety copies"), "{error}");
+    assert_eq!(count(&db), 10);
+}
+
+#[test]
+fn nothing_is_imported_when_no_copy_can_be_made_first() {
+    let folder = Folder::new("no-room");
+    let db = folder.open();
+    // A file where the folder of the copies has to be.
+    std::fs::write(folder.0.join("backups"), "in the way").unwrap();
+    let account = AccountPulls {
+        game: Game::Hk4e,
+        uid: "1".into(),
+        tz: 8,
+        pulls: pulls(0, 2),
+    };
+    let error = db.merge_many(&[account]).unwrap_err().to_string();
+    assert!(error.contains("nothing was changed"), "{error}");
+    assert_eq!(count(&db), 0);
+}
+
+#[test]
+fn a_refresh_is_copied_first_only_when_it_changes_a_saved_pull() {
+    let folder = Folder::new("refresh-copy");
+    let db = folder.open();
+    let refresh = |pulls: Vec<Pull>| {
+        let account = AccountPulls {
+            game: Game::Hk4e,
+            uid: "1".into(),
+            tz: 8,
+            pulls,
+        };
+        let download = Download::of(&db, account, &SyncMarks::new());
+        db.save_download(&download).unwrap().safety_copy_id
+    };
+    assert_eq!(refresh(pulls(0, 3)), None);
+    // New pulls, and one that says more than before.
+    let mut again = pulls(0, 5);
+    again[0].gacha_id = "101".into();
+    assert_eq!(refresh(again), None);
+    // The game corrects a pull.
+    let mut again = pulls(0, 5);
+    again[1].name = "Cool Steel".into();
+    let copy = refresh(again).unwrap();
+    let copies = db.list_safety_copies();
+    let made = copies.iter().find(|made| made.id == copy).unwrap();
+    assert_eq!((made.reason, made.pulls), (SafetyReason::Refresh, Some(5)));
+    db.restore_safety_copy(&copy).unwrap();
+    assert!(
+        db.pulls_for("hk4e", "1")
+            .unwrap()
+            .iter()
+            .all(|pull| pull.name == "Slingshot")
+    );
+}
+
+#[test]
+fn pulls_a_new_catalog_joins_are_copied_first() {
+    let folder = Folder::new("catalog-copy");
+    let db = folder.open();
+    let two = [pull("1", "Brand New"), pull("2", "新しい")];
+    let of = |pull: &Pull| AccountPulls {
+        game: Game::Hk4e,
+        uid: "1".into(),
+        tz: 8,
+        pulls: vec![Pull {
+            id: String::new(),
+            ..pull.clone()
+        }],
+    };
+    db.merge_many(&[of(&two[0])]).unwrap();
+    db.merge_many(&[of(&two[1])]).unwrap();
+    assert_eq!(count(&db), 2);
+    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
+        .unwrap();
+    assert_eq!(count(&db), 1);
+    let copies = db.list_safety_copies();
+    let made = copies.iter().find(|c| c.reason == SafetyReason::Catalog);
+    assert_eq!(made.unwrap().pulls, Some(2));
+}
+
+#[test]
+fn many_imports_push_out_no_copy_that_nothing_else_replaces() {
+    let folder = Folder::new("many-imports");
+    let db = folder.open();
+    save(&db, 0, 9);
+    db.clear_all_history().unwrap();
+    for at in 0..12 {
+        import(&db, 100 + at, 1).unwrap();
+    }
+    let of = |reason: SafetyReason| -> Vec<u32> {
+        let copies = db.list_safety_copies();
+        let of = copies.iter().filter(|copy| copy.reason == reason);
+        of.filter_map(|copy| copy.pulls).collect()
+    };
+    // Each has all of the ones before it, so the newest five are enough. The cleared history is another one.
+    assert_eq!(of(SafetyReason::Import), [11, 10, 9, 8, 7]);
+    assert_eq!(of(SafetyReason::Clear), [9]);
+}
+
+#[test]
+fn a_history_somebody_replaced_stays_until_a_newer_copy_has_its_pulls() {
+    let folder = Folder::new("replaced");
+    let db = folder.open();
+    save(&db, 0, 1);
+    db.clear_all_history().unwrap();
+    let copy = db.list_safety_copies()[0].id.clone();
+    // Four histories with other pulls, each replaced by the copy. The numbers of pulls say nothing about them.
+    for (from, count) in [(100, 3), (200, 9), (300, 5), (400, 5)] {
+        db.clear_all_history().unwrap();
+        save(&db, from, count);
+        db.restore_safety_copy(&copy).unwrap();
+    }
+    let mut replaced: Vec<Option<u32>> = db
+        .list_safety_copies()
+        .iter()
+        .filter(|copy| copy.reason == SafetyReason::Restore)
+        .map(|copy| copy.pulls)
+        .collect();
+    replaced.sort_unstable();
+    assert_eq!(replaced, [3, 5, 5, 9].map(Some));
+    // One that has all pulls of the third.
+    db.clear_all_history().unwrap();
+    save(&db, 300, 6);
+    db.restore_safety_copy(&copy).unwrap();
+    let left = db.list_safety_copies();
+    let left = left.iter().filter(|c| c.reason == SafetyReason::Restore);
+    let mut left: Vec<Option<u32>> = left.map(|copy| copy.pulls).collect();
+    left.sort_unstable();
+    assert_eq!(left, [3, 5, 6, 9].map(Some));
+}
+
 #[test]
 fn a_changed_history_is_copied_before_another_takes_its_place() {
     let folder = Folder::new("changed");

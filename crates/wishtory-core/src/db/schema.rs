@@ -4,6 +4,7 @@ use super::{
     coverage,
     items::ItemTable,
     older::{self, Joined, OldRow},
+    second::TEN,
     stored::Source,
 };
 use crate::{
@@ -36,9 +37,10 @@ pub const VERSION: u32 = 6;
 //
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
 //
-// `upgrade_notice` holds at most one row, written with the upgrade that dropped second copies of pulls and removed
-// when the person has read about it. `restored` holds at most one row too: the safety copy that was brought back last,
-// and what the accounts looked like right after.
+// `upgrade_notice` holds at most one row, written with the upgrade that dropped second copies of pulls, or found some it
+// could not be sure of, and removed when the person has read about it. `last_steps` holds the safety copy that was brought
+// back last and the one made before the last import, each with what the accounts looked like right after: as long as they
+// still do, nothing has been saved since.
 const TABLES: &str = "
     CREATE TABLE accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,10 +72,11 @@ const TABLES: &str = "
         PRIMARY KEY (account_id, wish_type, from_at)) STRICT, WITHOUT ROWID;
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        pulls_saved_twice INTEGER NOT NULL, safety_copy_id TEXT NOT NULL) STRICT;
-    CREATE TABLE restored (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        safety_copy_id TEXT NOT NULL, state TEXT NOT NULL) STRICT;";
+        pulls_saved_twice INTEGER NOT NULL, pulls_maybe_twice INTEGER NOT NULL,
+        safety_copy_id TEXT NOT NULL) STRICT;
+    CREATE TABLE last_steps (
+        step TEXT PRIMARY KEY,
+        safety_copy_id TEXT NOT NULL, state TEXT NOT NULL, added INTEGER NOT NULL) STRICT, WITHOUT ROWID;";
 
 pub fn version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -102,8 +105,8 @@ pub fn check_not_newer(conn: &Connection) -> Result<(), AppError> {
 
 /// Brings an empty or older file to [`VERSION`], in one transaction: a crash leaves the old file.
 ///
-/// `safety_copy` is the copy made just before. When the upgrade drops second copies of pulls, a notice that names it
-/// is saved with the result, so nobody finds pulls gone without being told.
+/// `safety_copy` is the copy made just before. When the upgrade drops second copies of pulls, or keeps some that it is not
+/// sure of, a notice that names it is saved with the result, so nobody finds pulls gone or doubled without being told.
 pub fn upgrade(
     conn: &mut Connection,
     names: &Names,
@@ -115,13 +118,16 @@ pub fn upgrade(
     let old = has_old_history(conn)?;
     let tx = conn.transaction()?;
     if old {
-        let saved_twice = carry_over(&tx, names)?;
-        if saved_twice > 0
+        let found = carry_over(&tx, names)?;
+        if found != Copies::default()
             && let Some(safety_copy) = safety_copy
         {
+            let [dropped, kept] =
+                [found.dropped, found.kept].map(|count| i64::try_from(count).unwrap_or(i64::MAX));
             tx.execute(
-                "INSERT INTO upgrade_notice (id, pulls_saved_twice, safety_copy_id) VALUES (1, ?1, ?2)",
-                params![i64::try_from(saved_twice).unwrap_or(i64::MAX), safety_copy],
+                "INSERT INTO upgrade_notice (id, pulls_saved_twice, pulls_maybe_twice, safety_copy_id)
+                 VALUES (1, ?1, ?2, ?3)",
+                params![dropped, kept, safety_copy],
             )?;
         }
     } else {
@@ -174,13 +180,28 @@ fn number<T: TryFrom<i64>>(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<
 
 type Accounts = HashMap<(String, String), i64>;
 
+/// Second copies of pulls in an older history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Copies {
+    dropped: usize,
+    /// So many rows are too many for their seconds, but nothing shows which ones.
+    kept: usize,
+}
+
+impl std::ops::AddAssign for Copies {
+    fn add_assign(&mut self, more: Self) {
+        self.dropped += more.dropped;
+        self.kept += more.kept;
+    }
+}
+
 /// Copies every pull of an older history into the new tables, in its old order, and fills in the item ids the
 /// catalog can tell.
 ///
 /// Older versions compared names, so a Paimon.moe file in English and a game in any other language stored every pull
 /// twice. `older.rs` tells which rows those are, and they are settled here: a refresh could only do it for the year the
-/// game still keeps. Returns how many rows were such second copies.
-fn carry_over(tx: &Transaction, names: &Names) -> Result<usize, AppError> {
+/// game still keeps.
+fn carry_over(tx: &Transaction, names: &Names) -> Result<Copies, AppError> {
     let account_columns = columns(tx, "accounts")?;
     let pull_columns = columns(tx, "pulls")?;
     for table in ["accounts", "pulls"] {
@@ -217,13 +238,15 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<usize, AppError> {
             )?;
         }
     }
-    let mut copies = 0;
+    let mut copies = Copies::default();
     if !pull_columns.is_empty() {
         copies = carry_pulls(tx, names, &pull_columns, &mut accounts)?;
-        if copies > 0 {
+        if copies != Copies::default() {
             wlog!(
                 Level::Info,
-                "{copies} pull(s) were saved twice, as two sources had them. Each is kept once; the history as it was is in the safety copy."
+                "{} pull(s) were saved twice, as two sources had them. Each is kept once; the history as it was is in the safety copy. {} more may be there twice.",
+                copies.dropped,
+                copies.kept
             );
         }
         tx.execute_batch("DROP TABLE old_pulls;")?;
@@ -267,7 +290,7 @@ fn carry_pulls(
     names: &Names,
     columns: &HashSet<String>,
     accounts: &mut Accounts,
-) -> Result<usize, AppError> {
+) -> Result<Copies, AppError> {
     let optional = |column| or_null(columns, column);
     let mut query = tx.prepare(&format!(
         "SELECT id, game, uid, gacha_type, {}, {}, {}, {}, rank_type, time, {}, {}
@@ -282,7 +305,7 @@ fn carry_pulls(
     let mut items = ItemTable::load(tx)?;
     let mut rows = query.query([])?;
     let mut of_account: Vec<OldRow> = Vec::new();
-    let mut copies = 0usize;
+    let mut copies = Copies::default();
     while let Some(row) = rows.next()? {
         let mut pull = Pull {
             id: text(row, 0)?,
@@ -321,18 +344,19 @@ fn carry_pulls(
             has_its_id: false,
         });
     }
-    Ok(copies + save_account(tx, accounts, &mut items, of_account)?)
+    copies += save_account(tx, accounts, &mut items, of_account)?;
+    Ok(copies)
 }
 
-/// Saves the pulls of one account. Returns how many rows were left out as second copies.
+/// Saves the pulls of one account, each once as far as that can be told.
 fn save_account(
     tx: &Transaction,
     accounts: &mut Accounts,
     items: &mut ItemTable,
     rows: Vec<OldRow>,
-) -> Result<usize, AppError> {
+) -> Result<Copies, AppError> {
     let Some(first) = rows.first() else {
-        return Ok(0);
+        return Ok(Copies::default());
     };
     let (code, uid) = (first.pull.game.clone(), first.pull.uid.clone());
     // Pulls without their account row get one instead of being left behind.
@@ -349,7 +373,7 @@ fn save_account(
             let (_, item) = items.save_raw(tx, &row.pull)?;
             write(&mut insert, (account, item), place, &row.pull.id, row)?;
         }
-        return Ok(0);
+        return Ok(Copies::default());
     };
     let stated: i32 = tx.query_row(
         "SELECT timezone FROM accounts WHERE id = ?1",
@@ -373,12 +397,14 @@ fn save_account(
         Joined::Nothing
     };
     let clocks = [stated, game.server_zone(&uid), OF_MANY_TOOLS];
-    let (rows, left_out) = older::settle(owner, &clocks, rows, joined);
+    let (rows, dropped) = older::settle(owner, &clocks, rows, joined);
+    let mut copies = Copies { dropped, kept: 0 };
     let is_one_second = |a: &OldRow, b: &OldRow| {
         let pool = |row: &OldRow| shared_wish_type(&code, &row.pull.gacha_type).to_owned();
         a.pull.time == b.pull.time && pool(a) == pool(b)
     };
     for second in rows.chunk_by(is_one_second) {
+        copies.kept += second.len().saturating_sub(TEN);
         for (place, row) in second.iter().enumerate() {
             let item = items.save(tx, &code, &row.item)?;
             let seq = i64::try_from(place).unwrap_or(i64::MAX);
@@ -396,7 +422,7 @@ fn save_account(
             }
         }
     }
-    Ok(left_out)
+    Ok(copies)
 }
 
 /// The data version from which on rows were compared when they were saved; see `older.rs`.

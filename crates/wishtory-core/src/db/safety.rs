@@ -5,10 +5,11 @@
 //!
 //! * every copy made before an upgrade: it is the only history nobody has converted yet, and the only file an older
 //!   Wishtory can still read,
-//! * the newest five made before something was deleted,
+//! * the newest five made before something was deleted, the newest five made before an import, and the newest five made
+//!   before a refresh or a catalog changed saved pulls. Each kind has places of its own, so that many imports do not push
+//!   out the history somebody deleted,
 //! * the newest one made before another was brought back, so that looking through the copies pushes none of them out,
-//! * and every copy that holds more pulls than each newer one, whatever its age: it may be the only one with
-//!   everything in it.
+//! * and every other one until a newer copy has each of its pulls. However many that leaves: nothing else has those pulls.
 
 use super::{items, schema};
 use crate::{clock, error::AppError, identity::Names, logging::Level};
@@ -18,7 +19,10 @@ use rusqlite::{
     params,
 };
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const KEEP: usize = 5;
 const PREFIX: &str = "wishtory-";
@@ -35,14 +39,23 @@ pub enum SafetyReason {
     Clear,
     DeleteAccount,
     Restore,
+    /// Also a backup from the cloud.
+    Import,
+    /// A refresh was about to change or remove a saved pull.
+    Refresh,
+    /// A new game catalog showed that two saved pulls are one.
+    Catalog,
 }
 
 impl SafetyReason {
-    const ALL: [SafetyReason; 4] = [
+    const ALL: [SafetyReason; 7] = [
         SafetyReason::Upgrade,
         SafetyReason::Clear,
         SafetyReason::DeleteAccount,
         SafetyReason::Restore,
+        SafetyReason::Import,
+        SafetyReason::Refresh,
+        SafetyReason::Catalog,
     ];
 
     fn as_str(self) -> &'static str {
@@ -51,11 +64,14 @@ impl SafetyReason {
             SafetyReason::Clear => "clear",
             SafetyReason::DeleteAccount => "delete_account",
             SafetyReason::Restore => "restore",
+            SafetyReason::Import => "import",
+            SafetyReason::Refresh => "refresh",
+            SafetyReason::Catalog => "catalog",
         }
     }
 }
 
-/// A copy of the database the app made on its own before something that cannot be undone.
+/// A copy of the database the app made on its own before it changed something.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SafetyCopy {
@@ -78,8 +94,23 @@ pub struct SafetyCopy {
 pub struct UpgradeNotice {
     /// Pulls that were there twice, as two sources had them, and are now there once.
     pub pulls_saved_twice: u32,
+    /// Pulls that may still be there twice: a second has more of them than anybody can make, and nothing shows which are
+    /// the copies. All were kept. A refresh or a complete file puts it right.
+    pub pulls_maybe_twice: u32,
     /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
     pub safety_copy_id: String,
+}
+
+/// An import that can be undone: nothing has been saved since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LastImport {
+    /// The history as it was before; what `undo_import` takes.
+    pub safety_copy_id: String,
+    /// When it was imported, in UTC, like `2026-12-22T09:36:00Z`.
+    pub created: String,
+    /// How many pulls came with it.
+    pub added: u32,
 }
 
 /// The folder of the copies that belong to a database file.
@@ -255,25 +286,75 @@ fn already_copied(conn: &Connection, folder: &Path) -> Option<String> {
         .map(|copy| copy.id)
 }
 
-/// Removes the copies nobody needs any more; see the top of this file. Those named in `spare` stay in any case.
-fn thin_out(folder: &Path, spare: [Option<&str>; 2]) {
-    let (mut restores, mut others, mut most) = (0, 0, 0);
-    for copy in list(folder) {
-        let of_its_kind = match copy.reason {
-            SafetyReason::Upgrade => true,
-            SafetyReason::Restore => {
-                restores += 1;
-                restores == 1
-            }
-            SafetyReason::Clear | SafetyReason::DeleteAccount => {
-                others += 1;
-                others <= KEEP
-            }
+/// Which copies share their places, and how many places they have. `None` for those that always stay.
+fn places(reason: SafetyReason) -> Option<(SafetyReason, usize)> {
+    use SafetyReason::{Catalog, Clear, DeleteAccount, Import, Refresh, Restore, Upgrade};
+    match reason {
+        Upgrade => None,
+        Restore => Some((Restore, 1)),
+        Clear | DeleteAccount => Some((Clear, KEEP)),
+        Import => Some((Import, KEEP)),
+        Refresh | Catalog => Some((Refresh, KEEP)),
+    }
+}
+
+/// Whether one copy has every pull of another. Two that cannot be compared are not taken for that.
+fn holds_all_of(folder: &Path, newer: &SafetyCopy, older: &SafetyCopy) -> bool {
+    let (Some(has), Some(needs)) = (newer.pulls, older.pulls) else {
+        return false;
+    };
+    if needs == 0 || has < needs {
+        return needs == 0;
+    }
+    let compare = || -> rusqlite::Result<bool> {
+        let conn =
+            Connection::open_with_flags(file(folder, &newer.id), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.execute(
+            "ATTACH DATABASE ?1 AS older",
+            [file(folder, &older.id).to_string_lossy()],
+        )?;
+        let pulls = |copy: &str, counts: i32| {
+            format!(
+                "SELECT a.game, a.uid, p.time, p.wish_type,
+                        CASE i.item_id WHEN '' THEN i.name ELSE i.item_id END AS item, {counts} AS n
+                 FROM {copy}.pulls p JOIN {copy}.accounts a ON a.id = p.account_id
+                 JOIN {copy}.items i ON i.id = p.item"
+            )
         };
-        // What is in a copy that cannot be read is unknown, so it stays as well.
-        let holds_more = copy.pulls.is_none_or(|pulls| pulls > most);
-        most = most.max(copy.pulls.unwrap_or(0));
-        if !of_its_kind && !holds_more && !spare.contains(&Some(copy.id.as_str())) {
+        conn.query_row(
+            &format!(
+                "SELECT NOT EXISTS (SELECT 1 FROM ({} UNION ALL {})
+                 GROUP BY game, uid, time, wish_type, item HAVING SUM(n) > 0)",
+                pulls("older", 1),
+                pulls("main", -1),
+            ),
+            [],
+            |r| r.get(0),
+        )
+    };
+    compare().unwrap_or(false)
+}
+
+/// Removes the copies nobody needs any more; see the top of this file. The one that was just `made` stays, and `spare`.
+fn thin_out(folder: &Path, made: &str, spare: Option<&str>) {
+    let copies = list(folder);
+    let mut taken: HashMap<SafetyReason, usize> = HashMap::new();
+    for (at, copy) in copies.iter().enumerate() {
+        let Some((kind, places)) = places(copy.reason) else {
+            continue;
+        };
+        let count = taken.entry(kind).or_default();
+        *count += 1;
+        if *count <= places || copy.id == made || spare == Some(&copy.id) {
+            continue;
+        }
+        // One that had no place before was compared with all the others then.
+        let has_lost_its_place = *count == places + 1;
+        let is_in_another = copies[..at]
+            .iter()
+            .filter(|newer| has_lost_its_place || newer.id == made)
+            .any(|newer| holds_all_of(folder, newer, copy));
+        if is_in_another {
             let _ = std::fs::remove_file(file(folder, &copy.id));
         }
     }
@@ -323,8 +404,16 @@ pub fn create(
         .map_err(|e| if is_damage(&e) { e.into() } else { failed(&e) })
         .and_then(|_| std::fs::rename(&unfinished, &path).map_err(|e| failed(&e)))
         .inspect_err(|_| remove_unfinished(&unfinished))?;
-    thin_out(folder, [Some(&id), spare]);
+    thin_out(folder, &id, spare);
     Ok(id)
+}
+
+/// The same for a change that is being made in a transaction: another connection still sees what was there before it.
+/// Only what really changes something needs a copy, and that is not known earlier.
+pub fn create_before_commit(database: &Path, reason: SafetyReason) -> Result<String, AppError> {
+    let before = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    before.execute_batch("PRAGMA busy_timeout = 5000;")?;
+    create(&before, &folder(database), reason, None)
 }
 
 pub fn is_damage(e: &rusqlite::Error) -> bool {
@@ -373,26 +462,34 @@ fn bring_back(
     }
     schema::check_not_newer(&copy)?;
     schema::upgrade(&mut copy, names, None)?;
-    items::identify(&mut copy, names)?;
+    // The kept file is the copy of what this changes.
+    items::identify(&mut copy, names, || Ok(()))?;
     keep_present(conn, folder, id)?;
     // Pulls that were there twice are settled again by the upgrade. The person was told when it happened first, so
     // the notice stays as it is: still there, or dismissed.
     let notice = conn
         .query_row(
-            "SELECT pulls_saved_twice, safety_copy_id FROM upgrade_notice",
+            "SELECT pulls_saved_twice, pulls_maybe_twice, safety_copy_id FROM upgrade_notice",
             [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
         )
         .optional()
         .unwrap_or_default(); // the present history may be damaged
     copy.execute("DELETE FROM upgrade_notice", [])?;
-    if let Some((twice, copy_id)) = notice {
+    if let Some((twice, maybe, copy_id)) = notice {
         copy.execute(
-            "INSERT INTO upgrade_notice (id, pulls_saved_twice, safety_copy_id) VALUES (1, ?1, ?2)",
-            params![twice, copy_id],
+            "INSERT INTO upgrade_notice (id, pulls_saved_twice, pulls_maybe_twice, safety_copy_id)
+             VALUES (1, ?1, ?2, ?3)",
+            params![twice, maybe, copy_id],
         )?;
     }
-    note_restored(&copy, id)?;
+    note(&copy, RESTORED, id, 0)?;
     // Page by page in one transaction, so it does not matter in which state the present file is.
     match Backup::new(&copy, conn)?.step(-1)? {
         StepResult::Done => Ok(()),
@@ -411,7 +508,7 @@ fn keep_present(conn: &Connection, folder: &Path, spare: &str) -> Result<(), App
     }
     // Somebody looking through the copies: the one shown now is among them, and the history from before must not make
     // room for it.
-    if unchanged_since_restored(conn, folder) {
+    if unchanged_since(conn, folder, RESTORED).is_some() {
         return Ok(());
     }
     match create(conn, folder, SafetyReason::Restore, Some(spare)) {
@@ -445,7 +542,7 @@ fn keep_damaged(conn: &Connection, folder: &Path) -> Result<(), AppError> {
 }
 
 /// Everything that changes with the saved pulls and accounts.
-fn state(conn: &Connection) -> rusqlite::Result<String> {
+pub fn state(conn: &Connection) -> rusqlite::Result<String> {
     conn.query_row(
         "SELECT IFNULL(GROUP_CONCAT(id || ' ' || revision || ' ' || timezone || ' ' || nickname, char(10)), '')
          FROM (SELECT * FROM accounts ORDER BY id)",
@@ -454,26 +551,46 @@ fn state(conn: &Connection) -> rusqlite::Result<String> {
     )
 }
 
-/// Writes down that a history is the one of a copy.
-fn note_restored(conn: &Connection, id: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM restored", [])?;
+/// The words of the table `last_steps`.
+const RESTORED: &str = "restored";
+const IMPORTED: &str = "imported";
+
+/// Writes down that a copy was brought back, or was made before an import, and what the accounts look like after it.
+fn note(conn: &Connection, step: &str, id: &str, added: usize) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO restored (id, safety_copy_id, state) VALUES (1, ?1, ?2)",
-        params![id, state(conn)?],
+        "INSERT OR REPLACE INTO last_steps (step, safety_copy_id, state, added) VALUES (?1, ?2, ?3, ?4)",
+        params![step, id, state(conn)?, i64::try_from(added).unwrap_or(i64::MAX)],
     )?;
     Ok(())
 }
 
-/// Whether nothing changed since a copy was brought back that is still there.
-fn unchanged_since_restored(conn: &Connection, folder: &Path) -> bool {
-    let noted: rusqlite::Result<(String, String)> =
-        conn.query_row("SELECT safety_copy_id, state FROM restored", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        });
-    noted.is_ok_and(|(id, noted)| {
-        state(conn).is_ok_and(|now| now == noted)
-            && list(folder)
-                .iter()
-                .any(|copy| copy.id == id && copy.pulls.is_some())
+/// The copy that goes with the last step of this kind, with the pulls the step added, when nothing changed since and the
+/// copy is still there and can be read.
+fn unchanged_since(conn: &Connection, folder: &Path, step: &str) -> Option<(SafetyCopy, u32)> {
+    let noted: rusqlite::Result<(String, String, u32)> = conn.query_row(
+        "SELECT safety_copy_id, state, added FROM last_steps WHERE step = ?1",
+        [step],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    );
+    let (id, noted, added) = noted.ok()?;
+    if state(conn).ok()? != noted {
+        return None;
+    }
+    let copy = list(folder).into_iter().find(|copy| copy.id == id)?;
+    copy.pulls?;
+    Some((copy, added))
+}
+
+/// To be called in the transaction of an import that changed something, with the copy made before it.
+pub fn note_import(conn: &Connection, id: &str, added: usize) -> rusqlite::Result<()> {
+    note(conn, IMPORTED, id, added)
+}
+
+pub fn last_import(conn: &Connection, folder: &Path) -> Option<LastImport> {
+    let (copy, added) = unchanged_since(conn, folder, IMPORTED)?;
+    Some(LastImport {
+        safety_copy_id: copy.id,
+        created: copy.created,
+        added,
     })
 }

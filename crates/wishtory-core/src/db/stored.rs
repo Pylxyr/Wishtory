@@ -84,6 +84,19 @@ impl Stored {
             && self.source == other.source
             && self.item_row == other.item_row
     }
+
+    /// Whether this row still says everything the other did, and perhaps more.
+    fn says_all_of(&self, other: &Self) -> bool {
+        let still_says = |now: &str, before: &str| before.is_empty() || now == before;
+        self.id == other.id
+            && self.time == other.time
+            && self.wish_type == other.wish_type
+            && self.count == other.count
+            && still_says(&self.gacha_id, &other.gacha_id)
+            && still_says(&self.item.item_id, &other.item.item_id)
+            && still_says(&self.item.name, &other.item.name)
+            && self.item.rank == other.item.rank
+    }
 }
 
 /// A row with where its id is from.
@@ -167,15 +180,25 @@ pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), Ap
     Ok(())
 }
 
-/// Puts the rows of one second in the place of those that are there, and touches no row that stays as it is. Returns
-/// whether anything changed.
+/// What a write did to the saved pulls. More than one did the most any of them did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Written {
+    #[default]
+    Nothing,
+    /// Pulls are new, or more is known about them.
+    Added,
+    /// A pull that was there is gone, or says something else than before.
+    Overwritten,
+}
+
+/// Puts the rows of one second in the place of those that are there, and touches no row that stays as it is.
 pub fn replace(
     tx: &Transaction<'_>,
     account: i64,
     before: &[Stored],
     after: &mut [Stored],
     (items, game): (&mut ItemTable, Game),
-) -> Result<bool, AppError> {
+) -> Result<Written, AppError> {
     for row in after.iter_mut() {
         row.item_row = items.save(tx, game.as_str(), &row.item)?;
     }
@@ -184,17 +207,22 @@ pub fn replace(
         .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
         .map(|old| old.id.as_str())
         .collect();
-    let mut changed = false;
+    let mut written = Written::Nothing;
     // All that change are out of the way before anything takes one of their ids.
     for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
         delete(tx, account, &old.id)?;
-        changed = true;
+        let is_there = after.iter().any(|new| new.says_all_of(old));
+        written = written.max(if is_there {
+            Written::Added
+        } else {
+            Written::Overwritten
+        });
     }
     for new in after.iter().filter(|new| !stays.contains(new.id.as_str())) {
         insert(tx, account, new)?;
-        changed = true;
+        written = written.max(Written::Added);
     }
-    Ok(changed)
+    Ok(written)
 }
 
 /// The pulls of a second as they are saved: with ids that keep their order, and with their places. The ones given are
