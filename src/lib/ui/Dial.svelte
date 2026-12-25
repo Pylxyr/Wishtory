@@ -45,7 +45,7 @@
   <div class="middle" aria-hidden="true">
     {#if atLeast}<span class="word">at least</span>{/if}
     <span class="count">{pity ?? '?'}</span>
-    <span class="word">of {rates.length} pulls</span>
+    <span class="word">of {rates.length}<span class="unit">{' '}pulls</span></span>
   </div>
 </div>
 
@@ -64,4 +64,6 @@
   /* Its digits stand high in their line, and Zenless' are very wide. */
   .star_rail .count { line-height: 0.75; padding-top: 0.12em; }
   .zenless .count { font-size: 27cqw; line-height: 1.12; }
+  /* In a small dial the words need the room that is left between its ticks. */
+  @container (width < 8.5rem) { .unit { display: none; } .count { font-size: 28cqw; } .zenless .count { font-size: 23cqw; } }
 </style>

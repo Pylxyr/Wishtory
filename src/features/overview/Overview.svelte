@@ -67,16 +67,19 @@
         {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} pity={it.pity} {loading} />{/snippet}
       </Tabs>
     </div>
-    <div style:--lean-x={lean.x} style:--lean-y={lean.y} class={['stages', { upright, crowd: casts[chosen].faces > 2, fresh }]} bind:clientWidth bind:clientHeight>
-      <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
-      <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
-        <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {told} {loading} instead={fresh ? begin : undefined} />
+    <!-- The room there is, which the stages do not change by being higher than it. -->
+    <div class="room" bind:clientWidth bind:clientHeight>
+      <div class={['stages', { upright }]} style:--lean-x={lean.x} style:--lean-y={lean.y}>
+        <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
+        <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
+          <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {told} {loading} instead={fresh ? begin : undefined} />
+        </div>
+        {#each row.slice(1) as i (tabs[i].id)}
+          <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
+            <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} {told} {loading} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
+          </section>
+        {/each}
       </div>
-      {#each row.slice(1) as i (tabs[i].id)}
-        <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
-          <PoolStage stage={tabs[i].stage} pity={tabs[i].pity} {told} {loading} aside={{ title: tabs[i].label, choose: () => bring(tabs[i].id) }} />
-        </section>
-      {/each}
     </div>
   {/if}
 </div>
@@ -90,11 +93,14 @@
   @container page (width < 56rem) { .many { --size: 2rem; --tab-inner: 0.375rem; } }
 
   /* From 960 by 504 up it is one screen. In less the stage keeps the height it needs, and the page scrolls. */
-  .stages { display: flex; gap: var(--space-6); min-height: 21rem; }
+  /* A stage that has no height of its own to ask about (`PoolStage`) asks for this room instead: it has the same name. */
+  .room { container: stage / size; min-width: 0; min-height: 0; }
+  .stages { display: flex; gap: var(--space-6); height: 100%; min-height: 21rem; }
   @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
-  @container page (width < 46rem) { .crowd { min-height: 36rem; } }
-  @container page (width < 33rem) { .stages { min-height: 58rem; } }
-  @container page (width < 46rem) { .fresh { min-height: 48rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; min-height: 0; }
   .upright { flex-direction: column; }
+  @container page (width < 46rem) and (height < 80rem) {
+    .stages { height: auto; min-height: 100%; }
+    .chosen { display: grid; grid-template-columns: minmax(0, 1fr); min-height: auto; }
+  }
 </style>

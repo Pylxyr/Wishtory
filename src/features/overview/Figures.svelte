@@ -52,7 +52,8 @@
 <style>
   .figures {
     --reach: min(12cqw, var(--gutter) - 6px); /* into the edge of the page, as far as the lean leaves it */
-    display: grid; grid-template: minmax(0, 1fr) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
+    /* `--art` is the least height of the art, on a stage that is as high as what stands on it */
+    display: grid; grid-template: minmax(var(--art, 0px), 1fr) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
   .waiting { animation: appear var(--calm) 800ms backwards; }
@@ -71,9 +72,9 @@
   .next { color: var(--muted); font-size: var(--size-small); }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
-  @container stage (aspect-ratio < 0.8) {
+  @container style(--lines: 1) {
     .figures { --stretch: 2; }
-    .split { --stretch: 1.8; grid-template: repeat(var(--groups), minmax(0, 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
+    .split { --stretch: 1.8; grid-template: repeat(var(--groups), minmax(var(--art, 0px), 1fr) auto auto) auto / repeat(60, minmax(0, 1fr)); }
     .split .face { grid-area: var(--line) / var(--col) / span 2 / span var(--span); }
     .split .banner { grid-area: var(--line) / 1 / auto / -1; margin-bottom: var(--space-3); }
     .split .below { grid-row: auto; }

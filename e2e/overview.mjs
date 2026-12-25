@@ -105,13 +105,13 @@ const watch = (page) => page.evaluate(() => {
 });
 const holes = (page) => page.evaluate(() => { const all = window.__holes; window.__holes = null; return all; });
 
-for (const [how, wait] of [['before the next one has come', 0], ['while the next one fades in', 420]]) {
+for (const [how, then] of [['before the next one has come', () => sleep(150)], ['while the next one fades in', (page) => becomes(() => seen(page), THINGS)]]) {
   check(`a picture that changes back ${how} is the right one and leaves no hole`, { width: 1360, pictures: async () => { await sleep(300); return true; } }, async (page) => {
     await becomes(() => seen(page), PEOPLE);
     await sleep(400); // they have faded in
     await watch(page);
     await pool(page, 'Weapon').click();
-    await sleep(wait);
+    await then(page);
     await pool(page, 'Character').click();
     await becomes(() => seen(page), PEOPLE);
     await becomes(() => stage(page).locator('.picture').count(), 2);
@@ -228,6 +228,7 @@ check('when the banners cannot be read, the last ones that came stand on the sta
   await page.getByRole('group').getByText('The database is locked.').waitFor();
   await says(page, 'Your last 5★ here, after 67 pulls');
   await saysNot(page, /No banner now| left/); // that is not known
+  assert.doesNotMatch(await strip(page).innerText(), /No banner now| left/);
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
 });
 
@@ -371,6 +372,31 @@ const ragged = (page) => page.locator('#page').evaluate((all) => [...all.querySe
   return Math.max(...edges) - Math.min(...edges) > 2 ? [`"${block.textContent.trim().slice(0, 50)}" has lines that begin at ${edges.map(Math.round).join(' and ')}`] : [];
 }));
 
+/** What is no overflow but not right either: art without room to be seen, in rem, a dial whose words reach into its ticks, and a
+ * strip that needs a second row on a screen. */
+const cramped = (page, [width]) => page.evaluate((oneRow) => {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), wrong = [];
+  const least = Math.min(...[...document.querySelectorAll('#pool-stage .art')].map((art) => art.getBoundingClientRect().height / rem));
+  if (least < 12) wrong.push(`the art is only ${least.toFixed(1)} rem high`);
+  for (const dial of document.querySelectorAll('#page .dial[role=img]')) {
+    const { left, top, width, height } = dial.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
+    const from = Math.min(...[...dial.querySelectorAll('path')].flatMap((path) => [0, 0.25, 0.5, 0.75].map((at) => {
+      const p = path.getPointAtLength(at * path.getTotalLength());
+      return Math.hypot(p.x, p.y) * width / 200;
+    })));
+    for (const word of dial.querySelectorAll('.middle > *')) {
+      const box = word.getBoundingClientRect(), far = Math.max(...[box.left, box.right].map((side) => Math.hypot(side - x, (box.top + box.bottom) / 2 - y)));
+      if (far > from - 1) wrong.push(`"${word.innerText}" reaches ${(far - from).toFixed(1)} px into the ticks of its dial`);
+    }
+  }
+  const rows = new Set([...document.querySelectorAll('#page [role=tab]')].map((tab) => Math.round(tab.getBoundingClientRect().top))).size;
+  if (oneRow && rows > 1) wrong.push(`the strip has ${rows} rows`);
+  return wrong;
+}, width >= 960);
+
+/** Everything that is wrong with the page as it stands in a window of this size. */
+const faults = async (page, size) => [...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page), ...await cramped(page, size)];
+
 /** Also turned screens of 1440p and 4K, and small windows that were zoomed in. */
 const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [490, 800], [320, 240]];
 const oneScreen = ([width, height]) => width >= 960 && height >= 504;
@@ -383,7 +409,7 @@ for (const game of GAMES) {
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
         await becomes(async () => (await seen(page)).every((one) => one?.length), true);
-        wrong.push(...[...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page)].map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
+        wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
       }
     } }));
     assert.deepEqual(wrong, []);
@@ -400,11 +426,21 @@ for (const [name, options] of STATES) {
     const wrong = [];
     wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
       await becomes(async () => (await seen(page)).every((one) => one?.length), true);
-      wrong.push(...[...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page)].map((line) => `${size.join('x')}: ${line}`));
+      wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);
   });
 }
+
+check('a wide window shows the next pool beside the chosen one, an upright one under it, and a common one none', { width: 2560, height: 1080, pictures: true, ...at('zenless') }, async (page) => {
+  const boxes = async () => Promise.all([page.locator('#pool-stage'), page.getByRole('region', { name: 'W-Engine Channel' })].map((one) => one.boundingBox({ timeout: 2000 })));
+  const [chosen, next] = await boxes();
+  assert.ok(next.x >= chosen.x + chosen.width && Math.abs(next.y - chosen.y) < 2, 'beside it');
+  await page.setViewportSize({ width: 1080, height: 1920 });
+  await becomes(async () => { const [above, under] = await boxes(); return under.y >= above.y + above.height && Math.abs(under.x - above.x) < 2; }, true);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await becomes(() => page.locator('#page section').count(), 0);
+});
 
 check('a window that is dragged fits at every step', { width: 640, height: 480, pictures: true }, async (page) => {
   const steps = [[640, 480], [820, 560], [960, 504], [1100, 700], [1280, 720], [1500, 800], [1920, 1080], [2560, 1080], [1700, 1300], [1200, 1300], [1080, 1920], [960, 1500], [960, 1008]];
@@ -412,7 +448,7 @@ check('a window that is dragged fits at every step', { width: 640, height: 480, 
     await page.setViewportSize({ width, height });
     // The stage says which others stand beside it only after it was measured.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
-    await becomes(() => misfits(page, { oneScreen: oneScreen([width, height]) }), []);
+    await becomes(() => faults(page, [width, height]), []);
   }
 });
 

@@ -94,7 +94,7 @@
   }
   @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
-  @container stage (aspect-ratio < 1.2) {
+  @container style(--under: 1) {
     .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
