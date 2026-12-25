@@ -5,12 +5,12 @@
 
 <script lang="ts">
   // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { followPointer } from '../../lib/motion';
   import { catalog, library, prefs, scenery, session } from '../../lib/state';
-  import { fetchAhead, Tabs } from '../../lib/ui';
+  import { fetchAhead, leaveBehind, Tabs } from '../../lib/ui';
   import Begin from './Begin.svelte';
   import PoolStage from './PoolStage.svelte';
   import PoolTab from './PoolTab.svelte';
@@ -49,6 +49,12 @@
 
   followPointer(); // the art leans that way
 
+  /** Who stands where. When that changes, those who leave melt away in the place they had. */
+  let floor = $state.raw<HTMLElement>(), melt: (() => void) | undefined;
+  const cast = $derived([fresh, tabs[chosen]?.id, ...tabs.map(({ stage, pity }) => (stage.featured.length ? stage.featured.map((f) => f.id) : [pity?.recent_fives[0]?.item_id]).join())].join('|'));
+  $effect.pre(() => { void cast; melt = untrack(() => floor && leaveBehind(floor)); });
+  $effect(() => { void cast; melt?.(); melt = undefined; });
+
   /** The light has the colours of who stands on the stage. Until that is known it stays as it is. */
   const onStage = $derived.by(() => {
     const tab = tabs[chosen], last = tab?.pity?.recent_fives[0];
@@ -78,7 +84,7 @@
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
     <div class="room" {@attach sized((width, height) => { room = roomBefore = { width, height }; })}>
-      <div class={['stages', { upright }]}>
+      <div class={['stages', { upright }]} bind:this={floor}>
         <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
         <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
           <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {told} {loading} instead={fresh ? begin : undefined} />
@@ -108,7 +114,7 @@
   /* From 960 by 504 up it is one screen. In less the stage keeps the height it needs, and the page scrolls. */
   /* A stage that has no height of its own to ask about (`PoolStage`) asks for this room instead: it has the same name. */
   .room { container: stage / size; min-width: 0; min-height: 0; }
-  .stages { display: flex; gap: var(--space-6); height: 100%; min-height: 21rem; }
+  .stages { position: relative; isolation: isolate; display: flex; gap: var(--space-6); height: 100%; min-height: 21rem; }
   @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; min-height: 0; }
   .upright { flex-direction: column; }

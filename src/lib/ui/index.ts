@@ -13,6 +13,7 @@ export { default as Icon, type IconName } from './Icon.svelte';
 export { default as IconButton } from './IconButton.svelte';
 export { default as ItemIcon } from './ItemIcon.svelte';
 export { default as ItemPity } from './ItemPity.svelte';
+export { leaveBehind } from './leave';
 export { default as Menu, type MenuItem } from './Menu.svelte';
 export { default as MiniDial } from './MiniDial.svelte';
 export { default as Notice } from './Notice.svelte';

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { fade } from 'svelte/transition';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
   import { artUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
-  import { motionOn } from '../motion/preference';
   import { measureArt } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
@@ -15,6 +15,7 @@
   import ArtPrint from './ArtPrint.svelte';
   import { sample } from './halftone';
   import { answersKey } from './hand-on';
+  import { beginnings, melts } from './leave';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -48,7 +49,7 @@
   const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
   $effect(() => {
     const stay = [current, wanted].filter((url) => url !== null);
-    if (!motionOn() || answersKey()) { leaving = stay; return; }
+    if (!melts()) { leaving = stay; return; }
     leaving = [...new Set([...untrack(() => leaving), ...stay])];
     const timer = setTimeout(() => { leaving = stay; }, LEAVING);
     return () => clearTimeout(timer);
@@ -59,7 +60,7 @@
 
   $effect(() => {
     const waitingFor = who, timer = setTimeout(() => { lateFor = waitingFor; }, PATIENCE);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); lateFor = ''; }; // whoever comes back has as much time as before
   });
 
   /** How long a picture waits to be measured or printed before it is shown as it is. */
@@ -74,7 +75,16 @@
   }
 
   /** What is there when the page opens and was seen before does not fade in again. */
-  const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
+  let known = $state.raw(untrack(() => (wanted && pictures.seen(wanted) ? wanted : null)));
+  /** For a place that is new or another one: what stood here has been left behind there, and what stands here now has just come. */
+  const begins: Attachment<HTMLElement> = (node) => {
+    beginnings.set(node, () => {
+      known = null;
+      leaving = [];
+      if (shown && shown.url !== wanted) shown = null;
+      for (const one of node.querySelectorAll('.visible, .emblem')) one.animate({ opacity: [0, 1] }, { duration: melts(), easing: 'ease-out' });
+    });
+  };
 
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
@@ -95,9 +105,9 @@
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
-  style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
+  style:--reach={reach === undefined ? null : `${reach * 100}cqw`} {@attach begins}>
   {#if bare || (current && artShape(current) === 'small' && !prints[current])}
-    <div class="emblem" transition:fade={{ duration: motionOn() && !answersKey() ? 200 : 0 }}>
+    <div class="emblem" transition:fade={{ duration: melts() }}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}

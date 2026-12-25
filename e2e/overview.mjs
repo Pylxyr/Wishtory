@@ -120,13 +120,17 @@ check('at the start nobody stands on the stage who has to leave it again', { wid
 
 // ---- Pictures ----
 
-/** Notes at every frame which places on the stage show neither a picture nor an emblem, and any picture of a wrong person. */
+/** Notes at every frame which places on the stage are not covered by pictures and emblems, those that leave them included; and how much. */
 const watch = (page) => page.evaluate(() => {
   const holes = window.__holes = [];
+  window.__emblems = 0;
   const look = () => {
+    window.__emblems += document.querySelectorAll('.stages .emblem').length;
     for (const art of document.querySelectorAll('#pool-stage .art')) {
-      const most = Math.max(0, ...[...art.querySelectorAll('.picture, .emblem')].map((one) => Number(getComputedStyle(one).opacity)));
-      if (most < 0.4) holes.push(`${art.closest('.face').textContent.trim()} at ${Math.round(performance.now())}: ${most.toFixed(2)}`);
+      const place = art.getBoundingClientRect(), over = ({ left, right }) => Math.min(right, place.right) - Math.max(left, place.left) > place.width / 2;
+      const all = [...document.querySelectorAll('.stages .art')].filter((one) => over(one.getBoundingClientRect())).flatMap((one) => [...one.querySelectorAll('.picture, .emblem')]);
+      const covered = 1 - all.reduce((through, one) => { const { opacity, visibility } = getComputedStyle(one); return through * (visibility === 'hidden' ? 1 : 1 - Number(opacity)); }, 1);
+      if (covered < 0.7) holes.push(`${art.closest('.face').textContent.trim()} at ${Math.round(performance.now())}: ${covered.toFixed(2)}`);
     }
     if (window.__holes === holes) requestAnimationFrame(look);
   };
@@ -139,46 +143,51 @@ const host = (held) => {
   const it = { held, asked: [], pictures: async (url) => { it.asked.push(url); while (it.held?.test(url)) await sleep(10); return true; } };
   return it;
 };
-const rightAndWhole = async (page) => {
-  await becomes(() => seen(page), PEOPLE);
-  await becomes(() => stage(page).locator('.picture').count(), 2);
-  await becomes(() => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => getComputedStyle(one).opacity)), ['1', '1']);
+const rightAndWhole = async (page, right) => {
+  await becomes(() => seen(page), right);
+  await becomes(() => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => getComputedStyle(one).opacity)), right.map(() => '1'));
   assert.deepEqual(await holes(page), []);
+  assert.equal(await page.evaluate(() => window.__emblems), 0, 'whoever comes back is not late');
 };
 
-const weapons = host(/Gacha_EquipIcon/);
-check('a picture that changes back before the next one has come is the right one and leaves no hole', { width: 1360, pictures: weapons.pictures }, async (page) => {
-  await becomes(() => seen(page), PEOPLE);
-  await sleep(400); // they have faded in
-  await watch(page);
-  await pool(page, 'Weapon').click();
-  await sleep(100);
-  await pool(page, 'Character').click();
-  weapons.held = null;
-  await rightAndWhole(page);
-});
+/** From one pool to another and back: from one whose pictures stand elsewhere, and from one whose picture stands in the same place. */
+const PAIRS = [['character', 'weapon', PEOPLE], ['standard', 'chronicled', ['ui/UI_Gacha_AvatarImg_Mona.png']]];
+for (const [from, to, right] of PAIRS) {
+  const next = host(to === 'weapon' ? /Gacha_EquipIcon/ : /AvatarImg_Mizuki/);
+  check(`a picture that changes back before the next one has come is the right one and leaves no hole, ${to}`, { width: 1360, pictures: next.pictures, prefs: { poolOf: { genshin: from } } }, async (page) => {
+    await becomes(() => seen(page), right);
+    await sleep(400); // they have faded in
+    await watch(page);
+    const go = (name) => page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
+    await go(to);
+    await sleep(100);
+    await go(from);
+    next.held = null;
+    await rightAndWhole(page, right);
+  });
 
-check('a picture that changes back while the next one fades in is the right one and leaves no hole', { width: 1360, pictures: true }, async (page) => {
-  await becomes(() => seen(page), PEOPLE);
-  await sleep(400);
-  await watch(page);
-  // Within the page, where the change can be held still in its middle for the click.
-  const both = await page.evaluate(() => new Promise((done) => {
-    const tab = (pool) => document.getElementById(`pool-stage-tab-${pool}`), start = performance.now();
-    const moving = () => [...document.querySelectorAll('#pool-stage .picture')].flatMap((one) => one.getAnimations());
-    tab('weapon').click();
-    const look = () => {
-      const all = moving(), fades = all.filter((one) => one.transitionProperty === 'opacity').length;
-      if (fades < 4 && performance.now() - start < 5000) { requestAnimationFrame(look); return; }
-      for (const one of all) { one.pause(); one.currentTime = 100; }
-      tab('character').click();
-      requestAnimationFrame(() => { for (const one of all) if (one.playState === 'paused') one.play(); done(fades); });
-    };
-    look();
-  }));
-  assert.equal(both, 4, 'two pictures leave and two come');
-  await rightAndWhole(page);
-});
+  check(`a picture that changes back while the next one fades in is the right one and leaves no hole, ${to}`, { width: 1360, pictures: true, prefs: { poolOf: { genshin: from } } }, async (page) => {
+    await becomes(() => seen(page), right);
+    await sleep(400);
+    await watch(page);
+    // Within the page, where the change can be held still in its middle for the click.
+    const both = await page.evaluate(([from, to, count]) => new Promise((done) => {
+      const tab = (pool) => document.getElementById(`pool-stage-tab-${pool}`), start = performance.now();
+      const moving = () => [...document.querySelectorAll('.stages .picture')].flatMap((one) => one.getAnimations());
+      tab(to).click();
+      const look = () => {
+        const all = moving(), fades = all.filter((one) => one.effect.getKeyframes().some((key) => 'opacity' in key)).length;
+        if (fades < count && performance.now() - start < 5000) { requestAnimationFrame(look); return; }
+        for (const one of all) { one.pause(); one.currentTime = 100; }
+        tab(from).click();
+        requestAnimationFrame(() => { for (const one of all) if (one.playState === 'paused') one.play(); done(fades); });
+      };
+      look();
+    }), [from, to, 2 * right.length]);
+    assert.equal(both, 2 * right.length, 'as many pictures leave as come');
+    await rightAndWhole(page, right);
+  });
+}
 
 const people = host(/AvatarImg/);
 check('a picture that was here before fades in like any other, and turns round where it is', { width: 1360, pictures: true }, async (page) => {
@@ -199,23 +208,24 @@ check('a picture that was here before fades in like any other, and turns round w
     HTMLImageElement.prototype.decode = decode;
     return begins;
   }), Array(6).fill(true), 'each of them fades in');
-  await visit('Character');
-  await sleep(50);
-  await settled(page);
+  // These two stand in the same place.
+  await visit('Chronicled');
+  await visit('Standard');
   const seen = await page.evaluate(async () => {
     const frame = () => new Promise((done) => { requestAnimationFrame(done); }), place = document.querySelector('#pool-stage .art');
     const until = async (what, true_) => { for (let i = 0; !true_(); i++) { if (i > 300) throw new Error(`never: ${what}`); await frame(); } };
     const faded = (picture) => picture.getAnimations().filter((one) => one.playState !== 'finished' && one.effect.getKeyframes().some((key) => 'opacity' in key));
     const [was] = place.querySelectorAll('.picture');
-    document.getElementById('pool-stage-tab-weapon').click();
-    await until('the next picture comes', () => place.querySelector('.picture.visible.thing'));
-    const comes = place.querySelector('.picture.visible.thing');
+    document.getElementById('pool-stage-tab-chronicled').click();
+    const next = () => [...place.querySelectorAll('.picture.visible')].find((one) => one !== was);
+    await until('the next picture comes', next);
+    const comes = next();
     getComputedStyle(comes).opacity;
     // Both are held in the middle, and then the first pool is chosen again.
     await until('the last picture fades out', () => faded(was).length);
     for (const one of [...faded(was), ...faded(comes)]) { one.pause(); one.currentTime = 120; }
     const middle = Number(getComputedStyle(was).opacity);
-    document.getElementById('pool-stage-tab-character').click();
+    document.getElementById('pool-stage-tab-standard').click();
     await until('it comes back', () => was.matches('.visible') || !was.isConnected);
     getComputedStyle(was).opacity;
     return { middle, goesOnFrom: Number(faded(was).at(-1)?.effect.getKeyframes()[0].opacity ?? getComputedStyle(was).opacity) };
@@ -223,6 +233,38 @@ check('a picture that was here before fades in like any other, and turns round w
   assert.ok(seen.middle > 0.05 && seen.middle < 0.95, `in the middle it is at ${seen.middle}`);
   assert.ok(Math.abs(seen.goesOnFrom - seen.middle) < 0.02, `it was at ${seen.middle} and goes on from ${seen.goesOnFrom}`);
 });
+
+/** Every picture that can be seen on the page: whose, where it stands, and how much of it is there. */
+const standing = () => [...document.querySelectorAll('#page .picture')].flatMap((picture) => {
+  let strength = 1;
+  for (let e = picture; e?.id !== 'page'; e = e.parentElement) { const { opacity, visibility, display } = getComputedStyle(e); strength *= display === 'none' || visibility === 'hidden' ? 0 : Number(opacity); }
+  const img = picture.querySelector('img'), { x, y, width } = img.getBoundingClientRect(), frame = picture.getBoundingClientRect();
+  return strength > 0.02 ? [{ who: img.src.split('/').at(-1), x, y, width, left: frame.x, right: frame.right, top: frame.y, strength }] : [];
+});
+for (const [game, size, from, to] of [['genshin', [1440, 900], 'character', 'standard'], ['genshin', [2560, 1080], 'character', 'weapon'], ['genshin', [5120, 1440], 'character', 'weapon'], ['star_rail', [1080, 1920], 'character', 'weapon']]) {
+  check(`nobody moves to leave: a picture melts where it stood, ${game} in ${size.join(' by ')}`, { ...at(game), width: size[0], height: size[1], pictures: true }, async (page) => {
+    await settled(page);
+    const go = (name) => page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
+    for (const name of [to, from]) { await go(name); await sleep(400); await settled(page); }
+    await page.evaluate(`window.__standing = ${standing}`);
+    const same = (a, b) => a.who === b.who && ['x', 'y', 'width', 'left', 'right', 'top'].every((side) => Math.abs(a[side] - b[side]) <= 2);
+    for (const name of [to, from]) {
+      const before = await page.evaluate(() => window.__standing());
+      await page.evaluate(() => { window.__frames = []; const look = () => { if (!window.__frames) return; window.__frames.push(window.__standing()); requestAnimationFrame(look); }; requestAnimationFrame(look); });
+      await go(name);
+      await sleep(600);
+      const frames = await page.evaluate(() => { const all = window.__frames; window.__frames = null; return all; });
+      await settled(page);
+      const after = await page.evaluate(() => window.__standing());
+      const strays = frames.flat().filter((one) => ![...before, ...after].some((other) => same(one, other)));
+      assert.deepEqual([...new Set(strays.map(({ who: whose, x, y }) => `${whose} at ${Math.round(x)}, ${Math.round(y)}`))], [], `on the way to ${name}`);
+      const changes = [...before.filter((one) => !after.some((other) => same(one, other))), ...after.filter((one) => !before.some((other) => same(one, other)))];
+      assert.ok(changes.length > 1, 'somebody goes and somebody comes');
+      const cut = changes.filter((one) => !frames.flat().some((other) => same(one, other) && other.strength > 0.05 && other.strength < 0.95));
+      assert.deepEqual(cut.map(({ who: whose }) => whose), [], `each of them fades on the way to ${name}`);
+    }
+  });
+}
 
 check('nobody stands under the name of somebody else for long', { width: 1360, pictures: people.pictures, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
   await becomes(() => seen(page), THINGS);
@@ -296,6 +338,21 @@ check('a small picture is not stretched: it stands in front of a print of itself
     const large = await stage(page).locator('.picture img').evaluateAll((all) => Math.max(...all.map((img) => img.clientWidth / img.naturalWidth)));
     assert.ok(large <= 2, `it is shown at ${large.toFixed(1)} times its size`);
   }
+});
+
+check('the print of a small picture leaves with it', engines, async (page) => {
+  await becomes(async () => (await ink(page)).filter((share) => share > 0.1).length, 2);
+  const left = await page.evaluate(() => new Promise((done) => {
+    document.getElementById('pool-stage-tab-standard').click();
+    const start = performance.now();
+    const look = () => {
+      const all = [...document.querySelectorAll('.stages > [data-leaves] canvas')];
+      if (all.length < 2 && performance.now() - start < 3000) { requestAnimationFrame(look); return; }
+      done(all.map((canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 0)));
+    };
+    look();
+  }));
+  assert.deepEqual(left, [true, true]);
 });
 
 check('a small picture whose colours cannot be read has the emblem behind it', { ...engines, mock: () => {
@@ -634,8 +691,8 @@ const firstFrame = (page, to, how) => page.evaluate(([to, how]) => new Promise((
   const look = () => {
     if (document.querySelectorAll('#pool-stage .picture.visible.thing').length < 2) { requestAnimationFrame(look); return; }
     requestAnimationFrame(() => done({
-      moving: document.getAnimations().filter((one) => one.playState === 'running').map((one) => one.effect.target).filter((what) => how === 'click' || what.closest('#pool-stage')).map((what) => what.className),
-      pictures: document.querySelectorAll('#pool-stage .picture').length
+      moving: document.getAnimations().filter((one) => one.playState === 'running').map((one) => one.effect.target).filter((what) => how === 'click' || what.closest('.stages')).map((what) => what.className),
+      pictures: document.querySelectorAll('.stages .picture').length // nobody is left who leaves
     }));
   };
   look();
@@ -821,6 +878,7 @@ const cramped = (page, size) => page.evaluate((screen) => {
 /** Everybody on the page has come and nobody of the last pool is left: each place has one picture, or the emblem alone. Then two frames for what was measured. */
 async function settled(page) {
   await becomes(() => page.locator('#page .art').evaluateAll((all) => all.length > 0 && all.every((art) => {
+    if (art.matches('[data-leaves]')) return false;
     const pictures = art.querySelectorAll('.picture');
     return pictures.length ? pictures.length === 1 && pictures[0].matches('.visible') : art.querySelector('.emblem') !== null;
   })), true);

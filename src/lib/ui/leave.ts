@@ -1,0 +1,61 @@
+import { tick } from 'svelte';
+import { motionOn } from '../motion/preference';
+import { answersKey } from './hand-on';
+
+/** How each large picture on the page is told to begin anew where it stands now, by its element. `Art` enters itself. */
+export const beginnings = new WeakMap<Element, () => void>();
+
+/** As long as the pictures that come take, `--calm`. */
+const MELT = 200;
+/** Nothing that melts now: not when nothing may move, and not for a key. */
+export const melts = (): number => (motionOn() && !answersKey() ? MELT : 0);
+
+interface Left { art: HTMLElement; box: DOMRect; copy: HTMLElement; parts: { part: HTMLElement; strength: number }[] }
+
+/** What of a place can be seen, as a copy that does not need the place any more. */
+function copyOf(art: HTMLElement, box: DOMRect, floor: DOMRect): Left {
+  const copy = art.cloneNode(false) as HTMLElement, style = getComputedStyle(art), parts: Left['parts'] = [];
+  copy.setAttribute('aria-hidden', 'true');
+  copy.dataset.leaves = '';
+  for (const own of ['--stretch', '--reach']) copy.style.setProperty(own, style.getPropertyValue(own));
+  Object.assign(copy.style, { position: 'absolute', zIndex: '-1', pointerEvents: 'none', left: `${box.x - floor.x}px`, top: `${box.y - floor.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+  for (const one of art.querySelectorAll<HTMLElement>('.picture, .emblem')) {
+    const { opacity, visibility } = getComputedStyle(one), strength = visibility === 'hidden' ? 0 : Number(opacity);
+    if (!strength) continue;
+    const part = one.cloneNode(true) as HTMLElement, drawn = one.querySelector('canvas');
+    if (drawn) part.querySelector('canvas')!.getContext('2d')?.drawImage(drawn, 0, 0); // a copy of a canvas is empty
+    Object.assign(part.style, { visibility: 'visible', opacity: String(strength), transition: 'none' });
+    copy.append(part);
+    parts.push({ part, strength });
+  }
+  return { art, box, copy, parts };
+}
+
+const stays = (a: DOMRect, b: DOMRect) => [a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height].every((d) => Math.abs(d) < 1);
+
+/**
+ * For stages whose pictures and places change together. Called before the change; what it returns, after it. A picture whose place
+ * has gone or is another one now melts away where it stood, under everything else, and is not carried off to where the next one
+ * comes. It stays as it is until those have come, so there is no hole. What still stands in the same place is left to `Art`.
+ */
+export function leaveBehind(floor: HTMLElement): () => void {
+  const places = () => [...floor.querySelectorAll<HTMLElement>('.art:not([data-leaves])')], ground = floor.getBoundingClientRect();
+  const stood = places().map((art) => copyOf(art, art.getBoundingClientRect(), ground)).filter(({ parts }) => parts.length);
+  return () => {
+    if (!stood.length) return; // the page has only been opened
+    const now = places(), stayed = new Set(now.filter((art) => stood.some((one) => one.art === art && stays(one.box, art.getBoundingClientRect()))));
+    const gone = stood.filter(({ art }) => !stayed.has(art));
+    floor.prepend(...gone.map(({ copy }) => copy));
+    for (const art of now) if (!stayed.has(art)) beginnings.get(art)?.();
+    const there = () => places().every((art) => art.querySelector('.picture.visible, .emblem'));
+    const leave = () => {
+      if (!floor.isConnected) return;
+      if (!there()) { requestAnimationFrame(leave); return; }
+      for (const { copy, parts } of gone) {
+        const all = parts.map(({ part, strength }) => part.animate({ opacity: [strength, 0] }, { duration: melts(), fill: 'forwards' }).finished);
+        void Promise.allSettled(all).then(() => copy.remove());
+      }
+    };
+    void tick().then(leave); // what begins anew has let go of its last picture by then
+  };
+}
