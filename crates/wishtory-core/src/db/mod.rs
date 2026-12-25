@@ -7,6 +7,7 @@ mod coverage;
 mod items;
 mod merge;
 mod merge_file;
+mod older;
 mod safety;
 mod schema;
 #[cfg(test)]
@@ -14,7 +15,8 @@ mod tests;
 
 pub use coverage::Stretch;
 pub use items::{Trust, copies_under_another_name};
-pub use merge::{Download, Said, Saved, SyncMarks, Ticket, second_copies};
+pub use merge::{Download, Said, Saved, SyncMarks, Ticket};
+pub use older::{OldRow, Spelled, check_the_number, second_copies};
 pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
 
 use crate::{

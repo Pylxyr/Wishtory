@@ -42,6 +42,11 @@ pub fn write(account: &mut Value, coverage: &[Stretch], pulls: &[Pull]) {
     }
 }
 
+/// Whether the file says for which times it is complete, which every version does that keeps each pull once.
+pub fn is_stated(account: &Value) -> bool {
+    account.get(FIELD).is_some_and(Value::is_object)
+}
+
 /// `None` when the file does not have the field.
 pub fn read(account: &Value, game: Game, times: &RowReader<'_>) -> Option<Vec<Stretch>> {
     let pools = account.get(FIELD)?.as_object()?;

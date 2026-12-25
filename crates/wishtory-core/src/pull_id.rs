@@ -114,6 +114,17 @@ pub fn own(game: Game, uid: &str, wish_type: &str, time: &str, place: usize) -> 
     format!("{}{place:03}", stem(game, uid, wish_type, time))
 }
 
+/// The id of a pull whose time was put right. One of our own follows from the time, so it changes with it.
+pub fn moved(id: &str, owner: Owner<'_>, wish_type: &str, from: &str, to: &str) -> String {
+    let Owner { game, uid, .. } = owner;
+    if is_own(id, game, uid, wish_type, from) && !id.starts_with(OLD_PREFIX) {
+        let place = id.get(16..).and_then(|n| n.parse().ok()).unwrap_or(0);
+        own(game, uid, wish_type, to, place)
+    } else {
+        id.to_owned()
+    }
+}
+
 /// Whether Wishtory made this id. `time` is the one the pull had then.
 pub fn is_own(id: &str, game: Game, uid: &str, wish_type: &str, time: &str) -> bool {
     id.starts_with(OLD_PREFIX)

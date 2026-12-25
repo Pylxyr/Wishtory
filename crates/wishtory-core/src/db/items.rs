@@ -173,29 +173,42 @@ impl Trust {
 ///
 /// The items are the ones the rows had while nobody knew that. Rows whose items were matched even then are two pulls.
 pub fn copies_under_another_name(rows: &[(Trust, &str, &Item)]) -> Vec<bool> {
+    let copies = copies_among(rows, |a, b| !same_item(a, b));
+    copies.iter().map(Option::is_some).collect()
+}
+
+/// Of the rows of one second, pool and item, with the id of each and what its source called it, those that are the pull
+/// of another row once more: which row that is. `are_two_sources` says whether two rows can come from two sources that
+/// had the same pull. The row with the id that is worth more stays.
+pub fn copies_among<T>(
+    rows: &[(Trust, &str, T)],
+    are_two_sources: impl Fn(&T, &T) -> bool,
+) -> Vec<Option<usize>> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|at| {
-        let (trust, id, _) = rows[*at];
-        (trust, Reverse(id.len()), id)
+        let (trust, id, _) = &rows[*at];
+        (*trust, Reverse(id.len()), *id)
     });
-    let mut copies = vec![false; rows.len()];
-    // The rows that stay, with every item they stand for.
-    let mut kept: Vec<(Trust, Vec<&Item>)> = Vec::new();
+    let mut copy_of = vec![None; rows.len()];
+    // The rows that stay, each with those it stands for.
+    let mut kept: Vec<Vec<usize>> = Vec::new();
     for at in order {
-        let (trust, _, item) = rows[at];
-        let same = kept.iter_mut().find(|(kept, items)| {
+        let (trust, _, said) = &rows[at];
+        let same = kept.iter_mut().find(|stands_for| {
             // Two records or two ids of the game are two pulls.
-            (*kept > Trust::OfTheGame || trust > Trust::OfTheGame)
-                && !items.iter().any(|known| same_item(known, item))
+            (rows[stands_for[0]].0 > Trust::OfTheGame || *trust > Trust::OfTheGame)
+                && stands_for
+                    .iter()
+                    .all(|other| are_two_sources(&rows[*other].2, said))
         });
-        if let Some((_, items)) = same {
-            items.push(item);
-            copies[at] = true;
+        if let Some(stands_for) = same {
+            stands_for.push(at);
+            copy_of[at] = Some(stands_for[0]);
         } else {
-            kept.push((trust, vec![item]));
+            kept.push(vec![at]);
         }
     }
-    copies
+    copy_of
 }
 
 /// Two sources that had different names for an item saved every pull of it twice, because nobody could tell that it was

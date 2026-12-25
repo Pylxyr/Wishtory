@@ -101,6 +101,69 @@ fn a_file_of_an_older_version_that_has_every_pull_twice_adds_each_once() {
     assert_eq!(names(&refreshed, UID), expected);
 }
 
+#[test]
+fn a_file_of_an_older_version_keeps_two_rows_under_one_name() {
+    // One rounded id for a bow of a ten-pull, and one of Wishtory for the other bow, which Paimon.moe had too.
+    let older = json!([
+        row("1704394800000000512", "Raven Bow", 3, SECOND),
+        row(&made(1), "Raven Bow", 3, SECOND),
+    ]);
+    let db = temp_db("one-name");
+    let summary = import(&db, &file_of("Wishtory", UID, &older)).unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 0));
+    assert!(summary.warnings.is_empty(), "{:?}", summary.warnings);
+    assert_eq!(names(&db, UID), ["Raven Bow", "Raven Bow"]);
+
+    // Two of one sword from Paimon.moe, and one of them once more under its French name: that row is one of the two.
+    let older = json!([
+        row("5", "Épée de Favonius", 4, SECOND),
+        row(&made(0), "Favonius Sword", 4, SECOND),
+        row(&made(1), "Favonius Sword", 4, SECOND),
+    ]);
+    let db = temp_db("one-name-of-two");
+    let summary = import(&db, &file_of("Wishtory", UID, &older)).unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 1));
+}
+
+#[test]
+fn a_file_of_an_older_version_counts_a_pull_of_two_tools_once() {
+    // As the upgrade of the same history does.
+    let older = json!([
+        row("1", "Lance-pierres", 3, SECOND),
+        row("1704394800000000101", "Slingshot", 3, SECOND),
+    ]);
+    let db = temp_db("two-tools");
+    let summary = import(&db, &file_of("Wishtory", UID, &older)).unwrap();
+    assert_eq!((summary.added, summary.skipped), (1, 1));
+    assert!(
+        summary.warnings[0].contains("two sources"),
+        "{:?}",
+        summary.warnings
+    );
+    let pulls = db.pulls_for("hk4e", UID).unwrap();
+    assert_eq!(pulls[0].id, "1704394800000000101");
+    // Another tool may have two pulls there for all we know.
+    let db = temp_db("two-tools-of-another");
+    assert_eq!(
+        import(&db, &file_of("other", UID, &older)).unwrap().added,
+        2
+    );
+}
+
+#[test]
+fn the_name_counts_in_a_file_of_an_older_version_when_the_number_is_another_items() {
+    let mut mixed = row("1", "Slingshot", 3, SECOND);
+    mixed["item_id"] = "10000003".into();
+    let rows = json!([mixed]);
+    let db = temp_db("wrong-number");
+    import(&db, &file_of("Wishtory", UID, &rows)).unwrap();
+    assert_eq!(names(&db, UID), ["Slingshot"]);
+    // In a file of another tool the number counts.
+    let db = temp_db("wrong-number-of-another");
+    import(&db, &file_of("other", UID, &rows)).unwrap();
+    assert_eq!(names(&db, UID), ["Jean"]);
+}
+
 fn paimon(keys: &[&str]) -> String {
     let rows: Vec<Value> = keys
         .iter()

@@ -76,7 +76,7 @@ pub struct SafetyCopy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct UpgradeNotice {
-    /// Pulls that were there twice, from a Paimon.moe file and from the game, and are now there once.
+    /// Pulls that were there twice, as two sources had them, and are now there once.
     pub pulls_saved_twice: u32,
     /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
     pub safety_copy_id: String,

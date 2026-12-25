@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     clock,
-    db::{AccountPulls, Db, FileAccount, Said, Trust, copies_under_another_name, second_copies},
+    db::{
+        AccountPulls, Db, FileAccount, OldRow, Said, Spelled, Trust, check_the_number,
+        copies_under_another_name, second_copies,
+    },
     error::AppError,
     identity::{Item, Names},
     models::{Game, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
@@ -189,6 +192,7 @@ impl FileReader<'_> {
             file_zone,
             names: &names,
             shifted_ranks: game == Game::Nap && ranks_are_shifted(rows, &names),
+            is_older: self.ours && !coverage::is_stated(meta),
         };
         let mut best: Option<(usize, i32, Rows)> = None;
         for clock in &clocks {
@@ -227,18 +231,18 @@ impl FileReader<'_> {
             &uid,
             "the file does not say how rare the item is and the game catalog does not know it yet. Check for a catalog update in Settings, then import the file again.",
         );
-        // A file of an older version can hold a pull twice, as its history did: once from a Paimon.moe file and once
-        // from the game. One that says for which times it is complete comes from a version that keeps each once.
+        // A file of an older version can hold a pull twice, as its history did. One that says for which times it is
+        // complete comes from a version that keeps each once, except those of an item nobody knew yet.
         let coverage = coverage::read(meta, game, &reader);
-        if coverage.is_none() {
+        let has_ids_of_ours = || read.list.iter().any(|row| row.own_id);
+        if reader.is_older || (coverage.is_none() && has_ids_of_ours()) {
             let copies = read.drop_second_copies(&reader);
             summary.leave_out(
                 copies,
                 &uid,
-                "the file has them twice, from Paimon.moe and from the game. Each was saved once.",
+                "the file has them twice, as two sources had them. Each was saved once.",
             );
-        }
-        if self.ours {
+        } else if self.ours {
             let copies = read.drop_copies_under_another_name(&reader);
             summary.leave_out(
                 copies,
@@ -271,14 +275,14 @@ struct Row {
     pull: Pull,
     /// Whether the id is one Wishtory made up. It is made again when the pull is saved.
     own_id: bool,
+    spelled: Spelled,
+    /// Whether it is certain which item it is.
+    is_certain: bool,
 }
 
 impl Rows {
     /// Leaves out the second copies an older version wrote. Returns how many there were.
     fn drop_second_copies(&mut self, reader: &RowReader<'_>) -> usize {
-        if !self.list.iter().any(|row| row.own_id) {
-            return 0;
-        }
         let items: Vec<Item> = self.list.iter().map(|row| reader.item_of(row)).collect();
         let copies: Vec<bool> = self
             .list
@@ -289,10 +293,18 @@ impl Rows {
             .flat_map(|second| {
                 let second: Vec<_> = second
                     .iter()
-                    .map(|(row, item)| (&row.pull, *item, row.own_id))
+                    .map(|(row, item)| OldRow {
+                        id: &row.pull.id,
+                        wish_type: &row.pull.gacha_type,
+                        spelled: &row.spelled,
+                        item,
+                        is_certain: row.is_certain,
+                        trust: row.trust(reader),
+                    })
                     .collect();
                 second_copies(reader.game, &second)
             })
+            .map(|copy_of| copy_of.is_some())
             .collect();
         self.drop_all(&copies)
     }
@@ -300,11 +312,6 @@ impl Rows {
     /// The same for pulls that were saved under two names while nobody knew that they are one item. The history the
     /// file is from still had them, and the catalog has learned the item since.
     fn drop_copies_under_another_name(&mut self, reader: &RowReader<'_>) -> usize {
-        let owner = Owner {
-            game: reader.game,
-            uid: reader.uid,
-            zone: reader.zone,
-        };
         // By second, pool and what the item is known as now.
         let mut places: HashMap<(&str, &str, String), Vec<usize>> = HashMap::new();
         for (at, row) in self.list.iter().enumerate() {
@@ -323,13 +330,8 @@ impl Rows {
                 .iter()
                 .zip(&items)
                 .map(|(at, item)| {
-                    let Row { pull, own_id } = &self.list[*at];
-                    let trust = if *own_id {
-                        Trust::Own
-                    } else {
-                        Trust::of(&pull.id, &pull.gacha_type, &pull.time, owner)
-                    };
-                    (trust, pull.id.as_str(), item)
+                    let row = &self.list[*at];
+                    (row.trust(reader), row.pull.id.as_str(), item)
                 })
                 .collect();
             for (at, is_copy) in rows.iter().zip(copies_under_another_name(&compared)) {
@@ -358,6 +360,18 @@ impl Rows {
 }
 
 impl Row {
+    fn trust(&self, reader: &RowReader<'_>) -> Trust {
+        if self.own_id {
+            return Trust::Own;
+        }
+        let owner = Owner {
+            game: reader.game,
+            uid: reader.uid,
+            zone: reader.zone,
+        };
+        Trust::of(&self.pull.id, &self.pull.gacha_type, &self.pull.time, owner)
+    }
+
     /// The item as the file calls it, whatever the catalog knows about it.
     fn as_written(&self) -> Item {
         let pull = &self.pull;
@@ -389,6 +403,8 @@ pub struct RowReader<'a> {
     names: &'a Names,
     /// Zenless ranks written as 2, 3 and 4 (B, A and S), as UIGF asks.
     shifted_ranks: bool,
+    /// Whether the file is from a version of Wishtory before data version 6.
+    is_older: bool,
 }
 
 impl RowReader<'_> {
@@ -462,7 +478,7 @@ impl RowReader<'_> {
             .into_iter()
             .map(|key| text_of(row, key))
             .find(|lang| !lang.is_empty());
-        let pull = Pull {
+        let mut pull = Pull {
             id,
             game: self.game.as_str().into(),
             uid: self.uid.into(),
@@ -476,7 +492,14 @@ impl RowReader<'_> {
             lang: lang.map_or_else(|| self.lang.clone(), |lang| normalize_lang(&lang)),
             count: text_of(row, "count").parse().unwrap_or(1),
         };
-        Ok(Row { pull, own_id })
+        let spelled = Spelled::of(&pull, stated.unwrap_or(rank_type));
+        let is_certain = !self.is_older || check_the_number(self.names, self.game, &mut pull);
+        Ok(Row {
+            pull,
+            own_id,
+            spelled,
+            is_certain,
+        })
     }
 
     fn wish_type(&self, row: &Value) -> String {

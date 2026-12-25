@@ -688,13 +688,13 @@ fn old_rows() -> Vec<Pull> {
         old_pull("hk4e", "600000001", wish, id, rank, name, time)
     };
     let mut rows = vec![
-        // The same second: a Paimon row, its live copy, and a ten-pull with one weapon twice.
+        // The same second: a Paimon row, its live copy in another language, and a ten-pull with one weapon twice.
         g("301", "pmoe-3-1", 5, "Jean", "2024-01-05 03:04:05"),
         g(
             "301",
             "1704395045000000001",
             5,
-            "Jean",
+            "ジン",
             "2024-01-05 03:04:05",
         ),
         g(
@@ -901,15 +901,15 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
             vec![
                 paimon(1, one, "301", "Jean"),
                 paimon(2, one, "301", "Jean"),
-                game(1, one, "301", "Jean"),
+                game(1, one, "301", "ジン"),
             ],
             &["1609815845000000001", &own("301", 0)],
         ),
         (
             vec![
                 paimon(1, one, "301", "Jean"),
-                game(1, one, "301", "Jean"),
-                game(2, one, "301", "Jean"),
+                game(1, one, "301", "ジン"),
+                game(2, one, "301", "ジン"),
             ],
             &["1609815845000000001", "1609815845000000002"],
         ),

@@ -202,3 +202,28 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
     let covered = db.coverage(Game::Hk4e, "1").unwrap();
     assert_eq!(covered[0].from, clock::parse(on_the_servers).unwrap());
 }
+
+#[test]
+fn ids_that_do_not_begin_with_the_hour_of_the_server_move_nothing() {
+    // A server whose ids begin 13 hours before the pull, as if its clock were the one of China. The times are right,
+    // and only what the file says about them is wrong.
+    let folder = Folder::new("ids-of-another-form");
+    let db = folder.open();
+    let time = "2024-01-05 03:04:05";
+    let older = "2023-05-05 03:04:05";
+    db.merge_many(&file(
+        "600000001",
+        8,
+        vec![
+            stamped("1683226800000000101", "Slingshot", older),
+            stamped("1704394800000000102", "Raven Bow", time),
+        ],
+    ))
+    .unwrap();
+    let there = stamped("1704394800000000102", "Raven Bow", time);
+    db.merge("hk4e", "600000001", -5, &[there]).unwrap();
+    assert_eq!(zone(&db, "600000001"), -5);
+    let pulls = db.pulls_for("hk4e", "600000001").unwrap();
+    let times: Vec<&str> = pulls.iter().map(|p| p.time.as_str()).collect();
+    assert_eq!(times, [older, time]);
+}

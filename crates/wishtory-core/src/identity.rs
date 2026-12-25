@@ -61,6 +61,16 @@ pub struct Item {
     pub lang: String,
 }
 
+/// See [`Names::number_beside_the_name`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Number {
+    /// It is one of an item with this name, or there is nothing to compare.
+    Fits,
+    /// Nobody knows the name, and the item with this number could have it.
+    Unproven,
+    OfAnother,
+}
+
 /// The catalog, indexed for finding the item a record means.
 #[derive(Debug)]
 pub struct Names {
@@ -115,22 +125,58 @@ impl Names {
     }
 
     fn by_name(&self, game: Game, name: &str, rank: u8) -> Option<&CatalogItem> {
+        Self::pick(self.all_by_name(game, name).into_iter(), rank)
+    }
+
+    /// Every item with this name.
+    fn all_by_name(&self, game: Game, name: &str) -> Vec<&CatalogItem> {
         let key = fold(name);
         if key.is_empty() {
-            return None;
+            return Vec::new();
         }
         if let Some(found) = self.by_name.get(&game).and_then(|names| names.get(&key)) {
-            return Self::pick(
-                found.iter().filter_map(|at| self.catalog.items.get(*at)),
-                rank,
-            );
+            return found
+                .iter()
+                .filter_map(|at| self.catalog.items.get(*at))
+                .collect();
         }
         // Star Rail and Zenless send an item id with every record, so only Genshin needs its names translated.
-        if game != Game::Hk4e {
-            return None;
+        let translated = TRANSLATED.get(&key).filter(|_| game == Game::Hk4e);
+        let ids = translated.into_iter().flatten();
+        ids.filter_map(|id| self.get(game, id)).collect()
+    }
+
+    /// What the item number of an old record is worth beside its name. Older versions kept the name, kind and rarity of
+    /// the source that came first and only filled in an empty number, and two files that both count their pulls from 1
+    /// gave them the number of another pull. Where the two do not fit, the name is right.
+    ///
+    /// Only Genshin has records without a number, and only of its items every name is known.
+    pub fn number_beside_the_name(&self, game: Game, pull: &Pull) -> Number {
+        let item_id = stated_id(&pull.item_id);
+        if item_id.is_empty() || fold(&pull.name).is_empty() {
+            return Number::Fits;
         }
-        let ids = TRANSLATED.get(&key)?;
-        Self::pick(ids.iter().filter_map(|id| self.get(game, id)), rank)
+        let named = self.all_by_name(game, &pull.name);
+        let numbered = self.find(game, item_id, "", 0);
+        let is_genshin = game == Game::Hk4e;
+        match numbered {
+            Some(item) if named.iter().any(|named| named.id == item.id) => Number::Fits,
+            // A new character of Star Rail or Zenless can have the name of an old one: the number tells them apart.
+            None if !is_genshin => Number::Fits,
+            _ if !named.is_empty() => Number::OfAnother,
+            _ if !is_genshin => Number::Fits,
+            Some(item) => {
+                let kind = Kind::parse(&pull.item_type);
+                let is_another = pull.rank_type != item.rarity
+                    || kind.is_some_and(|kind| Kind::parse(&item.kind) != Some(kind));
+                if is_another {
+                    Number::OfAnother
+                } else {
+                    Number::Unproven
+                }
+            }
+            None => Number::Unproven,
+        }
     }
 
     /// The item a record means, or `None` when the catalog does not know it (yet).

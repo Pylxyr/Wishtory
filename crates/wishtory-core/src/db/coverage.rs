@@ -200,13 +200,14 @@ pub fn add_file(tx: &Transaction<'_>, account: i64, from: &FileAccount) -> Resul
     Ok(changed)
 }
 
-/// For accounts moved to another clock together with their pulls.
-pub fn shift(tx: &Transaction<'_>, account: i64, by: i64) -> Result<(), AppError> {
+/// For accounts moved to another clock together with their pulls. When only some of these were on it, nobody knows
+/// which ones a stretch begins and ends with, and it holds them on both.
+pub fn shift(tx: &Transaction<'_>, account: i64, by: i64, all: bool) -> Result<(), AppError> {
     let stretches = load(tx, account)?;
     tx.execute("DELETE FROM coverage WHERE account_id = ?1", [account])?;
     for mut stretch in stretches {
-        stretch.from += by;
-        stretch.to += by;
+        stretch.from += if all { by } else { by.min(0) };
+        stretch.to += if all { by } else { by.max(0) };
         add(tx, account, &stretch)?;
     }
     Ok(())

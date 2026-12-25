@@ -468,9 +468,10 @@ impl Merge<'_> {
     }
 }
 
-/// For the first download of an account known from files, whose times may be on another clock. They are moved to the
-/// server's when more pulls are right after that: by the ids the game gave them, and by the pulls it has now. When
-/// nothing tells, a clock other than that of the UID's region is one a file has stated, and that counts.
+/// For the first download of an account known from files, whose times may be on another clock. A pull with an id of the
+/// game tells whether it is, for its whole second. The others are moved to the server's when more pulls are right after
+/// that: by those ids, and by the pulls the game has now. When nothing tells, a clock other than that of the UID's
+/// region is one a file has stated, and that counts.
 fn move_to_the_servers_clock(
     tx: &Transaction<'_>,
     names: &Names,
@@ -499,8 +500,14 @@ fn move_to_the_servers_clock(
         uid: &download.uid,
         zone: download.tz,
     };
+    // The server's own list shows whether the ids of this account begin with the hour. Nobody has seen that for every
+    // server.
+    let ids_tell = download
+        .pulls
+        .iter()
+        .any(|pull| owner.is_of_the_hour(&pull.id, &pull.time));
     let (mut as_saved, mut if_moved) = (0, 0);
-    for row in &rows {
+    for row in rows.iter().filter(|_| ids_tell) {
         as_saved += usize::from(owner.is_of_the_hour(&row.id, &row.time));
         let there = clock::parse(&row.time).map(|at| clock::format(at + moved));
         if_moved += usize::from(there.is_some_and(|time| owner.is_of_the_hour(&row.id, &time)));
@@ -513,33 +520,83 @@ fn move_to_the_servers_clock(
         if_moved += usize::from(there.is_some_and(|time| said.agrees(&time, pull, &item)));
     }
     let was_stated = zone != download.game.server_zone(&download.uid);
-    if if_moved < as_saved || (if_moved == as_saved && !was_stated) {
+    let the_others_move = if_moved > as_saved || (if_moved == as_saved && was_stated);
+    let pulls: Vec<_> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.wish_type.as_str(), row.time.as_str()))
+        .collect();
+    let told = if ids_tell {
+        are_on_the_other_clock(owner, zone, &pulls)
+    } else {
+        vec![None; pulls.len()]
+    };
+    let to_move: Vec<(&Stored, i64)> = rows
+        .iter()
+        .zip(told)
+        .filter(|(_, told)| told.unwrap_or(the_others_move))
+        .filter_map(|(row, _)| Some((row, clock::parse(&row.time)?)))
+        .collect();
+    if to_move.is_empty() {
         return Ok(());
     }
-    for row in rows {
-        let Some(at) = clock::parse(&row.time) else {
-            continue;
-        };
+    // All are out of the way before anything takes one of their places.
+    for (row, _) in &to_move {
         delete(tx, account, &row.id)?;
-        let time = clock::format(at + moved);
-        let (game, uid) = (download.game, download.uid.as_str());
-        // An own id follows from the time, so it changes with it.
-        let id = if pull_id::is_own(&row.id, game, uid, &row.wish_type, &row.time) {
-            let place = row.id.get(16..).and_then(|n| n.parse().ok()).unwrap_or(0);
-            pull_id::own(game, uid, &row.wish_type, &time, place)
-        } else {
-            row.id.clone()
-        };
-        insert(tx, account, &Stored { id, time, ..row })?;
     }
-    coverage::shift(tx, account, moved)?;
+    for (row, at) in &to_move {
+        let time = clock::format(at + moved);
+        let id = pull_id::moved(&row.id, owner, &row.wish_type, &row.time, &time);
+        insert(
+            tx,
+            account,
+            &Stored {
+                id,
+                time,
+                ..(*row).clone()
+            },
+        )?;
+    }
+    coverage::shift(tx, account, moved, to_move.len() == rows.len())?;
     wlog!(
         Level::Info,
-        "{}: the pulls saved from files were moved from UTC{zone:+} to the server's clock, UTC{:+}",
+        "{}: {} of {} pulls saved from files were moved from UTC{zone:+} to the server's clock, UTC{:+}",
         download.game.as_str(),
+        to_move.len(),
+        rows.len(),
         download.tz
     );
     Ok(())
+}
+
+/// For pulls in the order of their times, each with its id, wish type and time: whether it is on the clock `other`
+/// instead of that of the owner. The ids of the game begin with the hour of their pull and tell it for the whole second,
+/// which is one ten-pull; `None` where no id does.
+pub fn are_on_the_other_clock(
+    owner: Owner<'_>,
+    other: i32,
+    pulls: &[(&str, &str, &str)],
+) -> Vec<Option<bool>> {
+    let told = |(id, wish_type, time): &(&str, &str, &str)| {
+        let is_right_on = |zone| Owner { zone, ..owner }.is_of_the_hour(id, time);
+        if pull_id::is_own(id, owner.game, owner.uid, wish_type, time) {
+            None
+        } else if is_right_on(owner.zone) {
+            Some(false)
+        } else {
+            is_right_on(other).then_some(true)
+        }
+    };
+    pulls
+        .chunk_by(|a, b| a.2 == b.2)
+        .flat_map(|second| {
+            let each: Vec<Option<bool>> = second.iter().map(told).collect();
+            let mut answers = each.iter().flatten();
+            let first = answers.next().copied();
+            // Pulls of two clocks can have the same time by chance. Then each only speaks for itself.
+            let all = first.filter(|first| answers.all(|answer| answer == first));
+            each.into_iter().map(move |answer| answer.or(all))
+        })
+        .collect()
 }
 
 /// What one side says happened in each second, to count how often another side agrees.
@@ -577,26 +634,4 @@ impl<'a> Said<'a> {
                 .get(&(time, wish))
                 .is_some_and(|there| there.iter().any(|other| same_item(other, item)))
     }
-}
-
-/// Of rows from two sources, the ones Wishtory once read from a Paimon.moe file that the other source has too:
-/// `true` for each of them. Takes the rows of one second, with their item; every row stands for one copy at most, so
-/// as many stay as the source with more of them has.
-pub fn second_copies(game: Game, rows: &[(&Pull, &Item, bool)]) -> Vec<bool> {
-    let wish = |pull: &Pull| shared_wish_type(game.as_str(), &pull.gacha_type).to_owned();
-    let mut used = vec![false; rows.len()];
-    rows.iter()
-        .map(|(pull, item, from_paimon)| {
-            if !from_paimon {
-                return false;
-            }
-            let other = rows.iter().enumerate().position(|(at, (p, i, paimon))| {
-                !paimon && !used[at] && wish(p) == wish(pull) && same_item(i, item)
-            });
-            if let Some(at) = other {
-                used[at] = true;
-            }
-            other.is_some()
-        })
-        .collect()
 }
