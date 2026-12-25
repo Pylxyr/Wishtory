@@ -971,7 +971,8 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 eight("301"),
             ]
             .concat(),
-            with_eight(&[id(21, one), unsure("301", 0)]),
+            // Its numbers follow each other, so none of the eight was between them.
+            with_eight(&[id(21, one), unsure("301", 9)]),
         ),
         (
             [

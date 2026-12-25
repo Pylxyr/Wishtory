@@ -394,6 +394,7 @@ fn with_as_few_as_there_were(
             put_together(rows, origins, joined, one_item, most).when_all_are_there()
         }
     });
+    let mut is_open = false;
     for way in &ways {
         let together = way(joined, &[]);
         if together.len() <= TEN {
@@ -402,10 +403,7 @@ fn with_as_few_as_there_were(
             let fewest = new_items.fewest(&as_it_was).min(together.len());
             return (together, fewest);
         }
-    }
-    // There are more than ten rows for ten pulls. What explains it best counts, and only when it says it alone.
-    let mut is_open = false;
-    for way in &ways {
+        // There are more than ten rows for ten pulls. What explains it counts when nothing else does as well.
         let as_it_was = |one_item: &[Pair]| way(joined, one_item);
         let by_the_names = new_items.ten(&as_it_was, &new_items.of_new);
         let by_the_ids = (joined == Joined::WhatIsSpelledAlike)
