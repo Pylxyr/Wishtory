@@ -4,10 +4,12 @@ import { tick } from 'svelte';
  * Whether the last thing somebody did was with a key. Focus that is moved after a click shows no ring, so nobody knows where
  * it went: it must not land on something the next key would press or keep waiting.
  */
-let byKey = true;
-globalThis.addEventListener?.('keydown', () => { byKey = true; }, true);
+let byKey = true, keyAt = -Infinity;
+globalThis.addEventListener?.('keydown', () => { byKey = true; keyAt = performance.now(); }, true);
 globalThis.addEventListener?.('pointerdown', () => { byKey = false; }, true);
 export const lastByKey = (): boolean => byKey;
+/** Whether what happens now is the answer to a key. It is there at once then: nothing moves or fades. What comes a second later is news. */
+export const answersKey = (): boolean => byKey && performance.now() - keyAt < 1000;
 
 /** The field somebody was in last, of each dialog that is open. */
 export const fieldOf = new WeakMap<HTMLDialogElement, HTMLElement>();

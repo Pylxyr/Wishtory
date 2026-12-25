@@ -552,18 +552,72 @@ check('the art leans toward the pointer, comes to rest, and nothing else is work
   await becomes(async () => [...new Set(await leaning(page))], ['0,0']);
 });
 
+/** Changes to a pool of two things, and tells what is on its way and how many pictures there are in the frame in which both have come. */
+const firstFrame = (page, to, how) => page.evaluate(([to, how]) => new Promise((done) => {
+  const tab = document.getElementById(`pool-stage-tab-${to}`);
+  if (how === 'click') tab.click();
+  else { tab.previousElementSibling.focus(); tab.previousElementSibling.dispatchEvent(new KeyboardEvent('keydown', { key: how, bubbles: true, cancelable: true })); }
+  const look = () => {
+    if (document.querySelectorAll('#pool-stage .picture.visible.thing').length < 2) { requestAnimationFrame(look); return; }
+    requestAnimationFrame(() => done({
+      moving: document.getAnimations().filter((one) => one.playState === 'running').map((one) => one.effect.target).filter((what) => how === 'click' || what.closest('#pool-stage')).map((what) => what.className),
+      pictures: document.querySelectorAll('#pool-stage .picture').length
+    }));
+  };
+  look();
+}), [to, how]);
+
+/** Notes which numbers the chosen dial shows, one after the other, with the first and the last frame of each. */
+const noteDial = () => {
+  window.dial = [];
+  const look = (now) => {
+    const lit = [...document.querySelectorAll('#pool-stage .dial[role=img] path.lit')].map((path) => path.getAttribute('d')?.match(/M/g)?.length ?? 0);
+    const sum = lit.reduce((all, one) => all + one, 0), last = window.dial.at(-1);
+    if (last?.lit === sum) last.until = now; else if (lit.length) window.dial.push({ lit: sum, from: now, until: now });
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+};
+check('the dial takes its time for what is new, is quick for another pool, and does what a key says at once', { width: 1360 }, async (page) => {
+  /** How long the dial ran until it showed `to`, in ms, and over how many numbers. */
+  const ran = async (act, to) => {
+    await act();
+    await page.waitForFunction((to) => window.dial.length > 1 && window.dial.at(-1).lit === to && window.dial.at(-1).until - window.dial.at(-1).from > 100, to);
+    return page.evaluate(() => {
+      const all = window.dial;
+      window.dial = all.slice(-1); // the next run begins there
+      return { ms: Math.round(all.at(-1).from - all[0].until), numbers: all.length - 1 };
+    });
+  };
+  const slowly = async (what, act, to) => { const { ms } = await ran(act, to); assert.ok(ms > 420 && ms < 1000, `${what}: ${ms} ms`); };
+  const quickly = async (what, act, to) => { const { ms, numbers } = await ran(act, to); assert.ok(ms > 100 && ms < 400 && numbers > 4, `${what}: ${ms} ms, ${numbers} numbers`); };
+  const atOnce = async (what, act, to) => { const { numbers } = await ran(act, to); assert.equal(numbers, 1, what); };
+  const game = (name) => () => page.getByRole('button', { name }).click(), press = (key) => () => page.keyboard.press(key), choose = (name) => () => pool(page, name).click();
+
+  await page.addInitScript(noteDial);
+  await slowly('when the app opens', () => page.reload(), 61);
+  await quickly('another pool', choose('Weapon'), 33);
+  await atOnce('another pool, by a key', press('ArrowRight'), 45);
+  await atOnce('another game, by a key', press('Control+2'), 78);
+  await slowly('a game that was not open yet', game('Zenless Zone Zero'), 12);
+  await quickly('a game that was', game('Genshin Impact'), 45);
+  await quickly('back to the first pool', choose('Character'), 61);
+  // Pulls that were added are news, also when somebody types while they arrive.
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.keyboard.press('Shift');
+  await page.waitForFunction(() => document.querySelector('#pool-stage .count').innerText !== '61');
+  const added = Number(await page.locator('#pool-stage .count').innerText());
+  await slowly('pulls that were added', () => {}, added);
+});
+
+check('a key changes the pictures at once as well', { width: 1360, pictures: true }, async (page) => {
+  await settled(page);
+  assert.deepEqual(await firstFrame(page, 'weapon', 'ArrowRight'), { moving: [], pictures: 2 });
+});
+
 check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
-  // In the frame in which the next pictures are there, nobody of the last pool is, and nothing is on its way.
-  const [moving, pictures] = await page.evaluate(() => new Promise((done) => {
-    document.getElementById('pool-stage-tab-weapon').click();
-    const look = () => {
-      if (document.querySelectorAll('#pool-stage .picture.visible.thing').length < 2) { requestAnimationFrame(look); return; }
-      requestAnimationFrame(() => done([document.getAnimations().filter((one) => one.playState === 'running').length, document.querySelectorAll('#pool-stage .picture').length]));
-    };
-    look();
-  }));
-  assert.deepEqual({ moving, pictures }, { moving: 0, pictures: 2 });
+  assert.deepEqual(await firstFrame(page, 'weapon', 'click'), { moving: [], pictures: 2 });
   await becomes(() => seen(page), THINGS);
   await page.mouse.move(1300, 800);
   await sleep(300);

@@ -5,6 +5,7 @@
   import { isRound } from '../domain/art-shape';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
+  import { answersKey } from './hand-on';
   import { tip } from './tip.svelte';
 
   interface Props {
@@ -23,7 +24,7 @@
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
-  let arrived = $state('');
+  let arrived = $state(''), atOnce = $state(false);
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
 </script>
 
@@ -31,8 +32,8 @@
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, round: isRound(url) }}
-      onload={() => { pictures.loaded(url); arrived = url; }} onerror={() => pictures.failed(url)} />
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url) }}
+      onload={() => { pictures.loaded(url); arrived = url; atOnce = answersKey(); }} onerror={() => pictures.failed(url)} />
   {/if}
 </span>
 
@@ -46,5 +47,6 @@
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
   img.visible { opacity: 1; }
+  .at-once { transition: none; }
   img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
 </style>

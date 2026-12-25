@@ -14,6 +14,7 @@
   import ArtEmblem from './ArtEmblem.svelte';
   import ArtPrint from './ArtPrint.svelte';
   import { sample } from './halftone';
+  import { answersKey } from './hand-on';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -35,7 +36,7 @@
   const who = $derived(`${game}|${item?.id ?? name}`);
   const wanted = $derived(pictures.best(artUrls(item)));
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
-  let shown = $state.raw<{ url: string; who: string } | null>(null);
+  let shown = $state.raw<{ url: string; who: string; atOnce: boolean } | null>(null);
   /** Whose picture is taking longer than a person should look at the wrong one, or at nothing. */
   let lateFor = $state('');
   const late = $derived(lateFor === who);
@@ -62,6 +63,8 @@
     for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
   }
 
+  /** One picture melts into the next, but not for a key. */
+  const melt = () => ({ duration: motionOn() && !answersKey() ? 200 : 0 });
   /** What is there when the page opens and was seen before does not fade in again. */
   const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
 
@@ -74,7 +77,7 @@
     }
     pictures.loaded(url);
     keep(url);
-    if (img.isConnected && url === wanted) shown = { url, who }; // the place itself can be gone by now
+    if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() }; // the place itself can be gone by now
   }
   /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
   const wantedAgain = (url: string) => (img: HTMLImageElement) => {
@@ -85,13 +88,13 @@
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
   style:--reach={reach === undefined ? null : `${reach * 100}cqw`}>
   {#if bare || (current && artShape(current) === 'small' && !prints[current])}
-    <div class="emblem" transition:fade={{ duration: motionOn() ? 200 : 0 }}>
+    <div class="emblem" transition:fade={melt()}>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known, printed: prints[url] }]}
-      out:fade={{ duration: motionOn() ? 200 : 0 }}>
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}
+      out:fade={melt()}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
       <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
         onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />

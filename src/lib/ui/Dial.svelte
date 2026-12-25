@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** The accounts whose dials were on screen since the app was opened. */
+  const seen = new Set<string>();
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { cubicOut } from 'svelte/easing';
@@ -6,8 +11,10 @@
   import { dialTicks, dialWords } from '../domain/dial';
   import { rankLabel } from '../domain/games';
   import { motionOn } from '../motion/preference';
+  import { accountKey } from '../state/prefs.svelte';
   import { session } from '../state/session.svelte';
   import { dialMarks, MARKS } from './dial-shapes';
+  import { answersKey } from './hand-on';
 
   interface Props {
     /** Whose counter it is, for a screen reader: "Character Event Wish". */
@@ -27,12 +34,24 @@
   }
   let { label, rates, pity, atLeast = false, fours = [], saved = 0, game = session.game }: Props = $props();
 
-  // The number is there at once; the ticks run up to it from wherever they were.
-  const fill = new Tween(untrack(() => (motionOn() ? 0 : pity ?? 0)), { easing: cubicOut });
-  $effect(() => { void fill.set(pity ?? 0, { duration: motionOn() ? 700 : 0 }); });
+  // The number is there at once; the ticks run to it from wherever they were. They take their time where that is news: for pulls that
+  // were added, and when an account is seen for the first time. For another pool they are quick, and for a key they are there.
+  const NEWS = 700, OTHER = 300;
+  const count = $derived(pity ?? 0); // the same answer a second time is no news
+  const account = $derived(session.account ? accountKey(session.account) : game), whose = $derived(`${account}|${label}`);
+  const first = untrack(() => !seen.has(account));
+  let before = '';
+  function pace(): number {
+    const same = whose === before, begins = !before && first;
+    before = whose;
+    seen.add(account);
+    return !motionOn() || (!same && answersKey()) ? 0 : same || begins ? NEWS : OTHER;
+  }
+  const fill = new Tween(untrack(() => (motionOn() ? 0 : count)), { easing: cubicOut });
+  $effect(() => { void fill.set(count, { duration: pace() }); });
   const spent = $derived(Math.round(fill.current));
   const reach = new Tween(untrack(() => (motionOn() ? 0 : saved)), { easing: cubicOut });
-  $effect(() => { void reach.set(Math.min(saved, rates.length), { duration: motionOn() ? 300 : 0 }); });
+  $effect(() => { void reach.set(Math.min(saved, rates.length), { duration: motionOn() && !answersKey() ? OTHER : 0 }); });
 
   const marks = $derived(dialMarks(game, dialTicks(rates, pity === null ? null : spent, fours, Math.round(reach.current))));
   const words = $derived(dialWords(rates, pity, { fours, atLeast, four: rankLabel(game, 4) }));
