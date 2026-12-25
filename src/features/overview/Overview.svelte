@@ -115,6 +115,8 @@
   @container page (width < 44rem) { .strip { --size: 2rem; --tab-padding: var(--space-1) 0.375rem; } }
   .chosen, section { flex: var(--room) 1 0; min-width: 0; min-height: 0; }
   .upright { flex-direction: column; }
+  /* What `heightOf` counts on, whatever the stage under it leaves of the height: the dial under the art, and a line for every banner. */
+  .upright .chosen { --under: 1; --lines: 1; }
   @container page (width < 46rem) and (height < 80rem) {
     .stages { height: auto; min-height: 100%; }
     .chosen { display: grid; grid-template-columns: minmax(0, 1fr); min-height: auto; }

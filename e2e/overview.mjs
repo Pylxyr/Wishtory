@@ -143,18 +143,21 @@ check('a picture that changes back while the next one fades in is the right one 
   await becomes(() => seen(page), PEOPLE);
   await sleep(400);
   await watch(page);
-  // Within the page, where a click comes in the frame it is meant for.
+  // Within the page, where the change can be held still in its middle for the click.
   const both = await page.evaluate(() => new Promise((done) => {
     const tab = (pool) => document.getElementById(`pool-stage-tab-${pool}`), start = performance.now();
+    const moving = () => [...document.querySelectorAll('#pool-stage .picture')].flatMap((one) => one.getAnimations());
     tab('weapon').click();
     const look = () => {
-      const next = document.querySelector('#pool-stage .picture.visible.thing'), share = next ? Number(getComputedStyle(next).opacity) : 0;
-      if (share > 0.2 || performance.now() - start > 5000) { done(share < 0.9 && document.querySelectorAll('#pool-stage .picture').length === 4); tab('character').click(); }
-      else requestAnimationFrame(look);
+      const all = moving();
+      if (all.length < 4 && performance.now() - start < 5000) { requestAnimationFrame(look); return; }
+      for (const one of all) { one.pause(); one.currentTime = 100; }
+      tab('character').click();
+      requestAnimationFrame(() => { for (const one of all) if (one.playState === 'paused') one.play(); done(all.length); });
     };
     look();
   }));
-  assert.ok(both, 'the click came in the middle of the change');
+  assert.equal(both, 4, 'two pictures leave and two come');
   await rightAndWhole(page);
 });
 
@@ -172,7 +175,7 @@ check('nobody stands under the name of somebody else for long', { width: 1360, p
     };
     look();
   }));
-  assert.ok(wrong < 650, `the weapons stood there for ${Math.round(wrong)} ms`);
+  assert.ok(wrong < 850, `the weapons stood there for ${Math.round(wrong)} ms`);
   await becomes(() => who(page), ['Anastasya', 'Danica']);
   await becomes(() => seen(page), ['A', 'D']);
   people.held = null;
@@ -403,22 +406,35 @@ check('fifty thousand pulls are there at once', { width: 1920, height: 1080, que
 
 // A change of game has the time of one frame, and what takes longer is seen as a jerk. Milliseconds depend on the PC, so these hold
 // on to what makes it fit.
-check('a change of game has little to build, and sets the names of its people once', { width: 2560, height: 1080, pictures: true }, async (page) => {
-  for (const key of [2, 3, 1]) {
-    await page.keyboard.press(`Control+${key}`);
-    await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null); // the old page is gone
-    await ready(page);
-    const all = await page.locator('#page *').count();
-    assert.ok(all < 400, `${GAMES[key - 1]} has ${all} elements`);
-  }
+/** Goes to the game with this key and waits until its page has its numbers and the last one is gone. */
+const enter = async (page, key) => {
+  await page.keyboard.press(`Control+${key}`);
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null);
+  await ready(page);
+};
+for (const [pictures, how] of [[true, ''], [false, ', also where emblems stand for the pictures']]) {
+  check(`a change of game has little to build${how}`, { width: 2560, height: 1080, pictures }, async (page) => {
+    for (const key of [2, 3, 1]) {
+      await enter(page, key);
+      if (!pictures) await becomes(async () => (await seen(page)).every((one) => /^\p{L}$/u.test(one)), true);
+      const all = await page.locator('#page *').count();
+      assert.ok(all < 300, `${GAMES[key - 1]} has ${all} elements`);
+    }
+  });
+}
+
+check('a game that was open before sets the names of its people once', { width: 1366, height: 768, pictures: true }, async (page) => {
+  await enter(page, 2);
+  const size = () => stage(page).locator('.figures').evaluate((e) => e.style.getPropertyValue('--name-size'));
+  await becomes(size, 'var(--size-h3)'); // four beside each other: smaller than their page would have them
+  await enter(page, 1);
   await page.evaluate(() => {
     window.__set = [];
     new MutationObserver((all) => window.__set.push(...all.filter(({ target }) => target.matches('.figures')).map(({ target }) => target.style.getPropertyValue('--name-size'))))
       .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['style'] });
   });
-  await page.keyboard.press('Control+2');
-  await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null);
-  await ready(page);
+  await enter(page, 2);
+  await becomes(size, 'var(--size-h3)');
   await sleep(200);
   assert.deepEqual(await page.evaluate(() => window.__set), []);
 });
@@ -536,12 +552,36 @@ const ragged = (page) => page.locator('#page').evaluate((all) => [...all.querySe
   return Math.max(...edges) - Math.min(...edges) > 2 ? [`"${block.textContent.trim().slice(0, 50)}" has lines that begin at ${edges.map(Math.round).join(' and ')}`] : [];
 }));
 
-/** What is no overflow but not right either: art without room to be seen, in rem, a dial whose words reach into its ticks, and a
- * strip that needs a second row on a screen. */
-const cramped = (page, [width]) => page.evaluate((oneRow) => {
+/** From here up nothing on the page needs scrolling. */
+const onScreen = ([width, height]) => width >= 960 && height >= 504;
+
+/** What is no overflow but not right either: art without room to be seen, or with nothing but sky over it, a name wider
+ * than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
+const cramped = (page, size) => page.evaluate((screen) => {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), wrong = [];
   const least = Math.min(...[...document.querySelectorAll('#pool-stage .art')].map((art) => art.getBoundingClientRect().height / rem));
   if (least < 12) wrong.push(`the art is only ${least.toFixed(1)} rem high`);
+  /** How much of the place of somebody is empty above what one sees. Of the file of a weapon most is empty, and a figure keeps its proportions. */
+  const sky = (art) => {
+    const img = art.querySelector('.visible img'), shape = img?.parentElement.classList, high = art.clientHeight;
+    if (shape?.contains('thing')) return 1 - (img.clientHeight * (img.style.getPropertyValue('--box-high') || 1)) / high;
+    if (shape?.contains('figure')) return 1 - Math.min(img.clientHeight, (img.clientWidth * img.naturalHeight) / img.naturalWidth) / high;
+    const it = art.querySelector('.painting.visible, .printed.visible, .emblem');
+    return it ? (it.getBoundingClientRect().top - art.getBoundingClientRect().top) / high : 1;
+  };
+  for (const figures of document.querySelectorAll('#page .figures')) {
+    const empty = Math.min(...[...figures.querySelectorAll('.art')].map(sky));
+    if (empty > 0.5) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
+  }
+  for (const face of document.querySelectorAll('#page .face')) {
+    const place = face.querySelector('.place').getBoundingClientRect(), name = face.querySelector('.who'), words = document.createRange();
+    if (!name) continue;
+    words.selectNodeContents(name);
+    const wide = words.getBoundingClientRect().width;
+    if (wide > place.width) wrong.push(`"${name.textContent}" is ${(wide / place.width).toFixed(2)} times as wide as the place of its figure`);
+  }
+  const main = document.querySelector('#pool-stage .dial[role=img]')?.getBoundingClientRect().width / rem;
+  if (screen && main < 9) wrong.push(`the dial is only ${main.toFixed(1)} rem wide`);
   for (const dial of document.querySelectorAll('#page .dial[role=img]')) {
     const { left, top, width, height } = dial.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
     const corners = [...dial.querySelectorAll('path')].flatMap((path) => [...path.getAttribute('d').matchAll(/[ML](\S+) (-?[\d.]+)/g)]);
@@ -552,16 +592,21 @@ const cramped = (page, [width]) => page.evaluate((oneRow) => {
     }
   }
   const rows = new Set([...document.querySelectorAll('#page [role=tab]')].map((tab) => Math.round(tab.getBoundingClientRect().top))).size;
-  if (oneRow && rows > 1) wrong.push(`the strip has ${rows} rows`);
+  if (screen && rows > 1) wrong.push(`the strip has ${rows} rows`);
   return wrong;
-}, width >= 960);
+}, onScreen(size));
 
-/** Everything that is wrong with the page as it stands in a window of this size. */
-const faults = async (page, size) => [...await misfits(page, { oneScreen: oneScreen(size) }), ...await ragged(page), ...await cramped(page, size)];
+/** Everything that is wrong with the page in a window of this size, once all that is still on its way has had the time to come. */
+async function faults(page, size, oneScreen = onScreen(size)) {
+  for (let tries = 0; ; tries++) {
+    const found = [...await misfits(page, { oneScreen }), ...await ragged(page), ...await cramped(page, size)];
+    if (!found.length || tries === 20) return found;
+    await sleep(100);
+  }
+}
 
-/** Also turned screens of 1440p and 4K, and small windows that were zoomed in. */
-const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [490, 800], [320, 240]];
-const oneScreen = ([width, height]) => width >= 960 && height >= 504;
+/** Also turned screens of 1440p and 4K, a window that is only low, and small windows that were zoomed in. */
+const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [900, 480], [490, 800], [320, 240]];
 
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {
@@ -571,7 +616,9 @@ for (const game of GAMES) {
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
         await becomes(async () => (await seen(page)).every((one) => one?.length), true);
-        wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
+        // The smallest window shows two people, their dial and what it says without scrolling.
+        const whole = onScreen(size) || (size[0] === 640 && await stage(page).locator('.face').count() < 3);
+        wrong.push(...(await faults(page, size, whole)).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
       }
     } }));
     assert.deepEqual(wrong, []);

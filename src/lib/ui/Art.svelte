@@ -136,11 +136,11 @@
     translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
   }
 
-  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. Both stand on the
-     ground as well: in a high place a picture in the middle would leave its name far below. */
-  .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
-  .emblem { position: absolute; inset: auto 0 0; margin: 0 auto; width: var(--emblem); aspect-ratio: 1; }
-  .small img { inset: auto 0 calc(var(--emblem) * 0.19); margin: 0 auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. Both stand in the middle
+     of the height that a figure would fill: at its feet they would leave the stage empty above them. */
+  .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); --ground: calc((min(100cqh, var(--stretch, 1.8) * 100cqw) - var(--emblem)) / 2); }
+  .emblem { position: absolute; inset: auto 0 var(--ground); margin: 0 auto; width: var(--emblem); aspect-ratio: 1; }
+  .small img { inset: auto 0 calc(var(--ground) + var(--emblem) * 0.19); margin: 0 auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
   /* In front of its own print it needs no more than twice the size of the file, and is sharp. */
   .printed img { bottom: 0; width: clamp(min(62cqw, 62cqh, 9rem), min(46cqw, 42cqh), max(15rem, 290px)); }
   /* Some of Genshin's icons are cut off square in the file, so the ring of the emblem holds them. */
