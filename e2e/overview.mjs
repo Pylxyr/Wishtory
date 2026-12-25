@@ -62,8 +62,8 @@ check('the line under the last ones says what their marks mean, and only those t
     return { drawn: of('.row'), explained: of('.note'), says: [...last.querySelectorAll('.note > p:first-child, .mark')].map((one) => one.innerText).join(' ') };
   });
   for (const [game, name, says] of [
-    ['Genshin Impact', 'Character', 'Pulls each one took: lost 50/50, guaranteed'], ['Genshin Impact', 'Weapon', 'Pulls each one took: won 75/25'],
-    ['Genshin Impact', 'Standard', 'The ones before it, newest first'], ['Honkai: Star Rail', 'Character', 'Pulls each one took: won 50/50, lost, guaranteed']
+    ['Genshin Impact', 'Character', 'Pulls each took: lost 50/50, guaranteed'], ['Genshin Impact', 'Weapon', 'Pulls each took: won 75/25'],
+    ['Genshin Impact', 'Standard', 'The ones before it, newest first'], ['Honkai: Star Rail', 'Character', 'Pulls each took: won 50/50, lost, guaranteed']
   ]) {
     await page.getByRole('button', { name: game }).click();
     await pool(page, name).click();
@@ -114,7 +114,7 @@ check('at the start nobody stands on the stage who has to leave it again', { wid
   requestAnimationFrame(look);
 } }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
-  const note = 'Pulls each one took: lost 50/50, guaranteed';
+  const note = 'Pulls each took: lost 50/50, guaranteed';
   assert.deepEqual(await page.evaluate(() => window.__told), [note, `Anastasya,Danica | ${note}`]);
 });
 
@@ -282,11 +282,13 @@ check('a banner that ends while the page is open leaves the stage, and the next 
   }
 }, async (page) => {
   assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
+  const places = () => strip(page).getByRole('tab').evaluateAll((all) => all.map((tab) => [tab.offsetLeft, tab.offsetWidth].join())), before = await places();
   await says(page, /^under a minute left|^1 m left|^0 m left/);
   await says(page, /^Next comes .*, in under a minute$/);
   await becomes(async () => (await who(page)).length, 1); // the one who follows
   await says(page, 'Follows');
   await pool(page, 'Character').getByText('No banner now').waitFor();
+  assert.deepEqual(await places(), before, 'no tab moves away from the pointer');
   await says(page, 'Your last 5★ here, after 67 pulls');
   await says(page, 'The ones before it:');
   await saysNot(page, / left$/m);
@@ -644,6 +646,59 @@ check('a key changes the pictures at once as well', { width: 1360, pictures: tru
   assert.deepEqual(await firstFrame(page, 'weapon', 'ArrowRight'), { moving: [], pictures: 2 });
 });
 
+/** Where something stands and how large it is, without what a transform does to it: "120,84,309,64". */
+const NOTE_PLACES = () => {
+  window.placeOf = (one) => {
+    let x = 0, y = 0;
+    for (let at = one; at; at = at.offsetParent) { x += at.offsetLeft; y += at.offsetTop; }
+    return [x, y, one.offsetWidth, one.offsetHeight].join();
+  };
+  // Of every tab of the strip each place it has had, and of the dial where its outline stood and where it stands itself.
+  const places = window.places = { tabs: {}, outline: '', dial: '' };
+  const look = () => {
+    for (const tab of document.querySelectorAll('#page [role=tab]')) {
+      const place = window.placeOf(tab), all = places.tabs[tab.innerText.split('\n').find((line) => /[a-z]/.test(line))] ??= [];
+      if (all.at(-1) !== place) all.push(place);
+    }
+    const outline = document.querySelector('#pool-stage .ring'), dial = document.querySelector('#pool-stage .dial[role=img]');
+    if (outline) places.outline = window.placeOf(outline);
+    if (dial) places.dial = window.placeOf(dial);
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+};
+/** Tabs that have moved, with every place they had. */
+const moved = async (page) => Object.entries((await page.evaluate(() => window.places)).tabs).filter(([, all]) => all.length !== 1);
+
+for (const [width, height] of [[1440, 900], [960, 1008]]) {
+  for (const game of GAMES) check(`what comes late moves nothing of ${game} in ${width} by ${height}`, {
+    width, height, query: '?slow=1', ...at(game), pictures: async () => { await sleep(300); return true; }, mock: NOTE_PLACES
+  }, async (page) => {
+    await ready(page);
+    await settled(page);
+    assert.deepEqual(await moved(page), []);
+    const { outline, dial } = await page.evaluate(() => window.places);
+    assert.equal(dial, outline, 'the dial stands where its outline stood');
+  });
+
+}
+for (const [width, height] of [[1366, 768], [1440, 900], [960, 1008]]) {
+  check(`the dial and the pulls saved stay where they are when the pool changes, in ${width} by ${height}`, { width, height, still: true, mock: NOTE_PLACES }, async (page) => {
+    for (const game of ['Genshin Impact', 'Honkai: Star Rail', 'Zenless Zone Zero']) {
+      await page.getByRole('button', { name: game }).click();
+      await page.getByRole('tablist', { name: `Banners of ${game}` }).waitFor();
+      await ready(page);
+      const places = [];
+      for (const tab of await strip(page).getByRole('tab').all()) {
+        await tab.click();
+        await becomes(() => tab.getAttribute('aria-selected'), 'true');
+        places.push(await page.evaluate(() => ['.dial[role=img]', '.saved'].map((what) => window.placeOf(document.querySelector(`#pool-stage ${what}`))).map((place) => place.split(',').slice(0, 3).join()).join(' ')));
+      }
+      assert.equal(new Set(places).size, 1, `${game}: ${places.join(' | ')}`);
+    }
+  });
+}
+
 check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
   assert.deepEqual(await firstFrame(page, 'weapon', 'click'), { moving: [], pictures: 2 });
@@ -729,10 +784,12 @@ async function settled(page) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
 }
 
+/** What a tab of the strip leaves out where it has no room: who is on stands on the stage as well, and the time beside something that tells more. */
+const SPARE = '.strip :is(.when, .faces)';
 /** Everything that is wrong with the page in a window of this size. */
 async function faults(page, size, oneScreen = onScreen(size)) {
   await settled(page);
-  return [...await misfits(page, { oneScreen }), ...await ragged(page), ...await cramped(page, size)];
+  return [...await misfits(page, { oneScreen, spare: SPARE }), ...await ragged(page), ...await cramped(page, size)];
 }
 
 /** Also turned screens of 1440p and 4K, and small or low windows that were zoomed in. */
@@ -741,7 +798,7 @@ const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [853, 360], [490, 800], [
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, pictures: true, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, spare: SPARE, pictures: true, act: async (page, size) => {
       const tabs = strip(page).getByRole('tab');
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
@@ -765,7 +822,7 @@ const STATES = [
 for (const [name, options] of STATES) {
   later(`${name}: fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, spare: SPARE, pictures: true, ...options, act: async (page, size) => {
       wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);

@@ -20,33 +20,40 @@
   const when = $derived(stage.ends !== null ? timeLeft(stage.ends - clock.now) : alwaysOpen(stage.pool) ? 'Always open' : catalog.running ? 'No banner now' : null);
 </script>
 
-{#if pity}<MiniDial {...counterOf(pity)} hard={pity.hard_pity} soft={pity.soft_pity} />
-{:else if loading}<span class="dial"><Skeleton height="100%" /></span>{/if}
-<span class="words">
-  <b>{shortPool(label)}</b>
-  <span class="facts">
-    {#if words}<span class={words.tone || 'plain'}>{words.short}</span>{/if}
-    {#if when}<span class={['when', { also: words, always: alwaysOpen(stage.pool) }]}>{when}</span>{/if}
+<span class={['pool', { fixed: alwaysOpen(stage.pool) }]}>
+  <span class="known">
+    {#if pity}<MiniDial {...counterOf(pity)} hard={pity.hard_pity} soft={pity.soft_pity} />
+    {:else if loading}<span class="dial"><Skeleton height="100%" /></span>{/if}
+    <span class="words">
+      <b>{shortPool(label)}</b>
+      <span class="facts">
+        {#if words}<span class={words.tone || 'plain'}>{words.short}</span>{/if}
+        {#if when}<span class="when">{when}</span>{/if}
+      </span>
+    </span>
   </span>
+  {#if stage.featured.length}
+    <span class="faces">
+      {#each stage.featured as { id } (id)}<ItemIcon {id} name={nameOf(id)} rank={5} size={2} alone />{/each}
+    </span>
+  {/if}
 </span>
-{#if stage.featured.length}
-  <span class="faces">
-    {#each stage.featured as { id } (id)}<ItemIcon {id} name={nameOf(id)} rank={5} size={2} alone />{/each}
-  </span>
-{/if}
 
 <style>
+  /* A tab is as wide as its place in the strip, whatever comes to stand in it (see `.strip` in `Overview`): nobody clicks on a tab
+     that moves away. What finds no room goes to a second line, and that one is not shown: the faces first, which stand on the stage
+     as well, then the time where something else tells how it is with the pool. Nothing is ever shown in part. */
+  .pool { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 1rem var(--tab-inner, var(--space-3)); min-width: 0; height: max(var(--size, 3rem), 2.5rem); overflow: clip; }
+  .known { display: flex; align-items: center; gap: inherit; height: 100%; }
   .dial { flex: none; width: var(--size, 3rem); height: var(--size, 3rem); border-radius: 50%; overflow: hidden; }
-  .words { display: grid; gap: 0.125rem; color: var(--text); line-height: 1.25; }
-  .facts { display: flex; flex-wrap: wrap; column-gap: var(--space-3); font-size: var(--size-small); }
+  .words { display: grid; gap: 0.125rem; color: var(--text); line-height: 1.25; white-space: nowrap; }
+  .facts { display: flex; flex-wrap: wrap; gap: 1rem var(--space-3); height: 1.25em; overflow: clip; font-size: var(--size-small); }
   .gold { font-weight: 600; }
   .when { color: var(--muted); }
-  /* The strip is one row in every window from 960 wide. In less room it gives up the faces first, which stand on the stage as
-     well, then the time where something else tells how it is with the pool. Six pools need more room than four. */
   .faces { display: flex; gap: var(--space-1); }
+  /* All pools show their faces or none does, and six pools need more room than four. */
   @container page (width < 70rem) { .faces { display: none; } }
   @container page (width < 100rem) { :global(.many) .faces { display: none; } }
-  @container page (width < 44rem) { b { font-size: var(--size-small); } .also { display: none; } }
-  @container page (width < 68rem) { :global(.many) .also { display: none; } }
-  @container page (width < 56rem) { :global(.many) .always { display: none; } }
+  @container page (width < 56rem) { :global(.many) .fixed .when { display: none; } }
+  @container page (width < 44rem) { b { font-size: var(--size-small); } }
 </style>

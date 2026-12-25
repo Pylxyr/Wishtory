@@ -4,7 +4,6 @@
   import type { Snippet } from 'svelte';
   import type { PoolPity } from '../../lib/backend/types.gen';
   import type { Stage } from '../../lib/domain/stage';
-  import { Skeleton } from '../../lib/ui';
   import Figures from './Figures.svelte';
   import Numbers from './Numbers.svelte';
 
@@ -26,9 +25,7 @@
 {#snippet title()}<h2><button type="button" onclick={aside?.choose}><span>{aside?.title}</span></button></h2>{/snippet}
 {#snippet numbers()}
   {#if instead}{@render instead()}
-  {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
-  {:else if loading}
-    <div class="wait"><div class="ring"><Skeleton ring /></div><Skeleton height={1.5} width={12} /><Skeleton width={8} />{@render (aside && title)?.()}</div>
+  {:else if pity || loading}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
   {:else if aside}<div class="named">{@render title()}</div>{/if}
 {/snippet}
 
@@ -58,8 +55,6 @@
   .aside .inside > :global(:first-child) { order: 1; }
   .instead .inside { --least: min(40cqw, 22rem); }
   .alone .inside { grid-template-columns: minmax(0, 1fr); }
-  .wait { display: grid; align-content: center; justify-items: center; gap: var(--space-3); }
-  .ring { width: min(var(--dial), 100%); margin-bottom: var(--space-4); }
   /* Where a narrow window has no height for all of this, the stage is as high as what stands on it, and at least fills the window.
      Its dial takes the height of the window that the words leave. */
   @container page (width < 46rem) and (height < 80rem) {

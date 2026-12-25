@@ -7,32 +7,35 @@
   import { inSoftPity } from '../../lib/domain/pity';
   import { planNotes } from '../../lib/domain/plan';
   import { accountKey, library, prefs, session } from '../../lib/state';
-  import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
+  import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved, Skeleton } from '../../lib/ui';
   import { nameOf } from './names';
   import { chanceWords, fourWords, markWords, missingWords, softPityWords, sureWords } from './words';
 
-  interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
+  interface Props { /** null while it is loading. */ pool: PoolPity | null; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
   let { pool, fours, lastShown, title }: Props = $props();
 
   const star = $derived(session.info.r5);
   /** What cannot be known is said in whole sentences. */
-  const unsure = $derived(pool.featured_odds !== null && pool.guaranteed === null);
-  const soft = $derived(softPityWords(pool)), missing = $derived(missingWords(pool)), four = $derived(fourWords(session.game, pool));
+  const unsure = $derived(pool !== null && pool.featured_odds !== null && pool.guaranteed === null);
+  const soft = $derived(pool && softPityWords(pool)), missing = $derived(pool && missingWords(pool)), four = $derived(pool && fourWords(session.game, pool));
   const saved = $derived(session.account ? prefs.pullsToSpend[accountKey(session.account)] ?? null : null);
-  const plan = $derived(title ? null : library.plan(pool.pool, 1));
+  const plan = $derived(title || !pool ? null : library.plan(pool.pool, 1));
   const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
   const notes = $derived(plan ? planNotes(session.game, plan) : []);
-  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5)), marks = $derived(markWords(last, pool.featured_odds));
+  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool?.recent_fives.slice(skip, skip + 5) ?? []), marks = $derived(pool ? markWords(last, pool.featured_odds) : []);
 </script>
 
-<div class={['numbers', { gap: missing, prose: missing || unsure }]}>
-  <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} saved={title ? 0 : saved ?? 0} /></div></div>
+<!-- While it is loading the outline stands where the dial and its words will be. -->
+<div class={['numbers', { aside: title, gap: missing, prose: missing || unsure }]}>
+  <div class="dial"><div>{#if !pool}<div class="ring"><Skeleton ring /></div>{:else}<Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} saved={title ? 0 : saved ?? 0} />{/if}</div></div>
   <div class="words">
     <div class="says">
       {@render title?.()}
+      {#if !pool}<Skeleton height={1.5} width={12} /><Skeleton width={8} />{:else}
       {#if pool.featured_odds !== null}<p class={['headline', { gold: pool.guaranteed }]}><Guarantee {pool} /></p>{/if}
       {#if soft}<p class={[pool.featured_odds === null ? 'headline' : 'soft', { gold: inSoftPity(pool) }]}>{soft}</p>{/if}
       {#if missing}<p class="muted small">{missing} <button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button></p>{/if}
+      {/if}
     </div>
     {#if !title}
       <div class="saved">
@@ -43,69 +46,72 @@
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
         </p><p class="sure muted small">{plan ? sureWords(plan, saved) : '\u00a0'}</p></div>
       </div>
-      {#if last.length}
+      {#if pool && last.length}
         <div class="last">
           <ul class="row">{#each last as item, i (pool.five_stars - skip - i)}<li><ItemPity {item} odds={pool.featured_odds} size={2.5} /></li>{/each}</ul>
           <div class="note key">
-            <p>{lastShown ? 'The ones before it' : 'Pulls each one took'}{marks.length ? ':' : ', newest first'}</p>
+            <p>{lastShown ? 'The ones before it' : 'Pulls each took'}{marks.length ? ':' : ', newest first'}</p>
             {#if marks.length}<p class="marks">{#each marks as { mark, tone, text }, i (mark)}<span class="mark"><span class={tone || 'plain'}><Icon name={mark} size={0.75} /></span>{text}{i < marks.length - 1 ? ',' : ''}</span>{/each}</p>{/if}
           </div>
         </div>
-      {:else if !pool.five_stars}<p class="last muted small">No {star} from here is saved yet.</p>{/if}
-      {#if four || fours.length}
-        <div class="fours">
-          {#if four}<span class="small">{four}</span>{/if}
-          {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id, 4)} rank={4} size={2} alone />{/each}</span>{/if}
-        </div>
-      {/if}
+      {:else}<p class="last muted small">{pool && !pool.five_stars ? `No ${star} from here is saved yet.` : ''}</p>{/if}
+      <div class="fours">
+        {#if four}<span class="small">{four}</span>{/if}
+        {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id, 4)} rank={4} size={2} alone />{/each}</span>{/if}
+      </div>
     {/if}
   </div>
 </div>
 
 <style>
-  .numbers { display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
+  /* Every pool has the room that most of them need, so the dial and the field stay where they are when another one comes. */
+  .numbers { --headline: var(--size-h2); --soft: 1rem; --last: 5.15rem; --wide: minmax(0, 20.5rem); display: grid; grid-template-rows: minmax(0, var(--dial)) auto; align-content: center; gap: var(--space-4); min-width: 0; min-height: 0; height: 100%; }
   /* The dial takes the height its words leave, up to the size it has on this stage. */
   .dial { container-type: size; display: grid; place-items: center; }
   .dial > div { width: min(100cqw, 100cqh); }
   .words { display: grid; justify-items: center; gap: var(--space-4); --control-height: var(--control-height-small); }
-  .says { display: grid; justify-items: center; gap: var(--space-1); }
+  .says { display: grid; align-content: center; justify-items: center; gap: var(--space-1); min-height: calc(1.25 * var(--headline) + var(--space-1) + 1.5 * var(--soft)); }
+  .aside { --wide: auto; }
+  .aside .says { min-height: 0; }
   .says p :global(button) { position: relative; z-index: 2; } /* above the stage, which is a button as a whole when it stands aside */
   /* Sentences begin at one edge, all of them together under the middle of the dial. */
   .prose .words { justify-self: center; max-width: 23rem; }
   .prose .headline { text-wrap: balance; }
   .prose :is(.words, .says, .last) { justify-items: start; }
   .prose :is(.fours, .key, .marks) { justify-content: start; }
-  .headline { font-size: var(--size-h2); line-height: 1.25; }
+  .headline { font-size: var(--headline); line-height: 1.25; }
+  .soft { font-size: var(--soft); }
   .headline.gold { font-weight: 600; }
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
   .saved { display: grid; gap: var(--space-1); }
   .chance b { font-size: var(--size-h3); }
   .reason { display: block; }
   .reason + .reason { margin-top: var(--space-2); }
-  .last { display: grid; justify-items: center; gap: var(--space-1); }
+  .last { display: grid; align-content: start; justify-items: center; gap: var(--space-1); min-height: var(--last); }
   /* What the numbers are, and what their marks are: under each other where there is no room beside. */
   .key, .marks { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 0.375rem; }
   .mark { display: flex; align-items: center; gap: 0.125rem; white-space: nowrap; }
   .mark > span { display: flex; }
   .plain { color: var(--text); }
   .row { display: flex; justify-content: center; gap: var(--space-3); }
-  .fours { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
+  .fours { min-height: 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
   .fours .row { gap: var(--space-1); }
 
   /* Captions go first where it is low. */
   @container stage (height < 48rem) { .fours { display: none; } }
   @container stage (height < 40rem) { .sure { display: none; } }
+  @container stage (width < 68.5rem) { .numbers { --last: 6.2rem; } } /* the marks need a line of their own there */
+  @container style(--under: 1) { .numbers { --last: 5.15rem; } }
   @container stage (height < 35rem) {
+    .numbers { --headline: var(--size-h3); --soft: var(--size-small); --last: 3.85rem; }
     .numbers, .words { gap: var(--space-2); }
-    .headline { font-size: var(--size-h3); }
-    .soft { font-size: var(--size-small); }
     .chance b { font-size: var(--size-body); }
     .last .note { display: none; }
   }
   @container stage (height < 27rem) { .of, .gap .last { display: none; } }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container style(--under: 1) {
-    .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
+    .numbers { grid-template: auto / minmax(0, var(--dial)) var(--wide); justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
     .row, .fours, .key, .marks { justify-content: start; }

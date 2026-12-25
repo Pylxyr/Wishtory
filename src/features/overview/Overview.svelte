@@ -96,6 +96,10 @@
 
 <style>
   .overview { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); height: 100%; }
+  /* The pools share the strip evenly, before anything is known of them but their names. One that is always open has neither a
+     rate-up nor a time, so it takes no more than it needs. */
+  .strip :global([role=tab]) { flex: 1 1 0; min-width: min-content; max-width: 27rem; }
+  .strip :global([role=tab]:has(.fixed)) { flex: none; }
   /* Closer together where the window is narrow, or so low that every line counts. */
   @container page (width < 56rem) or (height < 36rem) { .overview { gap: var(--space-2); } .strip { --size: 2.25rem; --tab-inner: var(--space-2); --tab-padding: var(--space-1) var(--space-2); } }
   @container page (width < 86rem) { .many { --size: 2.25rem; --tab-padding: var(--space-1) 0.375rem; } }
