@@ -1,4 +1,6 @@
 import { tick } from 'svelte';
+import { expoOut, linear } from 'svelte/easing';
+import type { TransitionConfig } from 'svelte/transition';
 import { motionOn } from '../motion/preference';
 import { answersKey } from './hand-on';
 
@@ -9,6 +11,11 @@ export const beginnings = new WeakMap<Element, () => void>();
 const MELT = 200;
 /** Nothing that melts now: not when nothing may move, and not for a key. */
 export const melts = (): number => (motionOn() && !answersKey() ? MELT : 0);
+/** What comes is there quickly, along `--ease-out`, and what leaves goes evenly: together they cover their place all the time. */
+export const COMES = 'cubic-bezier(0.16, 1, 0.3, 1)';
+/** The same for what Svelte puts there and takes away. It turns round where it is. */
+export const melt = (_: Element) => (now?: { direction: 'in' | 'out' }): TransitionConfig =>
+  ({ duration: melts(), easing: now?.direction === 'out' ? linear : expoOut, css: (t) => `opacity: ${t}` });
 
 interface Left { art: HTMLElement; box: DOMRect; copy: HTMLElement; parts: { part: HTMLElement; strength: number }[] }
 

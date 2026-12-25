@@ -50,8 +50,8 @@
   .five { border-color: var(--gold); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
-  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
-  img.visible { opacity: 1; }
-  .at-once { transition: none; }
+  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+  img.visible { opacity: 1; transition: opacity var(--quick) var(--ease-out); } /* one that is not wanted any more is gone at once */
+  img.at-once { transition: none; }
   img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
 </style>

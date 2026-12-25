@@ -69,7 +69,7 @@
     display: grid; grid-template: minmax(var(--art, 0px), 1fr) repeat(3, auto) / repeat(var(--faces), minmax(0, 1fr)); height: 100%; min-width: 0;
   }
   .face { display: grid; grid-row: 1 / span 2; grid-template-rows: subgrid; min-width: 0; }
-  .waiting { animation: appear var(--calm) 800ms backwards; }
+  .waiting { animation: appear var(--calm) var(--ease-out) 800ms backwards; }
   @keyframes appear { from { opacity: 0; } }
   /* The art leans toward the pointer, at most six pixels, and does not step on its name then. */
   .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); }

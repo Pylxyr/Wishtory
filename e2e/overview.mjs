@@ -875,6 +875,37 @@ for (const [width, height] of [[1100, 760], [1366, 768], [1440, 900], [960, 1008
   });
 }
 
+/** Notes everything that moves on the page: what of it, whether it comes or leaves, how long that takes, and whether it is quick at once. */
+const NOTE_MOVES = () => {
+  const moves = window.moves = new Set();
+  const look = () => {
+    for (const { effect } of document.getAnimations()) {
+      if (!effect.target?.closest('#page')) continue;
+      const keys = effect.getKeyframes(), { duration, easing } = effect.getTiming(), curve = easing === 'linear' ? keys[0].easing : easing;
+      const what = Object.keys(keys[0]).filter((key) => !/offset|easing|composite/i.test(key)).join();
+      // A change of something else, of `transform` for one, has no way.
+      const way = 'opacity' in keys.at(-1) || 'opacity' in keys[0] ? (Number(keys.at(-1).opacity ?? 1) > Number(keys[0].opacity ?? 1) ? 'comes' : 'leaves') : 'moves';
+      const half = keys.length > 2 ? Number(keys[Math.floor(keys.length / 2)].opacity) : null;
+      const pace = half === null ? { 'cubic-bezier(0.16, 1, 0.3, 1)': 'quickly', linear: 'evenly' }[curve] ?? curve : Math.abs(half - 0.5) < 0.1 ? 'evenly' : 'quickly';
+      moves.add(`${what} ${way} ${pace} in ${duration}`);
+    }
+    requestAnimationFrame(look);
+  };
+  look();
+};
+check('what moves on the page fades, comes quickly and leaves evenly, and no slower than a fifth of a second', {
+  width: 1360, query: '?slow=1', prefs: { poolOf: { zenless: 'weapon' } }, pictures: async (url) => { await sleep(/AvatarImg|IconRole/.test(url) ? 700 : 100); return !/Mizuki/.test(url); }, init: NOTE_MOVES
+}, async (page) => {
+  await settled(page);
+  for (const name of ['Weapon', 'Standard', 'Chronicled', 'Character']) { await pool(page, name).click(); await sleep(700); }
+  await page.getByRole('button', { name: 'Zenless Zone Zero', exact: true }).first().click();
+  await settled(page);
+  const moves = [...await page.evaluate(() => [...window.moves])].sort();
+  const fine = (move) => /^(opacity (comes quickly|leaves evenly)|visibility moves|transform moves quickly) /.test(move) && Number(move.split(' ').at(-1)) <= 200;
+  assert.deepEqual(moves.filter((move) => !fine(move)), []);
+  for (const move of ['opacity comes quickly in 200', 'opacity leaves evenly in 200', 'opacity comes quickly in 150']) assert.ok(moves.includes(move), `${move}: ${moves}`);
+});
+
 check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
   assert.deepEqual(await firstFrame(page, 'weapon', 'click'), { moving: [], pictures: 2 });
