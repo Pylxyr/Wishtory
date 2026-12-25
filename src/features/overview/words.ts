@@ -1,9 +1,10 @@
 // What this page says in words. Each of them says no more than the saved pulls prove.
-import type { GameId, PoolPity, PullPlan } from '../../lib/backend/types.gen';
+import type { FiveStar, GameId, PoolPity, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
 import { counterOf } from '../../lib/domain/dial';
 import { groupDigits, percent, plural } from '../../lib/domain/format';
 import { INFO } from '../../lib/domain/games';
+import { outcomeWords, type OutcomeWords } from '../../lib/domain/outcome';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
 import { duration, momentLabel } from '../../lib/domain/time';
 
@@ -41,6 +42,16 @@ export function softPityWords(pool: PoolPity): string | null {
   const { pity, atLeast } = counterOf(pool);
   if (pity === null || (pool.total === 0 && pool.at_least)) return `Soft pity from pull ${pool.soft_pity}`;
   return `Soft pity in ${pool.soft_pity - pity}${atLeast ? ' at most' : ''}`;
+}
+
+const MARKS: OutcomeWords['mark'][] = ['check', 'close', 'dot', 'unknown'];
+
+/** What the marks under these 5★ mean, "won 50/50", "lost", "guaranteed": only those that are there, and the odds once. */
+export function markWords(fives: readonly Pick<FiveStar, 'outcome'>[], odds: number | null): OutcomeWords[] {
+  const marked = fives.map((five) => outcomeWords(five.outcome, odds));
+  const there = MARKS.flatMap((mark) => marked.find((words) => words?.mark === mark) ?? []);
+  const won = there.some(({ mark }) => mark === 'check');
+  return there.map((words) => ({ ...words, text: won && words.mark === 'close' ? 'lost' : words.text.toLowerCase() }));
 }
 
 /** Why a counter is only a minimum, and null where it is right. */

@@ -7,9 +7,9 @@
   import { inSoftPity } from '../../lib/domain/pity';
   import { planNotes } from '../../lib/domain/plan';
   import { accountKey, library, prefs, session } from '../../lib/state';
-  import { Dial, Explain, Guarantee, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
+  import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
   import { nameOf } from './names';
-  import { chanceWords, fourWords, missingWords, softPityWords, sureWords } from './words';
+  import { chanceWords, fourWords, markWords, missingWords, softPityWords, sureWords } from './words';
 
   interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
   let { pool, fours, lastShown, title }: Props = $props();
@@ -22,7 +22,7 @@
   const plan = $derived(title ? null : library.plan(pool.pool, 1));
   const chance = $derived(plan && saved !== null ? chanceWords(session.game, plan, saved) : null);
   const notes = $derived(plan ? planNotes(session.game, plan) : []);
-  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5));
+  const skip = $derived(lastShown ? 1 : 0), last = $derived(pool.recent_fives.slice(skip, skip + 5)), marks = $derived(markWords(last, pool.featured_odds));
 </script>
 
 <div class={['numbers', { gap: missing, prose: missing || unsure }]}>
@@ -46,7 +46,10 @@
       {#if last.length}
         <div class="last">
           <ul class="row">{#each last as item, i (pool.five_stars - skip - i)}<li><ItemPity {item} odds={pool.featured_odds} size={2.5} /></li>{/each}</ul>
-          <p class="note">{lastShown ? 'The ones before it' : `The pulls your last ${star} took`}, newest first</p>
+          <div class="note key">
+            <p>{lastShown ? 'The ones before it' : 'Pulls each one took'}{marks.length ? ':' : ', newest first'}</p>
+            {#if marks.length}<p class="marks">{#each marks as { mark, tone, text }, i (mark)}<span class="mark"><span class={tone || 'plain'}><Icon name={mark} size={0.75} /></span>{text}{i < marks.length - 1 ? ',' : ''}</span>{/each}</p>{/if}
+          </div>
         </div>
       {:else if !pool.five_stars}<p class="last muted small">No {star} from here is saved yet.</p>{/if}
       {#if four || fours.length}
@@ -71,7 +74,7 @@
   .prose .words { justify-self: center; max-width: 23rem; }
   .prose .headline { text-wrap: balance; }
   .prose :is(.words, .says, .last) { justify-items: start; }
-  .prose .fours { justify-content: start; }
+  .prose :is(.fours, .key, .marks) { justify-content: start; }
   .headline { font-size: var(--size-h2); line-height: 1.25; }
   .headline.gold { font-weight: 600; }
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
@@ -80,6 +83,11 @@
   .reason { display: block; }
   .reason + .reason { margin-top: var(--space-2); }
   .last { display: grid; justify-items: center; gap: var(--space-1); }
+  /* What the numbers are, and what their marks are: under each other where there is no room beside. */
+  .key, .marks { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 0.375rem; }
+  .mark { display: flex; align-items: center; gap: 0.125rem; white-space: nowrap; }
+  .mark > span { display: flex; }
+  .plain { color: var(--text); }
   .row { display: flex; justify-content: center; gap: var(--space-3); }
   .fours { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2) var(--space-3); color: var(--muted); }
   .fours .row { gap: var(--space-1); }
@@ -100,12 +108,13 @@
     .numbers { grid-template: auto / minmax(0, var(--dial)) auto; justify-content: center; align-items: center; gap: var(--space-6); height: auto; }
     .dial { height: var(--dial); }
     .words, .says, .last { justify-items: start; }
-    .row, .fours { justify-content: start; }
+    .row, .fours, .key, .marks { justify-content: start; }
   }
   /* Too narrow for both, as in a small window that was zoomed in: the page scrolls there, so the words go below. */
   @container stage (width < 30rem) {
     .numbers { --dial: min(60cqw, 14rem); grid-template: auto auto / minmax(0, 1fr); gap: var(--space-4); }
     .words, .says, .last { justify-items: center; }
-    .row, .fours { flex-wrap: wrap; justify-content: center; }
+    .row, .fours { flex-wrap: wrap; }
+    .row, .fours, .key, .marks { justify-content: center; }
   }
 </style>

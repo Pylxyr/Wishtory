@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import type { PoolPity, PullPlan } from '../../lib/backend/types.gen';
+import type { PoolPity, PullOutcome, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
-import { chanceWords, fourWords, missingWords, nextWords, shortPool, softPityWords, stageTime, sureWords, timeLeft, untilWords } from './words';
+import { chanceWords, fourWords, markWords, missingWords, nextWords, shortPool, softPityWords, stageTime, sureWords, timeLeft, untilWords } from './words';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const pool = (p: Partial<PoolPity>): PoolPity => ({
@@ -88,6 +88,14 @@ test('the chance with the pulls that are saved', () => {
   expect(chanceWords('genshin', plan({ pool: 'weapon' }), 3)).toEqual({ chance: 'over 99% chance', of: 'of the 5★ you chose' });
   expect(chanceWords('star_rail', plan({ featured: false }), 900)).toEqual({ chance: '100% chance', of: 'of a 5★' });
   expect(chanceWords('genshin', plan(), 0).chance).toBe('0% chance');
+});
+
+test('what the marks under the last ones mean, and only those that are there', () => {
+  const said = (outcomes: (PullOutcome | null)[], odds: number | null) => markWords(outcomes.map((outcome) => ({ outcome })), odds).map(({ mark, text }) => `${mark} ${text}`);
+  expect(said(['guaranteed', 'loss', 'guaranteed', 'win'], 55)).toEqual(['check won 50/50', 'close lost', 'dot guaranteed']);
+  expect(said(['guaranteed', 'loss'], 75)).toEqual(['close lost 75/25', 'dot guaranteed']);
+  expect(said([null, 'win', 'win'], 50)).toEqual(['check won 50/50', 'unknown not known']);
+  expect(said([null, null], null)).toEqual([]); // nothing to win there
 });
 
 test('how many pulls make it certain, or stay over', () => {

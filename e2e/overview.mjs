@@ -55,6 +55,25 @@ check('a pool that is chosen takes the stage, for each game its own, and is ther
   await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
 });
 
+check('the line under the last ones says what their marks mean, and only those that are there', { width: 1360 }, async (page) => {
+  /** The marks of the last ones, and those of the line, each with its colour; and what the line says. */
+  const marks = () => stage(page).locator('.last').evaluate((last) => {
+    const of = (where) => [...new Set([...last.querySelectorAll(`${where} svg`)].map((svg) => `${svg.querySelector('path').getAttribute('d')} ${getComputedStyle(svg).stroke}`))].sort();
+    return { drawn: of('.row'), explained: of('.note'), says: [...last.querySelectorAll('.note > p:first-child, .mark')].map((one) => one.innerText).join(' ') };
+  });
+  for (const [game, name, says] of [
+    ['Genshin Impact', 'Character', 'Pulls each one took: lost 50/50, guaranteed'], ['Genshin Impact', 'Weapon', 'Pulls each one took: won 75/25'],
+    ['Genshin Impact', 'Standard', 'The ones before it, newest first'], ['Honkai: Star Rail', 'Character', 'Pulls each one took: won 50/50, lost, guaranteed']
+  ]) {
+    await page.getByRole('button', { name: game }).click();
+    await pool(page, name).click();
+    await becomes(async () => (await marks()).says, says);
+    const { drawn, explained } = await marks();
+    assert.deepEqual(explained, drawn);
+    assert.equal(drawn.length, (says.match(/won|lost|guaranteed/g) ?? []).length);
+  }
+});
+
 check('the saved pulls of an account give its chance, and only its own', { width: 1360 }, async (page) => {
   const field = stage(page).getByRole('spinbutton', { name: 'Pulls saved' });
   await says(page, 'Enter yours to see your chance');
@@ -85,7 +104,7 @@ check('at the start nobody stands on the stage who has to leave it again', { wid
   const look = () => {
     const stage = document.querySelector('#pool-stage');
     if (stage) {
-      const names = [...stage.querySelectorAll('h2')].map((name) => name.textContent).join(), note = stage.querySelector('.last .note')?.textContent ?? '';
+      const names = [...stage.querySelectorAll('h2')].map((name) => name.textContent).join(), note = [...stage.querySelectorAll('.last .note > p:first-child, .last .mark')].map((one) => one.innerText).join(' ');
       const emblem = [...stage.querySelectorAll('.emblem')].some((one) => one.checkVisibility({ opacityProperty: true }));
       const now = [names, note, emblem && 'an emblem'].filter(Boolean).join(' | ');
       if (now && now !== told.at(-1)) told.push(now);
@@ -95,7 +114,7 @@ check('at the start nobody stands on the stage who has to leave it again', { wid
   requestAnimationFrame(look);
 } }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
-  const note = 'The pulls your last 5★ took, newest first';
+  const note = 'Pulls each one took: lost 50/50, guaranteed';
   assert.deepEqual(await page.evaluate(() => window.__told), [note, `Anastasya,Danica | ${note}`]);
 });
 
@@ -269,7 +288,7 @@ check('a banner that ends while the page is open leaves the stage, and the next 
   await says(page, 'Follows');
   await pool(page, 'Character').getByText('No banner now').waitFor();
   await says(page, 'Your last 5★ here, after 67 pulls');
-  await says(page, 'The ones before it, newest first');
+  await says(page, 'The ones before it:');
   await saysNot(page, / left$/m);
 });
 
