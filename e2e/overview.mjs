@@ -332,6 +332,67 @@ check('fifty thousand pulls are there at once', { width: 1920, height: 1080, que
 const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim() || document.activeElement.tagName);
 const ring = (page) => page.evaluate(() => { const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(document.activeElement); return (outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2) || boxShadow !== 'none'; });
 
+// A change of game has the time of one frame, and what takes longer is seen as a jerk. Milliseconds depend on the PC, so these hold
+// on to what makes it fit.
+check('a change of game has little to build, and sets the names of its people once', { width: 2560, height: 1080, pictures: true }, async (page) => {
+  for (const key of [2, 3, 1]) {
+    await page.keyboard.press(`Control+${key}`);
+    await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null); // the old page is gone
+    await ready(page);
+    const all = await page.locator('#page *').count();
+    assert.ok(all < 400, `${GAMES[key - 1]} has ${all} elements`);
+  }
+  await page.evaluate(() => {
+    window.__set = [];
+    new MutationObserver((all) => window.__set.push(...all.filter(({ target }) => target.matches('.figures')).map(({ target }) => target.style.getPropertyValue('--name-size'))))
+      .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['style'] });
+  });
+  await page.keyboard.press('Control+2');
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null);
+  await ready(page);
+  await sleep(200);
+  assert.deepEqual(await page.evaluate(() => window.__set), []);
+});
+
+check('nothing of the page is drawn with a gradient, for which the graphics card would build a program first', { width: 2560, height: 1080, pictures: true, mock: () => {
+  window.__wishtoryMock = { get_pity: async (args, real) => { await new Promise((done) => { setTimeout(done, 1500); }); return real(); } };
+} }, async (page) => {
+  // The tabs and what has a cut corner are drawn by the shell.
+  const gradients = () => page.locator('#page *').evaluateAll((all) => all.filter((e) => !e.closest('.cut, [role=tab]')).flatMap((e) => ['', '::before', '::after']
+    .filter((part) => { const { backgroundImage, maskImage } = getComputedStyle(e, part); return /gradient/.test(backgroundImage + maskImage); }).map((part) => e.className + part)));
+  for (const game of GAMES) {
+    await page.evaluate((chosen) => { localStorage.setItem('wishtory.game', chosen); }, game);
+    await page.reload();
+    await page.locator('#pool-stage .skeleton').first().waitFor();
+    assert.deepEqual(await gradients(), []);
+    await ready(page);
+    await becomes(async () => (await seen(page)).every((one) => one?.includes('/')), true); // everybody's picture is there
+    assert.deepEqual(await gradients(), []);
+  }
+});
+
+check('a picture is on a layer of its own, and not painted before it is decoded', { width: 1360, pictures: async () => { await sleep(600); return true; } }, async (page) => {
+  const looks = () => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => { const { visibility, willChange } = getComputedStyle(one); return `${visibility} ${willChange}`; }));
+  await becomes(looks, ['hidden opacity', 'hidden opacity']);
+  await becomes(() => seen(page), PEOPLE);
+  assert.deepEqual(await looks(), ['visible opacity', 'visible opacity']);
+});
+
+check('the pictures of the last game are held on to, so that nothing has to take them apart', { width: 1360, pictures: true }, async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  await page.keyboard.press('Control+3');
+  await becomes(() => who(page), ['Sunbringer', 'Robin']);
+  const devtools = await page.context().newCDPSession(page);
+  const alive = async () => {
+    await devtools.send('HeapProfiler.collectGarbage');
+    const { result: { objectId: prototypeObjectId } } = await devtools.send('Runtime.evaluate', { expression: 'HTMLImageElement.prototype' });
+    const { objects: { objectId } } = await devtools.send('Runtime.queryObjects', { prototypeObjectId });
+    const { result: { value } } = await devtools.send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: 'function () { return this.filter((image) => !image.isConnected).map((image) => image.src.split("/").slice(-2).join("/")); }' });
+    return PEOPLE.filter((one) => value.includes(one));
+  };
+  await becomes(alive, PEOPLE);
+});
+
 check('the keyboard alone reaches every pool, the chance and the stages beside', { width: 2560, height: 1080 }, async (page) => {
   await becomes(() => page.locator('#page section').count(), 1);
   for (let i = 0; i < 30 && await focused(page) !== 'pool-stage-tab-character'; i++) await page.keyboard.press('Tab');
@@ -409,10 +470,8 @@ const cramped = (page, [width]) => page.evaluate((oneRow) => {
   if (least < 12) wrong.push(`the art is only ${least.toFixed(1)} rem high`);
   for (const dial of document.querySelectorAll('#page .dial[role=img]')) {
     const { left, top, width, height } = dial.getBoundingClientRect(), x = left + width / 2, y = top + height / 2;
-    const from = Math.min(...[...dial.querySelectorAll('path')].flatMap((path) => [0, 0.25, 0.5, 0.75].map((at) => {
-      const p = path.getPointAtLength(at * path.getTotalLength());
-      return Math.hypot(p.x, p.y) * width / 200;
-    })));
+    const corners = [...dial.querySelectorAll('path')].flatMap((path) => [...path.getAttribute('d').matchAll(/[ML](\S+) (-?[\d.]+)/g)]);
+    const from = Math.min(...corners.map(([, right, down]) => Math.hypot(right, down) * width / 200));
     for (const word of dial.querySelectorAll('.middle > *')) {
       const box = word.getBoundingClientRect(), far = Math.max(...[box.left, box.right].map((side) => Math.hypot(side - x, (box.top + box.bottom) / 2 - y)));
       if (far > from - 1) wrong.push(`"${word.innerText}" reaches ${(far - from).toFixed(1)} px into the ticks of its dial`);

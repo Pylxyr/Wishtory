@@ -28,7 +28,7 @@
   {#if instead}{@render instead()}
   {:else if pity}<Numbers pool={pity} fours={stage.fours} lastShown={told && !stage.featured.length} title={aside && title} />
   {:else if loading}
-    <div class="wait"><div class="ring"><Skeleton height="100%" /></div><Skeleton height={1.5} width={12} /><Skeleton width={8} />{@render (aside && title)?.()}</div>
+    <div class="wait"><div class="ring"><Skeleton ring /></div><Skeleton height={1.5} width={12} /><Skeleton width={8} />{@render (aside && title)?.()}</div>
   {:else if aside}<div class="named">{@render title()}</div>{/if}
 {/snippet}
 
@@ -60,7 +60,7 @@
   .instead .inside { --least: min(40cqw, 22rem); }
   .alone .inside { grid-template-columns: minmax(0, 1fr); }
   .wait { display: grid; align-content: center; justify-items: center; gap: var(--space-3); }
-  .ring { width: min(var(--dial), 100%); aspect-ratio: 1; margin-bottom: var(--space-4); border-radius: 50%; overflow: hidden; mask: radial-gradient(closest-side, transparent 86%, black 86.5%); }
+  .ring { width: min(var(--dial), 100%); margin-bottom: var(--space-4); }
   /* Where a narrow window has no height for all of this, the stage is as high as what stands on it, and at least fills the window.
      Its dial takes the height of the window that the words leave. */
   @container page (width < 46rem) and (height < 80rem) {

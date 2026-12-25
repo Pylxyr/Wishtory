@@ -1,3 +1,19 @@
+<script lang="ts" module>
+  /** How many pictures are held on to: those of all three games, with room for some that were looked up. */
+  const KEPT = 24;
+  const kept = new Map<string, HTMLImageElement>();
+  /**
+   * Holds on to a picture that was shown, after its place on the page is gone. Without this the browser takes the files of the last
+   * game apart, megabytes each, in the middle of the collection of what the page left behind, and stands still for two frames.
+   */
+  function keep(url: string) {
+    const held = kept.get(url) ?? Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: artSrc(url) });
+    kept.delete(url); // the one seen last comes last
+    kept.set(url, held);
+    if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
+  }
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -72,6 +88,7 @@
       if (pixels) prints = { ...prints, [url]: pixels };
     }
     pictures.loaded(url);
+    keep(url);
     if (img.isConnected && url === wanted) shown = { url, who }; // the place itself can be gone by now
   }
   /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
@@ -101,26 +118,29 @@
   /* Fills the place it is given; every size below is a share of that. `--stretch` is how many times as high as its place is wide a
      painting may get: more of its sides melt away the higher it is. */
   .art { position: relative; width: 100%; height: 100%; container-type: size; }
-  .picture { position: absolute; inset: 0; opacity: 0; transition: opacity var(--calm) var(--ease-out); }
-  .visible { opacity: 1; }
+  /* Each on a layer of its own for good: painting it into the page again after a fade makes the graphics card build a shader, for
+     which the first visit to a pool stood still. And hidden until it is decoded, not only transparent: a transparent picture is
+     painted too, and the whole page waits while it is decoded for that. */
+  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--calm) var(--ease-out); will-change: opacity; }
+  .visible { visibility: visible; opacity: 1; }
   .known { transition: none; }
   img { position: absolute; max-width: none; user-select: none; }
 
   /*
    * A painting ends in its own brush strokes, which look right on a dark scene and on a light one, so they are left alone. It
    * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
-   * is a grey smudge: there it is short.
+   * is a grey smudge: there it is short. `scripts/draw-melts.mjs` draws these curves, and says why they are pictures.
    */
   .painting {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
     inset: auto calc(-1 * var(--reach, 0px)) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
-    mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
+    mask: url('./melt/dark.png?inline') 0 0 / 100% 100%;
   }
-  :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
+  :global([data-mode='light']) .painting { mask-image: url('./melt/light.png?inline'); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
   .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
   /* Genshin's files are cut off flat below the ground the figure stands on. */
-  .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
+  .genshin.painting img { mask: url('./melt/ground.png?inline') 0 0 / 100% 100%; }
 
   .figure { inset: 0 calc(-1 * var(--reach, 0px)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }

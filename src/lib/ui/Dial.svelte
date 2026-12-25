@@ -7,7 +7,7 @@
   import { rankLabel } from '../domain/games';
   import { motionOn } from '../motion/preference';
   import { session } from '../state/session.svelte';
-  import { tickShape } from './dial-shapes';
+  import { dialMarks, MARKS } from './dial-shapes';
 
   interface Props {
     /** Whose counter it is, for a screen reader: "Character Event Wish". */
@@ -30,17 +30,13 @@
   $effect(() => { void fill.set(pity ?? 0, { duration: motionOn() ? 700 : 0 }); });
   const spent = $derived(Math.round(fill.current));
 
-  // Worked out once per pool; while the dial fills only the classes change, and the few that reach inward.
-  const shapes = $derived(rates.map((chance, i) => tickShape(game, i, rates.length, chance)));
-  const ticks = $derived(dialTicks(rates, spent, fours));
+  const marks = $derived(dialMarks(game, dialTicks(rates, spent, fours)));
   const words = $derived(dialWords(rates, pity, { fours, atLeast, four: rankLabel(game, 4) }));
 </script>
 
 <div class={['dial', game]} role="img" aria-label="{label}: {words}">
   <svg viewBox="-100 -100 200 200" aria-hidden="true">
-    {#each ticks as { chance, lit, soft, four }, i (i)}
-      <path d={four ? tickShape(game, i, rates.length, chance, true) : shapes[i]} class={{ lit, soft, four }} />
-    {/each}
+    {#each MARKS as mark (mark)}<path class={mark} d={marks[mark]} />{/each}
   </svg>
   <div class="middle" aria-hidden="true">
     {#if atLeast}<span class="word">at least</span>{/if}

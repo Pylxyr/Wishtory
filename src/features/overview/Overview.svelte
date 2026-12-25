@@ -1,14 +1,20 @@
+<script lang="ts" module>
+  /** The room of the stages as it was last, in rem. The page is built anew for every game, and its window is the same one. */
+  let roomBefore = { width: 0, height: 0 };
+</script>
+
 <script lang="ts">
   // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
   import { tick } from 'svelte';
   import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { motionOn } from '../../lib/motion';
-  import { catalog, library, prefs, rem, scenery, session } from '../../lib/state';
+  import { catalog, library, prefs, scenery, session } from '../../lib/state';
   import { Tabs } from '../../lib/ui';
   import Begin from './Begin.svelte';
   import PoolStage from './PoolStage.svelte';
   import PoolTab from './PoolTab.svelte';
+  import { sized } from './sized';
 
   const running = $derived(catalog.running ?? []);
   /** Until it is known who is on nobody stands on the stage, so that nobody has to leave it again. */
@@ -33,10 +39,9 @@
     document.getElementById(`pool-stage-tab-${pool}`)?.focus();
   }
 
-  let clientWidth = $state(0), clientHeight = $state(0);
   const casts = $derived(stages.map((stage, i) => castOf(session.game, stage, !known || known[i].recent_fives.length > 0)));
   /** The room of the stages, in rem. Where it is much higher than wide they stand under each other. */
-  const room = $derived({ width: clientWidth / rem.px, height: clientHeight / rem.px });
+  let room = $state.raw(roomBefore);
   const upright = $derived(isUpright(room));
   const row = $derived(told && stages.length ? (upright ? below : beside)(casts, chosen, room) : []);
   /** What a stage takes of that room, next to the others. */
@@ -68,7 +73,7 @@
       </Tabs>
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
-    <div class="room" bind:clientWidth bind:clientHeight>
+    <div class="room" {@attach sized((width, height) => { room = roomBefore = { width, height }; })}>
       <div class={['stages', { upright }]} style:--lean-x={lean.x} style:--lean-y={lean.y}>
         <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
         <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>

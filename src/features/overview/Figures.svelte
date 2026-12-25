@@ -1,14 +1,22 @@
+<script lang="ts" module>
+  /** The room that the names of each stage had last, in rem. The page is built anew for every game: to measure first and set the
+   * names after that would lay it out twice, in the one frame there is for it. */
+  const roomsBefore = new Map<string, { height: number; rooms: number[] }>();
+</script>
+
 <script lang="ts">
   // Who stands on a stage, unboxed and large, with the name under each, then the banner and how long it still runs. Without a
   // banner it is the last 5★ that came out of this pool, and where the banners take long to come the emblem of the game.
+  import { untrack } from 'svelte';
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
   import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
   import { duration } from '../../lib/domain/time';
-  import { catalog, clock, rem, session } from '../../lib/state';
+  import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
   import { setNames } from './fit';
   import { nameOf } from './names';
+  import { sized } from './sized';
   import { nextWords } from './words';
 
   interface Props { stage: Stage; /** It is known who is on. */ told: boolean; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
@@ -20,17 +28,19 @@
   const groups = $derived(groupsOf(stage.featured)), cast = $derived(castOf(session.game, stage));
   /** Where a face stands in a tall window, which gives each banner a line of its own. 60 can be shared by 1 to 5. */
   const spots = $derived(groups.flatMap(({ count }, line) => Array.from({ length: count }, (_, i) => ({ line: line * 3 + 1, col: (i * 60) / count + 1, span: 60 / count }))));
-  /** The names are as large as the narrowest place allows, or as the height does. */
-  let height = $state(0), rooms = $state<number[]>([]);
-  const names = $derived(setNames(session.game, faces.map((face) => face.name), faces.map((_, i) => (rooms[i] || Infinity) / rem.px), height && height < 24 * rem.px ? 'h3' : 'h2'));
+  const where = $derived(`${session.game}|${stage.pool}|${level}`);
+  /** The names are as large as the narrowest place allows, or as the height does; all in rem. */
+  let { height, rooms } = $state(untrack(() => roomsBefore.get(where)) ?? { height: Infinity, rooms: [] });
+  $effect(() => { roomsBefore.set(where, { height, rooms: [...rooms] }); });
+  const names = $derived(setNames(session.game, faces.map((face) => face.name), faces.map((_, i) => rooms[i] || Infinity), height < 24 ? 'h3' : 'h2'));
   const next = $derived(nextWords(stage.next, clock.now, (id) => catalog.itemById(id)?.name));
 </script>
 
-<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} bind:clientHeight={height}
+<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} {@attach sized((_, high) => { height = high; })}
   style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
   <!-- By place, not by person: the picture in a place changes into the next one. -->
   {#each faces as face, i (told ? i : -1)}
-    <div class={['face', { waiting: !told }]} bind:clientWidth={rooms[i]} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
+    <div class={['face', { waiting: !told }]} {@attach sized((width) => { rooms[i] = width; })} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
       <div class="place"><Art id={face.id} name={face.name} /></div>
       {#if face.name}<svelte:element this={`h${level}`} class="who">{#each names.lines[i] as line, l (l)}{l ? ' ' : ''}<span>{line}</span>{/each}</svelte:element>{/if}
     </div>
