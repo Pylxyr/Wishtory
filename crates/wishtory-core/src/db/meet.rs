@@ -451,6 +451,29 @@ impl Meeting<'_> {
         // Whether one of the two sides has them all, so that they are in the order it has.
         let is_one_list =
             has_every_pull || !order.iter().any(|entry| matches!(entry, Entry::New(_)));
+        // A file that lacks one of two equal pulls does not say which one it has. Its rounded id would be that of the wrong
+        // one half of the time, and contradict the next source. An id as the game gave it is worth more than that: it
+        // is the pull, wherever it stands, for every source that has it too.
+        let is_certain = if from == From::File && saved_is_sure && new.is_sure {
+            let is_it = |at: usize, row: usize| {
+                let y = takes_part[row];
+                let (row, is_known) = match order[at] {
+                    Entry::New(other) => (&new.list[other], other == y),
+                    Entry::Saved(x) => (&saved[x], saved_of[y] == Some(x)),
+                };
+                let [a, b] =
+                    [row, &new.list[y]].map(|placed| (placed.origin, placed.row.id.as_str()));
+                (is_known || is_one_item(&row.row.item, &new.list[y].row.item))
+                    && pull_id::can_be_one_pull(a, b)
+            };
+            second::only_one_can_be_it(order.len(), takes_part.len(), is_it)
+        } else {
+            vec![true; takes_part.len()]
+        };
+        let has_its_id = |y: usize| {
+            let row = takes_part.iter().position(|other| *other == y);
+            new.list[y].origin != Origin::Unclear || row.is_none_or(|row| is_certain[row])
+        };
         let mut rows = Vec::with_capacity(order.len());
         // Marked rows that are one of the new pulls.
         let mut pairs: Vec<(Placed, usize)> = Vec::new();
@@ -470,6 +493,12 @@ impl Meeting<'_> {
                 }
                 Entry::Saved(x) => match saved_of.iter().position(|known| *known == Some(x)) {
                     None => saved[x].clone(),
+                    Some(y) if !has_its_id(y) => {
+                        let mut row = new.list[y].clone();
+                        (row.row.id, row.origin) = (String::new(), Origin::None);
+                        let filled = self.with_gaps_filled(&saved[x], &row);
+                        filled.unwrap_or_else(|| saved[x].clone())
+                    }
                     Some(y) if from == From::File => {
                         let filled = self.with_gaps_filled(&saved[x], &new.list[y]);
                         met.contradicting += usize::from(filled.is_none());

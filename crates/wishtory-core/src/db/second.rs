@@ -701,6 +701,33 @@ pub fn arrange(
     (order, is_sure)
 }
 
+/// For each row of a list whether only one of the pulls of its second can be it, both in their order. Of two equal pulls
+/// a list that lacks one can have either, unless the pulls around it show which. `is_it` says whether a pull, by its
+/// place, can be a row. When the list is not there in its order at all, nothing speaks against any.
+pub fn only_one_can_be_it(
+    pulls: usize,
+    list: usize,
+    is_it: impl Fn(usize, usize) -> bool,
+) -> Vec<bool> {
+    let mut first = Vec::with_capacity(list);
+    let mut from = 0;
+    for row in 0..list {
+        let Some(at) = (from..pulls).find(|at| is_it(*at, row)) else {
+            return vec![true; list];
+        };
+        first.push(at);
+        from = at + 1;
+    }
+    let mut only = vec![true; list];
+    let mut to = pulls;
+    for row in (0..list).rev() {
+        let last = (0..to).rfind(|at| is_it(*at, row)).unwrap_or(first[row]);
+        only[row] = last == first[row];
+        to = last;
+    }
+    only
+}
+
 /// Puts the pulls of a second in an order that their ids allow, and gives them the ids that keep it: those of the game
 /// stay, those of a tool stay when all pulls have one and they rise, and every other pull gets one of Wishtory by its
 /// place. Returns the rows in their order with these ids.

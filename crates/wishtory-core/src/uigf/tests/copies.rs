@@ -1066,3 +1066,45 @@ fn a_rounded_id_beside_the_one_it_can_be_made_of_is_no_pull_of_its_own() {
     db.use_catalog(that_knows_the_hero()).unwrap();
     assert_eq!((names(&db, UID).len(), doubts(&db)), (1, 0));
 }
+
+#[test]
+fn an_id_goes_to_a_pull_only_when_it_is_certain_which_one_it_is() {
+    // All ten without ids, and then a file that rounds and lacks everything between two swords and one of them.
+    let great = "Bloodtainted Greatsword";
+    let ten = [
+        great,
+        "Cool Steel",
+        "Slingshot",
+        "Diona",
+        "Slingshot",
+        "Cool Steel",
+        "Raven Bow",
+        "Jean",
+        great,
+        "Raven Bow",
+    ];
+    let real: Vec<String> = (0..10)
+        .map(|n| format!("17043948000000{}", 60_100 + 300 * n))
+        .collect();
+    let db = temp_db("whose-id");
+    let without: Vec<_> = ten.iter().map(|name| ("", *name)).collect();
+    give(&db, &in_order(&without));
+    let own = ids(&db);
+    let near: Vec<String> = real.iter().map(|id| rounded(id)).collect();
+    let few: Vec<_> = [0, 5, 6, 7].map(|at| (near[at].as_str(), ten[at])).to_vec();
+    give(&db, &in_order(&few));
+    let after = ids(&db);
+    assert_eq!(after[1..3], own[1..3], "it can have been the later sword");
+    assert_eq!((&after[0], &after[7]), (&near[0], &near[7]));
+    // A list with all of them says it.
+    let all: Vec<_> = near
+        .iter()
+        .zip(ten)
+        .map(|(id, name)| (id.as_str(), name))
+        .collect();
+    give(&db, &in_order(&all));
+    let after = ids(&db);
+    assert_eq!(after[5], near[5]);
+    give(&db, &in_order(&all));
+    assert_eq!(ids(&db), after);
+}
