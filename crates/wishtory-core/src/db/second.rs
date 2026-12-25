@@ -186,6 +186,12 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     };
     let in_order = saved.is_sure && new.is_sure;
     let mut found = in_common((a.len(), b.len()), in_order, most, worth);
+    if new.is_sure
+        && !saved.is_sure
+        && let Some(better) = with_the_games_in_order(a, &found, worth)
+    {
+        found = better;
+    }
     let fits = |found: &[Option<usize>]| a.len() + b.len() - found.iter().flatten().count() <= most;
     if !fits(&found) {
         // More than there can be: ids that contradict each other were made up on one side.
@@ -216,7 +222,10 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     }
     let is_one_way = in_order && a.len().max(b.len()) < TEN;
     let mut open = if is_one_way {
-        what_stays_open(a, b, &mut found, worth)
+        // A rounded id speaks for a pull, and for its neighbours as well.
+        what_stays_open(a, b, &mut found, |x, y| {
+            worth(x, y).map(|worth| if worth == CERTAIN { CERTAIN } else { POSSIBLE })
+        })
     } else {
         Vec::new()
     };
@@ -248,6 +257,34 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         open,
         late: late.filter(|_| has_all_rows),
     }
+}
+
+/// Of several equal pulls the ids of the game show which one it is, also when nobody knows the order of all: they rise.
+/// `found` with these in their order, if all of them have a place in it.
+fn with_the_games_in_order(
+    a: &[Row<'_>],
+    found: &[Option<usize>],
+    worth: impl Fn(usize, usize) -> Option<u32>,
+) -> Option<Vec<Option<usize>>> {
+    let number = |x: &usize| a[*x].id.parse::<i64>().unwrap_or(0);
+    let pairs = found.iter().flatten();
+    let mut games: Vec<usize> = pairs
+        .copied()
+        .filter(|x| a[*x].origin <= Origin::Game)
+        .collect();
+    let is_in_order = games.is_sorted_by_key(number);
+    games.sort_by_key(number);
+    let placed = in_one_order(games.len(), found.len(), |x, y| worth(games[x], y));
+    if is_in_order || placed.iter().flatten().count() < games.len() {
+        return None;
+    }
+    let is_game = |x: usize| games.contains(&x);
+    let placed: Vec<Option<usize>> = placed.into_iter().map(|x| x.map(|x| games[x])).collect();
+    let better = in_any_order(a.len(), placed.clone(), |x, y| {
+        // They keep the places they have now.
+        worth(x, y).filter(|_| !is_game(x) || placed[y] == Some(x))
+    });
+    (better.iter().flatten().count() == found.iter().flatten().count()).then_some(better)
 }
 
 /// The same as [`in_one_order_with`], but of equal pulls the last ones are paired and not the first.
@@ -638,8 +675,9 @@ pub fn arrange(
         next += 1;
         begins = false;
     }
-    // Of two sources that contradict each other the first one stays, for good.
-    let contradict = saved_is_sure && !agree;
+    // Of two sources that contradict each other the first one stays, for good. Where a pull is that only the second one
+    // has, it cannot say.
+    let contradict = saved_is_sure && !agree && order.len() == saved.len();
     let is_sure = is_sure || contradict || order.len() <= 1;
     (order, is_sure)
 }

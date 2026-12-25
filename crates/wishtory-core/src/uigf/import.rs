@@ -9,12 +9,12 @@ use crate::{
     clock,
     db::{
         AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
-        check_the_number, copies_under_another_name, settle,
+        check_the_number, copies_under_another_name, order_by_ids, settle,
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
     models::{Game, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
-    pull_id::{self, Form, OF_MANY_TOOLS, Owner},
+    pull_id::{self, Form, OF_MANY_TOOLS, Origin, Owner},
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -366,7 +366,7 @@ impl Rows {
         let origin = |pull: &Pull| form.origin(&pull.id, &pull.gacha_type, &pull.time);
         // By second, pool and what the item is known as now.
         let mut places: HashMap<(&str, &str, String), Vec<usize>> = HashMap::new();
-        let mut seconds: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut seconds: HashMap<(&str, &str), Vec<(&str, Origin)>> = HashMap::new();
         for (at, row) in self.list.iter().enumerate() {
             let pull = &row.pull;
             let pool = shared_wish_type(reader.game.as_str(), &pull.gacha_type);
@@ -374,7 +374,8 @@ impl Rows {
                 continue;
             }
             let item = reader.item_of(row);
-            *seconds.entry((pull.time.as_str(), pool)).or_default() += 1;
+            let of_the_second = seconds.entry((pull.time.as_str(), pool)).or_default();
+            of_the_second.push((pull.id.as_str(), origin(pull)));
             if !item.item_id.is_empty() {
                 let place = (pull.time.as_str(), pool, item.item_id);
                 places.entry(place).or_default().push(at);
@@ -391,11 +392,11 @@ impl Rows {
                     (origin(&row.pull), row.pull.id.as_str(), item)
                 })
                 .collect();
-            let others = seconds[&(time, pool)] - rows.len();
-            for (at, is_copy) in rows
-                .iter()
-                .zip(copies_under_another_name(&compared, others))
-            {
+            let of_the_second = &seconds[&(time, pool)];
+            let (_, is_in_order) = order_by_ids(of_the_second);
+            let others = of_the_second.len() - rows.len();
+            let twice = copies_under_another_name(&compared, others, is_in_order);
+            for (at, is_copy) in rows.iter().zip(twice) {
                 copies[*at] = is_copy;
             }
         }

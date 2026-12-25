@@ -160,9 +160,19 @@ pub enum Twice {
 ///
 /// `others` is how many pulls of other items the second has. It holds one pull or ten. So when fewer than ten would stay,
 /// each source can have lost another one of the item, and only what is beyond ten is a copy for certain.
-pub fn copies_under_another_name(rows: &[(Origin, &str, &Item)], others: usize) -> Vec<Twice> {
-    let copies = copies_among(rows, |a, b| !same_item(a, b));
+///
+/// `is_in_order` says that the place of every pull is known. Sources with one pull under two names have both in one
+/// place, and then nobody knows which comes first. So all of them are pulls.
+pub fn copies_under_another_name(
+    rows: &[(Origin, &str, &Item)],
+    others: usize,
+    is_in_order: bool,
+) -> Vec<Twice> {
     let all = rows.len() + others;
+    if is_in_order && all <= TEN {
+        return vec![Twice::No; rows.len()];
+    }
+    let copies = copies_among(rows, |a, b| !same_item(a, b));
     let mut certain = copies.iter().flatten().count();
     if second::missing(all - certain) > 0 {
         certain = all.saturating_sub(TEN);
@@ -320,11 +330,9 @@ fn keep_once(
     } else {
         pulls - of_the_item.len()
     };
+    let twice = copies_under_another_name(&compared, others, is_sure);
     let mut gone = Vec::new();
-    for (at, twice) in of_the_item
-        .iter()
-        .zip(copies_under_another_name(&compared, others))
-    {
+    for (at, twice) in of_the_item.iter().zip(twice) {
         match twice {
             Twice::No => {}
             Twice::Maybe => rows[*at].row.maybe_twice = true,

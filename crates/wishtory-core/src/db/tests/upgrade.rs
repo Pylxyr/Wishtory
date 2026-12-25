@@ -1,6 +1,7 @@
 //! Odd histories of older versions: whatever is in them, the app opens and no pull is lost.
 
 use super::*;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const TIME: &str = "2024-01-05 03:04:05";
@@ -800,4 +801,115 @@ fn two_sources_that_both_lack_pulls_can_lack_different_ones() {
     let rows = [rounded(&[8]), counted].concat();
     let (found, copies) = upgraded("upgrade-both-have-all", 5, &rows);
     assert_eq!((found.len(), copies), (10, 6));
+}
+
+#[test]
+fn the_place_of_one_of_several_equal_pulls_is_not_known_after_an_upgrade() {
+    // Version 0.8.1 saved a bow of the second file because it had one more, whichever of the three was missing. It was
+    // the first pull, and the row says that it is the last.
+    let tool = [
+        "Bloodtainted Greatsword",
+        "Raven Bow",
+        "Cool Steel",
+        "Amber",
+        "Cool Steel",
+        "Cool Steel",
+        "Diluc",
+        "Raven Bow",
+    ];
+    let mut rows: Vec<Pull> = (3..)
+        .zip(tool)
+        .map(|(id, name)| paimon(&id.to_string(), name))
+        .collect();
+    rows.push(paimon(&made(1), "Favonius Codex"));
+    rows.push(paimon(&made(9), "Raven Bow"));
+    let (left, _) = upgraded("upgrade-one-of-equals", 5, &rows);
+    assert_eq!(left.len(), 10);
+    let place = |id: &str| id[id.len() - 3..].parse::<usize>().unwrap();
+    assert!(left.iter().all(|(id, _)| place(id) >= 500), "{left:?}");
+}
+
+#[test]
+fn the_numbers_of_a_tool_do_not_prove_an_order_after_an_upgrade() {
+    // The first pull has the number 1, which another wish had too, so version 0.8.1 left it out. A second file that
+    // counts from one pull earlier had it once more, as the number of its own last one.
+    let made = [
+        "Jean",
+        "Slingshot",
+        "Cool Steel",
+        "Raven Bow",
+        "Jean",
+        "Slingshot",
+        "Cool Steel",
+        "Raven Bow",
+        "Slingshot",
+        "Jean",
+    ];
+    let mut rows: Vec<Pull> = (2..)
+        .zip(&made[1..])
+        .map(|(id, name)| paimon(&id.to_string(), name))
+        .collect();
+    rows.push(paimon("11", "Jean"));
+    let (left, _) = upgraded("upgrade-two-counters", 5, &rows);
+    let place = |id: &str| id[id.len().saturating_sub(3)..].parse::<usize>().unwrap();
+    assert_eq!(left.len(), 10);
+    assert!(left.iter().all(|(id, _)| place(id) >= 500), "{left:?}");
+}
+
+#[test]
+fn a_list_of_all_ten_pulls_shows_the_copy_an_older_version_had() {
+    // The rounded id of the sword was that of the bow behind it. So version 0.8.1 took that bow for saved, and had the
+    // sword twice.
+    let ten = [
+        ("63268", "Bloodtainted Greatsword"),
+        ("63368", "Bloodtainted Greatsword"),
+        ("63668", "Favonius Sword"),
+        ("63768", "Favonius Sword"),
+        ("64168", "Diluc"),
+        ("64568", "Slingshot"),
+        ("64668", "Cool Steel"),
+        ("64768", "Raven Bow"),
+        ("64868", "Raven Bow"),
+        ("65268", "Raven Bow"),
+    ];
+    let had = [
+        ("63232", "Bloodtainted Greatsword"),
+        ("63488", "Bloodtainted Greatsword"),
+        ("63744", "Favonius Sword"),
+        ("63768", "Favonius Sword"),
+        ("64256", "Diluc"),
+        ("64512", "Slingshot"),
+        ("64668", "Cool Steel"),
+        ("64768", "Cool Steel"),
+        ("65268", "Raven Bow"),
+        ("65280", "Raven Bow"),
+    ];
+    let whole = |id: &str| format!("17043948000000{id}");
+    let folder = Folder::new("upgrade-ten-with-a-copy");
+    let rows: Vec<Pull> = had
+        .iter()
+        .map(|(id, name)| paimon(&whole(id), name))
+        .collect();
+    old_file(&folder, 5, &rows);
+    let db = folder.open();
+    // As a number with 53 bits, in which these are multiples of 256.
+    let rounded = |id: &str| (whole(id).parse::<i64>().unwrap() + 128) / 256 * 256;
+    let mut list: Vec<Value> = ten
+        .iter()
+        .map(|(id, name)| {
+            json!({"id": rounded(id).to_string(), "gacha_type": "301", "uigf_gacha_type": "301", "name": name,
+                "item_type": "Weapon", "rank_type": "3", "time": TIME, "count": "1"})
+        })
+        .collect();
+    let mut later = list[0].clone();
+    (later["id"], later["time"]) = ("1704481200000060000".into(), "2024-01-06 03:04:05".into());
+    list.push(later);
+    let file = json!({
+        "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.0"},
+        "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": list}]
+    });
+    crate::uigf::import(&db, &file.to_string()).unwrap();
+    let expected: Vec<&str> = ten.iter().map(|(_, name)| *name).collect();
+    assert_eq!(names(&db)[..10], expected);
+    assert_eq!(names(&db).len(), 11);
 }

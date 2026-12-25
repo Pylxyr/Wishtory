@@ -92,7 +92,7 @@ pub fn read(owner: Owner<'_>, form: &Form<'_>, names: &Names, from: &FileAccount
         reader.find_the_ids_an_app_filled_in();
         reader.drop_whole_lists();
     }
-    reader.drop_rows_with_one_id(owner);
+    reader.drop_rows_with_one_id();
     if !from.is_ours {
         reader.drop_what_is_too_much();
     }
@@ -193,7 +193,7 @@ impl<'a> Reader<'a> {
 
     /// An id of the game that comes again is one pull listed twice, or names nothing. That of a tool is only when the
     /// tool has numbered the pulls: one made of the time and the item is the same for two equal weapons of a ten-pull.
-    fn drop_rows_with_one_id(&mut self, owner: Owner<'_>) {
+    fn drop_rows_with_one_id(&mut self) {
         let numbered = self.pools_with_numbers();
         let mut with_id: HashMap<&str, Vec<(Second<'a>, usize)>> = HashMap::new();
         for (second, rows) in &self.seconds {
@@ -216,15 +216,12 @@ impl<'a> Reader<'a> {
                     || (a.origin <= Origin::Game && !(a.is_known && b.is_known))
             };
             let all_one = is_one_second && rows.iter().all(|(_, at)| could_be_one(first, *at));
-            // A tool that rounds gives neighbours in a ten-pull one id. When there are no others in their second, and
-            // the id ends as the game's do, they are one pull.
-            let is_all_of_it = self.seconds[&second].len() == rows.len();
+            // A tool that rounds gives neighbours in a ten-pull one id, and nothing in the id tells.
             let is_twice = all_one
                 && match self.rows[first].origin {
                     Origin::Record | Origin::Game | Origin::Own => true,
-                    Origin::Unclear => is_all_of_it && owner.ends_like_the_uid(self.rows[first].id),
                     Origin::Tool => self.from.is_ours || numbered.contains(second.1),
-                    Origin::None => false,
+                    Origin::Unclear | Origin::None => false,
                 };
             if is_twice {
                 // The one with a name the catalog knows says the most.
@@ -599,6 +596,10 @@ impl<'a> Reader<'a> {
                             rows.sort_by_key(|at| std::cmp::Reverse(number(at)));
                             is_sure = true;
                         }
+                        // Most count from the oldest pull, so this list has the newest first.
+                        _ if !is_sure && rows.is_sorted_by(|a, b| number(a) > number(b)) => {
+                            rows.reverse();
+                        }
                         _ => {}
                     }
                 } else if of_the_game.len() > 1 {
@@ -614,6 +615,7 @@ impl<'a> Reader<'a> {
                     .chain(doubts.iter().map(|at| self.placed(*at, true)))
                     .collect(),
                 is_sure,
+                is_one_list: !self.from.is_ours,
             };
             let second = (time.to_owned(), pool.to_owned());
             self.done.seconds.insert(second, rows);

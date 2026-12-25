@@ -23,6 +23,10 @@ pub struct Rows {
     pub list: Vec<Placed>,
     /// Whether that is the order they were made in.
     pub is_sure: bool,
+    /// Whether one source has listed them. Then each is a pull of its own, and they are in their order or in the one the
+    /// other way round. Our own files have what several sources had: a pull can be there under two names, and what
+    /// nobody knew about the order nobody knows still.
+    pub is_one_list: bool,
 }
 
 /// Which source it is, which decides what becomes of rows that only one side has.
@@ -133,24 +137,13 @@ impl Doubts {
             shown: HashSet::new(),
         };
         for row in &*new {
-            let item = &row.row.item;
             // Neighbours can have one rounded id.
             let has_its_id = |other: &Placed| {
                 row.origin <= Origin::Game
                     && other.origin <= Origin::Game
                     && other.row.id == row.row.id
             };
-            let can_be = |other: &Placed| {
-                let ids = (other.origin, other.row.id.as_str());
-                is_one_item(&other.row.item, item)
-                    && pull_id::can_be_one_pull(ids, (row.origin, &row.row.id))
-            };
-            let known = doubts.saved.iter().position(has_its_id);
-            let known = known.or_else(|| {
-                let more = count_of(new, item) > count_of(saved, item);
-                doubts.saved.iter().position(can_be).filter(|_| more)
-            });
-            if let Some(at) = known {
+            if let Some(at) = doubts.saved.iter().position(has_its_id) {
                 let mut shown = doubts.saved.remove(at);
                 shown.row.maybe_twice = false;
                 doubts.shown.insert(shown.row.id.clone());
@@ -204,6 +197,18 @@ impl Doubts {
         } else {
             Some(new)
         }
+    }
+
+    /// The saved one that a new pull can have been all along. There may be one more of its item, and this is one more.
+    fn take(&mut self, pull: &Placed) -> Option<Placed> {
+        let can_be = |other: &Placed| {
+            let [a, b] = [other, pull].map(|placed| (placed.origin, placed.row.id.as_str()));
+            is_one_item(&other.row.item, &pull.row.item) && pull_id::can_be_one_pull(a, b)
+        };
+        let at = self.saved.iter().position(can_be)?;
+        let mut found = self.saved.remove(at);
+        found.row.maybe_twice = false;
+        Some(found)
     }
 
     fn add(&mut self, other: &Placed) {
@@ -293,7 +298,8 @@ impl Meeting<'_> {
         }
         let is_complete = from == From::Game { is_complete: true };
         let most = if is_complete { new.list.len() } else { TEN };
-        if !new.is_sure
+        if new.is_one_list
+            && !new.is_sure
             && let Some(way) = second::way(
                 &self.side(&saved, saved_is_sure),
                 &self.side(&new.list, new.is_sure),
@@ -336,18 +342,32 @@ impl Meeting<'_> {
                 }
             }
         }
-        // More rows are saved than there were pulls. A list of ten in which all of them are says which are the copies.
+        // More rows are saved than there were pulls, and a list of ten says which are the copies: those it does not have.
+        // When it has another pull instead, both can be right, unless the row can be the pull of another one.
         let beyond: Vec<usize> = (0..saved.len())
             .filter(|x| stays[*x] && !saved_of.contains(&Some(*x)))
             .collect();
         let has_all = saved_of.iter().all(Option::is_some) && saved_of.len() == TEN;
-        if from == From::File && has_all {
-            for x in beyond
-                .into_iter()
-                .filter(|x| !saved[*x].row.source.is_official())
-            {
-                let item = &saved[x].row.item;
-                if new.list.iter().any(|n| same_item(&n.row.item, item)) {
+        let is_whole = new.is_one_list && new.list.len() == TEN && again.is_empty();
+        if from == From::File && (has_all || is_whole) {
+            for x in beyond {
+                let row = &saved[x];
+                let is_it = |other: &Placed| same_item(&other.row.item, &row.row.item);
+                let can_be_another = || {
+                    let is_another = |(at, other): (usize, &Placed)| {
+                        let ids =
+                            [row, other].map(|placed| (placed.origin, placed.row.id.as_str()));
+                        at != x
+                            && stays[at]
+                            && is_it(other)
+                            && pull_id::can_be_one_pull(ids[0], ids[1])
+                    };
+                    !saved_is_sure && saved.iter().enumerate().any(is_another)
+                };
+                if !row.row.source.is_official()
+                    && new.list.iter().any(is_it)
+                    && (has_all || can_be_another())
+                {
                     stays[x] = false;
                     met.repeats += 1;
                 }
@@ -383,7 +403,23 @@ impl Meeting<'_> {
             && takes_part
                 .iter()
                 .all(|y| saved_of[*y].is_none() && !new.list[*y].origin.is_the_games());
-        let (order, is_sure) = if is_the_beginning {
+        // Nobody knows an order, but one list has every pull. Whichever way it goes, that is the better guess.
+        let has_every_pull = left.iter().all(|x| saved_of.contains(&Some(*x)));
+        let is_the_same_list = || {
+            let same =
+                |(x, y): (&usize, &usize)| is_one_item(&saved[*x].row.item, &new.list[*y].row.item);
+            left.len() == takes_part.len()
+                && (left.iter().zip(&takes_part).all(same)
+                    || left.iter().zip(takes_part.iter().rev()).all(same))
+        };
+        let is_a_better_guess = new.is_one_list
+            && !(new.is_sure || saved_is_sure)
+            && has_every_pull
+            && !is_the_same_list();
+        let (order, mut is_sure) = if is_a_better_guess {
+            let entry = |y: &usize| saved_of[*y].map_or(Entry::New(*y), Entry::Saved);
+            (takes_part.iter().map(entry).collect(), false)
+        } else if is_the_beginning {
             let new = takes_part.iter().map(|y| Entry::New(*y));
             let is_sure = takes_part.is_empty() && saved_is_sure;
             (
@@ -395,7 +431,11 @@ impl Meeting<'_> {
             // Two lists that contradict each other show no order.
             let saved = (left.as_slice(), saved_is_sure && open.is_empty());
             let new_rows = (takes_part.as_slice(), new.is_sure);
-            let (order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+            let (mut order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+            if !is_sure {
+                // From now on the saved order is not sure, and the same list once more must not find another one.
+                (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
+            }
             let item = |entry: &Entry| match entry {
                 Entry::Saved(x) => &saved_rows[*x].row.item,
                 Entry::New(y) => &new.list[*y].row.item,
@@ -408,13 +448,26 @@ impl Meeting<'_> {
             });
             (order, is_sure && is_the_only_one)
         };
+        // Whether one of the two sides has them all, so that they are in the order it has.
+        let is_one_list =
+            has_every_pull || !order.iter().any(|entry| matches!(entry, Entry::New(_)));
         let mut rows = Vec::with_capacity(order.len());
+        // Marked rows that are one of the new pulls.
+        let mut pairs: Vec<(Placed, usize)> = Vec::new();
         // For each row the rounded id that it does not have, when the two sources have rounded it in two ways.
         let mut other_ids = Vec::with_capacity(order.len());
         for entry in order {
             let mut other = None;
             let mut placed = match entry {
-                Entry::New(y) => new.list[y].clone(),
+                Entry::New(y) => {
+                    let marked = doubts.take(&new.list[y]);
+                    let filled = marked
+                        .as_ref()
+                        .filter(|_| from == From::File)
+                        .and_then(|row| self.with_gaps_filled(row, &new.list[y]));
+                    pairs.extend(marked.map(|row| (row, y)));
+                    filled.unwrap_or_else(|| new.list[y].clone())
+                }
                 Entry::Saved(x) => match saved_of.iter().position(|known| *known == Some(x)) {
                     None => saved[x].clone(),
                     Some(y) if from == From::File => {
@@ -446,13 +499,23 @@ impl Meeting<'_> {
         }
         take_the_ids_that_fit(&mut rows, other_ids);
         // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
-        let at_least = second::at_least(&self.side_of(rows.iter().map(|(row, _)| row), false).rows);
-        let has_more = !left.is_empty() && at_least > left.len();
+        let mut at_least =
+            second::at_least(&self.side_of(rows.iter().map(|(row, _)| row), false).rows);
+        if new.is_one_list || new.is_sure {
+            at_least = at_least.max(new.list.len() - again.len());
+        }
+        if saved_is_sure {
+            at_least = at_least.max(left.len());
+        }
+        let has_more = !left.is_empty() && at_least > left.len() + pairs.len();
         if has_more && second::missing(at_least) > 0 {
-            for (y, x) in saved_of.iter().enumerate() {
-                let other = x.and_then(|x| Doubts::between(&saved[x], &new.list[y]));
-                if let Some(other) = other {
+            let known = saved_of.iter().enumerate();
+            let known = known.filter_map(|(y, x)| Some((&saved[(*x)?], y)));
+            for (saved, y) in known.chain(pairs.iter().map(|(row, y)| (row, *y))) {
+                if let Some(other) = Doubts::between(saved, &new.list[y]) {
                     doubts.add(other);
+                    // What only one side has got its place by the pulls that both have.
+                    is_sure &= is_one_list;
                 }
             }
         }

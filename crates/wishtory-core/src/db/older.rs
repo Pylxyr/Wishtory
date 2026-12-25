@@ -527,15 +527,30 @@ fn put_together(
         pulls.retain(|pull| !pull.is_empty());
         pulls
     };
+    let are_one = |a: &OnePull, b: &OnePull| {
+        let mut pairs = a.iter().flat_map(|x| b.iter().map(move |y| (*x, *y)));
+        pairs.all(|(x, y)| can_be_one(x, y))
+    };
     let join = |a: &[OnePull], b: &[OnePull], in_order: bool| {
         second::in_common((a.len(), b.len()), in_order, most, |x, y| {
-            let mut pairs = a[x].iter().flat_map(|x| b[y].iter().map(move |y| (*x, *y)));
-            pairs
-                .all(|(x, y)| can_be_one(x, y))
-                .then_some(second::POSSIBLE)
+            are_one(&a[x], &b[y]).then_some(second::POSSIBLE)
         })
     };
-
+    // Of several equal pulls the older versions saved the ones that were more, whichever they were. So when both lists
+    // have a pull that the other one lacks, the place of such a one shows nothing.
+    let are_alike = |a: &OnePull, b: &OnePull| {
+        let (x, y) = (a[0], b[0]);
+        let id = |at: usize| (origins[at], rows[at].pull.id.as_str());
+        rows[x].is_one_item_with(&rows[y]) && pull_id::can_be_one_pull(id(x), id(y))
+    };
+    let is_clear = |a: &[OnePull], b: &[OnePull], same: &[Option<usize>]| {
+        let pairs = same.iter().flatten().count();
+        let is_the_only_one = |(y, pull): (usize, &OnePull)| {
+            let mut alike = (0..a.len()).filter(|x| are_alike(&a[*x], pull));
+            alike.next() == same[y] && alike.next().is_none()
+        };
+        pairs == a.len() || pairs == b.len() || b.iter().enumerate().all(is_the_only_one)
+    };
     let of_the_game = of(Origin::is_the_games);
     let of_tools = of(|origin| matches!(origin, Origin::Tool | Origin::None));
     let own = of(|origin| origin == Origin::Own);
@@ -546,16 +561,23 @@ fn put_together(
         let both = [of_tools.as_slice(), of_the_game.as_slice()].concat();
         (both, of_tools.is_empty())
     } else {
-        arrange((&of_the_game, true), &of_tools, &same_as_a_tool)
+        let clear = is_clear(&of_the_game, &of_tools, &same_as_a_tool);
+        let (pulls, is_sure) = arrange((&of_the_game, true), &of_tools, &same_as_a_tool);
+        (pulls, is_sure && clear)
     };
+    // The numbers of a tool can be from two files that count from different pulls, and nothing in the history shows it.
+    let is_in_the_games = || same_as_a_tool.iter().all(Option::is_some);
+    is_sure &= of_tools.len() < 2 || is_in_the_games();
     if !own.is_empty() {
         let same = join(&pulls, &own, is_sure);
+        let clear = is_clear(&pulls, &own, &same);
         let together = arrange((&pulls, is_sure), &own, &same);
         (pulls, is_sure) = if together.1 {
             together
         } else {
             by_their_places(pulls, own, &same, rows, is_sure)
         };
+        is_sure &= clear;
     }
     (pulls, is_sure)
 }

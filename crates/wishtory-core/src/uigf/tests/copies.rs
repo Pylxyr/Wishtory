@@ -708,3 +708,307 @@ fn two_names_that_can_be_one_item_give_up_no_pull() {
         .count();
     assert_eq!(bows, 9);
 }
+
+/// The ten-pull above with the new hero in these places, by one of its names, and without one of the pulls. The file
+/// shows that it has the oldest pull first.
+fn with_the_hero(name: &str, places: [usize; 2], lacks: usize) -> Vec<Value> {
+    let mut ten = TEN.to_vec();
+    for at in places {
+        ten[at] = name;
+    }
+    ten.remove(lacks);
+    let rank = |item: &str| if item == name { 5 } else { rank_of(item) };
+    let at_the_time = ten.iter().map(|item| row("", item, rank(item), SECOND));
+    let later = row("", "Cool Steel", 3, "2024-01-06 03:04:05");
+    at_the_time.chain([later]).collect()
+}
+
+#[test]
+fn two_pulls_in_places_that_are_known_stay_two_when_their_names_turn_out_to_be_one() {
+    // Each source lacks one of the two heroes, and what is around the other shows where it was.
+    let db = temp_db("two-known-places");
+    give(&db, &with_the_hero("Brand New Hero", [4, 7], 4));
+    give(&db, &with_the_hero("新しい英雄", [4, 7], 7));
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 0));
+    db.use_catalog(that_knows_the_hero()).unwrap();
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 0));
+
+    // The same history in our own file, read by a version that knows the hero.
+    let from = temp_db("two-known-places-from");
+    give(&from, &with_the_hero("Brand New Hero", [4, 7], 4));
+    give(&from, &with_the_hero("新しい英雄", [4, 7], 7));
+    let file = exported(&from, ExportFormat::Uigf4, Game::Hk4e, UID).to_string();
+    let to = temp_db("two-known-places-to");
+    to.use_catalog(that_knows_the_hero()).unwrap();
+    import(&to, &file).unwrap();
+    assert_eq!((names(&to, UID).len(), doubts(&to)), (11, 0));
+}
+
+#[test]
+fn a_pull_whose_place_nobody_knows_may_be_there_twice_when_two_names_turn_out_to_be_one() {
+    // Both sources have the hero right behind the same pull: it can be one pull, and can be two.
+    let db = temp_db("one-unknown-place");
+    give(&db, &with_the_hero("Brand New Hero", [4, 5], 5));
+    give(&db, &with_the_hero("新しい英雄", [4, 5], 5));
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 0));
+    db.use_catalog(that_knows_the_hero()).unwrap();
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 1));
+}
+
+#[test]
+fn the_place_of_a_pull_in_a_list_that_contradicts_the_saved_one_is_not_known() {
+    let nine = [
+        "Raven Bow",
+        "Cool Steel",
+        "Slingshot",
+        "Magic Guide",
+        "Bloodtainted Greatsword",
+        "Harbinger of Dawn",
+        "Ferrous Shadow",
+        "White Tassel",
+        "Debate Club",
+    ];
+    let list = |names: &[&str]| -> Vec<Value> {
+        let at_the_time = names
+            .iter()
+            .map(|name| row("", name, rank_of(name), SECOND));
+        let later = row("", "Cool Steel", 3, "2024-01-06 03:04:05");
+        at_the_time.chain([later]).collect()
+    };
+    let db = temp_db("contradicts-and-adds");
+    give(&db, &list(&nine));
+    // The two halves the other way round, and Diona between them.
+    give(&db, &list(&[&nine[5..], &["Diona"], &nine[..5]].concat()));
+    let pulls = db.load(Game::Hk4e, UID).unwrap().unwrap().pulls;
+    assert_eq!(pulls.len(), 11);
+    assert!(
+        pulls[..10].iter().all(|pull| !pull.is_in_place),
+        "{:?}",
+        names(&db, UID)
+    );
+}
+
+#[test]
+fn a_whole_ten_pull_with_two_new_items_leaves_nothing_open() {
+    // Nobody knows the two heroes, and by their kind and rarity they can be one. But one list has both.
+    let db = temp_db("two-new-items");
+    let mut ten = TEN.to_vec();
+    (ten[2], ten[6]) = ("Brand New Hero", "Other New Hero");
+    let rank = |name: &str| {
+        if name.ends_with("Hero") {
+            5
+        } else {
+            rank_of(name)
+        }
+    };
+    let list = |names: &[&str]| -> Vec<Value> {
+        let rows = names.iter().map(|name| row("", name, rank(name), SECOND));
+        rows.collect()
+    };
+    let without_them: Vec<&str> = ten.iter().filter(|name| rank(name) < 5).copied().collect();
+    give(&db, &list(&without_them));
+    give(&db, &list(&ten));
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (10, 0));
+}
+
+#[test]
+fn a_pull_that_comes_with_the_whole_list_is_not_taken_for_the_marked_one() {
+    // The first source has the ids of the game and lacks two pulls; the tool that rounds them has lost the last one
+    // too, and has it the next time. The other Diona then is marked with the rounded id of her own pull.
+    let db = temp_db("not-the-marked-one");
+    let mut ten: Vec<(String, &str)> = of_the_game(101, 100).zip(TEN).collect();
+    (ten[7].1, ten[9].1) = ("Diona", "Diona");
+    ten[4].1 = "Magic Guide";
+    let rows = |of: &[(String, &str)], is_rounded: bool| -> Vec<Value> {
+        let id = |id: &str| {
+            if is_rounded {
+                rounded(id)
+            } else {
+                id.to_owned()
+            }
+        };
+        let row = |(of, name): &(String, &str)| row(&id(of), name, rank_of(name), SECOND);
+        of.iter().map(row).collect()
+    };
+    give(&db, &rows(&ten[1..9], false));
+    give(&db, &rows(&ten[..9], true));
+    assert!(doubts(&db) > 0);
+    give(&db, &rows(&ten, true));
+    let expected: Vec<&str> = ten.iter().map(|(_, name)| *name).collect();
+    assert_eq!(
+        (names(&db, UID), doubts(&db)),
+        (expected.iter().map(ToString::to_string).collect(), 0)
+    );
+    // Every pull that had the id of the game has it still.
+    let ids = ids(&db);
+    assert!(ten[1..9].iter().all(|(id, _)| ids.contains(id)), "{ids:?}");
+}
+
+#[test]
+fn a_list_with_every_pull_is_the_best_guess_at_an_order_nobody_knows() {
+    // Three files with this one second and no ids: nothing shows which way they go, or how two of them belong together.
+    let db = temp_db("best-guess");
+    give(&db, &part_of_ten(&[0, 2, 4, 6, 8, 9], without_ids()));
+    give(&db, &part_of_ten(&[1, 3, 5, 7], without_ids()));
+    assert_ne!(names(&db, UID)[..10], TEN);
+    give(&db, &ten(without_ids()));
+    assert_eq!(names(&db, UID), TEN);
+    // The other way round is the same list, and no reason to change anything.
+    let before = ids(&db);
+    let mut turned = ten(without_ids());
+    turned.reverse();
+    give(&db, &turned);
+    assert_eq!(
+        (names(&db, UID), ids(&db)),
+        (TEN.map(str::to_owned).to_vec(), before)
+    );
+    assert!(
+        ids(&db)
+            .iter()
+            .all(|id| id[id.len() - 3..].parse::<u32>().unwrap() >= 500)
+    );
+}
+
+#[test]
+fn of_equal_pulls_the_ids_of_the_game_show_which_is_which() {
+    // Three of the pulls are known with the game's ids: a sword, a bow behind it and a sword behind that. The first
+    // sword of the ten has none, and only the whole list says where it was.
+    let db = temp_db("ids-among-equals");
+    let ten = ["Cool Steel", "Raven Bow", "Cool Steel", "Slingshot", "Jean"];
+    let ten: Vec<&str> = [
+        &ten[..],
+        &["Magic Guide", "Diona", "Debate Club"],
+        &ten[3..4],
+        &["White Tassel"],
+    ]
+    .concat();
+    let real: Vec<String> = of_the_game(101, 100).take(10).collect();
+    let list = |places: &[usize], id: &dyn Fn(usize) -> String| -> Vec<Value> {
+        let row = |at: &usize| row(&id(*at), ten[*at], rank_of(ten[*at]), SECOND);
+        places.iter().map(row).collect()
+    };
+    let none = |_: usize| String::new();
+    // Nothing shows an order in the first file.
+    give(&db, &list(&[4, 0, 5, 6, 7, 8, 9], &none));
+    give(&db, &list(&[1, 2, 3], &|at| real[at].clone()));
+    let mut whole = list(&(0..10).collect::<Vec<_>>(), &none);
+    whole.push(row("", "Jean", 5, "2024-01-06 03:04:05"));
+    give(&db, &whole);
+    assert_eq!(names(&db, UID)[..10], ten);
+    let ids = ids(&db);
+    assert_eq!(ids[1..4], real[1..4]);
+}
+
+#[test]
+fn two_lists_of_ten_that_contradict_each_other_keep_every_pull() {
+    // Both have all ten, and one has a second Diona where the other has a bow. Her two ids are of the game.
+    let db = temp_db("two-tens");
+    let mut saved = ten(of_the_game(101, 100));
+    saved[5] = row(saved[5]["id"].as_str().unwrap(), "Diona", 4, SECOND);
+    give(&db, &saved);
+    let said = give(&db, &ten(without_ids()));
+    assert!(
+        says_that_some_may_be_there_twice(&said),
+        "{:?}",
+        said.warnings
+    );
+    assert_eq!(names(&db, UID).len(), 11);
+}
+
+#[test]
+fn a_rounded_id_that_ends_like_the_uid_does_not_make_two_pulls_one() {
+    // Two swords of a ten-pull, of which the file has nothing else. Rounded, both end in the two zeros of the UID.
+    let db = temp_db("rounded-like-the-uid");
+    let uid = "800000100";
+    let id = rounded("1704394800000060081");
+    assert!(id.ends_with("00"));
+    let two = json!([
+        row(&id, "Cool Steel", 3, SECOND),
+        row(&id, "Cool Steel", 3, SECOND)
+    ]);
+    assert_eq!(import(&db, &file_of("other", uid, &two)).unwrap().added, 1);
+    let account = db.load(Game::Hk4e, uid).unwrap().unwrap();
+    let marks: Vec<bool> = account.pulls.iter().map(|pull| pull.maybe_twice).collect();
+    assert_eq!(marks, [false, true]);
+}
+
+/// Files of one second and a later pull, which shows that the oldest pull comes first.
+fn in_order(rows: &[(&str, &str)]) -> Vec<Value> {
+    let at_the_time = rows
+        .iter()
+        .map(|(id, name)| row(id, name, rank_of(name), SECOND));
+    let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+    at_the_time.chain([later]).collect()
+}
+
+#[test]
+fn a_rounded_id_does_not_decide_which_of_two_pulls_is_there_twice() {
+    // One list has the greatsword before the sword and the other has it behind. The rounded ids of the greatsword can be
+    // one, but every other id near it could be too.
+    let db = temp_db("rounded-decides-nothing");
+    let great = "Bloodtainted Greatsword";
+    let first = [
+        ("1704394800000060000", great),
+        ("", "Cool Steel"),
+        ("", "Raven Bow"),
+    ];
+    give(&db, &in_order(&first));
+    let near = rounded("1704394800000060081");
+    let second = ["Slingshot", "Cool Steel", great, "Raven Bow"].map(|name| (near.as_str(), name));
+    give(&db, &in_order(&second));
+    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    let mut counted: Vec<(String, bool)> = Vec::new();
+    for pull in &account.pulls {
+        counted.push((account.items[pull.item].name.clone(), pull.maybe_twice));
+    }
+    let count = |name: &str, marked: bool| {
+        counted
+            .iter()
+            .filter(|(n, m)| n == name && *m == marked)
+            .count()
+    };
+    assert_eq!(
+        [great, "Cool Steel"].map(|name| count(name, false)),
+        [1, 1],
+        "{counted:?}"
+    );
+    assert_eq!(
+        [great, "Cool Steel"].map(|name| count(name, true)),
+        [1, 1],
+        "{counted:?}"
+    );
+}
+
+#[test]
+fn a_list_that_contradicts_and_adds_changes_nothing_the_second_time() {
+    let names_in = |names: &[&'static str]| -> Vec<Value> {
+        in_order(&names.iter().map(|name| ("", *name)).collect::<Vec<_>>())
+    };
+    let db = temp_db("contradicts-twice");
+    give(
+        &db,
+        &names_in(&[
+            "Diona",
+            "Slingshot",
+            "Slingshot",
+            "Raven Bow",
+            "Magic Guide",
+            "Raven Bow",
+            "Debate Club",
+        ]),
+    );
+    let other = names_in(&[
+        "Diona",
+        "Slingshot",
+        "Raven Bow",
+        "Raven Bow",
+        "White Tassel",
+        "Cool Steel",
+        "Magic Guide",
+        "Cool Steel",
+    ]);
+    give(&db, &other);
+    let before = (ids(&db), names(&db, UID));
+    give(&db, &other);
+    assert_eq!((ids(&db), names(&db, UID)), before);
+}
