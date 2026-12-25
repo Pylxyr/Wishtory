@@ -96,6 +96,10 @@ impl OldRow {
 pub enum Joined {
     /// Rows that are alike in what [`Spelled`] holds were made one.
     WhatIsSpelledAlike,
+    /// The same, but a pull whose id was there already found no row that was like it. A tool can have rounded the id of
+    /// its neighbour to that id. Then the older versions took the neighbour for the pull, and saved it once more with
+    /// its real id.
+    UnlessItsIdWasTaken,
     /// The first versions compared nothing: they saved a Paimon.moe file beside the game's list, and every pull of both
     /// is there twice.
     Nothing,
@@ -201,6 +205,9 @@ fn can_be_one((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined: Join
 fn are_two_sources((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined: Joined) -> bool {
     let are_two = match joined {
         Joined::WhatIsSpelledAlike => a.spelled != b.spelled,
+        Joined::UnlessItsIdWasTaken => {
+            a.spelled != b.spelled || (x.is_the_games() && y.is_the_games())
+        }
         Joined::Nothing => (x == Origin::Own) != (y == Origin::Own),
     };
     are_two && pull_id::can_be_one_pull((x, &a.pull.id), (y, &b.pull.id))
@@ -312,10 +319,19 @@ fn settle_second(
         };
         return (rows, 0);
     }
-    let (mut pulls, mut is_sure, fewest) = with_as_few_as_there_were(&rows, &origins, joined);
-    let mut doubts = Vec::new();
+    let (together, fewest) = with_as_few_as_there_were(&rows, &origins, joined);
+    let Together {
+        mut pulls,
+        mut is_sure,
+        open: mut doubts,
+        ..
+    } = together;
     if pulls.len() > 1 {
-        doubts = that_can_be_missing(&mut pulls, &rows, second::missing(fewest));
+        doubts.extend(that_can_be_missing(
+            &mut pulls,
+            &rows,
+            second::missing(fewest),
+        ));
     }
     is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls);
     let doubts: Vec<_> = doubts
@@ -336,46 +352,96 @@ fn settle_second(
 /// Pulls in their order, and whether that is sure.
 type InOrder = (Vec<OnePull>, bool);
 
+/// The rows of a second put together.
+#[derive(Default)]
+struct Together {
+    pulls: Vec<OnePull>,
+    /// Whether the order of the pulls is sure.
+    is_sure: bool,
+    /// Rows that are one of the pulls or one more, and nothing shows which.
+    open: Vec<usize>,
+    /// How many of the open rows are pulls of their own, whichever they are.
+    more: usize,
+}
+
+impl Together {
+    /// How many pulls there are.
+    fn len(&self) -> usize {
+        self.pulls.len() + self.more
+    }
+
+    /// There are no more than ten, so when all of them are certain, nothing is open.
+    fn when_all_are_there(mut self) -> Self {
+        if self.pulls.len() >= TEN {
+            self.open.clear();
+            self.more = 0;
+        }
+        self
+    }
+}
+
 /// The pulls of a second, no more than ten if there is a way to have so few. The number is how many there are at least.
 fn with_as_few_as_there_were(
     rows: &[OldRow],
     origins: &[Origin],
     joined: Joined,
-) -> (Vec<OnePull>, bool, usize) {
+) -> (Together, usize) {
     let new_items = NewItems::among(rows, origins);
     // Two lists of one ten-pull have it in one order. Some ids say nothing about that, so it counts only as long as there
     // are not too many.
-    let in_one_order =
-        |one_item: &[Pair]| put_together(rows, origins, joined, one_item, usize::MAX);
-    let in_any_order = |one_item: &[Pair]| put_together(rows, origins, joined, one_item, TEN);
-    let ways = [&in_one_order as Way<'_>, &in_any_order];
-    for way in ways {
-        let (pulls, is_sure) = way(&[]);
-        if pulls.len() <= TEN {
-            // With two names of a new item for one, one more can be missing.
-            let fewest = new_items.fewest(way).min(pulls.len());
-            return (pulls, is_sure, fewest);
+    let ways = [usize::MAX, TEN].map(|most| {
+        move |joined: Joined, one_item: &[Pair]| {
+            put_together(rows, origins, joined, one_item, most).when_all_are_there()
         }
-        if let Some((pulls, is_sure)) = new_items.ten(way, &new_items.of_new) {
-            return (pulls, is_sure, TEN);
+    });
+    for way in &ways {
+        let together = way(joined, &[]);
+        if together.len() <= TEN {
+            // With two names of a new item for one, one more can be missing.
+            let as_it_was = |one_item: &[Pair]| way(joined, one_item);
+            let fewest = new_items.fewest(&as_it_was).min(together.len());
+            return (together, fewest);
+        }
+    }
+    // There are more than ten rows for ten pulls. What explains it best counts, and only when it says it alone.
+    let mut is_open = false;
+    for way in &ways {
+        let as_it_was = |one_item: &[Pair]| way(joined, one_item);
+        let by_the_names = new_items.ten(&as_it_was, &new_items.of_new);
+        let by_the_ids = (joined == Joined::WhatIsSpelledAlike)
+            .then(|| way(Joined::UnlessItsIdWasTaken, &[]))
+            .filter(|together| together.len() == TEN);
+        match (by_the_names, by_the_ids) {
+            (Some(names), Some(ids)) if new_items.items_of(&names) != new_items.items_of(&ids) => {
+                is_open = true;
+            }
+            (Some(together), _) | (None, Some(together)) => return (together, TEN),
+            (None, None) => {}
         }
     }
     // Only when nothing else explains the rows is an item that everybody knows taken for one with another name.
-    for way in ways {
-        if let Some((pulls, is_sure)) = new_items.ten(way, &new_items.of_all) {
-            return (pulls, is_sure, TEN);
+    for way in ways.iter().filter(|_| !is_open) {
+        let as_it_was = |one_item: &[Pair]| way(joined, one_item);
+        if let Some(together) = new_items.ten(&as_it_was, &new_items.of_all) {
+            return (together, TEN);
         }
     }
-    let (pulls, is_sure) = in_any_order(&[]);
-    let (pulls, is_sure) = without_what_is_too_much(pulls, rows, origins, is_sure);
-    (pulls, is_sure, TEN)
+    let together = ways[1](joined, &[]);
+    let (pulls, is_sure) =
+        without_what_is_too_much(together.pulls, rows, origins, together.is_sure);
+    let together = Together {
+        pulls,
+        is_sure,
+        ..together
+    };
+    (together.when_all_are_there(), TEN)
 }
 
 /// Rows with two names that can be one item.
 type Pair = (usize, usize);
 
 /// Puts the rows of a second together, with the names of these pairs taken for one.
-type Way<'a> = &'a dyn Fn(&[Pair]) -> InOrder;
+type Way<'a> = &'a dyn Fn(&[Pair]) -> Together;
 
 /// Two sources that had different names for a new item have each pull of it twice. Nobody knows which names are one item,
 /// but when there are ten pulls with some of them taken for one, and more without, they are.
@@ -428,29 +494,31 @@ impl<'a> NewItems<'a> {
 
     /// The fewest pulls there can have been.
     fn fewest(&self, way: Way<'_>) -> usize {
-        let counts = self.of_new.iter().map(|pairs| way(pairs).0.len());
+        let counts = self.of_new.iter().map(|pairs| way(pairs).len());
         counts.min().unwrap_or(usize::MAX)
     }
 
     /// The ten pulls there were, with some of these names taken for one. `None` when that never leads to ten, or in two
     /// ways to different ones.
-    fn ten(&self, way: Way<'_>, names: &[Vec<Pair>]) -> Option<InOrder> {
+    fn ten(&self, way: Way<'_>, names: &[Vec<Pair>]) -> Option<Together> {
         let tens = names.iter().map(|pairs| (pairs.len(), way(pairs)));
-        let mut tens = tens.filter(|(_, (pulls, _))| pulls.len() == TEN);
+        let mut tens = tens.filter(|(_, together)| together.len() == TEN);
         let (fewest, ten) = tens.next()?;
-        let items = self.items_of(&ten.0);
+        let items = self.items_of(&ten);
         tens.take_while(|(more, _)| *more == fewest)
-            .all(|(_, (pulls, _))| self.items_of(&pulls) == items)
+            .all(|(_, together)| self.items_of(&together) == items)
             .then_some(ten)
     }
 
-    fn items_of(&self, pulls: &[OnePull]) -> Vec<usize> {
+    /// The items of the pulls, and those that are open.
+    fn items_of(&self, together: &Together) -> Vec<usize> {
+        let open: Vec<OnePull> = together.open.iter().map(|at| vec![*at]).collect();
         let item_of = |pull| {
             let name = best_name(pull, self.rows, self.origins);
             let is_it = |other: &usize| self.rows[*other].is_one_item_with(&self.rows[name]);
             self.names.iter().position(is_it).unwrap_or(usize::MAX)
         };
-        let mut all: Vec<usize> = pulls.iter().map(item_of).collect();
+        let mut all: Vec<usize> = together.pulls.iter().chain(&open).map(item_of).collect();
         all.sort_unstable();
         all
     }
@@ -498,7 +566,7 @@ fn put_together(
     joined: Joined,
     one_item: &[Pair],
     most: usize,
-) -> InOrder {
+) -> Together {
     let row = |at: usize| (&rows[at], origins[at]);
     let can_be_one = |x: usize, y: usize| {
         let is = |at: usize, name: usize| rows[at].is_one_item_with(&rows[name]);
@@ -535,10 +603,53 @@ fn put_together(
         let mut pairs = a.iter().flat_map(|x| b.iter().map(move |y| (*x, *y)));
         pairs.all(|(x, y)| can_be_one(x, y))
     };
-    let join = |a: &[OnePull], b: &[OnePull], in_order: bool| {
-        second::in_common((a.len(), b.len()), in_order, most, |x, y| {
-            are_one(&a[x], &b[y]).then_some(second::POSSIBLE)
+    // Numbers that follow each other are those of neighbours in one file. A pull that only the game's list has between two
+    // of them was missing there too, and that says more than that an older version left it out.
+    let follow = |a: &OnePull, b: &OnePull| {
+        let number = |at: &usize| pull_id::order(&rows[*at].pull.id);
+        a.iter().any(|x| {
+            let (kind, before, _) = number(x);
+            b.iter()
+                .any(|y| (kind, before + 1) == (number(y).0, number(y).1))
         })
+    };
+    let as_rows = |pulls: &[OnePull]| -> Vec<second::Row<'_>> {
+        let row = |pull: &OnePull| second::Row {
+            id: &rows[pull[0]].pull.id,
+            origin: origins[pull[0]],
+            item: &rows[pull[0]].item,
+            is_known: !rows[pull[0]].is_new(),
+        };
+        pulls.iter().map(row).collect()
+    };
+    let (mut open, mut more) = (Vec::new(), 0);
+    // The rows of `b` that are left, with the ones of `a` they are. The two lists can lack different pulls, and then there
+    // can be several ways to put them together that are equally good. What is a pull in only some of them is open.
+    let mut join = |a: &[OnePull], b: Vec<OnePull>, in_order: bool| {
+        let worth = |x: usize, y: usize| are_one(&a[x], &b[y]).then_some(second::POSSIBLE);
+        let before = |y: usize| u32::from(y > 0 && follow(&b[y - 1], &b[y]));
+        let mut same = second::in_common((a.len(), b.len()), in_order, most, worth, before);
+        let pairs = |same: &[Option<usize>]| same.iter().flatten().count();
+        if !in_order || a.len().max(b.len()) >= TEN {
+            return (b, same);
+        }
+        let alone = b.len() - pairs(&same);
+        let is_open = second::what_stays_open(&as_rows(a), &as_rows(&b), &mut same, worth, before);
+        let (left, same): (Vec<_>, Vec<_>) = b
+            .into_iter()
+            .zip(same)
+            .enumerate()
+            .filter_map(|(y, pair)| {
+                if is_open.contains(&y) {
+                    open.extend(&pair.0);
+                    None
+                } else {
+                    Some(pair)
+                }
+            })
+            .unzip();
+        more += alone - (left.len() - pairs(&same));
+        (left, same)
     };
     // Of several equal pulls the older versions saved the ones that were more, whichever they were. So when both lists
     // have a pull that the other one lacks, the place of such a one shows nothing.
@@ -559,7 +670,7 @@ fn put_together(
     let of_tools = of(|origin| matches!(origin, Origin::Tool | Origin::None));
     let of_tools = in_the_order_of_their_files(of_tools, |at| pull_id::order(&rows[at].pull.id));
     let own = of(|origin| origin == Origin::Own);
-    let same_as_a_tool = join(&of_the_game, &of_tools, true);
+    let (of_tools, same_as_a_tool) = join(&of_the_game, of_tools, true);
     let are_two_parts = same_as_a_tool.iter().all(Option::is_none);
     let (mut pulls, mut is_sure) = if are_two_parts && !of_the_game.is_empty() {
         // The game lists the newest pulls first. So of a ten-pull it did not send to the end, the first ones are missing.
@@ -574,7 +685,7 @@ fn put_together(
     let is_in_the_games = || same_as_a_tool.iter().all(Option::is_some);
     is_sure &= of_tools.len() < 2 || is_in_the_games();
     if !own.is_empty() {
-        let same = join(&pulls, &own, is_sure);
+        let (own, same) = join(&pulls, own, is_sure);
         let clear = is_clear(&pulls, &own, &same);
         let together = arrange((&pulls, is_sure), &own, &same);
         (pulls, is_sure) = if together.1 {
@@ -584,7 +695,12 @@ fn put_together(
         };
         is_sure &= clear;
     }
-    (pulls, is_sure)
+    Together {
+        is_sure: is_sure && open.is_empty(),
+        pulls,
+        open,
+        more,
+    }
 }
 
 /// Files of tools that count their pulls can have one ten-pull each, with numbers that go on from file to file or begin

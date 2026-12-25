@@ -959,3 +959,78 @@ fn two_files_that_count_their_pulls_do_not_mix_up_a_ten_pull() {
     assert_eq!((left.len(), heroes), (10, Some(&1)), "{left:?}");
     assert_eq!(count["Raven Bow"], 1, "{left:?}");
 }
+
+fn of_the_ten(id: &str, name: &str, rank: u8) -> Pull {
+    let mut row = old_pull("hk4e", UID, "301", id, rank, name, TIME);
+    row.item_type = if rank == 3 { "Weapon" } else { "Character" }.into();
+    row
+}
+
+#[test]
+fn a_pull_whose_rounded_id_was_that_of_its_neighbour_is_there_once_more() {
+    // A tool rounded the id of the slingshot to that of Jean behind it. So she had no place in its file, and the game's
+    // list with her id under 0.8.1 changed nothing either; it added the slingshot with its real id. The own file of
+    // Paimon.moe brought her. The hero that no catalog knows has nothing to do with it.
+    let rows = [
+        ("1704394800000062720", "Diluc", 5),
+        ("1704394800000062976", "Cool Steel", 3),
+        ("1704394800000063232", "Brand New Hero", 5),
+        ("1704394800000063488", "Brand New Hero", 5),
+        ("1704394800000063744", "Favonius Codex", 4),
+        ("1704394800000064000", "Bloodtainted Greatsword", 3),
+        ("1704394800000064256", "Favonius Codex", 4),
+        ("1704394800000064512", "Cool Steel", 3),
+        ("1704394800000064668", "Slingshot", 3),
+        ("1704394800000064768", "Slingshot", 3),
+        (&made(7), "Jean", 5),
+    ];
+    let rows: Vec<Pull> = rows
+        .map(|(id, name, rank)| of_the_ten(id, name, rank))
+        .into();
+    let (left, copies) = upgraded("upgrade-neighbours-id", 5, &rows);
+    let count = how_often(&left);
+    assert_eq!((left.len(), copies), (10, 1), "{left:?}");
+    assert_eq!(
+        (count["Brand New Hero"], count["Jean"], count["Slingshot"]),
+        (2, 1, 1)
+    );
+}
+
+#[test]
+fn between_two_numbers_that_follow_each_other_there_was_no_pull() {
+    // One ten-pull from two files that both lost pulls in 0.8.1. The first counts from 1, and a 1 was there already. The
+    // second rounds, and two pulls had the id of the one before them. What both have left can be put together in two
+    // ways, with two swords and two books or with three swords and one book. But nothing was between 3 and 4.
+    let counted = [
+        ("Bloodtainted Greatsword", 3),
+        ("Favonius Codex", 4),
+        ("Jean", 5),
+        ("Slingshot", 3),
+        ("Bloodtainted Greatsword", 3),
+        ("Cool Steel", 3),
+        ("Amber", 4),
+        ("Amber", 4),
+        ("Slingshot", 3),
+    ];
+    let rounded = [
+        ("60416", "Кодекс Фавония", 4),
+        ("60928", "Espadão Sangrento", 3),
+        ("61184", "Джинн", 5),
+        ("61696", "Estilingue", 3),
+        ("61952", "Espadão Sangrento", 3),
+        ("62208", "Lãnh Nhẫn", 3),
+        ("62464", "Эмбер", 4),
+        ("62720", "Estilingue", 3),
+    ];
+    let mut rows = Vec::new();
+    for ((name, rank), number) in counted.iter().zip(2..) {
+        rows.push(of_the_ten(&number.to_string(), name, *rank));
+    }
+    for (end, name, rank) in rounded {
+        rows.push(of_the_ten(&format!("17043948000000{end}"), name, rank));
+    }
+    let (left, _) = upgraded("upgrade-numbers-in-a-row", 5, &rows);
+    let is_a_book = |name: &str| ["Favonius Codex", "Кодекс Фавония"].contains(&name);
+    let books = left.iter().filter(|(_, name)| is_a_book(name)).count();
+    assert_eq!((left.len(), books), (10, 2), "{left:?}");
+}

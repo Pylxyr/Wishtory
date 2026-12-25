@@ -202,7 +202,7 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         can_be_one.then_some(POSSIBLE + speaks_for_it)
     };
     let in_order = saved.is_sure && new.is_sure;
-    let mut found = in_common((a.len(), b.len()), in_order, most, worth);
+    let mut found = in_common((a.len(), b.len()), in_order, most, worth, |_| 0);
     if new.is_sure
         && !saved.is_sure
         && let Some(better) = with_the_games_in_order(a, &found, worth)
@@ -244,7 +244,7 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         worth(x, y).map(|worth| if worth == CERTAIN { CERTAIN } else { POSSIBLE })
     };
     let mut open = if is_one_way {
-        what_stays_open(a, b, &mut found, proven)
+        what_stays_open(a, b, &mut found, proven, |_| 0)
     } else {
         Vec::new()
     };
@@ -323,7 +323,7 @@ fn in_one_order_from_behind(
         let (x, y) = mirrored(x, y);
         guess(x, y)
     };
-    let mut found = in_one_order_with(a, b, guesses, worth, guess);
+    let (_, mut found) = in_one_order_with(a, b, guesses, worth, guess, |_| 0);
     found.reverse();
     found.iter().map(|x| x.map(|x| a - 1 - x)).collect()
 }
@@ -332,20 +332,18 @@ fn in_one_order_from_behind(
 /// a bow and a sword that one list has the other way round, either the bow is the same or the sword. Two names that the
 /// catalog does not know can be one item too. For every item, as many new rows as that makes a difference for. All of
 /// them get a saved one.
-fn what_stays_open(
+pub fn what_stays_open(
     a: &[Row<'_>],
     b: &[Row<'_>],
     found: &mut [Option<usize>],
     worth: impl Fn(usize, usize) -> Option<u32>,
+    before: impl Fn(usize) -> u32,
 ) -> Vec<usize> {
-    let value = |found: &[Option<usize>]| -> u32 {
-        let pairs = found.iter().enumerate();
-        pairs.filter_map(|(y, x)| worth((*x)?, y)).sum()
+    let best_with = |worth: &dyn Fn(usize, usize) -> Option<u32>| {
+        in_one_order_with(a.len(), b.len(), 0, worth, |_, _| None, &before)
     };
-    let best = value(&in_one_order(a.len(), b.len(), &worth));
-    let has_other_pairs =
-        (found.iter().enumerate()).any(|(y, x)| x.is_some_and(|x| worth(x, y).is_none()));
-    if value(found) != best || has_other_pairs {
+    let (value, in_order) = best_with(&|x, y| worth(x, y).filter(|_| found[y] == Some(x)));
+    if value != best_with(&worth).0 || in_order != found {
         return Vec::new(); // the order did not decide
     }
     let or_two_names = |x: usize, y: usize| {
@@ -368,7 +366,9 @@ fn what_stays_open(
             let more = |x: usize, y: usize| {
                 worth(x, y).map(|worth| worth * 64 + u32::from(is_it(y) == counts))
             };
-            let found = in_one_order(a.len(), b.len(), more);
+            let none = |_: usize, _: usize| None;
+            let before = |y: usize| before(y) * 64;
+            let (_, found) = in_one_order_with(a.len(), b.len(), 0, more, none, before);
             let pairs = found.iter().enumerate();
             pairs.filter(|(y, x)| x.is_some() && is_it(*y)).count()
         };
@@ -390,12 +390,14 @@ fn what_stays_open(
 
 /// Which of the rows of one side is each row of the other, as many as possible. `worth` says whether two can be one pull,
 /// and how much speaks for it. When both sides are in the order they were made in, pulls that cross are two pulls,
-/// unless there would then be more than `most`.
+/// unless there would then be more than `most`. `before` says how much speaks against a pull that only the first side has
+/// right before a row of the second one; it only counts among as many pairs.
 pub fn in_common(
     (a, b): (usize, usize),
     in_order: bool,
     most: usize,
     worth: impl Fn(usize, usize) -> Option<u32>,
+    before: impl Fn(usize) -> u32,
 ) -> Vec<Option<usize>> {
     let is_certain = |x: usize, y: usize| worth(x, y) == Some(CERTAIN);
     let without_order = || in_any_order(a, vec![None; b], &worth);
@@ -403,7 +405,7 @@ pub fn in_common(
         return without_order();
     }
     let pairs = |found: &[Option<usize>]| found.iter().flatten().count();
-    let found = in_one_order(a, b, &worth);
+    let (_, found) = in_one_order_with(a, b, 0, &worth, |_, _| None, before);
     let certain = |found: &[Option<usize>]| {
         let pairs = found.iter().enumerate();
         pairs
@@ -427,17 +429,19 @@ pub fn in_one_order(
     b: usize,
     worth: impl Fn(usize, usize) -> Option<u32>,
 ) -> Vec<Option<usize>> {
-    in_one_order_with(a, b, 0, worth, |_, _| None)
+    in_one_order_with(a, b, 0, worth, |_, _| None, |_| 0).1
 }
 
-/// The same when up to `guesses` pairs can also be ones that nothing speaks for.
+/// The same when up to `guesses` pairs can also be ones that nothing speaks for, with what all of it is worth. See
+/// [`in_common`] for `before`.
 fn in_one_order_with(
     a: usize,
     b: usize,
     guesses: usize,
     worth: impl Fn(usize, usize) -> Option<u32>,
     guess: impl Fn(usize, usize) -> Option<u32>,
-) -> Vec<Option<usize>> {
+    before: impl Fn(usize) -> u32,
+) -> (u32, Vec<Option<usize>>) {
     // The best that the rows from `x` and `y` on can reach with so many guesses.
     let at = |left: usize, x: usize, y: usize| (left * (a + 1) + x) * (b + 1) + y;
     let mut best = vec![0u32; at(guesses, a, b) + 1];
@@ -452,7 +456,8 @@ fn in_one_order_with(
         for x in (0..a).rev() {
             for y in (0..b).rev() {
                 let pair = paired(&best, left, x, y).map_or(0, |(worth, _)| worth);
-                let without = best[at(left, x + 1, y)].max(best[at(left, x, y + 1)]);
+                let alone = best[at(left, x + 1, y)].saturating_sub(before(y));
+                let without = alone.max(best[at(left, x, y + 1)]);
                 best[at(left, x, y)] = pair.max(without);
             }
         }
@@ -471,7 +476,7 @@ fn in_one_order_with(
             x += 1;
         }
     }
-    found
+    (best[at(guesses, 0, 0)], found)
 }
 
 /// The same when the order says nothing. What is found already stays found, if perhaps with another row.
@@ -553,7 +558,7 @@ fn pair_the_unknown(
     if saved.is_sure && new.is_sure {
         // Which of several equal pulls the others are depends on the guessed ones too.
         return (0..=a.len().min(b.len()))
-            .map(|guesses| in_one_order_with(a.len(), b.len(), guesses, &worth, &guess))
+            .map(|guesses| in_one_order_with(a.len(), b.len(), guesses, &worth, &guess, |_| 0).1)
             .find(fits);
     }
     let is_free = |x: usize| !found.contains(&Some(x));
@@ -721,9 +726,9 @@ pub fn only_one_can_be_it(
     let mut only = vec![true; list];
     let mut to = pulls;
     for row in (0..list).rev() {
-        let last = (0..to).rfind(|at| is_it(*at, row)).unwrap_or(first[row]);
-        only[row] = last == first[row];
-        to = last;
+        let latest = (0..to).rfind(|at| is_it(*at, row)).unwrap_or(first[row]);
+        only[row] = latest == first[row];
+        to = latest;
     }
     only
 }
