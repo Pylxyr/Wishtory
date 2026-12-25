@@ -335,6 +335,23 @@ fn an_upgrade_believes_the_ids_of_the_game_more_than_the_clock_of_a_file() {
 }
 
 #[test]
+fn an_upgrade_sees_from_a_banner_on_which_clock_an_account_is() {
+    // The wish of the Raiden Shogun opened at 18:00 on 9 January 2024 on every server, and closed on 30 January at 14:59.
+    for (tag, made, clock) in [
+        ("servers", "2024-01-09 19:00:00", -5),
+        ("files", "2024-01-31 03:00:00", 8),
+    ] {
+        let folder = Folder::new(&format!("upgrade-clock-of-a-banner-{tag}"));
+        let sword = "2024-01-05 03:04:05";
+        let rows = [("1", "Cool Steel", sword), ("2", "Raiden Shogun", made)];
+        on_the_clock_of_a_file(&folder, 8, &rows);
+        let db = folder.open();
+        assert_eq!(zone(&db, "600000009"), clock, "{tag}");
+        assert_eq!(times(&db), [sword, made], "{tag}");
+    }
+}
+
+#[test]
 fn an_upgrade_puts_the_rows_of_two_clocks_on_one() {
     // The game's rows are on the server's clock, those of the file are 13 hours ahead. The bow is one pull of both.
     let of_the_bow = "2024-01-06 02:04:05";

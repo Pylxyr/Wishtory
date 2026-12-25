@@ -11,7 +11,10 @@ use crate::{
     models::Game,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::LazyLock,
+};
 
 const MAX_RULES_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS_PER_SET: usize = 400;
@@ -109,6 +112,10 @@ fn is_day(value: &str) -> bool {
 fn sane(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max
 }
+
+/// The rules this version came with. What they say about banners that are over does not change, so they will do for
+/// pulls that are read from somewhere.
+pub static BUNDLED: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
 
 impl RuleSet {
     pub fn bundled() -> Self {

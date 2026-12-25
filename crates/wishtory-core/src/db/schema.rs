@@ -8,6 +8,8 @@ use super::{
     stored::Source,
 };
 use crate::{
+    banners::in_their_time,
+    catalog::BannerSet,
     clock,
     error::AppError,
     identity::{Names, RankFrom},
@@ -19,7 +21,13 @@ use rusqlite::{
     Connection, Row, Statement, Transaction, params,
     types::{Value, ValueRef},
 };
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
+    sync::LazyLock,
+};
+
+/// To see on which clock an account is. A newer banner shows nothing here; a refresh or the next file can show it later.
+static BANNERS: LazyLock<BannerSet> = LazyLock::new(BannerSet::bundled);
 
 /// `PRAGMA user_version` of the tables below.
 pub const VERSION: u32 = 6;
@@ -419,13 +427,19 @@ fn save_account(
 const FIRST_THAT_JOINED: u32 = 2;
 
 /// Older versions took over the clock the newest file stated and left every time as its source had it. The ids of the
-/// game know the hour of their pull: the account is on the server's clock when more of them are right there.
+/// game know the hour of their pull: the account is on the server's clock when more of them are right there. Where they
+/// say nothing, the banners do: a limited 5★ was made while its banner was open.
 fn the_clock_of(game: Game, uid: &str, stated: i32, rows: &[OldRow]) -> i32 {
     let of_the_server = game.server_zone(uid);
     let right_on = |zone| {
         let owner = Owner { game, uid, zone };
         let is_right = |row: &&OldRow| owner.is_of_the_hour(&row.pull.id, &row.pull.time);
-        rows.iter().filter(is_right).count()
+        let with_ids = rows.iter().filter(is_right).count();
+        let pulls = rows.iter().map(|row| (&row.pull, &row.item));
+        (
+            with_ids,
+            in_their_time(&BANNERS, owner, of_the_server, pulls),
+        )
     };
     if of_the_server != stated && right_on(of_the_server) > right_on(stated) {
         of_the_server

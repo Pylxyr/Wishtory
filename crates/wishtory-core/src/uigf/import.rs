@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     analysis::{AnalysedPull, Analysis, GameData},
-    banners::{BannerIndex, Judge, Moment},
+    banners::{BannerIndex, in_their_time},
     catalog::BannerSet,
     clock,
     db::{
@@ -18,13 +18,12 @@ use crate::{
     identity::{Item, Names, RankFrom},
     models::{Game, Pool, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
     pull_id::{self, Form, OF_MANY_TOOLS, Origin, Owner},
-    rules::RuleSet,
+    rules,
 };
 use serde_json::Value;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
-    sync::LazyLock,
 };
 
 /// Reads a history file of any supported format and saves its pulls.
@@ -51,10 +50,6 @@ pub fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary,
     Ok(file.summary)
 }
 
-/// What the rules say about banners that are over does not change, so the ones this version came with will do for the
-/// pulls of a file.
-static RULES: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
-
 /// Says what may be wrong with the pulls that were added, where no other source can be asked. The person can: with a
 /// refresh, or a file from somewhere else.
 fn say_what_nothing_shows(
@@ -73,7 +68,7 @@ fn say_what_nothing_shows(
     let data = GameData {
         names: &names,
         banners,
-        rules: &RULES,
+        rules: &rules::BUNDLED,
     };
     let analysis = Analysis::new(account, data);
     for run in &analysis.pools {
@@ -227,27 +222,13 @@ pub fn agreement<'a>(
             )
     };
     let with_ids_and_saved = pulls.clone().filter(agrees).count();
-    let index = BannerIndex::new(&banners.banners, owner.game, of_the_server);
-    let judge = Judge::new(RULES.game(owner.game), &index, of_the_server);
-    let items: Vec<(&Pull, Pool, Item)> = pulls
-        .filter_map(|pull| {
-            let pool = owner.game.pool(&pull.gacha_type)?;
-            Some((pull, pool, names.describe(owner.game, pull, RankFrom::File)))
-        })
+    let items: Vec<(&Pull, Item)> = pulls
+        .map(|pull| (pull, names.describe(owner.game, pull, RankFrom::File)))
         .collect();
-    let to_the_server = i64::from(of_the_server - owner.zone) * 3_600;
-    let moments = items.iter().map(|(pull, pool, item)| {
-        let moment = Moment {
-            pool: *pool,
-            at: clock::parse(&pull.time).map(|at| at + to_the_server),
-            gacha_id: &pull.gacha_id,
-            item_id: &item.item_id,
-        };
-        (moment, item.name.as_str())
-    });
+    let items = items.iter().map(|(pull, item)| (*pull, item));
     Ok(Agreement {
         with_ids_and_saved,
-        with_banners: judge.in_their_time(moments),
+        with_banners: in_their_time(banners, owner, of_the_server, items),
     })
 }
 

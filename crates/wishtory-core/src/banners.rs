@@ -6,11 +6,12 @@
 //! the banners a game started with are listed from the evening of its first day, but were open as soon as it was.
 
 use crate::{
-    catalog::BannerEntry,
+    catalog::{BannerEntry, BannerSet},
     clock,
-    identity::fold,
-    models::{Game, Pool},
-    rules::{FeaturedWindow, GameRules},
+    identity::{Item, fold},
+    models::{Game, Pool, Pull},
+    pull_id::Owner,
+    rules::{self, FeaturedWindow, GameRules},
 };
 use std::collections::{HashMap, HashSet};
 
@@ -278,6 +279,29 @@ impl LossPool {
     }
 }
 
+/// How many pulls of a list were made while their banner was open, when its times are on the clock of `owner` and the
+/// server is on the clock `of_the_server`.
+pub fn in_their_time<'p>(
+    banners: &BannerSet,
+    owner: Owner<'_>,
+    of_the_server: i32,
+    pulls: impl Iterator<Item = (&'p Pull, &'p Item)> + Clone,
+) -> usize {
+    let index = BannerIndex::new(&banners.banners, owner.game, of_the_server);
+    let judge = Judge::new(rules::BUNDLED.game(owner.game), &index, of_the_server);
+    let to_the_server = i64::from(of_the_server - owner.zone) * HOUR;
+    let moments = pulls.filter_map(|(pull, item)| {
+        let moment = Moment {
+            pool: owner.game.pool(&pull.gacha_type)?,
+            at: clock::parse(&pull.time).map(|at| at + to_the_server),
+            gacha_id: &pull.gacha_id,
+            item_id: &item.item_id,
+        };
+        Some((moment, item.name.as_str()))
+    });
+    judge.in_their_time(moments)
+}
+
 /// Tells a lost 5★ from a featured one, for one game and server.
 pub struct Judge<'a> {
     index: &'a BannerIndex<'a>,
@@ -367,7 +391,7 @@ impl<'a> Judge<'a> {
 
     /// How many pulls of a list were made while their banner was open. On a wrong clock there are fewer. A limited 5★
     /// shows which banner that is, and in Star Rail and Zenless it does so for every pull with the same `gacha_id`.
-    pub fn in_their_time<'p>(
+    fn in_their_time<'p>(
         &self,
         pulls: impl Iterator<Item = (Moment<'p>, &'p str)> + Clone,
     ) -> usize {
