@@ -1134,3 +1134,74 @@ fn a_clock_one_file_was_wrong_about_is_put_right_by_one_that_is_on_the_servers()
         assert_eq!(import(&db, &without).unwrap().added, 0, "{tag}");
     }
 }
+
+#[test]
+fn a_pull_from_a_day_that_has_not_come_is_left_out_and_that_is_said() {
+    let now = clock::utc_now();
+    let of = |days: i64| clock::format(now + days * 86_400);
+    let file = |made: Value| {
+        let rows = json!([
+            row("1", "Cool Steel", 3, SECOND),
+            // The clocks of the servers are up to 13 hours ahead of the shortest day, and those of two PCs differ.
+            row("2", "Raven Bow", 3, &of(1)),
+            // Somebody wrote the day where the month belongs.
+            row("3", "Slingshot", 3, &of(300)),
+            row("4", "Magic Guide", 3, &of(5)),
+        ]);
+        let mut file: Value = serde_json::from_str(&file_of("other", UID, &rows)).unwrap();
+        file["info"]["export_timestamp"] = made;
+        file.to_string()
+    };
+    let db = temp_db("not-yet");
+    let summary = import(&db, &file(json!(1))).unwrap();
+    assert_eq!((summary.added, summary.skipped), (2, 2));
+    let day = &of(5)[..10];
+    let says_it =
+        |w: &String| w.starts_with("2 pulls") && w.contains(day) && w.contains("clock of this PC");
+    assert!(
+        summary.warnings.iter().any(says_it),
+        "{:?}",
+        summary.warnings
+    );
+    // The clock of this PC can be slow. A file that was written later than it says has the pulls from before that.
+    let summary = import(&db, &file(json!((now + 6 * 86_400).to_string()))).unwrap();
+    assert_eq!((summary.added, summary.skipped), (1, 1));
+    assert_eq!(names(&db, UID), ["Cool Steel", "Raven Bow", "Magic Guide"]);
+}
+
+#[test]
+fn a_paimon_file_has_the_times_of_the_server() {
+    // The account is on the clock of China, because the first file with it was. Paimon.moe has no field for that, and
+    // takes every time for one of the server, which is in America here.
+    let uid = "600000009";
+    let mut file: Value = serde_json::from_str(&file_of(
+        "other",
+        uid,
+        &json!([row("", "Cool Steel", 3, SECOND)]),
+    ))
+    .unwrap();
+    file["hk4e"][0]["timezone"] = json!(8);
+    let db = temp_db("paimon-clock");
+    import(&db, &file.to_string()).unwrap();
+    assert_eq!(db.timezone_of(Game::Hk4e, uid).unwrap(), Some(8));
+    let (text, _) = export(&db, ExportFormat::Paimon, None, Some(uid)).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    let time = &written["wish-counter-character-event"]["pulls"][0]["time"];
+    assert_eq!(time, "2024-01-04 14:04:05");
+    // Reading it here changes nothing.
+    assert_eq!(import(&db, &text).unwrap().added, 0);
+    assert_eq!(db.pulls_for("hk4e", uid).unwrap()[0].time, SECOND);
+}
+
+#[test]
+fn a_paimon_file_has_no_pull_that_may_be_there_twice() {
+    // Its fields cannot say that nobody knows whether there were two, and its counters would count both.
+    let db = temp_db("paimon-doubt");
+    let twice = row("", "Jean", 5, SECOND);
+    import(&db, &file_of("other", UID, &json!([twice, twice]))).unwrap();
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
+    let (text, summary) = export(&db, ExportFormat::Paimon, None, Some(UID)).unwrap();
+    assert_eq!((summary.pulls, summary.left_out), (1, 1));
+    assert_eq!(import(&db, &text).unwrap().added, 0);
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
+}

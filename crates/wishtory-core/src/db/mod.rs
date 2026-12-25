@@ -289,8 +289,10 @@ impl SavedAccount {
 #[derive(Clone)]
 pub struct Db {
     path: PathBuf,
-    writer: Arc<Mutex<Connection>>,
+    /// Before the writer, because they are closed in this order: the last connection to go writes the log back into the
+    /// file, and one that only reads may not.
     readers: Arc<[Mutex<Connection>]>,
+    writer: Arc<Mutex<Connection>>,
     next_reader: Arc<AtomicUsize>,
     names: Arc<RwLock<Arc<Names>>>,
     generation: Arc<AtomicU64>,
@@ -384,13 +386,22 @@ impl Db {
         }
         Ok(Db {
             path: path.to_owned(),
-            writer: Arc::new(Mutex::new(conn)),
             readers: readers.into(),
+            writer: Arc::new(Mutex::new(conn)),
             next_reader: Arc::new(AtomicUsize::new(0)),
             names: Arc::new(RwLock::new(names)),
             generation: Arc::default(),
             removed: Arc::default(),
         })
+    }
+
+    /// Writes what is in the log into the file itself, so that `wishtory.db` alone is the whole history. For the end of
+    /// the app, which stops without closing anything. A read that goes on keeps its part in the log; nothing is lost by
+    /// that, because the log is read at the next start.
+    pub fn write_back(&self) -> Result<(), AppError> {
+        self.conn()
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -623,6 +634,13 @@ impl Db {
              WHERE a.game = ?1 AND a.uid = ?2 AND p.source > 1)",
         )?;
         Ok(query.query_row(params![game.as_str(), uid], |r| r.get(0))?)
+    }
+
+    /// The newest moment that some account is known up to, on the clock of its server.
+    pub fn newest_moment(&self) -> Result<Option<i64>, AppError> {
+        let conn = self.reader();
+        let mut query = conn.prepare_cached("SELECT MAX(to_at) FROM coverage")?;
+        Ok(query.query_row([], |r| r.get(0))?)
     }
 
     /// Deletes an account and its pulls, after copying the history.

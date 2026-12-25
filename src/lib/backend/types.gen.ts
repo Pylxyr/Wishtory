@@ -494,7 +494,7 @@ export type ExportFormat = "uigf4" | "uigf3" | "srgf1" | "paimon";
 /** What a written file holds. */
 export type ExportSummary = {
   pulls: number,
-  /** Pulls the file does not have, because Paimon.moe does not know their item. Always 0 in the other formats. */
+  /** Pulls the file does not have: Paimon.moe does not know their item, or they may be another pull once more, which its format cannot say. Always 0 in the other formats. */
   left_out: number,
 };
 

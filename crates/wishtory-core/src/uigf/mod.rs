@@ -13,7 +13,8 @@ pub use import::import;
 
 use crate::{
     clock,
-    db::Saved,
+    db::{Db, Saved},
+    error::AppError,
     identity::Names,
     models::{Game, shared_wish_type},
 };
@@ -46,7 +47,8 @@ pub enum ExportFormat {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ExportSummary {
     pub pulls: usize,
-    /// Pulls the file does not have, because Paimon.moe does not know their item. Always 0 in the other formats.
+    /// Pulls the file does not have: Paimon.moe does not know their item, or they may be another pull once more, which its
+    /// format cannot say. Always 0 in the other formats.
     pub left_out: usize,
 }
 
@@ -68,15 +70,48 @@ pub struct ImportSummary {
 /// The name this app has in its own files.
 const APP_NAME: &str = "Wishtory";
 
-const YEAR: i64 = 365 * 86_400;
+const DAY: i64 = 86_400;
 
-/// Whether a pull can have been made at this time. The first of the three games opened in September 2020. The clock of
-/// this PC may be years behind, so the day the game catalog was made counts as well: every build brings one, and it is
-/// only ever replaced by a newer one.
-fn is_possible(time: &str, names: &Names) -> bool {
-    let made = clock::read(&names.catalog().generated_at, 0).and_then(|time| clock::parse(&time));
-    let latest = clock::utc_now().max(made.unwrap_or(0)) + YEAR;
-    time >= "2020-01-01 00:00:00" && clock::parse(time).is_some_and(|at| at <= latest)
+/// Why a time in a file is not that of a pull.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Impossible {
+    Never,
+    NotYet,
+}
+
+/// The times that the pulls of a file can have.
+#[derive(Debug, Clone, Copy)]
+struct Possible {
+    latest: i64,
+}
+
+impl Possible {
+    /// The clock of this PC may be years behind, and nothing here can put it right. So every other moment counts too that
+    /// has certainly come: the one the game catalog was made at (every build brings one, and it is only replaced by a
+    /// newer one), the ones the servers of the games have named, and the one the file says it was written at.
+    fn new(db: &Db, names: &Names, written: Option<i64>) -> Result<Self, AppError> {
+        let made = clock::read(&names.catalog().generated_at, 0);
+        let made = made.and_then(|time| clock::parse(&time));
+        let has_come = [made, db.newest_moment()?, written];
+        let now = has_come
+            .into_iter()
+            .flatten()
+            .fold(clock::utc_now(), i64::max);
+        // The clocks of the servers differ, and so do those of two PCs.
+        Ok(Self {
+            latest: now + 2 * DAY,
+        })
+    }
+
+    /// The first of the three games opened in September 2020.
+    fn check(self, time: &str) -> Result<(), Impossible> {
+        let at = clock::parse(time).filter(|_| time >= "2020-01-01 00:00:00");
+        match at {
+            None => Err(Impossible::Never),
+            Some(at) if at > self.latest => Err(Impossible::NotYet),
+            Some(_) => Ok(()),
+        }
+    }
 }
 
 impl ImportSummary {
@@ -86,6 +121,17 @@ impl ImportSummary {
         if count > 0 {
             self.warnings
                 .push(format!("{} of UID {uid} left out: {why}", pulls(count)));
+        }
+    }
+
+    /// The same for pulls with these times, which have not come yet.
+    fn not_yet(&mut self, times: &[String], uid: &str) {
+        if let Some(first) = times.iter().min() {
+            let day = first.get(..10).unwrap_or(first);
+            let why = format!(
+                "dated {day} or later, and that has not come yet. If the clock of this PC is wrong, put it right and import the file again."
+            );
+            self.leave_out(times.len(), uid, &why);
         }
     }
 

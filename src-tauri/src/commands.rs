@@ -33,6 +33,13 @@ impl Shell {
     fn app(&self) -> Result<&App, ApiError> {
         self.0.as_ref().map_err(Clone::clone)
     }
+
+    /// For the end of the app.
+    pub fn close(&self) {
+        if let Ok(app) = &self.0 {
+            app.close();
+        }
+    }
 }
 
 type Reply<T> = Result<T, ApiError>;

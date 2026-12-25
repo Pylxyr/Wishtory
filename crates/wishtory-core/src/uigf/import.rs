@@ -1,9 +1,9 @@
 //! Reading UIGF and SRGF files.
 
 use super::{
-    APP_NAME, ImportSummary, coverage,
+    APP_NAME, ImportSummary, Impossible, Possible, coverage,
     export::{ID_IS_WHOLE, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in},
-    is_newest_first, is_possible, normalize_lang, paimon, text_of,
+    is_newest_first, normalize_lang, paimon, text_of,
 };
 use crate::{
     clock,
@@ -61,6 +61,7 @@ fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
     let mut reader = FileReader {
         db,
         ours: text_of(info, "export_app") == APP_NAME,
+        possible: Possible::new(db, &db.names(), written_at(info))?,
         file: ReadFile::default(),
     };
     let mut found = false;
@@ -92,6 +93,12 @@ fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
         return Err(AppError::Format("it contains no wish history".into()));
     }
     Ok(reader.file)
+}
+
+/// When a file says it was written. Some tools write milliseconds.
+fn written_at(info: &Value) -> Option<i64> {
+    let at: i64 = text_of(info, "export_timestamp").parse().ok()?;
+    Some(if at > 100_000_000_000 { at / 1_000 } else { at })
 }
 
 /// The time zone a file states; one that exists nowhere is as good as none.
@@ -149,6 +156,7 @@ struct FileReader<'a> {
     db: &'a Db,
     /// Written by Wishtory, which may know more about its pulls than the format has fields for.
     ours: bool,
+    possible: Possible,
     file: ReadFile,
 }
 
@@ -197,6 +205,7 @@ impl FileReader<'_> {
             zone: file_zone,
             file_zone,
             names: &names,
+            possible: self.possible,
             shifted_ranks: game == Game::Nap && ranks_are_shifted(rows, &names),
             is_ours: self.ours,
             is_older: self.ours && !coverage::is_stated(meta),
@@ -247,6 +256,7 @@ impl FileReader<'_> {
             &uid,
             "no wish type, or a time that cannot be read or cannot be right.",
         );
+        summary.not_yet(&read.not_yet, &uid);
         summary.leave_out(
             read.nameless,
             &uid,
@@ -312,6 +322,8 @@ struct Rows {
     /// Whether the file shows that it has the pulls of one second in their order.
     is_in_order: bool,
     unusable: usize,
+    /// The times of the pulls that are dated in the future.
+    not_yet: Vec<String>,
     nameless: usize,
 }
 
@@ -433,6 +445,8 @@ impl Row {
 
 enum Unusable {
     NoTimeOrType,
+    /// With the time, which has not come yet.
+    NotYet(String),
     /// Neither the file nor the catalog knows the rarity, without which no counter is right.
     NoRank,
 }
@@ -446,6 +460,7 @@ pub struct RowReader<'a> {
     /// The clock the times of the file are read on.
     file_zone: i32,
     names: &'a Names,
+    possible: Possible,
     /// Zenless ranks written as 2, 3 and 4 (B, A and S), as UIGF asks.
     shifted_ranks: bool,
     is_ours: bool,
@@ -464,8 +479,16 @@ impl RowReader<'_> {
 
     /// A time of the file, on the clock of the account. `None` when it cannot be read or cannot be right.
     pub fn time(&self, text: &str) -> Option<String> {
-        let time = clock::read_on(text, self.file_zone, self.zone)?;
-        is_possible(&time, self.names).then_some(time)
+        self.time_of_a_pull(text).ok()
+    }
+
+    fn time_of_a_pull(&self, text: &str) -> Result<String, Unusable> {
+        let time = clock::read_on(text, self.file_zone, self.zone).ok_or(Unusable::NoTimeOrType)?;
+        match self.possible.check(&time) {
+            Ok(()) => Ok(time),
+            Err(Impossible::Never) => Err(Unusable::NoTimeOrType),
+            Err(Impossible::NotYet) => Err(Unusable::NotYet(time)),
+        }
     }
 
     fn item_of(&self, row: &Row) -> Item {
@@ -478,6 +501,7 @@ impl RowReader<'_> {
             match self.read(row) {
                 Ok(row) => read.list.push(row),
                 Err(Unusable::NoTimeOrType) => read.unusable += 1,
+                Err(Unusable::NotYet(time)) => read.not_yet.push(time),
                 Err(Unusable::NoRank) => read.nameless += 1,
             }
         }
@@ -495,7 +519,7 @@ impl RowReader<'_> {
 
     fn read(&self, row: &Value) -> Result<Row, Unusable> {
         let written = text_of(row, "time");
-        let time = self.time(&written).ok_or(Unusable::NoTimeOrType)?;
+        let time = self.time_of_a_pull(&written)?;
         let wish_type = self.wish_type(row);
         if wish_type.is_empty() {
             return Err(Unusable::NoTimeOrType); // without a wish type no counter can count it

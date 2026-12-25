@@ -146,6 +146,16 @@ impl App {
         })
     }
 
+    /// For the end of the app: puts the whole history into its one file. Waits for an import that is being saved.
+    pub fn close(&self) {
+        if let Err(error) = self.db.write_back() {
+            wlog!(
+                Level::Warn,
+                "The log of the history was not written back; the next start reads it: {error}"
+            );
+        }
+    }
+
     // ---- Games on this PC ----
 
     pub async fn discover_games(&self) -> Result<Vec<GameInstall>, AppError> {

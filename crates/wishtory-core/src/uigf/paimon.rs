@@ -3,9 +3,9 @@
 //! a 5★ or 4★ is what that counter had reached. A 5★ does not start the 4★ counter again.
 
 use super::{
-    ExportSummary, ImportSummary,
+    ExportSummary, ImportSummary, Impossible, Possible,
     import::{ReadFile, agreement, server_zone},
-    is_newest_first, is_possible, normalize_lang, text_of,
+    is_newest_first, normalize_lang, text_of,
 };
 use crate::{
     clock,
@@ -120,6 +120,8 @@ struct Reading {
     /// The places of the pulls whose rarity follows from the counters only.
     worked_out: HashSet<usize>,
     unreadable: usize,
+    /// The times of the pulls that are dated in the future.
+    not_yet: Vec<String>,
     unknown: Vec<String>,
 }
 
@@ -133,10 +135,13 @@ fn read_account(
     // The file does not name its clock. Paimon.moe takes the times as the game shows them.
     let file_zone = server_zone(db, Game::Hk4e, &uid)?;
     let zone = db.timezone_of(Game::Hk4e, &uid)?.unwrap_or(file_zone);
-    let mut read = read_pulls(db, root, prefix, &uid, (file_zone, zone));
+    // The format does not say when a file was written.
+    let possible = Possible::new(db, &db.names(), None)?;
+    let read_on = |zones| read_pulls(db, root, prefix, &uid, zones, possible);
+    let mut read = read_on((file_zone, zone));
     let mut shows_the_servers_clock = false;
     if file_zone != zone {
-        let as_saved = read_pulls(db, root, prefix, &uid, (zone, zone));
+        let as_saved = read_on((zone, zone));
         let owner = Owner {
             game: Game::Hk4e,
             uid: &uid,
@@ -153,6 +158,7 @@ fn read_account(
         &uid,
         "no item, or a time that cannot be read or cannot be right.",
     );
+    summary.not_yet(&read.not_yet, &uid);
     if !read.unknown.is_empty() {
         summary.warnings.push(format!(
             "The game catalog does not know {} yet. The pulls were saved with the rarity that fits the counters in the file, and get their picture once a catalog update knows them.",
@@ -180,6 +186,7 @@ fn read_pulls(
     prefix: &str,
     uid: &str,
     (file_zone, zone): (i32, i32),
+    possible: Possible,
 ) -> Reading {
     let names = db.names();
     let lang = normalize_lang(&text_of(root, "locale"));
@@ -188,12 +195,22 @@ fn read_pulls(
         let ranks = ranks(&rows, &names);
         for (row, (rank, is_worked_out)) in rows.into_iter().zip(ranks) {
             let key = text_of(row, "id");
-            let time = clock::read_on(&text_of(row, "time"), file_zone, zone)
-                .filter(|time| !key.is_empty() && is_possible(time, &names));
-            let Some(time) = time else {
+            let time = clock::read_on(&text_of(row, "time"), file_zone, zone);
+            let Some(time) = time.filter(|_| !key.is_empty()) else {
                 read.unreadable += 1;
                 continue;
             };
+            match possible.check(&time) {
+                Ok(()) => {}
+                Err(Impossible::Never) => {
+                    read.unreadable += 1;
+                    continue;
+                }
+                Err(Impossible::NotYet) => {
+                    read.not_yet.push(time);
+                    continue;
+                }
+            }
             let known = names.find(Game::Hk4e, &key, "", 0);
             let kind = known
                 .map(|item| item.kind.clone())
@@ -309,10 +326,23 @@ fn ranks(rows: &[&Value], names: &Names) -> Vec<(u8, bool)> {
 
 pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppError> {
     let names = db.names();
-    let pulls = db.pulls_for(Game::Hk4e.as_str(), &account.uid)?;
+    let mut pulls = db.pulls_for(Game::Hk4e.as_str(), &account.uid)?;
+    let mut summary = ExportSummary::default();
+    // The format has no field for a pull that may be another one once more. It would be one in the counters there, and
+    // one here when the file is read again.
+    let notes = db.notes_for(Game::Hk4e, &account.uid)?;
+    let all = pulls.len();
+    pulls.retain(|pull| !notes.get(&pull.id).is_some_and(|note| note.maybe_twice));
+    summary.left_out += all - pulls.len();
+    // Nor has it one for the clock: every reader takes the times for those of the server.
+    let server = server_zone(db, Game::Hk4e, &account.uid)?;
+    for pull in &mut pulls {
+        if let Some(time) = clock::read_on(&pull.time, account.timezone, server) {
+            pull.time = time;
+        }
+    }
     let mut root = Map::new();
     root.insert("wish-uid".into(), Value::from(account.uid.clone()));
-    let mut summary = ExportSummary::default();
     for (collection, types) in COLLECTIONS {
         let (mut legendary, mut rare) = (0u32, 0u32);
         let mut list = Vec::new();

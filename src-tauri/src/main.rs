@@ -88,6 +88,12 @@ fn main() {
             commands::get_logs,
             commands::clear_logs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Wishtory");
+        .build(tauri::generate_context!())
+        .expect("error while running Wishtory")
+        .run(|app, event| {
+            // The process ends without closing anything after this.
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<commands::Shell>().close();
+            }
+        });
 }

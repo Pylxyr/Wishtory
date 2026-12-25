@@ -206,6 +206,41 @@ fn reads_are_not_blocked_by_a_write_in_progress() {
 }
 
 #[test]
+fn the_one_file_has_the_whole_history_once_the_app_has_ended() {
+    // Somebody who copies `wishtory.db` as a backup has to have everything in it.
+    let folder = Folder::new("one-file");
+    let copy = Folder::new("one-file-copy");
+    let in_the_copy = || {
+        for name in ["wishtory.db", "wishtory.db-wal", "wishtory.db-shm"] {
+            let _ = std::fs::remove_file(copy.0.join(name));
+        }
+        std::fs::copy(folder.file(), copy.file()).unwrap();
+        let conn = Connection::open(copy.file()).unwrap();
+        let count = conn.query_row("SELECT COUNT(*) FROM pulls", [], |r| r.get::<_, i64>(0));
+        count.unwrap_or(0)
+    };
+    let db = folder.open();
+    let clone = db.clone();
+    db.merge("hk4e", "1", 8, &[pull("1", "Jean")]).unwrap();
+    // Every reader has looked at it.
+    let open: Vec<_> = (0..READERS).map(|_| db.reader()).collect();
+    for reader in &open {
+        let mut count = reader.prepare("SELECT COUNT(*) FROM pulls").unwrap();
+        count.query_row([], |r| r.get::<_, i64>(0)).unwrap();
+    }
+    drop(open);
+    // The app stops without closing anything, so it writes it back before.
+    db.write_back().unwrap();
+    assert_eq!(in_the_copy(), 1);
+    db.merge("hk4e", "1", 8, &[pull("2", "Diluc")]).unwrap();
+    drop(db);
+    clone.pulls_for("hk4e", "1").unwrap();
+    drop(clone);
+    assert_eq!(in_the_copy(), 2);
+    assert!(!folder.0.join("wishtory.db-wal").exists());
+}
+
+#[test]
 fn merge_many_is_all_or_nothing() {
     let folder = Folder::new("merge-many");
     let db = folder.open();
