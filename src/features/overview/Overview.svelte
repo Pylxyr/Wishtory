@@ -8,7 +8,7 @@
   import { tick } from 'svelte';
   import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
-  import { motionOn } from '../../lib/motion';
+  import { followPointer } from '../../lib/motion';
   import { catalog, library, prefs, scenery, session } from '../../lib/state';
   import { fetchAhead, Tabs } from '../../lib/ui';
   import Begin from './Begin.svelte';
@@ -47,11 +47,7 @@
   /** What a stage takes of that room, next to the others. */
   const share = (i: number, aside = false) => (upright ? heightOf(casts[i], room.width, aside) : roomOf(casts[i], room.height, aside));
 
-  /** Where the pointer is, from -1 to 1 across the window. The art leans that way. */
-  let lean = $state.raw({ x: 0, y: 0 });
-  function follow({ pointerType, clientX, clientY }: PointerEvent) {
-    if (pointerType === 'mouse' && motionOn()) lean = { x: (clientX / innerWidth) * 2 - 1, y: (clientY / innerHeight) * 2 - 1 };
-  }
+  followPointer(); // the art leans that way
 
   /** The light has the colours of who stands on the stage. Until that is known it stays as it is. */
   const onStage = $derived.by(() => {
@@ -73,9 +69,6 @@
   });
 </script>
 
-<svelte:window onpointermove={follow} />
-<svelte:document onpointerleave={() => { lean = { x: 0, y: 0 }; }} />
-
 <div class="overview">
   {#if tabs.length}
     <div class={['strip', { many: tabs.length > 4 }]}>
@@ -85,7 +78,7 @@
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
     <div class="room" {@attach sized((width, height) => { room = roomBefore = { width, height }; })}>
-      <div class={['stages', { upright }]} style:--lean-x={lean.x} style:--lean-y={lean.y}>
+      <div class={['stages', { upright }]}>
         <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
         <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
           <PoolStage stage={tabs[chosen].stage} pity={tabs[chosen].pity} {told} {loading} instead={fresh ? begin : undefined} />

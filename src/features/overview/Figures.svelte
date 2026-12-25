@@ -11,6 +11,7 @@
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
   import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
+  import { leans } from '../../lib/motion';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
   import { setNames } from './fit';
@@ -21,6 +22,7 @@
   interface Props { stage: Stage; /** It is known who is on. */ told: boolean; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
   let { stage, told, last, level }: Props = $props();
 
+  const lean = leans(6);
   const poolName = $derived(catalog.pools.find((pool) => pool.key === stage.pool)?.label);
   const faces = $derived(stage.featured.length ? stage.featured.map(({ id }) => ({ id, name: nameOf(id) }))
     : [{ id: (told && last?.item_id) || '', name: (told && last?.name) || '' }]);
@@ -42,7 +44,7 @@
   <!-- By place, not by person: the picture in a place changes into the next one. -->
   {#each faces as face, i (told ? i : -1)}
     <div class={['face', { waiting: !told }]} {@attach sized((width) => { rooms[i] = width; })} style:--line={spots[i]?.line} style:--col={spots[i]?.col} style:--span={spots[i]?.span}>
-      <div class="place"><Art id={face.id} name={face.name} /></div>
+      <div class="place" {@attach lean}><Art id={face.id} name={face.name} /></div>
       {#if face.name}<svelte:element this={`h${level}`} class="who">{#each names.lines[i] as line, l (l)}{l ? ' ' : ''}<span>{line}</span>{/each}</svelte:element>{/if}
     </div>
   {/each}
@@ -70,7 +72,7 @@
   .waiting { animation: appear var(--calm) 800ms backwards; }
   @keyframes appear { from { opacity: 0; } }
   /* The art leans toward the pointer, at most six pixels, and does not step on its name then. */
-  .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); translate: calc(var(--lean-x, 0) * 6px) calc(var(--lean-y, 0) * 6px); transition: translate var(--slow) var(--ease-out); }
+  .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); }
   .crowd { --stretch: 2.3; } /* many stand close, like on a poster, and as high as there is room */
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
   /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */

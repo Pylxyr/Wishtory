@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { leans } from '../motion/lean.svelte';
   import { theme } from '../state/theme.svelte';
   import { ACROSS, dotsOf } from './halftone';
 
@@ -6,6 +7,8 @@
   interface Props { /** From `sample`. */ pixels: Uint8ClampedArray }
   let { pixels }: Props = $props();
 
+  /** It leans less than what stands in front of it, so that it lies farther away. */
+  const lean = leans(-5, '-50%');
   /** While the size of the window changes the print is stretched, and drawn again when that is over. */
   const SETTLED = 150;
   let canvas: HTMLCanvasElement, clientWidth = $state(0), drawn = 0;
@@ -32,12 +35,11 @@
   });
 </script>
 
-<canvas bind:this={canvas} bind:clientWidth></canvas>
+<canvas bind:this={canvas} bind:clientWidth {@attach lean}></canvas>
 
 <style>
-  /* It leans less than what stands in front of it, so that it lies farther away. */
   canvas {
     position: absolute; left: 50%; bottom: 0; width: min(100cqw, 100cqh); aspect-ratio: 1; opacity: 0.5;
-    translate: calc(-50% - var(--lean-x, 0) * 5px) calc(var(--lean-y, 0) * -5px); transition: translate var(--slow) var(--ease-out);
+    translate: -50%;
   }
 </style>
