@@ -58,9 +58,18 @@ check('a pool that is chosen takes the stage, for each game its own, and is ther
 check('the saved pulls of an account give its chance, and only its own', { width: 1360 }, async (page) => {
   const field = stage(page).getByRole('spinbutton', { name: 'Pulls saved' });
   await says(page, 'Enter yours to see your chance');
+  await says(page, '29 pulls make it certain');
   await field.fill('62');
   await says(page, '100% chance'); // it is guaranteed and soft pity is 13 pulls away
+  await says(page, 'At least 33 to spare');
   await saysNot(page, /Enter yours/);
+  // The dial shows how far they reach: from the 62nd pull on.
+  const near = () => stage(page).locator('.dial path.near').evaluateAll((all) => all.map((path) => path.getAttribute('d').match(/M/g)?.length ?? 0));
+  await becomes(near, [12, 17]);
+  await field.fill('4');
+  await becomes(near, [4, 0]);
+  await says(page, '25 more make it certain');
+  await field.fill('62');
   await pool(page, 'Weapon').click();
   await says(page, 'of the 5★ you chose');
   await openAccount(page, 'Aether');
@@ -230,6 +239,15 @@ const watchGames = (page) => page.evaluate(() => {
     if (window.__mixed === mixed) requestAnimationFrame(look);
   };
   look();
+});
+
+check('how long a banner still runs is said together with the day and the time on the clock of this PC', { width: 1360 }, async (page) => {
+  const [, days, hours, day, time] = (await words(page)).match(/(\d+) d (\d+) h left\s+until \w{3}, (\w{3} \d+), (\d\d:\d\d)/) ?? [];
+  assert.ok(day, await words(page));
+  const { now, year } = await page.evaluate(() => ({ now: Date.now(), year: new Date().getFullYear() }));
+  const left = await page.evaluate((text) => new Date(text).getTime(), `${day}, ${year} ${time}`) - now, told = (days * 24 + Number(hours)) * 3_600_000;
+  const over = (left < 0 ? await page.evaluate((text) => new Date(text).getTime(), `${day}, ${year + 1} ${time}`) - now : left) - told;
+  assert.ok(over > -60_000 && over < 3_660_000, `${days} d ${hours} h is not until ${day}, ${time}`);
 });
 
 check('games that are changed quickly while everything is late never mix', { width: 1360, query: '?slow=1', pictures: async () => { await sleep(400); return true; } }, async (page) => {
@@ -520,10 +538,18 @@ for (const [name, options] of STATES) {
   });
 }
 
-check('a wide window shows the next pool beside the chosen one, an upright one under it, and a common one none', { width: 2560, height: 1080, pictures: true, ...at('zenless') }, async (page) => {
+check('a wide window shows the next pool beside the chosen one, an upright one under it, and a common one none', { width: 2560, height: 1080, pictures: true, ...at('zenless'), mock: () => {
+  // Notes how wide the chosen stage is in every frame that is really painted: the task after a frame begins when that is done.
+  const seen = window.__wide = new Set(), { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    if (document.querySelector('#pool-stage h2')) seen.add(Math.round(document.querySelector('#pool-stage').getBoundingClientRect().width));
+    requestAnimationFrame(() => port2.postMessage(0));
+  };
+  port2.postMessage(0);
+} }, async (page) => {
   const boxes = async () => Promise.all([page.locator('#pool-stage'), page.getByRole('region', { name: 'W-Engine Channel' })].map((one) => one.boundingBox({ timeout: 2000 })));
-  const [chosen, next] = await boxes();
-  assert.ok(next.x >= chosen.x + chosen.width && Math.abs(next.y - chosen.y) < 2, 'beside it');
+  await becomes(async () => { const [chosen, next] = await boxes(); return next.x >= chosen.x + chosen.width && Math.abs(next.y - chosen.y) < 2; }, true);
+  assert.equal(await page.evaluate(() => window.__wide.size), 1, 'it has had its width from the first frame on');
   await page.setViewportSize({ width: 1080, height: 1920 });
   await becomes(async () => { const [above, under] = await boxes(); return under.y >= above.y + above.height && Math.abs(under.x - above.x) < 2; }, true);
   await page.setViewportSize({ width: 1920, height: 1080 });

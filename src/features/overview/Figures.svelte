@@ -11,13 +11,12 @@
   import type { FiveStar } from '../../lib/backend/types.gen';
   import { pullsTaken } from '../../lib/domain/pity';
   import { alwaysOpen, castOf, groupsOf, inLines, type Stage } from '../../lib/domain/stage';
-  import { duration } from '../../lib/domain/time';
   import { catalog, clock, session } from '../../lib/state';
   import { Art } from '../../lib/ui';
   import { setNames } from './fit';
   import { nameOf } from './names';
   import { sized } from './sized';
-  import { nextWords } from './words';
+  import { nextWords, stageTime, untilWords } from './words';
 
   interface Props { stage: Stage; /** It is known who is on. */ told: boolean; /** The last 5★ of the pool, for when nothing is on. */ last: FiveStar | null; /** Of the names: 3 under the name of a pool. */ level: 2 | 3 }
   let { stage, told, last, level }: Props = $props();
@@ -36,6 +35,8 @@
   const next = $derived(nextWords(stage.next, clock.now, (id) => catalog.itemById(id)?.name));
 </script>
 
+{#snippet time(end: number)}<b class="time">{stageTime(end - clock.now)}</b> <span class="until">{untilWords(end, clock.now)}</span>{/snippet}
+
 <div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: cast.kind === 'weapon' }]} {@attach sized((_, high) => { height = high; })}
   style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
   <!-- By place, not by person: the picture in a place changes into the next one. -->
@@ -48,12 +49,12 @@
   {#each groups as { banner, from, count }, line (banner.id)}
     <p class="banner" style:--from={from + 1} style:--count={count} style:--line={line * 3 + 3}>
       {#if banner.name !== poolName}<span class="name">{banner.name}</span>{/if}
-      {#if !stage.sameEnd}<b class="time">{duration(banner.end - clock.now)} left</b>{/if}
+      {#if !stage.sameEnd}{@render time(banner.end)}{/if}
     </p>
   {/each}
   {#if told && !groups.length && last}<p class="banner"><span class="name">Your last {session.info.r5} here, after {pullsTaken(last.pity, last.at_least)}</span></p>{/if}
   <p class="below">
-    {#if stage.ends !== null}{#if stage.sameEnd}<b class="time">{duration(stage.ends - clock.now)} left</b>{/if}
+    {#if stage.ends !== null}{#if stage.sameEnd}<span class="end">{@render time(stage.ends)}</span>{/if}
     {:else if catalog.running}<b class="time">{alwaysOpen(stage.pool) ? 'Always open' : 'No banner now'}</b>{/if}
     {#if next}<span class="next">{next}</span>{/if}
   </p>
@@ -79,7 +80,8 @@
   .banner { grid-area: 3 / var(--from, 1) / auto / span var(--count, 1); font-size: var(--size-small); color: var(--muted); }
   .below { grid-row: 4; grid-column: 1 / -1; }
   .time { color: var(--text); font-size: var(--size-h3); }
-  .next { color: var(--muted); font-size: var(--size-small); }
+  .next, .until { color: var(--muted); font-size: var(--size-small); }
+  .end { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; column-gap: var(--space-2); }
   @container stage (height < 40rem) { .time { font-size: var(--size-body); } }
   /* A window much taller than wide has room above them: they get larger, and every banner a line of its own. */
   @container style(--lines: 1) {
@@ -92,4 +94,5 @@
   /* Captions go first where it is low, or where many share a narrow line. */
   @container stage (width < 40rem) { .crowd .name { display: none; } }
   @container stage (height < 27rem) { .name, .next { display: none; } }
+  @container stage (height < 27rem) and (width < 40rem) { .until { display: none; } } /* it would need a line of its own */
 </style>

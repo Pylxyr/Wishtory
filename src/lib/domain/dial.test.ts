@@ -31,6 +31,14 @@ test('a 4★ marks its own pull, and never one that is not spent', () => {
   expect(ticks.flatMap((t, i) => (t.four ? [i + 1] : []))).toEqual([3, 12]);
 });
 
+test('the saved pulls reach on from the ones that are spent, and from nowhere when nobody knows how many those are', () => {
+  const near = (pity: number | null, saved: number) => dialTicks(rates, pity, [], saved).flatMap((t, i) => (t.near ? [i + 1] : []));
+  expect(near(61, 3)).toEqual([62, 63, 64]);
+  expect(near(88, 500)).toEqual([89, 90]);
+  expect(near(61, 0)).toEqual([]);
+  expect(near(null, 30)).toEqual([]);
+});
+
 test('a counter says no more than the saved pulls prove', () => {
   expect(counterOf({ pity: 61, total: 400, at_least: false })).toEqual({ pity: 61, atLeast: false });
   expect(counterOf({ pity: 0, total: 400, at_least: false })).toEqual({ pity: 0, atLeast: false }); // right after a 5★

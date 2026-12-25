@@ -38,16 +38,17 @@ export function tickShape(game: GameId, index: number, count: number, chance: nu
 }
 
 /** What the ticks of a dial are, in the order they are drawn, as the classes of their colours. */
-export const MARKS = ['rest', 'soft', 'lit', 'lit soft', 'lit four'] as const;
+export const MARKS = ['rest', 'soft', 'near', 'near soft', 'lit', 'lit soft', 'lit four'] as const;
 export type Mark = (typeof MARKS)[number];
-export const markOf = ({ lit, soft, four }: Tick): Mark => (four ? 'lit four' : lit ? (soft ? 'lit soft' : 'lit') : soft ? 'soft' : 'rest');
+export const markOf = ({ lit, soft, four, near }: Tick): Mark =>
+  (four ? 'lit four' : lit ? (soft ? 'lit soft' : 'lit') : near ? (soft ? 'near soft' : 'near') : soft ? 'soft' : 'rest');
 
 /**
  * All ticks of a dial, one shape for each colour. As elements of their own the ticks of the dials would be a third of what the
  * page has to build when the game changes, in the one frame there is for it.
  */
 export function dialMarks(game: GameId, ticks: readonly Tick[]): Record<Mark, string> {
-  const marks: Record<Mark, string> = { rest: '', soft: '', lit: '', 'lit soft': '', 'lit four': '' };
+  const marks: Record<Mark, string> = { rest: '', soft: '', near: '', 'near soft': '', lit: '', 'lit soft': '', 'lit four': '' };
   ticks.forEach((tick, i) => {
     const key = `${game}|${i}|${ticks.length}|${tick.chance}|${tick.four}`;
     let shape = known.get(key);

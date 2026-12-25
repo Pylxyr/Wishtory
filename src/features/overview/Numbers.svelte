@@ -9,7 +9,7 @@
   import { accountKey, library, prefs, session } from '../../lib/state';
   import { Dial, Explain, Guarantee, ItemIcon, ItemPity, PullsSaved } from '../../lib/ui';
   import { nameOf } from './names';
-  import { chanceWords, fourWords, missingWords, softPityWords } from './words';
+  import { chanceWords, fourWords, missingWords, softPityWords, sureWords } from './words';
 
   interface Props { pool: PoolPity; /** The rate-up 4★ of its banners. */ fours: string[]; /** The last 5★ stands on the stage itself. */ lastShown: boolean; /** Names the pool, on a stage that stands aside. */ title?: Snippet }
   let { pool, fours, lastShown, title }: Props = $props();
@@ -26,7 +26,7 @@
 </script>
 
 <div class={['numbers', { gap: missing, prose: missing || unsure }]}>
-  <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} /></div></div>
+  <div class="dial"><div><Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} saved={title ? 0 : saved ?? 0} /></div></div>
   <div class="words">
     <div class="says">
       {@render title?.()}
@@ -38,10 +38,10 @@
       <div class="saved">
         <!-- The field says "Pulls saved" by itself to who hears it. -->
         <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
-        <p class="chance" aria-live="polite">
+        <div aria-live="polite"><p class="chance">
           {#if chance}<b>{chance.chance}</b> <span class="of small">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">{#each notes as note (note)}<span class="reason">{note}</span>{/each}</Explain>{/if}
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
-        </p>
+        </p><p class="sure muted small">{plan ? sureWords(plan, saved) : '\u00a0'}</p></div>
       </div>
       {#if last.length}
         <div class="last">
@@ -75,6 +75,7 @@
   .headline { font-size: var(--size-h2); line-height: 1.25; }
   .headline.gold { font-weight: 600; }
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
+  .saved { display: grid; gap: var(--space-1); }
   .chance b { font-size: var(--size-h3); }
   .reason { display: block; }
   .reason + .reason { margin-top: var(--space-2); }
@@ -85,6 +86,7 @@
 
   /* Captions go first where it is low. */
   @container stage (height < 48rem) { .fours { display: none; } }
+  @container stage (height < 40rem) { .sure { display: none; } }
   @container stage (height < 35rem) {
     .numbers, .words { gap: var(--space-2); }
     .headline { font-size: var(--size-h3); }

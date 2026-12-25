@@ -8,16 +8,19 @@ export interface Tick {
   four: boolean;
   /** From here on the chance is higher than at the start of a run. */
   soft: boolean;
+  /** Not spent, but the saved pulls reach it. */
+  near: boolean;
 }
 
 /** The first pull, counted from 1, whose chance is higher than that of a fresh run: where soft pity begins. */
 const risesAt = (rates: readonly number[]): number => rates.findIndex((r) => r > rates[0]) + 1;
 
-/** One tick for every pull of a pool. `pity` is null when nobody can say how many are spent. */
-export function dialTicks(rates: readonly number[], pity: number | null, fours: readonly number[] = []): Tick[] {
+/** One tick for every pull of a pool. `pity` is null when nobody can say how many are spent; then nobody can say how far `saved` ones reach. */
+export function dialTicks(rates: readonly number[], pity: number | null, fours: readonly number[] = [], saved = 0): Tick[] {
   const spent = pity ?? 0, rises = risesAt(rates);
   return rates.map((chance, i) => ({
-    chance, lit: i < spent, four: i < spent && fours.includes(i + 1), soft: rises > 0 && i + 1 >= rises
+    chance, lit: i < spent, four: i < spent && fours.includes(i + 1), soft: rises > 0 && i + 1 >= rises,
+    near: pity !== null && i >= spent && i < spent + saved
   }));
 }
 

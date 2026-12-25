@@ -20,17 +20,21 @@
     atLeast?: boolean;
     /** Pulls of this run that gave a 4★. */
     fours?: readonly number[];
+    /** Pulls that could be made now: how far they reach is lit faintly. */
+    saved?: number;
     /** Only for a pool of another game than the open one. */
     game?: GameId;
   }
-  let { label, rates, pity, atLeast = false, fours = [], game = session.game }: Props = $props();
+  let { label, rates, pity, atLeast = false, fours = [], saved = 0, game = session.game }: Props = $props();
 
   // The number is there at once; the ticks run up to it from wherever they were.
   const fill = new Tween(untrack(() => (motionOn() ? 0 : pity ?? 0)), { easing: cubicOut });
   $effect(() => { void fill.set(pity ?? 0, { duration: motionOn() ? 700 : 0 }); });
   const spent = $derived(Math.round(fill.current));
+  const reach = new Tween(untrack(() => (motionOn() ? 0 : saved)), { easing: cubicOut });
+  $effect(() => { void reach.set(Math.min(saved, rates.length), { duration: motionOn() ? 300 : 0 }); });
 
-  const marks = $derived(dialMarks(game, dialTicks(rates, spent, fours)));
+  const marks = $derived(dialMarks(game, dialTicks(rates, pity === null ? null : spent, fours, Math.round(reach.current))));
   const words = $derived(dialWords(rates, pity, { fours, atLeast, four: rankLabel(game, 4) }));
 </script>
 
@@ -51,6 +55,8 @@
   svg { display: block; width: 100%; height: 100%; overflow: visible; }
   path { fill: var(--track); }
   .soft { fill: var(--gold-soft); }
+  .near { fill: color-mix(in srgb, var(--accent) 50%, transparent); }
+  .near.soft { fill: color-mix(in srgb, var(--gold) 60%, var(--gold-soft)); }
   .lit { fill: var(--accent); }
   .lit.soft { fill: var(--gold); }
   .lit.four { fill: var(--purple); }

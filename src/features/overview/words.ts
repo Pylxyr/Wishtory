@@ -2,9 +2,10 @@
 import type { GameId, PoolPity, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
 import { counterOf } from '../../lib/domain/dial';
-import { percent } from '../../lib/domain/format';
+import { groupDigits, percent, plural } from '../../lib/domain/format';
 import { INFO } from '../../lib/domain/games';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
+import { duration, momentLabel } from '../../lib/domain/time';
 
 /** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. The rerun pools of Zenless have a word of their own. */
 export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '').replace(/^.* (?=(Rescreening|Reverberation)$)/, '');
@@ -19,6 +20,19 @@ function roughly(ms: number): string {
   return hours > 0 ? `${hours} h` : ms >= MINUTE ? `${Math.floor(ms / MINUTE)} m` : 'under a minute';
 }
 export const timeLeft = (ms: number): string => `${roughly(ms)} left`;
+
+/** The stage has room for more: "13 d 11 h left", "5 h 24 m left". Minutes only count on the last day. */
+export const stageTime = (ms: number): string => `${ms < DAY ? duration(ms) : duration(ms).replace(/( 0 h)? \d+ m$/, '')} left`;
+
+/** Until when that is on the clock of this PC: "until 18:59 today", "until Fri, Jan 9, 18:59". */
+export function untilWords(end: number, now: number): string {
+  const label = momentLabel(end), clock = label.split(', ')[1], day = new Date(now);
+  for (const word of ['today', 'tomorrow']) {
+    if (new Date(end).toDateString() === day.toDateString()) return `until ${clock} ${word}`;
+    day.setDate(day.getDate() + 1);
+  }
+  return `until ${new Date(end).toLocaleString('en-US', { weekday: 'short' })}, ${label}`;
+}
 
 /** null for a pool without soft pity. */
 export function softPityWords(pool: PoolPity): string | null {
@@ -62,4 +76,12 @@ export function chanceWords(game: GameId, plan: PullPlan, pulls: number): { chan
   const star = INFO[game].r5;
   const what = !plan.featured ? an(star) : game === 'genshin' && plan.pool === 'weapon' ? `the ${star} you chose` : `the featured ${star}`;
   return { chance: `${percent(plan.cdf[Math.min(pulls, plan.cdf.length - 1)] ?? 0)} chance`, of: `of ${what}` };
+}
+
+/** How many pulls make it certain, from what is saved. The worst is counted, so it is never more than this. */
+export function sureWords(plan: PullPlan, saved: number | null): string {
+  const most = plan.cdf.length - 1, more = most - (saved ?? 0);
+  if (saved === null) return `${plural(most, 'pull makes', 'pulls make')} it certain`;
+  if (more > 0) return `${more} more ${more === 1 ? 'makes' : 'make'} it certain`;
+  return more ? `At least ${groupDigits(-more)} to spare` : 'Just enough to be certain';
 }
