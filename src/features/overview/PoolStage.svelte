@@ -45,11 +45,10 @@
 
 <style>
   .stage { container: stage / size; height: 100%; }
-  /* Its shape is decided here once, and everything on the stage asks for it. `--under`: the dial stands under the art and not
-     beside it. `--lines`: every banner has a line of its own. */
+  /* Its shape is decided once, here and for an upright window in `Overview`, and everything on the stage asks for it. `--under`: the
+     dial stands under the art and not beside it. `--lines`: every banner has a line of its own. */
   .shape { height: 100%; --rest: minmax(0, 1fr); } /* what the numbers leave belongs to the art */
   @container stage (aspect-ratio < 1.2) { .shape { --under: 1; } }
-  @container stage (aspect-ratio < 0.8) { .shape { --lines: 1; } }
   @container page (width < 46rem) { .roomy { --under: 1; } }
   @container page (width < 33rem) { .shape { --under: 1; --lines: 1; } }
   .inside {

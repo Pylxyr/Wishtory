@@ -522,9 +522,17 @@ check('a stage beside the chosen one is chosen by clicking anywhere on it', { wi
 
 check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
-  await pool(page, 'Weapon').click();
+  // In the frame in which the next pictures are there, nobody of the last pool is, and nothing is on its way.
+  const [moving, pictures] = await page.evaluate(() => new Promise((done) => {
+    document.getElementById('pool-stage-tab-weapon').click();
+    const look = () => {
+      if (document.querySelectorAll('#pool-stage .picture.visible.thing').length < 2) { requestAnimationFrame(look); return; }
+      requestAnimationFrame(() => done([document.getAnimations().filter((one) => one.playState === 'running').length, document.querySelectorAll('#pool-stage .picture').length]));
+    };
+    look();
+  }));
+  assert.deepEqual({ moving, pictures }, { moving: 0, pictures: 2 });
   await becomes(() => seen(page), THINGS);
-  assert.deepEqual(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').map((a) => a.transitionProperty ?? a.animationName)), []);
   await page.mouse.move(1300, 800);
   assert.equal(await page.locator('.stages').evaluate((e) => getComputedStyle(e).getPropertyValue('--lean-x').trim()), '0');
 });
@@ -596,17 +604,23 @@ const cramped = (page, size) => page.evaluate((screen) => {
   return wrong;
 }, onScreen(size));
 
-/** Everything that is wrong with the page in a window of this size, once all that is still on its way has had the time to come. */
-async function faults(page, size, oneScreen = onScreen(size)) {
-  for (let tries = 0; ; tries++) {
-    const found = [...await misfits(page, { oneScreen }), ...await ragged(page), ...await cramped(page, size)];
-    if (!found.length || tries === 20) return found;
-    await sleep(100);
-  }
+/** Everybody on the page has come and nobody of the last pool is left: each place has one picture, or the emblem alone. Then two frames for what was measured. */
+async function settled(page) {
+  await becomes(() => page.locator('#page .art').evaluateAll((all) => all.length > 0 && all.every((art) => {
+    const pictures = art.querySelectorAll('.picture');
+    return pictures.length ? pictures.length === 1 && pictures[0].matches('.visible') : art.querySelector('.emblem') !== null;
+  })), true);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
 }
 
-/** Also turned screens of 1440p and 4K, a window that is only low, and small windows that were zoomed in. */
-const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [900, 480], [490, 800], [320, 240]];
+/** Everything that is wrong with the page in a window of this size. */
+async function faults(page, size, oneScreen = onScreen(size)) {
+  await settled(page);
+  return [...await misfits(page, { oneScreen }), ...await ragged(page), ...await cramped(page, size)];
+}
+
+/** Also turned screens of 1440p and 4K, and small or low windows that were zoomed in. */
+const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [853, 360], [490, 800], [320, 240]];
 
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {
@@ -615,7 +629,8 @@ for (const game of GAMES) {
       const tabs = strip(page).getByRole('tab');
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
-        await becomes(async () => (await seen(page)).every((one) => one?.length), true);
+        await becomes(() => tabs.nth(i).getAttribute('aria-selected'), 'true');
+        await settled(page);
         // The smallest window shows two people, their dial and what it says without scrolling.
         const whole = onScreen(size) || (size[0] === 640 && await stage(page).locator('.face').count() < 3);
         wrong.push(...(await faults(page, size, whole)).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
@@ -626,7 +641,8 @@ for (const game of GAMES) {
 }
 
 const STATES = [
-  ['somebody without an account', { ...at('genshin'), query: '?accounts=0' }], ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
+  ['somebody without an account', { ...at('genshin'), query: '?accounts=0' }], ['somebody without an account and four on the stage', { ...at('star_rail'), query: '?accounts=0' }],
+  ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
   ['a counter that is only a minimum', { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' }, pullsToSpend: { 'genshin|700246813': 9999 } } }],
   ['pictures that are not there', at('star_rail', { pictures: false })]
 ];
@@ -634,7 +650,6 @@ for (const [name, options] of STATES) {
   later(`${name}: fits every window`, 3, async () => {
     const wrong = [];
     wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
-      await becomes(async () => (await seen(page)).every((one) => one?.length), true);
       wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);
@@ -663,9 +678,7 @@ check('a window that is dragged fits at every step', { width: 640, height: 480, 
   const steps = [[640, 480], [820, 560], [960, 504], [1100, 700], [1280, 720], [1500, 800], [1920, 1080], [2560, 1080], [1700, 1300], [1200, 1300], [1080, 1920], [960, 1500], [960, 1008]];
   for (const [width, height] of steps) {
     await page.setViewportSize({ width, height });
-    // The stage says which others stand beside it only after it was measured.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
-    await becomes(() => faults(page, [width, height]), []);
+    assert.deepEqual(await faults(page, [width, height]), []);
   }
 });
 
