@@ -349,17 +349,47 @@ check('nobody stands under the name of somebody else for long', { width: 1360, p
     const start = performance.now();
     document.getElementById('pool-stage-tab-character').click();
     const look = () => {
-      const most = Math.max(0, ...[...document.querySelectorAll('#pool-stage .picture')].map((one) => Number(getComputedStyle(one).opacity)));
+      // On the stage, and among those who leave it.
+      const most = Math.max(0, ...[...document.querySelectorAll('.stages .picture')].map((one) => Number(getComputedStyle(one).opacity)));
       if (most < 0.5 || performance.now() - start > 5000) done(performance.now() - start); else requestAnimationFrame(look);
     };
     look();
   }));
-  assert.ok(wrong < 850, `the weapons stood there for ${Math.round(wrong)} ms`);
+  // Not longer than that, and not shorter: until then there is hope that somebody comes who can take the place.
+  assert.ok(wrong > 400 && wrong < 750, `the weapons stood there for ${Math.round(wrong)} ms`);
   await becomes(() => who(page), ['Anastasya', 'Danica']);
   await becomes(() => seen(page), ['A', 'D']);
   people.held = null;
   await becomes(() => seen(page), PEOPLE);
   assert.deepEqual(await holes(page), []);
+});
+
+check('a picture fades in on a page that does not measure where it stands either, also one that is decoded already', { width: 1360, query: '?gallery', pictures: true }, async (page) => {
+  const place = page.locator('.arts .art').first();
+  await becomes(() => place.locator('.picture.visible').count(), 1);
+  const begins = await place.evaluate(async (art) => {
+    const next = [...document.querySelectorAll('button')].find((one) => one.innerText === 'Show the next one'), wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    const shown = () => art.querySelector('.picture.visible img')?.src;
+    /** Goes on to the next one, and answers what can be seen of the picture in the moment it comes. */
+    const step = async () => {
+      const was = shown();
+      next.click();
+      for (let i = 0; !shown() || shown() === was; i++) { if (i > 1000) throw new Error(`nobody came after ${was}`); await wait(0); }
+      return Number(getComputedStyle(art.querySelector('.picture.visible')).opacity);
+    };
+    // Once round everybody, holding on to the first ones, so that they are there already when they come again.
+    const first = art.ariaLabel, held = [];
+    for (let i = 0; i < 6; i++) { held.push(Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: shown() })); await step(); }
+    while (art.ariaLabel !== first) { next.click(); await wait(20); }
+    await Promise.all(held.map((one) => one.decode()));
+    await wait(600);
+    const { decode } = HTMLImageElement.prototype, begins = [];
+    HTMLImageElement.prototype.decode = async () => {};
+    for (const { src } of held.slice(1)) { begins.push(await step() < 1 && shown() === src); await wait(400); }
+    HTMLImageElement.prototype.decode = decode;
+    return begins;
+  });
+  assert.deepEqual(begins, Array(5).fill(true));
 });
 
 const first = host(/AvatarImg_Danica/);
@@ -675,11 +705,12 @@ check('the pictures of the last game are held on to, so that nothing has to take
   await page.keyboard.press('Control+3');
   await becomes(() => who(page), ['Sunbringer', 'Robin']);
   const devtools = await page.context().newCDPSession(page);
+  // The page that was left can still be there as a whole, with its pictures in it. That does not count: it goes at any moment.
   const alive = async () => {
     await devtools.send('HeapProfiler.collectGarbage');
     const { result: { objectId: prototypeObjectId } } = await devtools.send('Runtime.evaluate', { expression: 'HTMLImageElement.prototype' });
     const { objects: { objectId } } = await devtools.send('Runtime.queryObjects', { prototypeObjectId });
-    const { result: { value } } = await devtools.send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: 'function () { return this.filter((image) => !image.isConnected).map((image) => image.src.split("/").slice(-2).join("/")); }' });
+    const { result: { value } } = await devtools.send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: 'function () { return this.filter((image) => !image.parentElement).map((image) => image.src.split("/").slice(-2).join("/")); }' });
     return PEOPLE.filter((one) => value.includes(one));
   };
   await becomes(alive, PEOPLE);
@@ -815,6 +846,24 @@ check('the dial takes its time for what is new, is quick for another pool, and d
   await page.waitForFunction(() => document.querySelector('#pool-stage .count').innerText !== '61');
   const added = Number(await page.locator('#pool-stage .count').innerText());
   await slowly('pulls that were added', () => {}, added);
+});
+
+check('the same count a second time is no news: the dial goes on as if nobody had answered', { width: 1360, mock: `(${noteDial})(); (${() => {
+  // The catalog was brought up to date when the app opened, and everything is read again. That answer comes when the dial is nearly there.
+  let asked = 0;
+  window.__wishtoryMock = {
+    check_catalog: async (_, real) => ({ ...await real(), status: 'applied' }),
+    get_pity: async (_, real) => {
+      if (asked++) while (!(window.dial.at(-1)?.lit >= 55)) await new Promise((done) => { requestAnimationFrame(done); });
+      window.__answers = asked;
+      return real();
+    }
+  };
+}})()` }, async (page) => {
+  await page.waitForFunction(() => window.dial.at(-1)?.lit === 61 && window.dial.at(-1).until - window.dial.at(-1).from > 100);
+  const { ms, answers } = await page.evaluate(() => ({ ms: Math.round(window.dial.at(-1).from - window.dial[0].until), answers: window.__answers }));
+  assert.equal(answers, 2, 'the numbers were read again');
+  assert.ok(ms < 660, `it took ${ms} ms`);
 });
 
 check('a key changes the pictures at once as well', { width: 1360, pictures: true }, async (page) => {
@@ -965,9 +1014,13 @@ const cramped = (page, size) => page.evaluate((screen) => {
     if (empty > 0.45) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
     // What is framed hangs in the middle, with all that belongs to it.
     if (figures.querySelector('.visible img[src*="LightConeMaxFigures"]') && !figures.querySelector('.visible img:not([src*="LightConeMaxFigures"])')) {
-      const box = figures.getBoundingClientRect(), all = [...figures.children].map((one) => one.getBoundingClientRect()).filter((one) => one.height);
-      const over = Math.min(...all.map((one) => one.top)) - box.top, under = box.bottom - Math.max(...all.map((one) => one.bottom));
-      if (Math.abs(over - under) > 2 || empty > 0.15) wrong.push(`"${figures.querySelector('.who')?.textContent}" hangs ${over.toFixed()} px under the top and ${under.toFixed()} px over the bottom, with ${empty.toFixed(2)} of its place empty`);
+      const box = figures.getBoundingClientRect(), [first] = figures.querySelectorAll('.face'), what = `"${first.querySelector('.who').textContent}"`;
+      const place = first.querySelector('.place').getBoundingClientRect(), end = Math.max(...[...figures.children].map((one) => one.getBoundingClientRect().bottom));
+      const over = place.top - box.top, under = box.bottom - end;
+      if (Math.abs(over - under) > 2 || empty > 0.15) wrong.push(`${what} hangs ${over.toFixed()} px under the top and ${under.toFixed()} px over the bottom, with ${empty.toFixed(2)} of its place empty`);
+      // The first line of the names, which can have one or two, stands right under the frames.
+      const far = Math.min(...[...figures.querySelectorAll('.who')].map((name) => name.getBoundingClientRect().top)) - place.bottom;
+      if (far > rem) wrong.push(`the names stand ${far.toFixed()} px under ${what}`);
     }
   }
   for (const face of document.querySelectorAll('#page .face')) {
@@ -988,6 +1041,10 @@ const cramped = (page, size) => page.evaluate((screen) => {
       if (far > from - 1) wrong.push(`"${word.innerText}" reaches ${(far - from).toFixed(1)} px into the ticks of its dial`);
     }
   }
+  // Which pools show who is on says nothing about them: all that have somebody do, or none.
+  const faces = [...document.querySelectorAll('#page [role=tab] .pool')].filter((pool) => pool.querySelector('.faces'));
+  const shown = faces.filter((pool) => { const one = pool.querySelector('.faces').getBoundingClientRect(); return one.height > 0 && one.top < pool.getBoundingClientRect().bottom; });
+  if (shown.length && shown.length < faces.length) wrong.push(`${shown.length} of ${faces.length} pools show who is on`);
   const rows = new Set([...document.querySelectorAll('#page [role=tab]')].map((tab) => Math.round(tab.getBoundingClientRect().top))).size;
   if (screen && rows > 1) wrong.push(`the strip has ${rows} rows`);
   return wrong;
