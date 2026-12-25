@@ -8,6 +8,7 @@ use super::{
     is_newest_first, normalize_lang, text_of,
 };
 use crate::{
+    catalog::BannerSet,
     clock,
     db::{AccountPulls, Db, FileAccount},
     error::AppError,
@@ -36,7 +37,7 @@ pub fn is_backup(root: &Value) -> bool {
     })
 }
 
-pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
+pub fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppError> {
     let mut file = ReadFile {
         summary: ImportSummary {
             format: "Paimon.moe local data".into(),
@@ -73,7 +74,7 @@ pub fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
             ));
             continue;
         }
-        let account = read_account(db, &mut file.summary, root, &prefix, uid)?;
+        let account = read_account((db, banners), &mut file.summary, root, &prefix, uid)?;
         file.keep(account);
     }
     if !found {
@@ -126,7 +127,7 @@ struct Reading {
 }
 
 fn read_account(
-    db: &Db,
+    (db, banners): (&Db, &BannerSet),
     summary: &mut ImportSummary,
     root: &Value,
     prefix: &str,
@@ -147,10 +148,13 @@ fn read_account(
             uid: &uid,
             zone,
         };
-        let agreement = |read: &Reading| agreement(db, owner, read.pulls.iter());
-        if agreement(&as_saved)? > agreement(&read)? {
+        let agreement =
+            |read: &Reading| agreement(db, banners, owner, file_zone, read.pulls.iter());
+        let (saved, servers) = (agreement(&as_saved)?, agreement(&read)?);
+        if saved > servers {
             read = as_saved;
-            shows_the_servers_clock = true;
+            // Unless a banner was only open on the clock they are saved with. Then the times of the file are on that one.
+            shows_the_servers_clock = saved.with_banners <= servers.with_banners;
         }
     }
     summary.leave_out(

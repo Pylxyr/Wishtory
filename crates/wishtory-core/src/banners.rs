@@ -109,6 +109,8 @@ struct PoolRows<'a> {
     latest_end: Vec<i64>,
     /// First entry (in list order) that lists the `gacha_id`.
     by_gacha_id: HashMap<&'a str, &'a BannerEntry>,
+    /// Every 5★ that one of them features.
+    featured: HashSet<&'a str>,
 }
 
 /// The banner list of one game on one server's clock.
@@ -143,6 +145,8 @@ impl<'a> BannerIndex<'a> {
             };
             let rows = pools.entry(pool).or_default();
             rows.rows.push((window, entry));
+            rows.featured
+                .extend(entry.featured_5.iter().map(String::as_str));
             for id in &entry.gacha_ids {
                 rows.by_gacha_id.entry(id.as_str()).or_insert(entry);
             }
@@ -359,6 +363,49 @@ impl<'a> Judge<'a> {
         }
         // No lost 5★ gives this item, so it was the featured one, unless the banner is known and says otherwise.
         (banner.is_none() && live.is_empty()).then_some(false)
+    }
+
+    /// How many pulls of a list were made while their banner was open. On a wrong clock there are fewer. A limited 5★
+    /// shows which banner that is, and in Star Rail and Zenless it does so for every pull with the same `gacha_id`.
+    pub fn in_their_time<'p>(
+        &self,
+        pulls: impl Iterator<Item = (Moment<'p>, &'p str)> + Clone,
+    ) -> usize {
+        let mut shown: HashMap<&str, &str> = HashMap::new();
+        for (pull, name) in pulls.clone() {
+            if pull.has_gacha_id() && self.is_limited(pull, name) {
+                shown.entry(pull.gacha_id).or_insert(pull.item_id);
+            }
+        }
+        let is_right = |(pull, name): &(Moment<'p>, &'p str)| {
+            let has_its_id = |banner: &BannerEntry| {
+                pull.has_gacha_id() && banner.gacha_ids.iter().any(|id| id == pull.gacha_id)
+            };
+            let item = if self.is_limited(*pull, name) {
+                Some(pull.item_id)
+            } else {
+                shown.get(pull.gacha_id).copied()
+            };
+            let live = self.index.live(pull.pool, pull.at);
+            live.iter()
+                .any(|banner| item.is_some_and(|item| features(banner, item)) || has_its_id(banner))
+        };
+        pulls.filter(is_right).count()
+    }
+
+    /// Whether a 5★ is one that only the banner gives that features it.
+    fn is_limited(&self, pull: Moment<'_>, name: &str) -> bool {
+        // Clocks are compared with this, so the day must not depend on them.
+        let is_near_custom_search =
+            |(from, _): &(i64, _)| pull.at.is_none_or(|at| at + 2 * DAY >= *from);
+        let rows = self.index.pools.get(&pull.pool);
+        rows.is_some_and(|rows| rows.featured.contains(pull.item_id))
+            && !self.characters.holds(pull.item_id, name)
+            && !self.weapons.holds(pull.item_id, name)
+            && !self
+                .custom_search
+                .as_ref()
+                .is_some_and(is_near_custom_search)
     }
 
     fn was_out_of_the_pool(&self, pull: Moment<'_>, name: &str) -> bool {

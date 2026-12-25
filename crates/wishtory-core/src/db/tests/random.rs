@@ -752,7 +752,7 @@ impl<'a> Play<'a> {
             accounts.iter().find(is_it).map_or(0, |a| a.pull_count)
         };
         let before = count(self);
-        let read = uigf::import(self.db(), &text);
+        let read = uigf::tests::import(self.db(), &text);
         if held.seen.is_empty() {
             return Ok(());
         }
@@ -774,7 +774,7 @@ impl<'a> Play<'a> {
             );
         }
         let first = self.text_of(self.case.uid);
-        let again = uigf::import(self.db(), &text)?;
+        let again = uigf::tests::import(self.db(), &text)?;
         let second = self.text_of(self.case.uid);
         if again.added > 0 || first != second {
             return broken(
@@ -1145,13 +1145,13 @@ impl<'a> Play<'a> {
         // What was cleared comes back with the files it was from, and then nothing is new any more.
         let files = std::mem::take(&mut self.files);
         for (file, held) in &files {
-            uigf::import(self.db(), file)?;
+            uigf::tests::import(self.db(), file)?;
             self.known.join(held);
         }
         self.check(now)?;
         let after = self.text_of(self.case.uid);
         for (file, _) in files {
-            uigf::import(self.db(), &file)?;
+            uigf::tests::import(self.db(), &file)?;
             let now = self.text_of(self.case.uid);
             if now != after {
                 let only_in = |a: &str, b: &str| -> Vec<String> {
@@ -1187,7 +1187,7 @@ impl<'a> Play<'a> {
         ));
         let there = (Db::open_with(&there.file(), LEARNED.clone())?, there);
         let (ours, _) = uigf::export(self.db(), uigf::ExportFormat::Uigf4, None, None)?;
-        uigf::import(&there.0, &ours)?;
+        uigf::tests::import(&there.0, &ours)?;
         let game = self.game();
         let on_the_other_pc = text_of(&there.0, game, self.case.uid);
         if on_the_other_pc != after {

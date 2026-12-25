@@ -508,7 +508,7 @@ impl App {
     // ---- Import and export ----
 
     pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
-        ops::import_file(&self.db, path).await
+        ops::import_file(&self.db, &self.banners, path).await
     }
 
     /// The last import, also one of a cloud backup, while it can be undone. That ends as soon as anything else is saved.

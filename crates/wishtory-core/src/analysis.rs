@@ -136,6 +136,16 @@ pub struct Whole {
     pub fives: u32,
 }
 
+/// More pulls in a row without a star than the games allow. So some are missing among them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooLong {
+    /// Position of the last of them in [`Analysis::pulls`].
+    pub pull: usize,
+    pub count: u32,
+    /// How many stars none of them has.
+    pub rank: u8,
+}
+
 /// What the saved pulls of a second say about how many were made in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Second {
@@ -315,6 +325,8 @@ pub struct PoolRun {
     /// The counters may be higher: the run began before the first saved pull, or pulls of it are missing.
     pub at_least: bool,
     pub four_at_least: bool,
+    /// Where the saved pulls themselves show that others are missing, oldest first.
+    pub too_long: Vec<TooLong>,
     /// What averages and luck are measured on.
     five_parts: Parts,
     four_parts: Parts,
@@ -374,6 +386,7 @@ impl PoolRun {
             incomplete: false,
             at_least: true,
             four_at_least: true,
+            too_long: Vec::new(),
             five_parts: Parts::default(),
             four_parts: Parts::default(),
             fives_in_doubt: 0,
@@ -468,24 +481,28 @@ impl PoolRun {
     /// Looks whether the saved pulls can be all there were when one more comes, which can end a run or not. If they
     /// cannot, the hole is somewhere since the last star of the counter that shows it. The one that shows the nearest
     /// comes first: it explains what the others show as well.
-    fn find_a_hole(&mut self, any_star: bool, ends_a_run: bool) {
+    fn find_a_hole(&mut self, pull: usize, any_star: bool, ends_a_run: bool) {
         let hard = self.odds.as_ref().map(|odds| odds.hard);
-        if !any_star && self.threes_in_a_row >= MOST_THREES {
+        let (count, rank) = if !any_star && self.threes_in_a_row >= MOST_THREES {
             self.five_parts.end_before_the_last(MOST_THREES);
             self.four_parts.end_before_the_last(MOST_THREES);
+            (self.threes_in_a_row + 1, 4)
         } else if self.four_pity >= LONGEST_FOUR_RUN {
             let since = &mut self.fives[self.fives_in_doubt..];
             since.iter_mut().for_each(Star::doubt);
             self.five_parts.end_at_the_other();
             self.four_parts.end_at_the_last_star();
+            (self.four_pity, 4)
         } else if hard.is_some_and(|hard| self.pity + u32::from(!ends_a_run) >= hard) {
             let since = &mut self.fours[self.fours_in_doubt..];
             since.iter_mut().for_each(Star::doubt);
             self.five_parts.end_at_the_last_star();
             self.four_parts.end_at_the_other();
+            (self.pity + u32::from(!ends_a_run), 5)
         } else {
             return;
-        }
+        };
+        self.too_long.push(TooLong { pull, count, rank });
         self.break_off();
     }
 
@@ -523,7 +540,13 @@ impl PoolRun {
     }
 
     /// Counts one more pull. `rank` is `None` when nobody knows how rare it is.
-    fn count(&mut self, at: Option<i64>, rank: Option<u8>, start: Start, second: Second) {
+    fn count(
+        &mut self,
+        (pull, at): (usize, Option<i64>),
+        rank: Option<u8>,
+        start: Start,
+        second: Second,
+    ) {
         if self.total == 0 {
             self.begin(at, start);
         }
@@ -546,7 +569,7 @@ impl PoolRun {
             Second::Shuffled(ten) => (ten.fives > 0, ten.fives + ten.fours > 0),
             _ => rank.map_or((true, true), |rank| (rank == 5, rank > 3)),
         };
-        self.find_a_hole(any_star, ends_five);
+        self.find_a_hole(pull, any_star, ends_five);
         self.total += 1;
         let (mut ends_five, mut ends_four) = (false, false);
         if let Second::Shuffled(ten) = second {
@@ -709,7 +732,7 @@ impl Analysis {
                 continue;
             };
             let item = &items[pull.item];
-            run.count(times[at], item.known_rank(), start, seconds[at]);
+            run.count((at, times[at]), item.known_rank(), start, seconds[at]);
             match item.rank {
                 5 => {
                     // A weapon on a character banner is a mistake in the data and proves nothing.

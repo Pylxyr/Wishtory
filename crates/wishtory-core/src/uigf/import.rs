@@ -6,6 +6,9 @@ use super::{
     is_newest_first, normalize_lang, paimon, text_of,
 };
 use crate::{
+    analysis::{AnalysedPull, Analysis, GameData},
+    banners::{BannerIndex, Judge, Moment},
+    catalog::BannerSet,
     clock,
     db::{
         AccountPulls, Checked, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
@@ -13,19 +16,24 @@ use crate::{
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
-    models::{Game, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
+    models::{Game, Pool, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
     pull_id::{self, Form, OF_MANY_TOOLS, Origin, Owner},
+    rules::RuleSet,
 };
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 /// Reads a history file of any supported format and saves its pulls.
-pub fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
+pub fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary, AppError> {
     let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     let mut file = if paimon::is_backup(&root) {
-        paimon::read(db, &root)?
+        paimon::read(db, banners, &root)?
     } else {
-        read(db, &root)?
+        read(db, banners, &root)?
     };
     // Every account of the file is read first and stored in one transaction, so a file that fails halfway never
     // leaves a partial import behind. A cloud backup also has nicknames, which UIGF has no place for.
@@ -35,9 +43,64 @@ pub fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
         let nobody_knows = db.items_without_rarity(from.account.game, &from.account.uid)?;
         file.summary
             .without_rarity(&nobody_knows, &from.account.uid);
+        if !saved.added.is_empty() {
+            say_what_nothing_shows(db, banners, from, &saved.added, &mut file.summary)?;
+        }
     }
     file.summary.safety_copy_id = saved.safety_copy_id;
     Ok(file.summary)
+}
+
+/// What the rules say about banners that are over does not change, so the ones this version came with will do for the
+/// pulls of a file.
+static RULES: LazyLock<RuleSet> = LazyLock::new(RuleSet::bundled);
+
+/// Says what may be wrong with the pulls that were added, where no other source can be asked. The person can: with a
+/// refresh, or a file from somewhere else.
+fn say_what_nothing_shows(
+    db: &Db,
+    banners: &BannerSet,
+    from: &FileAccount,
+    added: &[String],
+    summary: &mut ImportSummary,
+) -> Result<(), AppError> {
+    let (game, uid) = (from.account.game, from.account.uid.as_str());
+    let Some(account) = db.load(game, uid)? else {
+        return Ok(());
+    };
+    let added: HashSet<&str> = added.iter().map(String::as_str).collect();
+    let names = db.names();
+    let data = GameData {
+        names: &names,
+        banners,
+        rules: &RULES,
+    };
+    let analysis = Analysis::new(account, data);
+    for run in &analysis.pools {
+        for too_long in &run.too_long {
+            let of_the_pool = analysis.pulls[..=too_long.pull].iter().rev();
+            let of_the_pool = of_the_pool.filter(|pull| pull.pool == Some(run.pool));
+            let mut among_them = of_the_pool.take(too_long.count as usize);
+            if among_them.any(|pull| added.contains(pull.id.as_str())) {
+                let last = &analysis.pulls[too_long.pull];
+                summary.too_long(uid, &run.label, too_long, &last.time);
+            }
+        }
+    }
+    if !from.is_ours {
+        let index = BannerIndex::new(&banners.banners, game, analysis.timezone);
+        let can_be_a_rerun = |pull: &&AnalysedPull| {
+            let rerun = match pull.pool {
+                Some(Pool::Character) => Pool::Rescreening,
+                Some(Pool::Weapon) => Pool::Reverberation,
+                _ => return false,
+            };
+            added.contains(pull.id.as_str())
+                && !index.live(rerun, clock::parse(&pull.time)).is_empty()
+        };
+        summary.maybe_of_a_rerun(uid, analysis.pulls.iter().filter(can_be_a_rerun).count());
+    }
+    Ok(())
 }
 
 /// A file that was understood but not saved yet.
@@ -57,12 +120,13 @@ impl ReadFile {
     }
 }
 
-fn read(db: &Db, root: &Value) -> Result<ReadFile, AppError> {
+fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppError> {
     let info = root.get("info").ok_or_else(|| {
         AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
     })?;
     let mut reader = FileReader {
         db,
+        banners,
         ours: text_of(info, "export_app") == APP_NAME,
         possible: Possible::new(db, &db.names(), written_at(info))?,
         file: ReadFile::default(),
@@ -126,13 +190,23 @@ pub fn server_zone(db: &Db, game: Game, uid: &str) -> Result<i32, AppError> {
     })
 }
 
-/// How many pulls of a file have the right time when it is on the clock of `zone`: by the id the game gave them, or
-/// because they agree with the ones that are saved.
+/// What shows that the pulls of a file have the right time. More of the first is worth more than any of the second.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Agreement {
+    /// Pulls whose time is that of the id the game gave them, or of the same pull among the saved ones.
+    pub with_ids_and_saved: usize,
+    /// Pulls that were made while their banner was open.
+    pub with_banners: usize,
+}
+
+/// How much agrees when the times are on the clock of `owner`, and its server is on the clock of `of_the_server`.
 pub fn agreement<'a>(
     db: &Db,
+    banners: &BannerSet,
     owner: Owner<'_>,
-    pulls: impl Iterator<Item = &'a Pull>,
-) -> Result<usize, AppError> {
+    of_the_server: i32,
+    pulls: impl Iterator<Item = &'a Pull> + Clone,
+) -> Result<Agreement, AppError> {
     let saved = db.load(owner.game, owner.uid)?;
     let names = db.names();
     let said = Said::new(
@@ -152,11 +226,34 @@ pub fn agreement<'a>(
                 &names.describe(owner.game, pull, RankFrom::File),
             )
     };
-    Ok(pulls.filter(agrees).count())
+    let with_ids_and_saved = pulls.clone().filter(agrees).count();
+    let index = BannerIndex::new(&banners.banners, owner.game, of_the_server);
+    let judge = Judge::new(RULES.game(owner.game), &index, of_the_server);
+    let items: Vec<(&Pull, Pool, Item)> = pulls
+        .filter_map(|pull| {
+            let pool = owner.game.pool(&pull.gacha_type)?;
+            Some((pull, pool, names.describe(owner.game, pull, RankFrom::File)))
+        })
+        .collect();
+    let to_the_server = i64::from(of_the_server - owner.zone) * 3_600;
+    let moments = items.iter().map(|(pull, pool, item)| {
+        let moment = Moment {
+            pool: *pool,
+            at: clock::parse(&pull.time).map(|at| at + to_the_server),
+            gacha_id: &pull.gacha_id,
+            item_id: &item.item_id,
+        };
+        (moment, item.name.as_str())
+    });
+    Ok(Agreement {
+        with_ids_and_saved,
+        with_banners: judge.in_their_time(moments),
+    })
 }
 
 struct FileReader<'a> {
     db: &'a Db,
+    banners: &'a BannerSet,
     /// Written by Wishtory, which may know more about its pulls than the format has fields for.
     ours: bool,
     possible: Possible,
@@ -213,7 +310,9 @@ impl FileReader<'_> {
             is_ours: self.ours,
             is_older: self.ours && !coverage::is_stated(meta),
         };
-        let mut best: Option<(usize, i32, Rows)> = None;
+        let mut best: Option<(Agreement, i32, Rows)> = None;
+        // What each clock has for it, in the order they are tried.
+        let mut agreements = Vec::with_capacity(clocks.len());
         for clock in &clocks {
             (reader.file_zone, reader.zone) = (*clock, saved_zone.unwrap_or(*clock));
             let read = reader.read_all(rows);
@@ -223,31 +322,49 @@ impl FileReader<'_> {
                     uid: &uid,
                     zone: reader.zone,
                 };
-                agreement(self.db, owner, read.list.iter().map(|row| &row.pull))?
+                let pulls = read.list.iter().map(|row| &row.pull);
+                agreement(self.db, self.banners, owner, of_the_server, pulls)?
             } else {
-                0
+                Agreement::default()
             };
+            agreements.push(right);
             if best.as_ref().is_none_or(|(most, ..)| right > *most) {
                 best = Some((right, *clock, read));
             }
         }
-        let (_, clock, mut read) = best.unwrap_or_default();
+        let (right, clock, mut read) = best.unwrap_or_default();
         let zone = saved_zone.unwrap_or(clock);
         (reader.file_zone, reader.zone) = (clock, zone);
-        // Two files contradict each other about one list of times, and the server is on one of the two clocks. An id of
-        // the game that is right on the other is worth more than that.
+        // Two files contradict each other about one list of times, and the server is on one of the two clocks. Or a banner
+        // was only open on that one. An id of the game that is right on the other clock is worth more than that.
         let on_the_saved = Owner {
             game,
             uid: &uid,
             zone: clock,
         };
-        let shows_the_servers_clock = stated == Some(of_the_server)
-            && saved_zone == Some(clock)
+        let of_the_servers_clock = clocks.iter().position(|other| *other == of_the_server);
+        let by_banners = of_the_servers_clock.map_or(0, |at| agreements[at].with_banners);
+        let shows_the_servers_clock = saved_zone == Some(clock)
             && clock != of_the_server
+            && match by_banners.cmp(&right.with_banners) {
+                Ordering::Greater => true,
+                Ordering::Equal => stated == Some(of_the_server),
+                Ordering::Less => false,
+            }
             && !read
                 .list
                 .iter()
                 .any(|row| on_the_saved.is_of_the_hour(&row.pull.id, &row.pull.time));
+        // Nothing speaks for one clock more than for the others, and the file contradicts the UID.
+        let nobody_knows = clock != of_the_server
+            && right.with_ids_and_saved == 0
+            && agreements.iter().all(|other| *other == right);
+        if nobody_knows {
+            self.file.summary.warnings.push(format!(
+                "The file says its times are in UTC{clock:+}, but the server of UID {uid} is in UTC{of_the_server:+}, and nothing in the file shows which of the two is right. They were read as the file says. If your pulls look {} hours off, undo this import.",
+                (clock - of_the_server).abs()
+            ));
+        }
         if stated.is_some_and(|stated| stated != clock) && !shows_the_servers_clock {
             self.file.summary.warnings.push(format!(
                 "The file says its times are in UTC{file_zone:+}, but the pulls of UID {uid} show that they are in UTC{clock:+}. They were read that way."

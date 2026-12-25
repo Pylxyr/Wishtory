@@ -920,7 +920,7 @@ fn a_list_of_all_ten_pulls_shows_the_copy_an_older_version_had() {
         "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.0"},
         "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": list}]
     });
-    crate::uigf::import(&db, &file.to_string()).unwrap();
+    crate::uigf::tests::import(&db, &file.to_string()).unwrap();
     let expected: Vec<&str> = ten.iter().map(|(_, name)| *name).collect();
     assert_eq!(names(&db)[..10], expected);
     assert_eq!(names(&db).len(), 11);
@@ -1259,7 +1259,7 @@ fn a_bow_that_came_last_is_no_proof_of_a_pull_nobody_else_has() {
         "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.0"},
         "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": list}]
     });
-    let summary = crate::uigf::import(&db, &file.to_string()).unwrap();
+    let summary = crate::uigf::tests::import(&db, &file.to_string()).unwrap();
     let mut expected: Vec<&str> = ten.iter().map(|(_, name, _)| *name).collect();
     expected[4] = "新しい英雄";
     assert_eq!(names(&db)[..10], expected);

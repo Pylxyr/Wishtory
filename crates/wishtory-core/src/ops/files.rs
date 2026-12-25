@@ -1,7 +1,7 @@
 //! Reading a history from a file and writing one to it.
 
 use crate::{
-    catalog::{BannerStore, CatalogStore},
+    catalog::{BannerSet, BannerStore, CatalogStore},
     db::Db,
     discover,
     error::AppError,
@@ -68,28 +68,34 @@ fn read_import_file(path: &str, max: u64) -> Result<Vec<u8>, AppError> {
 }
 
 /// Reads a history file the person chose.
-pub async fn import_file(db: &Db, path: String) -> Result<ImportSummary, AppError> {
+pub async fn import_file(
+    db: &Db,
+    banners: &BannerStore,
+    path: String,
+) -> Result<ImportSummary, AppError> {
+    let banners = banners.current();
     // File read, JSON parse and database merge can take a while: keep them off the async runtime.
     db.run(move |db| {
         let text = decode_text(&read_import_file(&path, MAX_IMPORT_BYTES)?)?;
-        import(db, &text)
+        import(db, &banners, &text)
     })
     .await
 }
 
 /// Imports UIGF text that is already in memory (a backup restored from the cloud). Items are identified with the
-/// catalog the history is saved with, so the two stores are no longer read; they only remain for the caller in `cloud`.
+/// catalog the history is saved with, so that store is no longer read; it only remains for the caller in `cloud`.
 pub async fn import_text(
     db: &Db,
     _catalog: &CatalogStore,
-    _banners: &BannerStore,
+    banners: &BannerStore,
     text: String,
 ) -> Result<ImportSummary, AppError> {
-    db.run(move |db| import(db, &text)).await
+    let banners = banners.current();
+    db.run(move |db| import(db, &banners, &text)).await
 }
 
-fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
-    uigf::import(db, text)
+fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary, AppError> {
+    uigf::import(db, banners, text)
         .inspect(|r| {
             wlog!(
                 Level::Info,

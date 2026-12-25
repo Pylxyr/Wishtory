@@ -6,12 +6,13 @@ mod export;
 mod import;
 mod paimon;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use export::{export, export_backup};
 pub use import::import;
 
 use crate::{
+    analysis::TooLong,
     clock,
     db::{Db, Saved},
     error::AppError,
@@ -162,6 +163,24 @@ impl ImportSummary {
             "{} of UID {uid} saved, but neither the file nor the game catalog says how rare the item is: {names}. The counters begin again after such a pull, until a refresh or a newer catalog says it.",
             pulls(count)
         ));
+    }
+
+    /// Says that pulls are missing where the saved ones show it.
+    fn too_long(&mut self, uid: &str, wish: &str, found: &TooLong, last: &str) {
+        let TooLong { count, rank, .. } = found;
+        self.warnings.push(format!(
+            "UID {uid} has {count} pulls of the {wish} in a row without a {rank}★, up to {last}. The game never gives that many, so pulls are missing there, and the counters begin again. A file that has them fills the gap."
+        ));
+    }
+
+    /// Says that pulls may be of a channel that other apps have no number for.
+    fn maybe_of_a_rerun(&mut self, uid: &str, count: usize) {
+        if count > 0 {
+            self.warnings.push(format!(
+                "{} of UID {uid} may be from the Rescreening or Reverberation channel, which was open at the time. Files of other apps do not say so, and these channels have counters of their own. They were counted for the ordinary channel. A refresh puts right the ones the game still lists.",
+                pulls(count)
+            ));
+        }
     }
 
     /// Says that an older version had left out pulls that its file still shows.

@@ -120,7 +120,7 @@ async fn how_long_the_steps_of_a_large_account_take() {
             uigf::export(&db, uigf::ExportFormat::Uigf4, None, None).unwrap()
         });
         times.of("Import that file where everything is saved", || {
-            uigf::import(&db, &text).unwrap()
+            uigf::tests::import(&db, &text).unwrap()
         });
         let names = db.names();
         let (banners, rules) = (BannerSet::bundled(), RuleSet::bundled());
@@ -136,7 +136,7 @@ async fn how_long_the_steps_of_a_large_account_take() {
         let there = Folder::new("speed-empty");
         let empty = there.open();
         times.of("Import the file into an empty app", || {
-            uigf::import(&empty, &text).unwrap()
+            uigf::tests::import(&empty, &text).unwrap()
         });
         if run == 0 {
             let database = std::fs::metadata(there.file()).unwrap().len();

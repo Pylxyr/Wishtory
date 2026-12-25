@@ -1,11 +1,11 @@
 use super::{export::BACKUP_SECTION, *};
 use crate::{
-    catalog::Catalog,
+    catalog::{BannerSet, Catalog},
     db::Db,
     models::{Game, Pull},
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// A database in a folder of its own, which goes when the test is over.
 struct TempDb {
@@ -27,6 +27,12 @@ impl Drop for TempDb {
         self.db = None; // Windows removes no file that is open
         let _ = std::fs::remove_dir_all(&self.folder);
     }
+}
+
+/// Reads a file with the list of banners this version comes with.
+pub(crate) fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
+    static BANNERS: LazyLock<BannerSet> = LazyLock::new(BannerSet::bundled);
+    super::import(db, &BANNERS, text)
 }
 
 fn temp_db(name: &str) -> TempDb {
@@ -813,5 +819,7 @@ fn an_empty_history_says_what_to_do_first() {
     assert!(text.contains("nothing to export yet"), "{text}");
 }
 
+mod clocks;
 mod copies;
 mod files;
+mod messages;
