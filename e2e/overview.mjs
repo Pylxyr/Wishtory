@@ -189,6 +189,19 @@ for (const [from, to, right] of PAIRS) {
   });
 }
 
+check('a painting waits for the curve it melts along, and is not there without it', { width: 1360, pictures: true }, async (page) => {
+  let held = [];
+  await page.route(/melt\/.*\.png/, (route) => (held && route.request().resourceType() === 'image' ? held.push(route) : route.continue()));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await becomes(() => stage(page).locator('.emblem').count(), PEOPLE.length);
+  assert.ok(held.length, 'the curves are files');
+  assert.deepEqual(await seen(page), ['A', 'D']);
+  const all = held;
+  held = null;
+  await Promise.all(all.map((route) => route.continue()));
+  await becomes(() => seen(page), PEOPLE);
+});
+
 const people = host(/AvatarImg/);
 check('a picture that was here before fades in like any other, and turns round where it is', { width: 1360, pictures: true }, async (page) => {
   await settled(page);

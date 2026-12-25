@@ -1,3 +1,20 @@
+<script lang="ts" module>
+  import dark from './melt/dark.png';
+  import ground from './melt/ground.png';
+  import light from './melt/light.png';
+
+  /**
+   * The curves paintings melt along, loaded with the page. What this answers holds on to them, so a change to the light look finds
+   * its own there. As text in the styles they would need no waiting, but the browser reads that text again for every picture that
+   * comes, thousands of letters each.
+   */
+  const curves = Promise.allSettled([dark, light, ground].map(async (src) => {
+    const curve = Object.assign(new Image(), { src });
+    await curve.decode();
+    return curve;
+  }));
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
@@ -89,6 +106,7 @@
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
     if (artShape(url) === 'thing') await frame(img, url);
+    if (artShape(url) === 'painting') await curves; // without its curve it would not be seen, and then be there at once
     // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
     if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
       const pixels = await soon(sample(artSrc(url)));
@@ -143,13 +161,13 @@
   .painting {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
     inset: auto calc(-1 * var(--reach, 0px)) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
-    mask: url('./melt/dark.png?inline') 0 0 / 100% 100%;
+    mask: url('./melt/dark.png') 0 0 / 100% 100%;
   }
-  :global([data-mode='light']) .painting { mask-image: url('./melt/light.png?inline'); }
+  :global([data-mode='light']) .painting { mask-image: url('./melt/light.png'); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
   .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
   /* Genshin's files are cut off flat below the ground the figure stands on. */
-  .genshin.painting img { mask: url('./melt/ground.png?inline') 0 0 / 100% 100%; }
+  .genshin.painting img { mask: url('./melt/ground.png') 0 0 / 100% 100%; }
 
   .figure { inset: 0 calc(-1 * var(--reach, 0px)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
