@@ -436,7 +436,8 @@ fn rows_whose_rounded_ids_fell_together_take_their_places_from_a_list_that_has_a
     let own = pull_id::own(Game::Hk4e, UID, "301", TIME, 3);
     for (at, (before, made)) in [
         // The tool wrote 64512 for the first two pulls, and only the slingshot was saved. The game's list then had one
-        // more Cool Steel than was there, and it became the one with an id nobody had yet: 65280 was made of it.
+        // more Cool Steel than was there, and it became the one with an id nobody had yet: 65280 was made of it. That
+        // also happens when another pull has the id 65280, so before the list comes one of the two is only marked.
         (
             vec![
                 (of_the_hour(64_512), slingshot),
@@ -476,9 +477,12 @@ fn rows_whose_rounded_ids_fell_together_take_their_places_from_a_list_that_has_a
         let db = folder.open();
         assert_eq!(names(&db).len(), 4, "{at}");
         let list = made.map(|name| paimon("", name)).to_vec();
-        for _ in 0..2 {
+        let marked = db.upgrade_notice().unwrap();
+        let marked = marked.map_or(0, |notice| notice.pulls_maybe_twice as usize);
+        assert_eq!(marked, usize::from(at == 0), "{at}");
+        for is_new in [marked, 0] {
             let saved = db.merge_many(&file(UID, 8, list.clone())).unwrap();
-            assert_eq!(saved, 0, "{at}");
+            assert_eq!(saved, is_new, "{at}");
             assert_eq!(names(&db), made, "{at}");
         }
         // What the game gave stays, whatever a file says about the order.
@@ -1188,8 +1192,8 @@ fn two_rows_that_no_file_can_have_had_both_are_one_pull_for_certain_and_one_perh
 fn a_bow_that_came_last_is_no_proof_of_a_pull_nobody_else_has() {
     // The hero at 64768 is in no row: the tool gave the bow before him his id, so 0.8.1 left him out twice. Paimon.moe
     // does not know him either. Of its two bows the first one was taken for the tool's, and the second one was added,
-    // behind the sword. That does not show a tenth pull. Either the two names of a hero are two, or one pull is missing,
-    // and any row can be that of it.
+    // behind the sword. That does not show a tenth pull, and nor does the second name of the other hero. One is missing, and
+    // any row can be that of it.
     let of_the_game = [
         ("63668", "Холодное лезвие", 3),
         ("63768", "까마귀깃 활", 3),
@@ -1226,7 +1230,7 @@ fn a_bow_that_came_last_is_no_proof_of_a_pull_nobody_else_has() {
         .upgrade_notice()
         .unwrap()
         .map(|said| said.pulls_maybe_twice);
-    assert_eq!((left.len(), marked), (16, Some(6)), "{left:?}");
+    assert_eq!((left.len(), marked), (16, Some(7)), "{left:?}");
 
     // The file of the tool again. He is behind the second bow there. So the one that is saved in front of it, with an id of
     // the game, is not him but the first hero, who was saved under both names.
@@ -1260,4 +1264,58 @@ fn a_bow_that_came_last_is_no_proof_of_a_pull_nobody_else_has() {
     expected[4] = "新しい英雄";
     assert_eq!(names(&db)[..10], expected);
     assert_eq!((summary.added, names(&db).len()), (2, 11));
+}
+
+#[test]
+fn the_only_pull_without_an_id_of_the_game_can_be_a_copy_when_a_tool_gave_that_id() {
+    // The game's list was saved whole in another language, so every pull has its id, except one that found its id taken.
+    // That was the book at 71168: a tool had given its id to the slingshot in front of it. Later the same list came in the
+    // language of the tool and found one slingshot too few, because one of the two rows was the book's now.
+    let of_the_game = [
+        ("71068", "Рогатка", 3),
+        ("71268", "Raven Bow", 3),
+        ("71468", "Tây Phong Kiếm", 4),
+        ("71568", "Soğuk Çelik", 3),
+        ("71968", "Soğuk Çelik", 3),
+        ("72268", "安柏", 4),
+        ("72568", "Tây Phong Mật Điển", 4),
+        ("72668", "Tây Phong Mật Điển", 4),
+        ("73068", "Slingshot", 3),
+    ];
+    let rounded = [
+        ("71168", "Slingshot", 3),
+        ("71424", "Favonius Sword", 4),
+        ("71680", "Cool Steel", 3),
+        ("71936", "Cool Steel", 3),
+        ("72192", "Amber", 4),
+        ("72448", "Favonius Codex", 4),
+        ("72704", "Favonius Codex", 4),
+        ("72960", "Slingshot", 3),
+    ];
+    let rows = || -> Vec<Pull> {
+        let all = of_the_game.iter().chain(&rounded);
+        let row = |(end, name, rank): &(&str, &str, u8)| {
+            of_the_ten(&format!("17043948000000{end}"), name, *rank)
+        };
+        all.map(row).collect()
+    };
+    let (left, notice) = upgraded_with_notice("upgrade-one-without-an-id", 5, &rows());
+    let marked = notice.map_or(0, |said| said.pulls_maybe_twice);
+    assert_eq!(left.len() - marked as usize, 9, "{left:?}");
+    assert_eq!(how_often(&left)["Slingshot"], 3, "{left:?}");
+    // Also where another pull has no id of its own, because both sources call its item by one name.
+    let mut rows_of_eight = rows();
+    rows_of_eight.retain(|row| row.name != "安柏");
+    let (left, notice) = upgraded_with_notice("upgrade-two-without-an-id", 5, &rows_of_eight);
+    let marked = notice.map_or(0, |said| said.pulls_maybe_twice);
+    assert_eq!(left.len() - marked as usize, 9, "{left:?}");
+    // One with another item is the tenth, whatever id it was made of.
+    let mut with_a_guide = rows();
+    let taken = with_a_guide
+        .iter_mut()
+        .find(|row| row.id.ends_with("72704"));
+    *taken.unwrap() = of_the_ten("1704394800000072704", "Magic Guide", 3);
+    let (left, notice) = upgraded_with_notice("upgrade-one-without-an-id-2", 5, &with_a_guide);
+    assert_eq!((left.len(), notice.unwrap().pulls_maybe_twice), (10, 0));
+    assert_eq!(how_often(&left)["Slingshot"], 2, "{left:?}");
 }

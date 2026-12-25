@@ -402,7 +402,17 @@ fn settle_second(
         };
         return (rows, Copies::default());
     }
-    let (together, fewest) = with_as_few_as_there_were(&rows, &origins, joined);
+    let (mut together, mut fewest) = with_as_few_as_there_were(&rows, &origins, joined);
+    if joined != Joined::Nothing {
+        for at in whose_id_was_taken(&together, &rows, &origins)
+            .into_iter()
+            .rev()
+        {
+            let pull = together.pulls.remove(at);
+            together.open.push(best_row(&pull, &rows, &origins));
+        }
+        fewest = fewest.min(together.len());
+    }
     let Together {
         mut pulls,
         mut is_sure,
@@ -415,6 +425,7 @@ fn settle_second(
         doubts.extend(that_can_be_missing(
             &mut pulls,
             &rows,
+            &doubts,
             second::missing(fewest),
         ));
     }
@@ -870,21 +881,64 @@ fn in_the_order_of_their_files<K: Ord>(
         .collect()
 }
 
+/// The places of the pulls that may be none. A tool that rounds can have given a pull the id of its neighbour. When the
+/// game's list came, the neighbour was taken for saved, and the pull itself was not any more: it was saved once more under
+/// its own id, although a row like it was there. Two equal neighbours look the same, and nothing tells which it was. Then
+/// one pull is missing, and nobody knows what it was.
+///
+/// When nine of ten pulls have the id the game gave them, the tenth was certainly taken for saved, so there the row does
+/// not have to be like the other in everything.
+fn whose_id_was_taken(together: &Together, rows: &[OldRow], origins: &[Origin]) -> Vec<usize> {
+    let pulls = &together.pulls;
+    if together.len() > TEN {
+        return Vec::new();
+    }
+    let has_its_id = |pull: &OnePull| pull.iter().any(|at| origins[*at] <= Origin::Game);
+    let is_the_only_one = pulls.iter().filter(|pull| has_its_id(pull)).count() == TEN - 1;
+    let id = |at: usize| (origins[at], rows[at].pull.id.as_str());
+    let is_another = |x: &usize| {
+        origins[*x] == Origin::Unclear
+            && pulls.iter().flatten().any(|y| {
+                let (one, other) = (&rows[*x], &rows[*y]);
+                let are_alike = if is_the_only_one {
+                    one.is_one_item_with(other) || can_be_a_new_item(one, other)
+                } else {
+                    one.is_one_item_with(other) && one.spelled == other.spelled
+                };
+                origins[*y] <= Origin::Game && are_alike && pull_id::can_be_one_pull(id(*x), id(*y))
+            })
+    };
+    (0..pulls.len())
+        .filter(|at| pulls[*at].iter().all(is_another))
+        .collect()
+}
+
 /// A second holds one pull or ten. When there are fewer than ten, `missing` ones are in no source, and two rows that were
 /// taken for one pull can be two of an item that was there more often: each source then lacks another one. Takes these
 /// rows out of the pulls, as many of each item as can have been there.
-fn that_can_be_missing(pulls: &mut [OnePull], rows: &[OldRow], missing: usize) -> Vec<usize> {
-    // How many more each item has got, by one of its rows.
+fn that_can_be_missing(
+    pulls: &mut [OnePull],
+    rows: &[OldRow],
+    open: &[usize],
+    missing: usize,
+) -> Vec<usize> {
+    // How many more each item has got, by one of its rows. The open ones are among them.
     let mut more: Vec<(usize, usize)> = Vec::new();
-    let mut out = Vec::new();
-    for pull in pulls {
-        let item = pull[0];
+    let place_of = |item: usize, more: &mut Vec<(usize, usize)>| {
         let is_it = |(other, _): &(usize, usize)| rows[*other].is_one_item_with(&rows[item]);
-        let at = more.iter().position(is_it).unwrap_or_else(|| {
+        more.iter().position(is_it).unwrap_or_else(|| {
             more.push((item, 0));
             more.len() - 1
-        });
-        let count = (pull.len() - 1).min(missing - more[at].1);
+        })
+    };
+    for item in open {
+        let at = place_of(*item, &mut more);
+        more[at].1 += 1;
+    }
+    let mut out = Vec::new();
+    for pull in pulls {
+        let at = place_of(pull[0], &mut more);
+        let count = (pull.len() - 1).min(missing.saturating_sub(more[at].1));
         more[at].1 += count;
         out.extend(pull.split_off(pull.len() - count));
     }

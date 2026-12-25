@@ -1139,3 +1139,48 @@ fn a_list_that_goes_on_around_a_pull_shows_that_it_was_made_alone() {
         assert_eq!(doubts(&db), marks, "{tag}");
     }
 }
+
+#[test]
+fn an_unknown_name_is_no_other_one_against_the_order_of_the_ids() {
+    // A hero nobody knows comes twice in a ten-pull. One file had him alone, with a rounded id, and the next one nine of
+    // the ten pulls in another language, without the second hero. So the first one is saved under both names.
+    let id = |end: &str| format!("17043948000000{end}");
+    let of_the_game = [
+        ("63668", "Холодное лезвие", 3),
+        ("63768", "까마귀깃 활", 3),
+        ("63868", "Холодное лезвие", 3),
+        ("63968", "탄궁", 3),
+        ("64268", "新しい英雄", 5),
+        ("64668", "까마귀깃 활", 3),
+        ("64968", "엠버", 4),
+        ("65168", "迪盧克", 5),
+        ("65468", "Codex de Favonius", 4),
+    ];
+    let db = temp_db("two-heroes-three-names");
+    give(&db, &[row(&id("64256"), "Brand New Hero", 5, SECOND)]);
+    let nine = of_the_game.map(|(end, name, rank)| row(&id(end), name, rank, SECOND));
+    give(&db, &nine);
+    assert_eq!(names(&db, UID).len(), 10);
+    // The whole list has a hero before the second bow and one behind it, and the ids of the game have the one with the
+    // other name before it. So the row that is left is the one behind it.
+    let ten = [
+        ("63744", "Cool Steel", 3),
+        ("63744", "Raven Bow", 3),
+        ("63744", "Cool Steel", 3),
+        ("64000", "Slingshot", 3),
+        ("64256", "Brand New Hero", 5),
+        ("64768", "Raven Bow", 3),
+        ("64768", "Brand New Hero", 5),
+        ("65024", "Amber", 4),
+        ("65280", "Diluc", 5),
+        ("65536", "Favonius Codex", 4),
+    ];
+    let whole = ten.map(|(end, name, rank)| row(&id(end), name, rank, SECOND));
+    assert_eq!(give(&db, &whole).added, 0);
+    let mut expected: Vec<&str> = ten.iter().map(|(_, name, _)| *name).collect();
+    expected[4] = "新しい英雄";
+    assert_eq!(
+        (names(&db, UID), doubts(&db)),
+        (expected.iter().map(|name| (*name).to_owned()).collect(), 0)
+    );
+}
