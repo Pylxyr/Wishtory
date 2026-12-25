@@ -18,7 +18,9 @@
     <Button kind="primary" busy={refresh.running} onclick={() => refresh.start()}>Refresh from {short}</Button>
     <Button icon="link" onclick={() => refresh.openLink()}>Use a history link</Button>
   </div>
-  <p class="other muted">Pulls from another tracker can come along. <button type="button" onclick={() => session.openPage('transfer')}>Import a file</button></p>
+  <p class="other muted">Already have your pulls somewhere?
+    <button type="button" onclick={() => session.openPage('transfer')}>Import a file</button> or
+    <button type="button" onclick={() => session.openPage('transfer')}>restore a cloud backup</button>.</p>
 </div>
 
 <style>

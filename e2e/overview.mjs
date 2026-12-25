@@ -391,6 +391,16 @@ check('somebody without an account sees who is on and how to begin', { width: 13
   await page.getByRole('dialog').waitFor();
 });
 
+for (const [who, query] of [['somebody without an account', '?accounts=0'], ['an account without a pull', '?pulls=0']]) {
+  check(`${who} can bring pulls from a file or from a cloud backup`, { width: 1360, query }, async (page) => {
+    for (const way of ['Import a file', 'restore a cloud backup']) {
+      await stage(page).getByRole('button', { name: way }).click();
+      await page.getByRole('tab', { name: 'Import and export', selected: true }).waitFor();
+      await page.getByRole('tab', { name: 'Overview' }).or(page.getByRole('button', { name: 'Genshin Impact' })).first().click();
+    }
+  });
+}
+
 check('somebody without an account sees the pool beside by its name, and nothing that never comes', { width: 2560, height: 1080, query: '?accounts=0' }, async (page) => {
   const beside = page.getByRole('region', { name: 'Weapon Event Wish' });
   await beside.getByRole('button', { name: 'Weapon Event Wish' }).waitFor();
