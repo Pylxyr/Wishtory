@@ -1,3 +1,4 @@
+export { fetchAhead } from './ahead';
 export { default as Art } from './Art.svelte';
 export { default as Button } from './Button.svelte';
 export { default as Checkbox } from './Checkbox.svelte';

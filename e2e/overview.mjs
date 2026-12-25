@@ -115,30 +115,84 @@ const watch = (page) => page.evaluate(() => {
 });
 const holes = (page) => page.evaluate(() => { const all = window.__holes; window.__holes = null; return all; });
 
-for (const [how, then] of [['before the next one has come', () => sleep(150)], ['while the next one fades in', (page) => becomes(() => seen(page), THINGS)]]) {
-  check(`a picture that changes back ${how} is the right one and leaves no hole`, { width: 1360, pictures: async () => { await sleep(300); return true; } }, async (page) => {
-    await becomes(() => seen(page), PEOPLE);
-    await sleep(400); // they have faded in
-    await watch(page);
-    await pool(page, 'Weapon').click();
-    await then(page);
-    await pool(page, 'Character').click();
-    await becomes(() => seen(page), PEOPLE);
-    await becomes(() => stage(page).locator('.picture').count(), 2);
-    await becomes(() => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => getComputedStyle(one).opacity)), ['1', '1']);
-    assert.deepEqual(await holes(page), []);
-  });
-}
+/** A picture host that does not send the pictures that match `held`, and notes what it was asked for. */
+const host = (held) => {
+  const it = { held, asked: [], pictures: async (url) => { it.asked.push(url); while (it.held?.test(url)) await sleep(10); return true; } };
+  return it;
+};
+const rightAndWhole = async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  await becomes(() => stage(page).locator('.picture').count(), 2);
+  await becomes(() => stage(page).locator('.picture').evaluateAll((all) => all.map((one) => getComputedStyle(one).opacity)), ['1', '1']);
+  assert.deepEqual(await holes(page), []);
+};
 
-let late = true;
-const slow = async (url) => { while (late && /AvatarImg/.test(url)) await sleep(20); return true; };
-check('nobody stands under the name of somebody else for long', { width: 1360, pictures: slow, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
-  await becomes(() => seen(page), THINGS);
+const weapons = host(/Gacha_EquipIcon/);
+check('a picture that changes back before the next one has come is the right one and leaves no hole', { width: 1360, pictures: weapons.pictures }, async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  await sleep(400); // they have faded in
+  await watch(page);
+  await pool(page, 'Weapon').click();
+  await sleep(100);
   await pool(page, 'Character').click();
+  weapons.held = null;
+  await rightAndWhole(page);
+});
+
+check('a picture that changes back while the next one fades in is the right one and leaves no hole', { width: 1360, pictures: true }, async (page) => {
+  await becomes(() => seen(page), PEOPLE);
+  await sleep(400);
+  await watch(page);
+  // Within the page, where a click comes in the frame it is meant for.
+  const both = await page.evaluate(() => new Promise((done) => {
+    const tab = (pool) => document.getElementById(`pool-stage-tab-${pool}`), start = performance.now();
+    tab('weapon').click();
+    const look = () => {
+      const next = document.querySelector('#pool-stage .picture.visible.thing'), share = next ? Number(getComputedStyle(next).opacity) : 0;
+      if (share > 0.2 || performance.now() - start > 5000) { done(share < 0.9 && document.querySelectorAll('#pool-stage .picture').length === 4); tab('character').click(); }
+      else requestAnimationFrame(look);
+    };
+    look();
+  }));
+  assert.ok(both, 'the click came in the middle of the change');
+  await rightAndWhole(page);
+});
+
+const people = host(/AvatarImg/);
+check('nobody stands under the name of somebody else for long', { width: 1360, pictures: people.pictures, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
+  await becomes(() => seen(page), THINGS);
+  await sleep(400);
+  await watch(page);
+  const wrong = await page.evaluate(() => new Promise((done) => {
+    const start = performance.now();
+    document.getElementById('pool-stage-tab-character').click();
+    const look = () => {
+      const most = Math.max(0, ...[...document.querySelectorAll('#pool-stage .picture')].map((one) => Number(getComputedStyle(one).opacity)));
+      if (most < 0.5 || performance.now() - start > 5000) done(performance.now() - start); else requestAnimationFrame(look);
+    };
+    look();
+  }));
+  assert.ok(wrong < 650, `the weapons stood there for ${Math.round(wrong)} ms`);
   await becomes(() => who(page), ['Anastasya', 'Danica']);
   await becomes(() => seen(page), ['A', 'D']);
-  late = false;
+  people.held = null;
   await becomes(() => seen(page), PEOPLE);
+  assert.deepEqual(await holes(page), []);
+});
+
+const first = host(/AvatarImg_Danica/);
+check('what is on the stage comes first, and then the pictures of the other pools before anybody asks for them', { width: 1360, pictures: first.pictures }, async (page) => {
+  const large = () => first.asked.filter((url) => /Gacha_/.test(url)).map((url) => url.split('/').pop());
+  await becomes(async () => (await seen(page))[0], PEOPLE[0]);
+  await sleep(500);
+  assert.deepEqual([...new Set(large())].sort(), PEOPLE.map((one) => one.split('/').pop()).sort());
+  first.held = null;
+  await becomes(async () => { const before = first.asked.length; await sleep(400); return first.asked.length === before; }, true);
+  first.held = /Gacha_/; // what has not come by now does not come
+  for (const [name, there] of [['Weapon', THINGS], ['Standard', ['ui/UI_Gacha_AvatarImg_Mona.png']], ['Character', PEOPLE]]) {
+    await pool(page, name).click();
+    await becomes(() => seen(page), there);
+  }
 });
 
 check('without the picture host the page stands on initials, and asks nobody twice', { width: 1360 }, async (page) => {
@@ -345,10 +399,7 @@ check('fifty thousand pulls are there at once', { width: 1920, height: 1080, que
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
 });
 
-// ---- Keyboard, screen reader, no animations ----
-
-const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim() || document.activeElement.tagName);
-const ring = (page) => page.evaluate(() => { const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(document.activeElement); return (outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2) || boxShadow !== 'none'; });
+// ---- No standstill ----
 
 // A change of game has the time of one frame, and what takes longer is seen as a jerk. Milliseconds depend on the PC, so these hold
 // on to what makes it fit.
@@ -410,6 +461,11 @@ check('the pictures of the last game are held on to, so that nothing has to take
   };
   await becomes(alive, PEOPLE);
 });
+
+// ---- Keyboard, screen reader, no animations ----
+
+const focused = (page) => page.evaluate(() => document.activeElement.id || document.activeElement.textContent.trim() || document.activeElement.tagName);
+const ring = (page) => page.evaluate(() => { const { outlineStyle, outlineWidth, boxShadow } = getComputedStyle(document.activeElement); return (outlineStyle !== 'none' && parseFloat(outlineWidth) >= 2) || boxShadow !== 'none'; });
 
 check('the keyboard alone reaches every pool, the chance and the stages beside', { width: 2560, height: 1080 }, async (page) => {
   await becomes(() => page.locator('#page section').count(), 1);

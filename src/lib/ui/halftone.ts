@@ -28,8 +28,16 @@ export function dotsOf(pixels: Uint8ClampedArray, across: number, dark: boolean)
   return dots;
 }
 
-/** The colours of a picture, one for every dot of its print; null when they cannot be read. */
-export async function sample(src: string, across = ACROSS): Promise<Uint8ClampedArray | null> {
+const known = new Map<string, Promise<Uint8ClampedArray | null>>();
+/** The colours of a picture, one for every dot of its print; null when they cannot be read. Each is read once. */
+export function sample(src: string): Promise<Uint8ClampedArray | null> {
+  const found = known.get(src) ?? read(src, ACROSS);
+  known.set(src, found);
+  void found.then((pixels) => pixels ?? known.delete(src));
+  return found;
+}
+
+async function read(src: string, across: number): Promise<Uint8ClampedArray | null> {
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.src = src;

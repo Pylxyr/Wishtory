@@ -1,19 +1,3 @@
-<script lang="ts" module>
-  /** How many pictures are held on to: those of all three games, with room for some that were looked up. */
-  const KEPT = 24;
-  const kept = new Map<string, HTMLImageElement>();
-  /**
-   * Holds on to a picture that was shown, after its place on the page is gone. Without this the browser takes the files of the last
-   * game apart, megabytes each, in the middle of the collection of what the page left behind, and stands still for two frames.
-   */
-  function keep(url: string) {
-    const held = kept.get(url) ?? Object.assign(new Image(), { referrerPolicy: 'no-referrer', src: artSrc(url) });
-    kept.delete(url); // the one seen last comes last
-    kept.set(url, held);
-    if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
-  }
-</script>
-
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -26,6 +10,7 @@
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
+  import { keep } from './ahead';
   import ArtEmblem from './ArtEmblem.svelte';
   import ArtPrint from './ArtPrint.svelte';
   import { sample } from './halftone';
@@ -44,7 +29,7 @@
   let { id, name, reach, alone = false, game = session.game }: Props = $props();
 
   /** A picture of somebody else is not left standing longer than this while the right one is on its way. */
-  const PATIENCE = 800;
+  const PATIENCE = 400;
 
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   const who = $derived(`${game}|${item?.id ?? name}`);

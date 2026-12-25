@@ -10,7 +10,7 @@
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { motionOn } from '../../lib/motion';
   import { catalog, library, prefs, scenery, session } from '../../lib/state';
-  import { Tabs } from '../../lib/ui';
+  import { fetchAhead, Tabs } from '../../lib/ui';
   import Begin from './Begin.svelte';
   import PoolStage from './PoolStage.svelte';
   import PoolTab from './PoolTab.svelte';
@@ -60,6 +60,17 @@
     return (tab.stage.featured.length ? tab.stage.featured.map((f) => f.id) : last ? [last.item_id] : []).join(' ');
   });
   $effect(() => (onStage === null ? undefined : scenery.stage(onStage.split(' ').filter(Boolean))));
+
+  /** Everybody the pools of this game show, those on the stage first: nobody then waits for a picture when the pool changes. */
+  const everybody = $derived(told && !loading ? [chosen, ...tabs.keys()].map((i) => {
+    const { stage, pity } = tabs[i], fives = pity?.recent_fives.map((five) => five.item_id) ?? [];
+    const large = stage.featured.length ? stage.featured.map(({ id }) => id) : fives.slice(0, 1);
+    return { large, small: [...fives.slice(0, 6), ...stage.fours] };
+  }) : []);
+  $effect(() => {
+    const coming = (large: boolean) => (id: string) => ({ item: catalog.itemById(id), large });
+    return fetchAhead([...everybody.flatMap((pool) => pool.large.map(coming(true))), ...everybody.flatMap((pool) => pool.small.map(coming(false)))]);
+  });
 </script>
 
 <svelte:window onpointermove={follow} />

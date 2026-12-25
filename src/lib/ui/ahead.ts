@@ -1,0 +1,56 @@
+import { artSrc } from '../backend/client';
+import type { CatalogItem } from '../backend/types.gen';
+import { artUrls, iconUrls } from '../domain/art';
+import { artShape } from '../domain/art-shape';
+import { measureArt } from '../scene/measure';
+import { pictures } from '../state/pictures.svelte';
+import { sample } from './halftone';
+
+/** How many large pictures are held on to: those of all three games, with room for some that were looked up. */
+const KEPT = 24;
+const kept = new Map<string, HTMLImageElement>();
+
+const load = (url: string) => Object.assign(new Image(), { referrerPolicy: 'no-referrer', fetchPriority: 'low', src: artSrc(url) });
+
+/**
+ * Holds on to a large picture after its place on the page is gone. Without this the browser takes the files of the last game
+ * apart, megabytes each, in the middle of the collection of what the page left behind, and stands still for two frames.
+ */
+export function keep(url: string, held = kept.get(url) ?? load(url)): void {
+  kept.delete(url); // the one seen last comes last
+  kept.set(url, held);
+  if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
+}
+
+/** Somebody whose picture will be asked for: the large one, or the icon. */
+export interface Coming { item: CatalogItem | undefined; large: boolean }
+
+/** Everything `Art` waits for before it shows a picture, or `ItemIcon`. False when the host does not have it. */
+async function prepare(url: string, large: boolean): Promise<boolean> {
+  const img = load(url);
+  try { await img.decode(); } catch { return false; }
+  if (large) {
+    if (artShape(url) === 'thing') await measureArt(url);
+    if (artShape(url) === 'small') await sample(artSrc(url));
+    keep(url, img);
+  }
+  return true;
+}
+
+/**
+ * Fetches the pictures of who may be looked at next, in this order and one at a time, so that a change shows them at once and
+ * what is on screen never waits for them. Returns what stops it.
+ */
+export function fetchAhead(coming: readonly Coming[]): () => void {
+  let stopped = false;
+  void (async () => {
+    for (const { item, large } of coming) {
+      for (let url; !stopped && (url = pictures.best(large ? artUrls(item) : iconUrls(item))) && !pictures.seen(url);) {
+        if (await prepare(url, large)) pictures.loaded(url);
+        else pictures.failed(url);
+      }
+      if (stopped) return;
+    }
+  })();
+  return () => { stopped = true; };
+}
