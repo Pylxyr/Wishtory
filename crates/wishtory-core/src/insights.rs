@@ -131,6 +131,9 @@ pub struct HistoryTable {
     /// missing. There are only a few of these, in rising order.
     pub pity_at_least: Vec<u32>,
     pub outcome: Vec<Option<Outcome>>,
+    /// The positions of the pulls that may be another one of their second once more, in rising order. Of these ten-pulls
+    /// no source has all ten, so nobody can tell. They are in no number, and `pity` and `outcome` say nothing for them.
+    pub maybe_twice: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -405,6 +408,9 @@ impl Analysis {
             if pull.at_least {
                 table.pity_at_least.push(small(table.pity.len()));
             }
+            if pull.maybe_twice {
+                table.maybe_twice.push(small(table.pity.len()));
+            }
             table.pity.push(pull.pity);
             table.outcome.push(pull.outcome);
         }
@@ -413,10 +419,11 @@ impl Analysis {
 
     /// `now` (UTC) decides which pools are listed; see [`Analysis::counters`].
     pub fn insights(&self, now: i64) -> Insights {
+        let pulls: Vec<_> = self.pulls.iter().filter(|p| !p.maybe_twice).collect();
         let mut insights = Insights {
-            total: small(self.pulls.len()),
-            first: self.pulls.first().map(|p| p.time.clone()),
-            last: self.pulls.last().map(|p| p.time.clone()),
+            total: small(pulls.len()),
+            first: pulls.first().map(|p| p.time.clone()),
+            last: pulls.last().map(|p| p.time.clone()),
             pools: self
                 .counters(now)
                 .map(|(run, odds)| self.pool_insight(run, odds))
@@ -426,7 +433,7 @@ impl Analysis {
         let mut owned: HashMap<&ShownItemKey, OwnedItem> = HashMap::new();
         let keys: Vec<ShownItemKey> = self.items.iter().map(ShownItemKey::of).collect();
         let mut day: Option<BusiestDay> = None;
-        for pull in &self.pulls {
+        for pull in pulls {
             let (month, today) = (
                 pull.time.get(..7).unwrap_or_default(),
                 pull.time.get(..10).unwrap_or_default(),
@@ -602,7 +609,9 @@ impl Analysis {
     pub fn highlights(&self, ids: &std::collections::HashSet<&str>) -> Vec<Highlight> {
         self.pulls
             .iter()
-            .filter(|p| self.items[p.item].rank == 5 && ids.contains(p.id.as_str()))
+            .filter(|p| {
+                self.items[p.item].rank == 5 && !p.maybe_twice && ids.contains(p.id.as_str())
+            })
             .map(|pull| {
                 let item = &self.items[pull.item];
                 Highlight {

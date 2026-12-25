@@ -79,16 +79,43 @@ pub fn order_by_ids(rows: &[(&str, Origin)]) -> (Vec<usize>, bool) {
 }
 
 /// Which way a list goes that does not show it itself: `Greater` when it has the oldest pull first, `Less` when it has the
-/// newest first. The saved pulls tell, when their order is known and both sides have at least two of them once.
+/// newest first. The saved pulls tell, as far as their order is known: when all ten are there, by the only way in which
+/// the saved ones can be found among them, else by those that both sides have once.
 pub fn way(saved: &Side<'_>, new: &Side<'_>) -> Option<Ordering> {
+    let mut in_order: Vec<&Row<'_>> = Vec::new();
+    for row in &saved.rows {
+        let comes_after =
+            |last: &&Row<'_>| pull_id::show_an_order((last.origin, last.id), (row.origin, row.id));
+        if saved.is_sure || (row.origin.is_the_games() && in_order.last().is_none_or(comes_after)) {
+            in_order.push(row);
+        }
+    }
+    if new.rows.len() == TEN {
+        // Whether the saved ones come one after the other in the whole list, read from this end.
+        let are_in = |is_reversed: bool| {
+            let mut found = 0;
+            for at in 0..TEN {
+                let other = &new.rows[if is_reversed { TEN - 1 - at } else { at }];
+                let next = in_order.get(found);
+                found += usize::from(next.is_some_and(|row| is_one_item(row.item, other.item)));
+            }
+            found == in_order.len()
+        };
+        let (forwards, backwards) = (are_in(false), are_in(true));
+        if forwards != backwards {
+            return Some(if forwards {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            });
+        }
+    }
     let once = |side: &Side<'_>, item: &Item| {
         let mut places = (0..side.rows.len()).filter(|at| is_one_item(side.rows[*at].item, item));
         places.next().filter(|_| places.next().is_none())
     };
-    let places: Vec<usize> = saved
-        .rows
-        .iter()
-        .filter(|row| saved.is_sure || row.origin.is_the_games())
+    let places: Vec<usize> = in_order
+        .into_iter()
         .filter(|row| once(saved, row.item).is_some())
         .filter_map(|row| once(new, row.item))
         .collect();
@@ -111,6 +138,11 @@ pub struct Compared {
     pub copies: Vec<(usize, usize)>,
     /// New rows that a saved row shows to be another new one under another name.
     pub again: Vec<usize>,
+    /// New rows that are a saved pull in one way to compare the two lists, and one of their own in another that is just
+    /// as good. Nobody knows which, so each has a saved one here and may be another pull all the same.
+    pub open: Vec<usize>,
+    /// Another `saved_of` that is just as good, when there is one: the last of several equal pulls in place of the first.
+    pub late: Option<Vec<Option<usize>>>,
 }
 
 /// What [`in_common`] is told of two rows that can be one pull. What speaks for it only counts among as many pairs.
@@ -164,10 +196,35 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
             worth(x, y).or(can_be_one.then_some(POSSIBLE))
         });
     }
-    if !fits(&found) {
-        pair_the_unknown(saved, new, most, &mut found);
+    // Rows whose names only may mean one item: nothing shows it, so it proves nothing more. An item without a known name
+    // is likelier to be another one without than one the catalog knows.
+    let guess = |x: usize, y: usize| {
+        let known = u32::from(a[x].is_known) + u32::from(b[y].is_known);
+        (known < 2 && looks_alike(a[x].item, b[y].item)).then_some(POSSIBLE - 10 * (known + 1))
+    };
+    let mut guesses = 0;
+    if !fits(&found)
+        && let Some(better) = pair_the_unknown(saved, new, most, &found, worth, guess)
+    {
+        let is_guessed = |(y, x): (usize, &Option<usize>)| x.is_some_and(|x| worth(x, y).is_none());
+        guesses = better
+            .iter()
+            .enumerate()
+            .filter(|pair| is_guessed(*pair))
+            .count();
+        found = better;
     }
-    let copies = join(a, b, &mut found);
+    let is_one_way = in_order && a.len().max(b.len()) < TEN;
+    let mut open = if is_one_way {
+        what_stays_open(a, b, &mut found, worth)
+    } else {
+        Vec::new()
+    };
+    let late = is_one_way
+        .then(|| in_one_order_from_behind(a.len(), b.len(), guesses, worth, guess))
+        .filter(|late| *late != found && open.is_empty());
+    let is_shown = |x: usize, y: usize| is_alike(x, y) || worth(x, y).is_some();
+    let copies = join(a, b, &mut found, is_shown);
     let mut new_of: Vec<Option<usize>> = vec![None; a.len()];
     for (y, x) in found.iter().enumerate() {
         if let Some(x) = x {
@@ -175,18 +232,104 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         }
     }
     let mut again = Vec::new();
-    for (copy, stays) in join(b, a, &mut new_of) {
+    for (copy, stays) in join(b, a, &mut new_of, |y, x| is_shown(x, y)) {
         // The better id stays with the pull.
         if let Some(x) = found[copy].take() {
             found[stays] = Some(x);
         }
         again.push(copy);
     }
+    open.retain(|y| !again.contains(y));
+    let has_all_rows = copies.is_empty() && again.is_empty();
     Compared {
         saved_of: found,
         copies,
         again,
+        open,
+        late: late.filter(|_| has_all_rows),
     }
+}
+
+/// The same as [`in_one_order_with`], but of equal pulls the last ones are paired and not the first.
+fn in_one_order_from_behind(
+    a: usize,
+    b: usize,
+    guesses: usize,
+    worth: impl Fn(usize, usize) -> Option<u32>,
+    guess: impl Fn(usize, usize) -> Option<u32>,
+) -> Vec<Option<usize>> {
+    let mirrored = |x: usize, y: usize| (a - 1 - x, b - 1 - y);
+    let worth = |x, y| {
+        let (x, y) = mirrored(x, y);
+        worth(x, y)
+    };
+    let guess = |x, y| {
+        let (x, y) = mirrored(x, y);
+        guess(x, y)
+    };
+    let mut found = in_one_order_with(a, b, guesses, worth, guess);
+    found.reverse();
+    found.iter().map(|x| x.map(|x| a - 1 - x)).collect()
+}
+
+/// Two lists that are in their order and lack different pulls can be compared in several ways that are equally good: of
+/// a bow and a sword that one list has the other way round, either the bow is the same or the sword. Two names that the
+/// catalog does not know can be one item too. For every item, as many new rows as that makes a difference for. All of
+/// them get a saved one.
+fn what_stays_open(
+    a: &[Row<'_>],
+    b: &[Row<'_>],
+    found: &mut [Option<usize>],
+    worth: impl Fn(usize, usize) -> Option<u32>,
+) -> Vec<usize> {
+    let value = |found: &[Option<usize>]| -> u32 {
+        let pairs = found.iter().enumerate();
+        pairs.filter_map(|(y, x)| worth((*x)?, y)).sum()
+    };
+    let best = value(&in_one_order(a.len(), b.len(), &worth));
+    let has_other_pairs =
+        (found.iter().enumerate()).any(|(y, x)| x.is_some_and(|x| worth(x, y).is_none()));
+    if value(found) != best || has_other_pairs {
+        return Vec::new(); // the order did not decide
+    }
+    let or_two_names = |x: usize, y: usize| {
+        worth(x, y).or_else(|| {
+            let (one, other) = (&a[x], &b[y]);
+            let can_be_one = !(one.is_known || other.is_known)
+                && looks_alike(one.item, other.item)
+                && pull_id::can_be_one_pull((one.origin, one.id), (other.origin, other.id));
+            can_be_one.then_some(POSSIBLE)
+        })
+    };
+    let mut open = Vec::new();
+    for first in 0..b.len() {
+        let is_it = |y: usize| is_one_item(b[y].item, b[first].item);
+        if (0..first).any(is_it) {
+            continue;
+        }
+        // Among the best ways the one with the most pairs of this item, and the one with the fewest.
+        let pairs_when = |counts: bool, worth: &dyn Fn(usize, usize) -> Option<u32>| {
+            let more = |x: usize, y: usize| {
+                worth(x, y).map(|worth| worth * 64 + u32::from(is_it(y) == counts))
+            };
+            let found = in_one_order(a.len(), b.len(), more);
+            let pairs = found.iter().enumerate();
+            pairs.filter(|(y, x)| x.is_some() && is_it(*y)).count()
+        };
+        let most = pairs_when(true, &worth);
+        let fewest = pairs_when(false, &worth).min(pairs_when(false, &or_two_names));
+        let mine = (0..b.len()).filter(|y| is_it(*y));
+        let (paired, alone): (Vec<usize>, Vec<usize>) = mine.partition(|y| found[*y].is_some());
+        open.extend(paired.iter().rev().take(paired.len() - fewest));
+        for y in alone.into_iter().rev().take(most - paired.len()) {
+            let is_free = |x: &usize| worth(*x, y).is_some() && !found.contains(&Some(*x));
+            if let Some(x) = (0..a.len()).rev().find(is_free) {
+                found[y] = Some(x);
+                open.push(y);
+            }
+        }
+    }
+    open
 }
 
 /// Which of the rows of one side is each row of the other, as many as possible. `worth` says whether two can be one pull,
@@ -228,22 +371,45 @@ pub fn in_one_order(
     b: usize,
     worth: impl Fn(usize, usize) -> Option<u32>,
 ) -> Vec<Option<usize>> {
-    // The best that the rows from `x` and `y` on can reach.
-    let mut best = vec![vec![0u32; b + 1]; a + 1];
-    for x in (0..a).rev() {
-        for y in (0..b).rev() {
-            let paired = worth(x, y).map_or(0, |worth| worth + best[x + 1][y + 1]);
-            best[x][y] = paired.max(best[x + 1][y]).max(best[x][y + 1]);
+    in_one_order_with(a, b, 0, worth, |_, _| None)
+}
+
+/// The same when up to `guesses` pairs can also be ones that nothing speaks for.
+fn in_one_order_with(
+    a: usize,
+    b: usize,
+    guesses: usize,
+    worth: impl Fn(usize, usize) -> Option<u32>,
+    guess: impl Fn(usize, usize) -> Option<u32>,
+) -> Vec<Option<usize>> {
+    // The best that the rows from `x` and `y` on can reach with so many guesses.
+    let at = |left: usize, x: usize, y: usize| (left * (a + 1) + x) * (b + 1) + y;
+    let mut best = vec![0u32; at(guesses, a, b) + 1];
+    let paired = |best: &[u32], left: usize, x: usize, y: usize| {
+        if let Some(worth) = worth(x, y) {
+            return Some((worth + best[at(left, x + 1, y + 1)], left));
+        }
+        let left = left.checked_sub(1)?;
+        Some((guess(x, y)? + best[at(left, x + 1, y + 1)], left))
+    };
+    for left in 0..=guesses {
+        for x in (0..a).rev() {
+            for y in (0..b).rev() {
+                let pair = paired(&best, left, x, y).map_or(0, |(worth, _)| worth);
+                let without = best[at(left, x + 1, y)].max(best[at(left, x, y + 1)]);
+                best[at(left, x, y)] = pair.max(without);
+            }
         }
     }
     let mut found = vec![None; b];
-    let (mut x, mut y) = (0, 0);
+    let (mut left, mut x, mut y) = (guesses, 0, 0);
     while x < a && y < b {
+        let here = best[at(left, x, y)];
         // The first one here is the first one there.
-        if worth(x, y).is_some_and(|worth| best[x][y] == worth + best[x + 1][y + 1]) {
+        if let Some((_, rest)) = paired(&best, left, x, y).filter(|(worth, _)| *worth == here) {
             found[y] = Some(x);
-            (x, y) = (x + 1, y + 1);
-        } else if best[x][y] == best[x][y + 1] {
+            (left, x, y) = (rest, x + 1, y + 1);
+        } else if here == best[at(left, x, y + 1)] {
             y += 1;
         } else {
             x += 1;
@@ -315,45 +481,46 @@ fn make_room(
 }
 
 /// When there would still be more pulls than there can be, rows that are left on both sides are one pull with two names,
-/// as far as the catalog does not know better. Which ones, the order tells, or that there is no choice.
-fn pair_the_unknown(saved: &Side<'_>, new: &Side<'_>, most: usize, found: &mut Vec<Option<usize>>) {
+/// as far as the catalog does not know better. Which ones, the order tells, or that there is no choice. No more of them
+/// than it takes: without a proof both rows stay.
+fn pair_the_unknown(
+    saved: &Side<'_>,
+    new: &Side<'_>,
+    most: usize,
+    found: &[Option<usize>],
+    worth: impl Fn(usize, usize) -> Option<u32>,
+    guess: impl Fn(usize, usize) -> Option<u32>,
+) -> Option<Vec<Option<usize>>> {
     let (a, b) = (&saved.rows, &new.rows);
+    let needed = a.len() + b.len() - most;
+    let fits = |found: &Vec<Option<usize>>| found.iter().flatten().count() >= needed;
+    if saved.is_sure && new.is_sure {
+        // Which of several equal pulls the others are depends on the guessed ones too.
+        return (0..=a.len().min(b.len()))
+            .map(|guesses| in_one_order_with(a.len(), b.len(), guesses, &worth, &guess))
+            .find(fits);
+    }
     let is_free = |x: usize| !found.contains(&Some(x));
     let could = |x: usize, y: usize| {
-        found[y] == Some(x)
-            || (found[y].is_none()
-                && is_free(x)
-                && !(a[x].is_known && b[y].is_known)
-                && looks_alike(a[x].item, b[y].item))
+        found[y] == Some(x) || (found[y].is_none() && is_free(x) && guess(x, y).is_some())
     };
-    let pairs = found.iter().flatten().count();
-    let left_out = a.len() + b.len() - pairs - most;
-    let better = if saved.is_sure && new.is_sure {
-        in_one_order(a.len(), b.len(), |x, y| could(x, y).then_some(1))
-    } else {
-        let left: Vec<usize> = (0..b.len()).filter(|y| found[*y].is_none()).collect();
-        let is_one = |rows: &[Row<'_>], of: &[usize]| {
-            of.windows(2)
-                .all(|two| is_one_item(rows[two[0]].item, rows[two[1]].item))
-        };
-        // Which of several rows with one name does not matter.
-        let there_is_no_choice = (0..b.len()).all(|y| {
-            let of_new: Vec<usize> = (0..a.len()).filter(|x| could(*x, y)).collect();
-            is_one(a, &of_new)
-        }) && (0..a.len()).filter(|x| is_free(*x)).all(|x| {
-            let of_saved: Vec<usize> = left.iter().copied().filter(|y| could(x, *y)).collect();
-            is_one(b, &of_saved)
-        });
-        if !there_is_no_choice {
-            return;
-        }
-        in_any_order(a.len(), found.clone(), |x, y| {
-            could(x, y).then_some(POSSIBLE)
-        })
+    let left: Vec<usize> = (0..b.len()).filter(|y| found[*y].is_none()).collect();
+    let is_one = |rows: &[Row<'_>], of: &[usize]| {
+        of.windows(2)
+            .all(|two| is_one_item(rows[two[0]].item, rows[two[1]].item))
     };
-    if better.iter().flatten().count() == pairs + left_out {
-        *found = better;
-    }
+    // Which of several rows with one name does not matter.
+    let there_is_no_choice = (0..b.len()).all(|y| {
+        let of_new: Vec<usize> = (0..a.len()).filter(|x| could(*x, y)).collect();
+        is_one(a, &of_new)
+    }) && (0..a.len()).filter(|x| is_free(*x)).all(|x| {
+        let of_saved: Vec<usize> = left.iter().copied().filter(|y| could(x, *y)).collect();
+        is_one(b, &of_saved)
+    });
+    let pair = |x: usize, y: usize| could(x, y).then_some(POSSIBLE);
+    there_is_no_choice
+        .then(|| in_any_order(a.len(), found.to_vec(), pair))
+        .filter(|better| better.iter().flatten().count() == needed)
 }
 
 /// Whether kind and rarity allow that two names are one item.
@@ -366,10 +533,16 @@ pub fn looks_alike(a: &Item, b: &Item) -> bool {
 
 /// Sources with different names for an item nobody knows have each saved a pull. A row that knows it by several of them
 /// shows it: it is every one of these, and the best one stays. Returns the ones that go, each with the one that stays.
-fn join(saved: &[Row<'_>], new: &[Row<'_>], saved_of: &mut [Option<usize>]) -> Vec<(usize, usize)> {
+/// `is_shown` says whether something shows that a pair is one pull; one that was only guessed says nothing about others.
+fn join(
+    saved: &[Row<'_>],
+    new: &[Row<'_>],
+    saved_of: &mut [Option<usize>],
+    is_shown: impl Fn(usize, usize) -> bool,
+) -> Vec<(usize, usize)> {
     let mut copies: Vec<(usize, usize)> = Vec::new();
     for y in 0..new.len() {
-        let Some(mut best) = saved_of[y] else {
+        let Some(mut best) = saved_of[y].filter(|x| is_shown(*x, y)) else {
             continue;
         };
         let mut names = vec![saved[best].item];
@@ -527,4 +700,60 @@ pub fn with_ids<T>(
             }
         })
         .collect()
+}
+
+/// Puts rows that may be another one once more behind the pulls of their second. An id of the game stays as long as no
+/// other row has it.
+pub fn add_doubts<T>(
+    owner: Owner<'_>,
+    (time, pool): (&str, &str),
+    pulls: &mut Vec<(T, String)>,
+    doubts: impl Iterator<Item = (T, String, Origin)>,
+) {
+    for (row, id, origin) in doubts {
+        let is_free = |id: &str| !pulls.iter().any(|(_, other)| other == id);
+        let id = if origin.is_the_games() && is_free(&id) {
+            id
+        } else {
+            let place = Place {
+                at: pulls.len(),
+                is_sure: false,
+            };
+            pull_id::own_at(owner.game, owner.uid, pool, time, place)
+        };
+        pulls.push((row, id));
+    }
+}
+
+/// Fewer pulls than this were not made in the second these rows are of. Two new items that look alike can be one that two
+/// sources call by two names, unless the game has given both an id. `rows` are pulls of their own as far as that is known.
+pub fn at_least(rows: &[Row<'_>]) -> usize {
+    let mut left: Vec<&Row<'_>> = rows.iter().filter(|row| !row.is_known).collect();
+    let mut again = 0;
+    while let Some(first) = left.first().copied() {
+        let (alike, others): (Vec<&Row<'_>>, Vec<&Row<'_>>) = left
+            .into_iter()
+            .partition(|row| looks_alike(row.item, first.item));
+        let with_its_name = |row: &&Row<'_>| {
+            let same = alike
+                .iter()
+                .filter(|other| is_one_item(other.item, row.item));
+            same.count()
+        };
+        let most = alike.iter().map(with_its_name).max().unwrap_or(0);
+        let made_up = alike.iter().filter(|row| row.origin > Origin::Game);
+        again += made_up.count().min(alike.len() - most);
+        left = others;
+    }
+    rows.len() - again
+}
+
+/// How many pulls of a second are in no source that anybody has seen, when there are at least so many. It holds one or
+/// ten.
+pub fn missing(pulls: usize) -> usize {
+    if (2..TEN).contains(&pulls) {
+        TEN - pulls
+    } else {
+        0
+    }
 }

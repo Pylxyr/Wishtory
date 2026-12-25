@@ -139,10 +139,15 @@ fn a_file_of_an_older_version_keeps_two_rows_under_one_name() {
     let of_the_two = temp_db("one-name-of-two");
     let summary = import(&of_the_two, &file_of("Wishtory", UID, &json!(older))).unwrap();
     // Seven of the ten are in no source. So the one with the French name can be a third.
-    assert_eq!((summary.added, summary.skipped), (3, 0));
+    assert_eq!((summary.added, summary.skipped), (2, 0));
     let warning = &summary.warnings[0];
     assert!(warning.contains("1 pull of UID"), "{warning}");
-    assert!(warning.contains("may be saved twice"), "{warning}");
+    assert!(
+        warning.contains("no source has the whole ten-pull"),
+        "{warning}"
+    );
+    assert_eq!(names(&of_the_two, UID).len(), 3);
+    assert_eq!(doubts(&of_the_two), 1);
     // With all ten there, it is one of the two.
     older.extend((2..10).map(|place| row(&made(place), "Raven Bow", 3, SECOND)));
     let db = temp_db("one-name-of-two-in-ten");
@@ -169,10 +174,8 @@ fn a_file_of_an_older_version_counts_a_pull_of_two_tools_once() {
     assert_eq!(pulls[0].id, "1704394800000000101");
     // Another tool may have two pulls there for all we know.
     let db = temp_db("two-tools-of-another");
-    assert_eq!(
-        import(&db, &file_of("other", UID, &older)).unwrap().added,
-        2
-    );
+    import(&db, &file_of("other", UID, &older)).unwrap();
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
 }
 
 #[test]
@@ -197,11 +200,33 @@ pub(super) fn paimon(keys: &[&str]) -> String {
     json!({"wish-uid": UID, "wish-counter-character-event": {"pulls": rows}}).to_string()
 }
 
+/// How many saved pulls may be another one once more.
+pub(super) fn doubts(db: &Db) -> usize {
+    let notes = db.notes_for(Game::Hk4e, UID).unwrap();
+    notes.values().filter(|note| note.maybe_twice).count()
+}
+
 #[test]
 fn a_paimon_file_read_again_brings_back_the_item_an_older_version_left_out() {
     // It skipped the item it did not know and did not count it, so every id after that place is one lower.
     let db = temp_db("left-out");
-    let older = ["Cool Steel", "Slingshot", "Raven Bow", "Magic Guide"];
+    let expected = [
+        "Cool Steel",
+        "Slingshot",
+        "Brand New Hero",
+        "Raven Bow",
+        "Magic Guide",
+        "Black Tassel",
+        "Emerald Orb",
+        "Debate Club",
+        "Skyrider Sword",
+        "Harbinger of Dawn",
+    ];
+    let older: Vec<&str> = expected
+        .iter()
+        .copied()
+        .filter(|name| *name != "Brand New Hero")
+        .collect();
     let rows: Vec<Value> = older
         .iter()
         .zip(0..)
@@ -210,22 +235,10 @@ fn a_paimon_file_read_again_brings_back_the_item_an_older_version_left_out() {
     import(&db, &file_of("Wishtory", UID, &json!(rows))).unwrap();
     assert_eq!(names(&db, UID), older);
 
-    let file = paimon(&[
-        "cool_steel",
-        "slingshot",
-        "brand_new_hero",
-        "raven_bow",
-        "magic_guide",
-    ]);
+    let keys = expected.map(|name| name.to_lowercase().replace(' ', "_"));
+    let file = paimon(&keys.each_ref().map(String::as_str));
     let summary = import(&db, &file).unwrap();
     assert_eq!((summary.added, summary.skipped), (1, 0));
-    let expected = [
-        "Cool Steel",
-        "Slingshot",
-        "Brand New Hero",
-        "Raven Bow",
-        "Magic Guide",
-    ];
     assert_eq!(names(&db, UID), expected);
     // And a third time.
     assert_eq!(import(&db, &file).unwrap().added, 0);
@@ -597,40 +610,60 @@ fn the_times_of_a_file_are_on_the_clock_its_pulls_show_else_on_the_one_it_states
 #[test]
 fn a_file_that_knows_both_names_of_an_item_shows_that_two_rows_are_one_pull() {
     let db = temp_db("both-names");
-    let with_id = |mut row: Value| {
-        row["item_id"] = "10009998".into();
-        row
+    // A ten-pull with two of a new hero. One tool has only the Japanese name, the next the number with the English one,
+    // and the third the number with the Japanese one. Only the third has all ten.
+    let part = |count: usize, name: &str, number: &str| -> Value {
+        let row = |place: usize| match place {
+            1 | 2 => {
+                let mut row = row("", name, 5, SECOND);
+                row["item_id"] = number.into();
+                row
+            }
+            _ => row("", "Cool Steel", 3, SECOND),
+        };
+        (0..count).map(row).collect()
     };
-    // One tool has only the Japanese name, the next the id with the English one, and the third the id with the
-    // Japanese one.
-    let first = json!([
-        row("", "新しい英雄", 5, SECOND),
-        row("", "新しい英雄", 5, SECOND)
-    ]);
-    let second = with_id(row("", "Brand New Hero", 5, SECOND));
-    let third = with_id(row("", "新しい英雄", 5, SECOND));
-    import(&db, &file_of("one", UID, &first)).unwrap();
-    import(&db, &file_of("two", UID, &json!([second, second]))).unwrap();
-    assert_eq!(names(&db, UID).len(), 4, "nobody can tell yet");
-    import(&db, &file_of("three", UID, &json!([third, third]))).unwrap();
-    assert_eq!(names(&db, UID).len(), 2);
-    for row in [&first, &json!([second, second]), &json!([third, third])] {
-        assert_eq!(import(&db, &file_of("again", UID, row)).unwrap().added, 0);
+    let number = "10009998";
+    let files = [
+        part(7, "新しい英雄", ""),
+        part(7, "Brand New Hero", number),
+        part(10, "新しい英雄", number),
+    ];
+    let heroes = |db: &Db| {
+        let names = names(db, UID);
+        names.iter().filter(|name| *name != "Cool Steel").count()
+    };
+    import(&db, &file_of("one", UID, &files[0])).unwrap();
+    import(&db, &file_of("two", UID, &files[1])).unwrap();
+    assert_eq!(heroes(&db), 4, "nobody can tell yet");
+    import(&db, &file_of("three", UID, &files[2])).unwrap();
+    assert_eq!((names(&db, UID).len(), heroes(&db)), (10, 2));
+    for file in &files {
+        assert_eq!(import(&db, &file_of("again", UID, file)).unwrap().added, 0);
     }
-    assert_eq!(names(&db, UID).len(), 2);
+    assert_eq!(names(&db, UID).len(), 10);
     // The same when both names are saved beside a third one, which the game gave with its own ids.
     let db = temp_db("three-names");
-    let real = ["1704394800000000101", "1704394800000000102"];
-    let of_the_game = real.map(|id| from_the_game(id, "새로운 영웅", 5));
-    db.merge("hk4e", UID, 8, &of_the_game).unwrap();
-    let english = row("", "Brand New Hero", 5, SECOND);
-    let japanese = with_id(row("", "新しい英雄", 5, SECOND));
-    import(&db, &file_of("one", UID, &json!([english, english]))).unwrap();
-    import(&db, &file_of("two", UID, &json!([japanese, japanese]))).unwrap();
-    assert_eq!(names(&db, UID).len(), 6, "nobody can tell yet");
-    let all = real.map(|id| with_id(row(id, "Brand New Hero", 5, SECOND)));
-    import(&db, &file_of("three", UID, &json!(all))).unwrap();
-    assert_eq!(names(&db, UID).len(), 2);
+    let real: Vec<String> = (101..=110)
+        .map(|n| format!("1704394800000000{n}"))
+        .collect();
+    let of_the_game = real.iter().take(7).zip(0..);
+    let of_the_game = of_the_game.map(|(id, place)| match place {
+        1 | 2 => from_the_game(id, "새로운 영웅", 5),
+        _ => from_the_game(id, "Cool Steel", 3),
+    });
+    db.merge("hk4e", UID, 8, &of_the_game.collect::<Vec<_>>())
+        .unwrap();
+    for file in [part(7, "Brand New Hero", ""), part(7, "新しい英雄", number)] {
+        import(&db, &file_of("one", UID, &file)).unwrap();
+    }
+    assert_eq!(heroes(&db), 6, "nobody can tell yet");
+    let mut all = part(10, "Brand New Hero", number);
+    for (row, id) in all.as_array_mut().unwrap().iter_mut().zip(&real) {
+        row["id"] = id.as_str().into();
+    }
+    import(&db, &file_of("three", UID, &all)).unwrap();
+    assert_eq!((names(&db, UID).len(), heroes(&db)), (10, 2));
 }
 
 /// The bundled catalog with a new hero and a new sword, by all the names the tests below call them.
@@ -654,7 +687,8 @@ pub(super) fn that_knows_the_hero() -> Arc<Catalog> {
 fn a_ten_pull_two_tools_have_numbered_keeps_its_order() {
     // Each tool counts from its own beginning, and neither knows the new items by the names the other one has.
     let ten = |first: usize, hero: &str, sword: &str| {
-        let items = ["Raven Bow", hero, sword, "Slingshot"];
+        let mut items = ["Slingshot"; 10];
+        (items[0], items[1], items[2]) = ("Raven Bow", hero, sword);
         let rows: Vec<Value> = (first..)
             .zip(items)
             .map(|(id, name)| row(&id.to_string(), name, 3, SECOND))
@@ -677,14 +711,10 @@ fn a_ten_pull_two_tools_have_numbered_keeps_its_order() {
                 assert_eq!(import(&db, file).unwrap().added, 0);
                 assert_eq!(names(&db, UID), saved);
             }
-            assert_eq!(names(&db, UID).len(), 6, "nobody can tell yet");
+            assert_eq!(names(&db, UID).len(), 12, "nobody can tell yet");
             db.use_catalog(that_knows_the_hero()).unwrap();
-            let expected = [
-                "Raven Bow",
-                "Brand New Hero",
-                "Brand New Sword",
-                "Slingshot",
-            ];
+            let mut expected = ["Slingshot"; 10];
+            expected[..3].copy_from_slice(&["Raven Bow", "Brand New Hero", "Brand New Sword"]);
             assert_eq!(names(&db, UID), expected, "{one} {two} {again}");
             for file in &files {
                 assert_eq!(import(&db, file).unwrap().added, 0);
@@ -701,22 +731,20 @@ fn a_ten_pull_keeps_two_of_a_new_item_in_their_places_whatever_every_source_call
         row["item_id"] = item_id.into();
         row
     };
-    let bow = |id: &str| row(id, "Raven Bow", 3, SECOND);
-    let ten = |ids: [&str; 3], item_id: &str, name: &str| {
-        let rows = json!([
-            hero(ids[0], item_id, name),
-            bow(ids[1]),
-            hero(ids[2], item_id, name)
-        ]);
-        file_of("other", UID, &rows)
+    let ten = |ids: &[String], item_id: &str, name: &str| {
+        let rows = ids.iter().zip(1..).map(|(id, place)| match place {
+            1 | 3 => hero(id, item_id, name),
+            _ => row(id, "Raven Bow", 3, SECOND),
+        });
+        file_of("other", UID, &rows.collect())
     };
-    let (none, number) = (["", "", ""], "10009998");
-    let real = [
-        "1704394800000000101",
-        "1704394800000000102",
-        "1704394800000000103",
-    ];
-    let key = paimon(&["brand_new_hero", "raven_bow", "brand_new_hero"]);
+    let (none, number) = (&vec![String::new(); 10], "10009998");
+    let real: &Vec<String> = &(101..=110)
+        .map(|n| format!("1704394800000000{n}"))
+        .collect();
+    let mut keys = ["raven_bow"; 10];
+    (keys[0], keys[2]) = ("brand_new_hero", "brand_new_hero");
+    let key = paimon(&keys);
     let english = ten(none, number, "Brand New Hero");
     let japanese = ten(none, number, "新しい英雄");
     let without_a_number = ten(none, "", "新しい英雄");
@@ -744,7 +772,8 @@ fn a_ten_pull_keeps_two_of_a_new_item_in_their_places_whatever_every_source_call
             import(&db, file).unwrap();
         }
         db.use_catalog(that_knows_the_hero()).unwrap();
-        let expected = ["Brand New Hero", "Raven Bow", "Brand New Hero"];
+        let mut expected = ["Raven Bow"; 10];
+        (expected[0], expected[2]) = ("Brand New Hero", "Brand New Hero");
         assert_eq!(names(&db, UID), expected, "{case}");
         for file in files {
             assert_eq!(import(&db, file).unwrap().added, 0, "{case}");
@@ -798,16 +827,19 @@ fn an_id_of_the_game_that_looks_rounded_is_not_replaced_by_one_of_a_tool() {
         let ids = db.pulls_for("hk4e", UID).unwrap().into_iter().map(|p| p.id);
         ids.collect::<Vec<_>>()
     };
-    let real = ["1704394800000000299", "1704394800000000300"];
-    let file = |ids: [&str; 2], hero: &str| {
-        let rows = json!([
-            row(ids[0], hero, 5, SECOND),
-            row(ids[1], "Slingshot", 3, SECOND)
-        ]);
-        file_of("one", UID, &rows)
+    let real: Vec<String> = (291..=300)
+        .map(|n| format!("1704394800000000{n}"))
+        .collect();
+    let file = |ids: &[String], hero: &str| {
+        let rows = ids.iter().zip(1..).map(|(id, place)| match place {
+            9 => row(id, hero, 5, SECOND),
+            _ => row(id, "Slingshot", 3, SECOND),
+        });
+        file_of("one", UID, &rows.collect())
     };
-    import(&db, &file(real, "Brand New Hero")).unwrap();
-    import(&db, &file(["1", "2"], "新しい英雄")).unwrap();
+    import(&db, &file(&real, "Brand New Hero")).unwrap();
+    let counted: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
+    import(&db, &file(&counted, "新しい英雄")).unwrap();
     db.use_catalog(that_knows_the_hero()).unwrap();
     assert_eq!(ids(&db), real);
 }
@@ -864,19 +896,20 @@ fn a_file_with_two_names_for_one_saved_pull_adds_nothing() {
 fn a_pull_our_own_file_has_under_two_names_is_saved_once() {
     // Saved while nobody knew the item: once as another tool calls it, and once as the game does.
     let a = temp_db("two-names-a");
-    let japanese = json!([
-        row("", "Cool Steel", 3, SECOND),
-        row("", "新しい英雄", 5, SECOND),
-        row("", "新しい英雄", 5, SECOND),
-    ]);
-    import(&a, &file_of("other", UID, &japanese)).unwrap();
-    let game = [
-        from_the_game("1704394800000000101", "Cool Steel", 3),
-        from_the_game("1704394800000000102", "Brand New Hero", 5),
-        from_the_game("1704394800000000103", "Brand New Hero", 5),
-    ];
-    a.merge("hk4e", UID, 8, &game).unwrap();
-    assert_eq!(names(&a, UID).len(), 5);
+    let of_a_tool = (1..=10).map(|place| match place {
+        2 | 3 => row("", "新しい英雄", 5, SECOND),
+        _ => row("", "Cool Steel", 3, SECOND),
+    });
+    import(&a, &file_of("other", UID, &of_a_tool.collect())).unwrap();
+    let game = (1..=10).map(|place| {
+        let id = format!("17043948000000001{place:02}");
+        match place {
+            2 | 3 => from_the_game(&id, "Brand New Hero", 5),
+            _ => from_the_game(&id, "Cool Steel", 3),
+        }
+    });
+    a.merge("hk4e", UID, 8, &game.collect::<Vec<_>>()).unwrap();
+    assert_eq!(names(&a, UID).len(), 12);
     let (file, _) = export(&a, ExportFormat::Uigf4, None, None).unwrap();
 
     // The catalog knows it by now.
@@ -888,11 +921,10 @@ fn a_pull_our_own_file_has_under_two_names_is_saved_once() {
     catalog.items.push(hero);
     let b = temp_db_with("two-names-b", Arc::new(catalog.clone()));
     let summary = import(&b, &file).unwrap();
-    assert_eq!((summary.added, summary.skipped), (3, 2));
-    assert_eq!(
-        names(&b, UID),
-        ["Cool Steel", "Brand New Hero", "Brand New Hero"]
-    );
+    assert_eq!((summary.added, summary.skipped), (10, 2));
+    let mut expected = ["Cool Steel"; 10];
+    (expected[1], expected[2]) = ("Brand New Hero", "Brand New Hero");
+    assert_eq!(names(&b, UID), expected);
     // And where it was saved is no other history.
     a.use_catalog(Arc::new(catalog)).unwrap();
     let all = |db: &Db| format!("{:?}", db.pulls_for("hk4e", UID).unwrap());
@@ -932,7 +964,7 @@ fn ids_a_spreadsheet_rounded_do_not_lose_a_ten_pull() {
 }
 
 #[test]
-fn two_of_one_weapon_under_one_rounded_id_are_two_pulls() {
+fn two_of_one_weapon_under_one_rounded_id_both_stay() {
     // Kept as floating-point numbers, ids a few steps apart are one. Nothing else in the file has it.
     for rounded in ["1704394800000000256", "1704394800000000000"] {
         let db = temp_db(&format!("rounded-{rounded}"));
@@ -941,7 +973,9 @@ fn two_of_one_weapon_under_one_rounded_id_are_two_pulls() {
             row(rounded, "Cool Steel", 3, SECOND),
         ]);
         let summary = import(&db, &file_of("other", UID, &rows)).unwrap();
-        assert_eq!((summary.added, summary.skipped), (2, 0), "{rounded}");
+        assert_eq!((summary.added, summary.skipped), (1, 0), "{rounded}");
+        // Two of a ten-pull, or one that is listed twice.
+        assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1), "{rounded}");
         // Among whole ids one that looks like this is only one in a hundred, and a pull really is listed twice.
         let db = temp_db(&format!("whole-{rounded}"));
         let rows = json!([
@@ -1013,7 +1047,8 @@ fn a_file_cannot_add_a_copy_the_games_complete_list_does_not_have() {
     };
     let file = paimon(&["cool_steel", "cool_steel"]);
     // First the file, then the game: the second copy goes, and the refresh says so.
-    assert_eq!(import(&db, &file).unwrap().added, 2);
+    assert_eq!(import(&db, &file).unwrap().added, 1);
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
     assert_eq!(download(&db).repeats_removed, 1);
     // From then on neither changes anything.
     for _ in 0..2 {
@@ -1030,7 +1065,8 @@ fn a_file_cannot_add_a_copy_the_games_complete_list_does_not_have() {
     assert_eq!(names(&db, UID), ["Slingshot", "Cool Steel"]);
     // Nobody can say it of a second the game was never asked about.
     let earlier = paimon(&["cool_steel", "cool_steel"]).replace("2024-01-05", "2024-01-04");
-    assert_eq!(import(&db, &earlier).unwrap().added, 2);
+    assert_eq!(import(&db, &earlier).unwrap().added, 1);
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (4, 1));
 }
 
 #[test]

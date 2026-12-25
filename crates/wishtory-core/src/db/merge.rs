@@ -18,7 +18,7 @@ use super::{
     coverage,
     items::ItemTable,
     meet::{self, From, Meeting, Rows, Second},
-    second::{TEN, order_by_ids},
+    second::TEN,
     stored::{self, Placed, Source, Stored, Written},
 };
 use crate::{
@@ -75,7 +75,8 @@ pub struct Ticket(pub(super) usize);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Saved {
-    /// Ids of the pulls that were not saved before, in the order they came.
+    /// Ids of the pulls that were not saved before, in the order they came. Also of those that turned out to be pulls of
+    /// their own and not another one once more.
     pub added: Vec<String>,
     /// Second copies of a pull that the game's own list exposed: rows saved twice, once from a file and once from the
     /// game.
@@ -84,8 +85,10 @@ pub struct Saved {
     pub not_in_the_games_list: usize,
     /// Rows that were in a file twice.
     pub listed_twice: usize,
-    /// Pulls of a file that are saved but may be another one once more. Nothing proves it.
+    /// Pulls of a file that are saved but may be another one once more. Nothing says which ones.
     pub maybe_twice: usize,
+    /// Rows that were saved as such; see [`stored::Stored::maybe_twice`].
+    pub doubts: usize,
     /// Rows of a file with the id of a saved pull that is another item. The saved one stays.
     pub contradicting: usize,
     /// Rows of a file beyond any number of pulls that one second can be sorted with.
@@ -290,6 +293,7 @@ impl Merge<'_> {
                     Source::Game
                 },
                 count: pull.count,
+                maybe_twice: false,
                 item_row: 0,
                 item: self.names.describe(game, pull, RankFrom::Game),
             },
@@ -298,7 +302,6 @@ impl Merge<'_> {
         let new = Rows {
             list: list.collect(),
             is_sure: true,
-            maybe_twice: false,
         };
         let saved = self.saved.remove(second).unwrap_or_default();
         let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
@@ -322,10 +325,10 @@ impl Merge<'_> {
 }
 
 /// For the first download of an account known from files, or a file that is known to be on the server's clock, when the
-/// times that are saved may be on another. A pull with an id of the game tells whether it is, for its whole second. The others are
-/// moved to the server's when more pulls are right after that: by those ids, and by the pulls that come now. When nothing
-/// tells, a clock other than that of the UID's region is one a file has stated, and that counts. Two files on two clocks
-/// have saved their pulls twice, and are one again then. Returns how many rows went that way.
+/// times that are saved may be on another. A pull with an id of the game tells whether it is, for its whole second. The
+/// others are moved to the server's when more pulls are right after that: by those ids, and by the pulls that come now.
+/// When nothing tells, a clock other than that of the UID's region is one a file has stated, and that counts. Two files
+/// on two clocks have saved their pulls twice, and are one again then. Returns how many rows went that way.
 pub fn move_to_the_servers_clock(
     tx: &Transaction<'_>,
     names: &Names,
@@ -362,8 +365,7 @@ pub fn move_to_the_servers_clock(
     // On the clock they were saved with, the ids of Wishtory are known as what they are.
     let as_saved = Form::of(Owner { zone, ..owner });
     for (second, rows) in meet::by_second(&as_saved, owner.game, rows) {
-        let ids: Vec<_> = rows.iter().map(|p| (p.row.id.as_str(), p.origin)).collect();
-        let (_, is_sure) = order_by_ids(&ids);
+        let (_, is_sure) = stored::order_of(&rows);
         let (go, rest): (Vec<Placed>, Vec<Placed>) = rows
             .into_iter()
             .partition(|placed| moving.contains(&placed.row.id));
@@ -377,14 +379,7 @@ pub fn move_to_the_servers_clock(
                 placed
             });
             let list = list.collect();
-            arrive.insert(
-                (time, second.1.clone()),
-                Rows {
-                    list,
-                    is_sure,
-                    maybe_twice: false,
-                },
-            );
+            arrive.insert((time, second.1.clone()), Rows { list, is_sure });
         }
         if !rest.is_empty() {
             stay.insert(second, rest);
@@ -482,8 +477,7 @@ fn renumber(
     rows: &[Placed],
     items: &mut ItemTable,
 ) -> Result<Vec<Stored>, AppError> {
-    let ids: Vec<_> = rows.iter().map(|p| (p.row.id.as_str(), p.origin)).collect();
-    let (_, is_sure) = order_by_ids(&ids);
+    let (_, is_sure) = stored::order_of(rows);
     let before: Vec<Stored> = rows.iter().map(|placed| placed.row.clone()).collect();
     let rows = rows.iter().map(|placed| (placed.clone(), ())).collect();
     let numbered = stored::numbered(owner, (&second.0, &second.1), rows, is_sure);

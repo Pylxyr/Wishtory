@@ -4,15 +4,18 @@
 //! its row.
 
 use super::{
-    second::{self, Compared, Entry, Side},
-    stored::{self, Placed, Stored},
+    second::{self, Compared, Entry, Side, TEN, is_one_item},
+    stored::{self, Placed, Source, Stored},
 };
 use crate::{
     identity::{Item, Names, same_item},
     models::{Game, is_rerun_gacha_type, shared_wish_type},
-    pull_id::{Form, MOST_IN_A_SECOND, Origin, Owner},
+    pull_id::{self, Form, MOST_IN_A_SECOND, Origin, Owner},
 };
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashSet},
+};
 
 /// The rows a source has of one second, in the order it has them.
 #[derive(Debug, Default)]
@@ -20,8 +23,6 @@ pub struct Rows {
     pub list: Vec<Placed>,
     /// Whether that is the order they were made in.
     pub is_sure: bool,
-    /// Whether some may be another one once more, but nothing in the source proves it.
-    pub maybe_twice: bool,
 }
 
 /// Which source it is, which decides what becomes of rows that only one side has.
@@ -39,10 +40,12 @@ pub enum From {
 pub struct Met {
     /// The rows of the second, in their order.
     pub after: Vec<Stored>,
-    /// The ids of those that were not saved before.
+    /// The ids of the pulls that were not saved before, or only as one that may be another one once more.
     pub added: Vec<String>,
     /// Saved rows that turned out to be another one once more.
     pub repeats: usize,
+    /// So many of the new rows may be, and nothing shows it.
+    pub doubts: usize,
     /// Rows of the file that the game's complete list does not have.
     pub refused: usize,
     /// Rows of the file with the id of a saved pull that is another item.
@@ -99,6 +102,153 @@ fn take_the_ids_that_fit(rows: &mut [(Placed, bool)], other_ids: Vec<Option<Stri
     }
 }
 
+fn count_of(rows: &[Placed], item: &Item) -> usize {
+    let same = rows
+        .iter()
+        .filter(|other| is_one_item(&other.row.item, item));
+    same.count()
+}
+
+/// The rows of a second that may be another one of it once more.
+struct Doubts {
+    saved: Vec<Placed>,
+    new: Vec<Placed>,
+    /// The ids of the saved ones that turned out to be a pull of their own. From now on they count.
+    shown: HashSet<String>,
+}
+
+impl Doubts {
+    /// Takes them out of both sides. What the other side shows to be a pull of its own goes to the others.
+    fn of(saved: &mut Vec<Placed>, rows: &mut Rows) -> Self {
+        let new = &mut rows.list;
+        let is_one = |placed: &Placed| !placed.row.maybe_twice;
+        let take = |rows: &mut Vec<Placed>| {
+            let (pulls, doubts) = std::mem::take(rows).into_iter().partition(is_one);
+            *rows = pulls;
+            doubts
+        };
+        let mut doubts = Self {
+            saved: take(saved),
+            new: take(new),
+            shown: HashSet::new(),
+        };
+        for row in &*new {
+            let item = &row.row.item;
+            // Neighbours can have one rounded id.
+            let has_its_id = |other: &Placed| {
+                row.origin <= Origin::Game
+                    && other.origin <= Origin::Game
+                    && other.row.id == row.row.id
+            };
+            let can_be = |other: &Placed| {
+                let ids = (other.origin, other.row.id.as_str());
+                is_one_item(&other.row.item, item)
+                    && pull_id::can_be_one_pull(ids, (row.origin, &row.row.id))
+            };
+            let known = doubts.saved.iter().position(has_its_id);
+            let known = known.or_else(|| {
+                let more = count_of(new, item) > count_of(saved, item);
+                doubts.saved.iter().position(can_be).filter(|_| more)
+            });
+            if let Some(at) = known {
+                let mut shown = doubts.saved.remove(at);
+                shown.row.maybe_twice = false;
+                doubts.shown.insert(shown.row.id.clone());
+                saved.push(shown);
+            }
+        }
+        let mut left = Vec::new();
+        for mut row in std::mem::take(&mut doubts.new) {
+            let item = &row.row.item;
+            if count_of(saved, item) > count_of(new, item) {
+                row.row.maybe_twice = false;
+                new.push(row);
+                rows.is_sure = false; // its place among them is not known
+            } else {
+                left.push(row);
+            }
+        }
+        doubts.new = left;
+        // A file has those again that were saved when it was written. Only what it has more of is new.
+        let mut left: Vec<Placed> = Vec::new();
+        for (at, row) in doubts.new.iter().enumerate() {
+            let item = &row.row.item;
+            let known = count_of(saved, item) + count_of(&doubts.saved, item);
+            let said = count_of(new, item);
+            let so_far = said + count_of(&doubts.new[..at], item);
+            if so_far >= known.max(said) + count_of(&left, item) {
+                left.push(row.clone());
+            }
+        }
+        doubts.new = left;
+        // Without another pull there is nothing it can be once more.
+        if saved.is_empty() && new.is_empty() {
+            for (from, to) in [(&mut doubts.saved, saved), (&mut doubts.new, new)] {
+                for mut placed in from.drain(..) {
+                    placed.row.maybe_twice = false;
+                    to.push(placed);
+                }
+            }
+        }
+        doubts
+    }
+
+    /// Of two rows that are taken for one pull but can be two, the one that does not stand for it: the better one does.
+    /// `None` when an id that both have says that they are one.
+    fn between<'p>(saved: &'p Placed, new: &'p Placed) -> Option<&'p Placed> {
+        let has_an_id = new.origin.is_the_games() || new.origin == Origin::Own;
+        if has_an_id && saved.row.id == new.row.id {
+            None
+        } else if new.origin < saved.origin {
+            Some(saved)
+        } else {
+            Some(new)
+        }
+    }
+
+    fn add(&mut self, other: &Placed) {
+        let mut other = other.clone();
+        other.row.maybe_twice = true;
+        other.row.source = other.row.source.min(Source::WholeId);
+        self.new.push(other);
+    }
+
+    /// Rows that are a pull of their own in one of several ways to compare two lists. Every item is there so often at
+    /// least, whether it was saved like that before or comes now.
+    fn leave_open<'p>(&mut self, rows: impl Iterator<Item = &'p Placed>) {
+        let mut so_far: Vec<Placed> = Vec::new();
+        for row in rows {
+            let item = &row.row.item;
+            so_far.push(row.clone());
+            if count_of(&self.saved, item) + count_of(&self.new, item) < count_of(&so_far, item) {
+                self.add(row);
+            }
+        }
+    }
+
+    /// Keeps as many of each item as can be missing in the second, the saved ones first. A file has those again that it
+    /// was written with. Returns how many saved ones go.
+    fn keep(&mut self, missing: usize) -> usize {
+        let before = self.saved.len();
+        let mut kept: Vec<Placed> = Vec::new();
+        for row in std::mem::take(&mut self.saved) {
+            if count_of(&kept, &row.row.item) < missing {
+                kept.push(row);
+            }
+        }
+        self.saved = kept;
+        let mut kept: Vec<Placed> = Vec::new();
+        for row in std::mem::take(&mut self.new) {
+            let item = &row.row.item;
+            if count_of(&kept, item) + count_of(&self.saved, item) < missing {
+                kept.push(row);
+            }
+        }
+        self.new = kept;
+        before - self.saved.len()
+    }
+}
+
 pub struct Meeting<'a> {
     pub names: &'a Names,
     pub owner: Owner<'a>,
@@ -110,6 +260,10 @@ impl Meeting<'_> {
     }
 
     fn side<'b>(&self, rows: &'b [Placed], is_sure: bool) -> Side<'b> {
+        self.side_of(rows.iter(), is_sure)
+    }
+
+    fn side_of<'b>(&self, rows: impl Iterator<Item = &'b Placed>, is_sure: bool) -> Side<'b> {
         let row = |placed: &'b Placed| second::Row {
             id: &placed.row.id,
             origin: placed.origin,
@@ -117,7 +271,7 @@ impl Meeting<'_> {
             is_known: self.is_known(&placed.row.item),
         };
         Side {
-            rows: rows.iter().map(row).collect(),
+            rows: rows.map(row).collect(),
             is_sure,
         }
     }
@@ -131,21 +285,14 @@ impl Meeting<'_> {
         from: From,
         is_taken: impl Fn(&str) -> bool,
     ) -> Met {
-        let ids: Vec<(&str, Origin)> = saved
-            .iter()
-            .map(|placed| (placed.row.id.as_str(), placed.origin))
-            .collect();
-        let (order, saved_is_sure) = second::order_by_ids(&ids);
+        let mut doubts = Doubts::of(&mut saved, &mut new);
+        let (order, saved_is_sure) = stored::order_of(&saved);
         if !order.is_sorted() {
             let mut rows: Vec<Option<Placed>> = saved.into_iter().map(Some).collect();
             saved = order.iter().filter_map(|at| rows[*at].take()).collect();
         }
         let is_complete = from == From::Game { is_complete: true };
-        let most = if is_complete {
-            new.list.len()
-        } else {
-            second::TEN
-        };
+        let most = if is_complete { new.list.len() } else { TEN };
         if !new.is_sure
             && let Some(way) = second::way(
                 &self.side(&saved, saved_is_sure),
@@ -166,6 +313,8 @@ impl Meeting<'_> {
             saved_of,
             copies,
             again,
+            open,
+            late,
         } = compared;
         let mut met = Met {
             repeats: copies.len(),
@@ -187,10 +336,27 @@ impl Meeting<'_> {
                 }
             }
         }
+        // More rows are saved than there were pulls. A list of ten in which all of them are says which are the copies.
+        let beyond: Vec<usize> = (0..saved.len())
+            .filter(|x| stays[*x] && !saved_of.contains(&Some(*x)))
+            .collect();
+        let has_all = saved_of.iter().all(Option::is_some) && saved_of.len() == TEN;
+        if from == From::File && has_all {
+            for x in beyond
+                .into_iter()
+                .filter(|x| !saved[*x].row.source.is_official())
+            {
+                let item = &saved[x].row.item;
+                if new.list.iter().any(|n| same_item(&n.row.item, item)) {
+                    stays[x] = false;
+                    met.repeats += 1;
+                }
+            }
+        }
         let is_ruled_out = from == From::File
             && saved
                 .iter()
-                .any(|placed| placed.row.source == stored::Source::CompleteList);
+                .any(|placed| placed.row.source == Source::CompleteList);
         let mut room =
             MOST_IN_A_SECOND.saturating_sub(stays.iter().filter(|stays| **stays).count());
         let mut takes_part = Vec::with_capacity(new.list.len());
@@ -225,8 +391,22 @@ impl Meeting<'_> {
                 is_sure,
             )
         } else {
-            let saved = (left.as_slice(), saved_is_sure);
-            second::arrange(saved, (&takes_part, new.is_sure), &saved_of)
+            let saved_rows = &saved;
+            // Two lists that contradict each other show no order.
+            let saved = (left.as_slice(), saved_is_sure && open.is_empty());
+            let new_rows = (takes_part.as_slice(), new.is_sure);
+            let (order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+            let item = |entry: &Entry| match entry {
+                Entry::Saved(x) => &saved_rows[*x].row.item,
+                Entry::New(y) => &new.list[*y].row.item,
+            };
+            // Between equal pulls another place can do as well.
+            let is_the_only_one = late.is_none_or(|late| {
+                let (other, is_sure) = second::arrange(saved, new_rows, &late);
+                let mut both = order.iter().map(item).zip(other.iter().map(item));
+                is_sure && both.all(|(a, b)| is_one_item(a, b))
+            });
+            (order, is_sure && is_the_only_one)
         };
         let mut rows = Vec::with_capacity(order.len());
         // For each row the rounded id that it does not have, when the two sources have rounded it in two ways.
@@ -258,11 +438,41 @@ impl Meeting<'_> {
                 (placed.row.id, placed.origin) = (String::new(), Origin::None);
             }
             other_ids.push(other);
-            rows.push((placed, matches!(entry, Entry::New(_))));
+            let is_new = match entry {
+                Entry::New(_) => true,
+                Entry::Saved(x) => doubts.shown.contains(&saved[x].row.id),
+            };
+            rows.push((placed, is_new));
         }
         take_the_ids_that_fit(&mut rows, other_ids);
+        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
+        let at_least = second::at_least(&self.side_of(rows.iter().map(|(row, _)| row), false).rows);
+        let has_more = !left.is_empty() && at_least > left.len();
+        if has_more && second::missing(at_least) > 0 {
+            for (y, x) in saved_of.iter().enumerate() {
+                let other = x.and_then(|x| Doubts::between(&saved[x], &new.list[y]));
+                if let Some(other) = other {
+                    doubts.add(other);
+                }
+            }
+        }
+        let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
+        doubts.leave_open(open.iter().filter_map(other));
+        // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
+        let is_settled = is_complete || is_ruled_out;
+        let room = if is_settled {
+            0
+        } else {
+            TEN.saturating_sub(at_least)
+        };
+        let listed = doubts.new.len();
+        met.repeats += doubts.keep(room);
+        met.doubts = doubts.new.len();
+        met.refused += if is_ruled_out { listed } else { 0 };
+        rows.extend(doubts.saved.into_iter().map(|placed| (placed, false)));
+        rows.extend(doubts.new.into_iter().map(|placed| (placed, true)));
         for (row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
-            if is_new {
+            if is_new && !row.maybe_twice {
                 met.added.push(row.id.clone());
             }
             met.after.push(row);

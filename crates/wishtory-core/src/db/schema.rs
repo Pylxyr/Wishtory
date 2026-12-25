@@ -58,7 +58,7 @@ const TABLES: &str = "
         time TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
         wish_type TEXT NOT NULL, gacha_id TEXT NOT NULL,
         item INTEGER NOT NULL REFERENCES items (id),
-        source INTEGER NOT NULL, count INTEGER NOT NULL,
+        source INTEGER NOT NULL, count INTEGER NOT NULL, maybe_twice INTEGER NOT NULL,
         PRIMARY KEY (account_id, time, seq, id)) STRICT, WITHOUT ROWID;
     CREATE UNIQUE INDEX pulls_by_id ON pulls (account_id, id);
     CREATE TABLE sync_marks (
@@ -326,6 +326,7 @@ fn carry_pulls(
             spelled,
             is_certain,
             has_its_id: false,
+            maybe_twice: false,
         });
     }
     copies += save_account(tx, accounts, &mut items, of_account)?;
@@ -346,8 +347,8 @@ fn save_account(
     // Pulls without their account row get one instead of being left behind.
     let account = add_account(tx, accounts, (code.clone(), uid.clone()), None)?;
     let mut insert = tx.prepare(
-        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT DO NOTHING",
     )?;
     let Some(game) = Game::parse(&code) else {
@@ -448,7 +449,8 @@ fn write(
         } else {
             Source::File
         } as i64,
-        pull.count
+        pull.count,
+        row.maybe_twice
     ])? > 0)
 }
 

@@ -40,7 +40,7 @@ impl Source {
         }
     }
 
-    fn read(stored: u8) -> Self {
+    pub fn read(stored: u8) -> Self {
         match stored {
             0 => Self::File,
             1 => Self::WholeId,
@@ -62,6 +62,9 @@ pub struct Stored {
     pub gacha_id: String,
     pub source: Source,
     pub count: u32,
+    /// Whether it may be another pull of the same item in its second once more. That second lacks pulls, and nothing
+    /// shows whether this is one of them. It stays behind the others until a source tells.
+    pub maybe_twice: bool,
     pub item_row: i64,
     pub item: Item,
 }
@@ -82,6 +85,7 @@ impl Stored {
             && self.wish_type == other.wish_type
             && self.gacha_id == other.gacha_id
             && self.source == other.source
+            && self.maybe_twice == other.maybe_twice
             && self.item_row == other.item_row
     }
 
@@ -107,7 +111,7 @@ pub struct Placed {
 }
 
 const STORED: &str =
-    "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.source, p.count, p.item,
+    "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.source, p.count, p.maybe_twice, p.item,
         i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
      FROM pulls p JOIN items i ON i.id = p.item";
 
@@ -120,8 +124,9 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
         gacha_id: row.get(4)?,
         source: Source::read(row.get(5)?),
         count: row.get(6)?,
-        item_row: row.get(7)?,
-        item: items::read(row, 8)?,
+        maybe_twice: row.get(7)?,
+        item_row: row.get(8)?,
+        item: items::read(row, 9)?,
     })
 }
 
@@ -163,8 +168,8 @@ pub fn delete(tx: &Transaction<'_>, account: i64, id: &str) -> Result<(), AppErr
 
 pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), AppError> {
     tx.prepare_cached(
-        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
         account,
@@ -175,7 +180,8 @@ pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), Ap
         row.gacha_id,
         row.item_row,
         row.source as u8,
-        row.count
+        row.count,
+        row.maybe_twice
     ])?;
     Ok(())
 }
@@ -225,26 +231,42 @@ pub fn replace(
     Ok(written)
 }
 
+/// The order that the ids of a second give its rows, and whether they are sure of it. Rows that may be another one once
+/// more come last and say nothing.
+pub fn order_of(rows: &[Placed]) -> (Vec<usize>, bool) {
+    let (doubts, pulls): (Vec<usize>, Vec<usize>) =
+        (0..rows.len()).partition(|at| rows[*at].row.maybe_twice);
+    let ids: Vec<(&str, Origin)> = pulls
+        .iter()
+        .map(|at| (rows[*at].row.id.as_str(), rows[*at].origin))
+        .collect();
+    let (order, is_sure) = second::order_by_ids(&ids);
+    let order = order.into_iter().map(|at| pulls[at]).chain(doubts);
+    (order.collect(), is_sure)
+}
+
 /// The pulls of a second as they are saved: with ids that keep their order, and with their places. The ones given are
-/// in that order; what comes with each stays with it.
+/// in that order; what comes with each stays with it. Those that may be another one once more go behind the others.
 pub fn numbered<T>(
     owner: Owner<'_>,
     second: (&str, &str),
     rows: Vec<(Placed, T)>,
     is_sure: bool,
 ) -> Vec<(Stored, T)> {
-    let rows = rows
+    let with_id = |(Placed { mut row, origin }, more): (Placed, T)| {
+        let id = std::mem::take(&mut row.id);
+        if row.source == Source::WholeId && origin > Origin::Game {
+            row.source = Source::File;
+        }
+        ((row, more), id, origin)
+    };
+    let (doubts, pulls): (Vec<_>, Vec<_>) = rows
         .into_iter()
-        .map(|(Placed { mut row, origin }, more)| {
-            let id = std::mem::take(&mut row.id);
-            if row.source == Source::WholeId && origin > Origin::Game {
-                row.source = Source::File;
-            }
-            ((row, more), id, origin)
-        })
-        .collect();
-    second::with_ids(owner, second, rows, is_sure)
-        .into_iter()
+        .partition(|(placed, _)| placed.row.maybe_twice);
+    let pulls = pulls.into_iter().map(with_id).collect();
+    let mut all = second::with_ids(owner, second, pulls, is_sure);
+    second::add_doubts(owner, second, &mut all, doubts.into_iter().map(with_id));
+    all.into_iter()
         .zip(0..)
         .map(|(((row, more), id), seq)| (Stored { id, seq, ..row }, more))
         .collect()

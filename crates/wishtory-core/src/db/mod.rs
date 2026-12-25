@@ -20,19 +20,20 @@ mod tests;
 
 pub use clocks::Said;
 pub use coverage::Stretch;
-pub use items::copies_under_another_name;
+pub use items::{Twice, copies_under_another_name};
 pub use merge::{Download, Saved, SyncMarks, Ticket};
 pub use older::{Copies, Joined, OldRow, Spelled, check_the_number, settle};
 pub use safety::{LastImport, SafetyCopy, SafetyReason, UpgradeNotice};
+pub use second::TEN;
 
 use crate::{
     catalog::Catalog,
     clock,
     error::AppError,
     identity::{Item, Names, RankFrom},
-    models::{Account, Game, Kind, Pull},
+    models::{Account, Game, Kind, Pull, shared_wish_type},
     nickname::clean_nickname,
-    pull_id::{self, Owner},
+    pull_id::{self, Form, Origin, Owner},
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
@@ -74,8 +75,8 @@ pub struct FileAccount {
     pub worked_out: HashSet<usize>,
     /// The places of the pulls whose id looks rounded, but was shown to be the one the game gave.
     pub whole_ids: HashSet<usize>,
-    /// Pulls of a file of an older version that may be another one of it once more; see [`Copies`].
-    pub maybe_twice: usize,
+    /// The places of the pulls that may be another one of the file once more; see [`stored::Stored::maybe_twice`].
+    pub maybe_twice: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
     /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
@@ -92,7 +93,7 @@ impl FileAccount {
             is_in_order: true,
             worked_out: HashSet::new(),
             whole_ids: HashSet::new(),
-            maybe_twice: 0,
+            maybe_twice: HashSet::new(),
             coverage: Vec::new(),
             shows_the_servers_clock: false,
         }
@@ -146,6 +147,8 @@ pub struct Note {
     pub rank_is_worked_out: bool,
     /// The id looks rounded, but is the one the game gave.
     pub id_is_whole: bool,
+    /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
+    pub maybe_twice: bool,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -166,6 +169,57 @@ pub struct SavedPull {
     pub gacha_id: String,
     /// Position in [`SavedAccount::items`].
     pub item: usize,
+    /// The game has told every pull of its second.
+    pub is_complete: bool,
+    /// The ids of its second show in which order the pulls of it were made.
+    pub is_in_place: bool,
+    /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
+    pub maybe_twice: bool,
+}
+
+/// Says of the pulls of every second whether their ids show the order. A single one is in its place anyway.
+fn find_the_places(owner: Owner<'_>, pulls: &mut [SavedPull], sources: &[Source]) {
+    let records = pulls
+        .iter()
+        .zip(sources)
+        .filter(|(_, source)| source.is_official());
+    let form =
+        Form::of(owner).as_seen_in(records.map(|(pull, _)| (pull.id.as_str(), pull.time.as_str())));
+    let mut from = 0;
+    while from < pulls.len() {
+        let is_of_it = |pull: &&SavedPull| pull.time == pulls[from].time;
+        let count = pulls[from..].iter().take_while(is_of_it).count();
+        // Two pools hardly ever have pulls in one second.
+        let mut left: Vec<usize> = if count > 1 {
+            (from..from + count).collect()
+        } else {
+            Vec::new()
+        };
+        while let Some(first) = left.first() {
+            let pool = |at: usize| shared_wish_type(owner.game.as_str(), &pulls[at].wish_type);
+            let (rows, others): (Vec<usize>, Vec<usize>) =
+                left.iter().partition(|at| pool(**at) == pool(*first));
+            let ids: Vec<(&str, Origin)> = rows
+                .iter()
+                .filter(|at| !pulls[**at].maybe_twice)
+                .map(|at| {
+                    let pull = &pulls[*at];
+                    let origin = if sources[*at].is_official() {
+                        Origin::Record
+                    } else {
+                        form.origin(&pull.id, &pull.wish_type, &pull.time)
+                    };
+                    (pull.id.as_str(), origin)
+                })
+                .collect();
+            let (_, is_sure) = second::order_by_ids(&ids);
+            for at in rows {
+                pulls[at].is_in_place = is_sure;
+            }
+            left = others;
+        }
+        from += count;
+    }
 }
 
 /// Everything saved about one account, read in one go.
@@ -210,6 +264,9 @@ impl SavedAccount {
                     wish_type: pull.gacha_type.clone(),
                     gacha_id: pull.gacha_id.clone(),
                     item: at,
+                    is_complete: true,
+                    is_in_place: true,
+                    maybe_twice: false,
                 }
             })
             .collect();
@@ -528,7 +585,7 @@ impl Db {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
             "SELECT game, uid, nickname, timezone,
-                    (SELECT COUNT(*) FROM pulls WHERE account_id = accounts.id)
+                    (SELECT COUNT(*) FROM pulls WHERE account_id = accounts.id AND NOT maybe_twice)
              FROM accounts ORDER BY game, uid",
         )?;
         let mut rows = query.query([])?;
@@ -598,7 +655,11 @@ impl Db {
     /// Removes every account and pull, after copying the history. Returns how many pulls there were.
     pub fn clear_all_history(&self) -> Result<usize, AppError> {
         let mut conn = self.conn();
-        let pulls: i64 = conn.query_row("SELECT COUNT(*) FROM pulls", [], |r| r.get(0))?;
+        let pulls: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pulls WHERE NOT maybe_twice",
+            [],
+            |r| r.get(0),
+        )?;
         if pulls > 0 {
             safety::create(
                 &conn,
@@ -706,9 +767,10 @@ impl Db {
             }
         }
         let mut pulls = Vec::new();
+        let mut sources = Vec::new();
         {
             let mut query = tx.prepare_cached(
-                "SELECT id, time, wish_type, gacha_id, item FROM pulls
+                "SELECT id, time, wish_type, gacha_id, item, source, maybe_twice FROM pulls
                  WHERE account_id = ?1 ORDER BY time, seq, id",
             )?;
             let mut rows = query.query([account])?;
@@ -716,15 +778,26 @@ impl Db {
                 let Some(item) = places.get(&row.get(4)?) else {
                     continue; // cannot happen: the item is a foreign key
                 };
+                let source = Source::read(row.get(5)?);
+                sources.push(source);
                 pulls.push(SavedPull {
                     id: row.get(0)?,
                     time: row.get(1)?,
                     wish_type: row.get(2)?,
                     gacha_id: row.get(3)?,
                     item: *item,
+                    is_complete: source == Source::CompleteList,
+                    is_in_place: true,
+                    maybe_twice: row.get(6)?,
                 });
             }
         }
+        let owner = Owner {
+            game,
+            uid,
+            zone: timezone,
+        };
+        find_the_places(owner, &mut pulls, &sources);
         Ok(Some(SavedAccount {
             stamp: Stamp {
                 account,
@@ -787,24 +860,25 @@ impl Db {
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
-            "SELECT p.id, i.rank_from = ?3, p.source >= ?4
+            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice
              FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
-             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4)",
+             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice)",
         )?;
         let (counters, whole) = (RankFrom::Counters as i64, Source::WholeId as i64);
         let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         let mut notes = HashMap::new();
         for row in rows {
-            let (id, rank_is_worked_out, is_whole): (String, bool, bool) = row?;
+            let (id, rank_is_worked_out, is_whole, maybe_twice): (String, bool, bool, bool) = row?;
             let id_is_whole = is_whole && pull_id::looks_rounded(&id);
-            if rank_is_worked_out || id_is_whole {
+            if rank_is_worked_out || id_is_whole || maybe_twice {
                 notes.insert(
                     id,
                     Note {
                         rank_is_worked_out,
                         id_is_whole,
+                        maybe_twice,
                     },
                 );
             }

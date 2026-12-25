@@ -76,6 +76,8 @@ pub struct Tool {
     pub clock: Clock,
     /// The tool put two of its own files together and has every row twice.
     pub twice: bool,
+    /// It lost some pulls of ten-pulls; which ones follows from the number.
+    pub holes: Option<u64>,
 }
 
 #[expect(

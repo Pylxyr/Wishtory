@@ -273,6 +273,7 @@ fn a_file_copy_becomes_the_official_pull_and_keeps_its_real_id() {
         ],
     ))
     .unwrap();
+    assert_eq!(ids(&db, "hk4e", "1").len(), 2);
     let real = [
         stamped("1700000000000000003", "Slingshot", t),
         stamped("1700000000000000002", "Slingshot", t),
@@ -280,8 +281,8 @@ fn a_file_copy_becomes_the_official_pull_and_keeps_its_real_id() {
     ];
     assert_eq!(
         db.merge("hk4e", "1", 8, &real[1..]).unwrap(),
-        0,
-        "both are saved already, under the file's ids"
+        1,
+        "both are saved already, but one of them could have been the other once more"
     );
     assert_eq!(
         ids(&db, "hk4e", "1"),
@@ -512,7 +513,7 @@ fn an_item_the_catalog_learned_between_two_starts_is_identified_at_the_next() {
 
 #[test]
 fn a_pull_saved_under_two_names_is_kept_once_when_the_catalog_learns_that_they_are_one_item() {
-    // A Paimon.moe file calls the item by a key, the game in Japanese by its name there: two of it in one second.
+    // A Paimon.moe file calls the item by a key, the game in Japanese by its name there: two of it in one ten-pull.
     let folder = Folder::new("two-names");
     let db = folder.open();
     let named = |id: &str, item_id: &str, name: &str| {
@@ -523,13 +524,47 @@ fn a_pull_saved_under_two_names_is_kept_once_when_the_catalog_learns_that_they_a
     let key = named("", "brand_new", "Brand New");
     db.merge_many(&file("1", 8, vec![key.clone(), key]))
         .unwrap();
-    let real = ["1704038400000000101", "1704038400000000102"];
-    db.merge("hk4e", "1", 8, &real.map(|id| named(id, "", "新しい")))
+    let real: Vec<String> = (101..=110)
+        .map(|n| format!("1704038400000000{n}"))
+        .collect();
+    let of_the_game = |count: usize| -> Vec<Pull> {
+        let rows = real.iter().take(count).zip(1..);
+        rows.map(|(id, n)| match n {
+            1 | 2 => named(id, "", "新しい"),
+            _ => pull(id, "Slingshot"),
+        })
+        .collect()
+    };
+    // While the server has told only a part of it, nobody can tell.
+    let marks = SyncMarks::new();
+    let block = AccountPulls {
+        game: Game::Hk4e,
+        uid: "1".into(),
+        tz: 8,
+        pulls: of_the_game(3),
+    };
+    db.save_download(&Download::of(&db, block, &marks)).unwrap();
+    assert_eq!(ids(&db, "hk4e", "1").len(), 5);
+    let copy = folder.0.join("part.db");
+    db.conn()
+        .execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
         .unwrap();
-    assert_eq!(ids(&db, "hk4e", "1").len(), 4, "nobody can tell yet");
-    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
-        .unwrap();
-    assert_eq!(ids(&db, "hk4e", "1"), real);
+    let knows_both = with_a_new_hero(&["Brand New", "新しい"]);
+    // The key can still be another pull of the item. It stays, but as one that may be there twice.
+    let part = Db::open(&copy).unwrap();
+    part.use_catalog(knows_both.clone()).unwrap();
+    let doubts = |db: &Db| {
+        let notes = db.notes_for(Game::Hk4e, "1").unwrap();
+        notes.values().filter(|note| note.maybe_twice).count()
+    };
+    assert_eq!((ids(&part, "hk4e", "1").len(), doubts(&part)), (5, 2));
+    for db in [db, part] {
+        // Ten pulls leave no room for more.
+        db.merge("hk4e", "1", 8, &of_the_game(10)).unwrap();
+        db.use_catalog(knows_both.clone()).unwrap();
+        assert_eq!(ids(&db, "hk4e", "1"), real);
+        assert_eq!(doubts(&db), 0);
+    }
 }
 
 #[test]
@@ -962,7 +997,7 @@ fn an_upgrade_keeps_a_pull_saved_from_paimon_and_from_the_game_once() {
                 game(1, one, "301", "ジン"),
                 game(2, one, "301", "ジン"),
             ],
-            vec![unsure("301", 1), id(1, one), id(2, one)],
+            vec![unsure("301", 2), id(1, one), id(2, one)],
         ),
         // Another item, second or pool is another pull, and so are two rows from the game.
         (

@@ -2,13 +2,13 @@
 
 use super::{
     APP_NAME, ImportSummary, coverage,
-    export::{ID_IS_WHOLE, RANK_IS_WORKED_OUT, nicknames_in},
+    export::{ID_IS_WHOLE, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in},
     is_newest_first, is_possible, normalize_lang, paimon, text_of,
 };
 use crate::{
     clock,
     db::{
-        AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled,
+        AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
         check_the_number, copies_under_another_name, settle,
     },
     error::AppError,
@@ -262,11 +262,9 @@ impl FileReader<'_> {
             uid: &uid,
             zone,
         };
-        let mut maybe_twice = 0;
         if is_older {
             let clocks = [clock, of_the_server, OF_MANY_TOOLS].map(|other| other + zone - clock);
             let copies = read.settle(&reader, owner, &clocks);
-            maybe_twice = copies.kept;
             summary.leave_out(
                 copies.dropped,
                 &uid,
@@ -286,6 +284,7 @@ impl FileReader<'_> {
         };
         let worked_out = places(|row| row.note.rank_is_worked_out);
         let whole_ids = places(|row| row.note.id_is_whole);
+        let maybe_twice = places(|row| row.note.maybe_twice);
         self.file.keep(FileAccount {
             account: AccountPulls {
                 game,
@@ -336,6 +335,7 @@ impl Rows {
             spelled: row.spelled,
             is_certain: row.is_certain,
             has_its_id: false,
+            maybe_twice: false,
         });
         let (rows, copies) = settle(owner, clocks, rows.collect(), Joined::WhatIsSpelledAlike);
         self.list = rows
@@ -348,6 +348,7 @@ impl Rows {
                 note: Note {
                     rank_is_worked_out: false, // no older version kept that
                     id_is_whole: row.has_its_id,
+                    maybe_twice: row.maybe_twice,
                 },
             })
             .collect();
@@ -365,17 +366,22 @@ impl Rows {
         let origin = |pull: &Pull| form.origin(&pull.id, &pull.gacha_type, &pull.time);
         // By second, pool and what the item is known as now.
         let mut places: HashMap<(&str, &str, String), Vec<usize>> = HashMap::new();
+        let mut seconds: HashMap<(&str, &str), usize> = HashMap::new();
         for (at, row) in self.list.iter().enumerate() {
             let pull = &row.pull;
             let pool = shared_wish_type(reader.game.as_str(), &pull.gacha_type);
+            if row.note.maybe_twice {
+                continue;
+            }
             let item = reader.item_of(row);
+            *seconds.entry((pull.time.as_str(), pool)).or_default() += 1;
             if !item.item_id.is_empty() {
                 let place = (pull.time.as_str(), pool, item.item_id);
                 places.entry(place).or_default().push(at);
             }
         }
-        let mut copies = vec![false; self.list.len()];
-        for rows in places.into_values().filter(|rows| rows.len() > 1) {
+        let mut copies = vec![Twice::No; self.list.len()];
+        for ((time, pool, _), rows) in places.into_iter().filter(|(_, rows)| rows.len() > 1) {
             let items: Vec<Item> = rows.iter().map(|at| self.list[*at].as_written()).collect();
             let compared: Vec<_> = rows
                 .iter()
@@ -385,10 +391,18 @@ impl Rows {
                     (origin(&row.pull), row.pull.id.as_str(), item)
                 })
                 .collect();
-            for (at, is_copy) in rows.iter().zip(copies_under_another_name(&compared)) {
+            let others = seconds[&(time, pool)] - rows.len();
+            for (at, is_copy) in rows
+                .iter()
+                .zip(copies_under_another_name(&compared, others))
+            {
                 copies[*at] = is_copy;
             }
         }
+        for (row, twice) in self.list.iter_mut().zip(&copies) {
+            row.note.maybe_twice |= *twice == Twice::Maybe;
+        }
+        let copies: Vec<bool> = copies.iter().map(|twice| *twice == Twice::Yes).collect();
         self.drop_all(&copies)
     }
 
@@ -542,6 +556,7 @@ impl RowReader<'_> {
                 rank_is_worked_out: self.is_ours
                     && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,
                 id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
+                maybe_twice: self.is_ours && text_of(row, "wishtory_pull") == MAYBE_TWICE,
             },
         })
     }

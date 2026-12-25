@@ -165,8 +165,10 @@ fn parse_id(id: &str) -> Option<Name> {
 /// `None` for a file that is no history or cannot be read.
 fn pulls_in(copy: &Path) -> Option<u32> {
     let conn = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.query_row("SELECT COUNT(*) FROM pulls", [], |r| r.get(0))
-        .ok()
+    let count = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).ok();
+    // The history of an older version does not say which pulls may be there twice.
+    count("SELECT COUNT(*) FROM pulls WHERE NOT maybe_twice")
+        .or_else(|| count("SELECT COUNT(*) FROM pulls"))
 }
 
 /// Newest first.

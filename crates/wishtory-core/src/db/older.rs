@@ -72,9 +72,16 @@ pub struct OldRow {
     pub is_certain: bool,
     /// Whether the others of its second show that the id is the one the game gave, although it looks rounded.
     pub has_its_id: bool,
+    /// See [`Stored::maybe_twice`](super::stored::Stored::maybe_twice).
+    pub maybe_twice: bool,
 }
 
 impl OldRow {
+    /// Whether the catalog does not know the item.
+    fn is_new(&self) -> bool {
+        self.item.rank_from != RankFrom::Game
+    }
+
     fn is_one_item_with(&self, other: &Self) -> bool {
         if self.is_certain && other.is_certain {
             same_item(&self.item, &other.item)
@@ -201,8 +208,11 @@ fn are_two_sources((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined:
 
 /// Whether two rows can be one item because nobody knows one of the names yet.
 fn can_be_a_new_item(a: &OldRow, b: &OldRow) -> bool {
-    let is_open = a.item.item_id.is_empty() || b.item.item_id.is_empty();
-    is_open && !a.is_one_item_with(b) && second::looks_alike(&a.item, &b.item)
+    let has_a_number = |row: &OldRow| row.is_certain && !row.item.item_id.is_empty();
+    (a.is_new() || b.is_new())
+        && !a.is_one_item_with(b)
+        && !(has_a_number(a) && has_a_number(b))
+        && second::looks_alike(&a.item, &b.item)
 }
 
 /// One real id in a hundred looks as if a tool had rounded it. It is whole when the others of its second are, and none of
@@ -289,132 +299,202 @@ fn settle_second(
     if rows.len() == 1 && origins[0] != Origin::Own {
         // Nearly all of them.
         let rows = if origins[0] == Origin::None {
-            with_ids(owner, second, rows, &origins, vec![vec![0]], true)
+            with_ids(
+                owner,
+                second,
+                rows,
+                &origins,
+                (vec![vec![0]], true),
+                Vec::new(),
+            )
         } else {
             rows
         };
         return (rows, 0);
     }
-    let (mut pulls, mut is_sure) = put_together(&rows, &origins, joined, &[]);
-    if pulls.len() > TEN {
-        let ten = with_new_items(&rows, &origins, joined);
-        (pulls, is_sure) =
-            ten.unwrap_or_else(|| without_what_is_too_much(pulls, &rows, &origins, is_sure));
+    let (mut pulls, mut is_sure, fewest) = with_as_few_as_there_were(&rows, &origins, joined);
+    let mut doubts = Vec::new();
+    if pulls.len() > 1 {
+        doubts = that_can_be_missing(&mut pulls, &rows, second::missing(fewest));
     }
-    let before = pulls.len();
-    if (2..TEN).contains(&before) {
-        pulls = with_all_that_can_be_missing(pulls, &rows, TEN - before);
-    }
-    let open = pulls.len() - before;
-    is_sure &= open == 0;
     is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls);
-    let mut rows = with_ids(owner, second, rows, &origins, pulls, is_sure);
+    let doubts: Vec<_> = doubts
+        .into_iter()
+        .map(|at| {
+            let mut row = rows[at].clone();
+            row.maybe_twice = true;
+            let id = std::mem::take(&mut row.pull.id);
+            (row, id, origins[at])
+        })
+        .collect();
+    let open = doubts.len();
+    let mut rows = with_ids(owner, second, rows, &origins, (pulls, is_sure), doubts);
     drop_the_numbers_of_two_names(&mut rows);
     (rows, open)
 }
 
-/// Two sources that had different names for a new item have each pull of it twice. Nobody knows which names are one item,
-/// but when there are ten pulls with some of them taken for one, and more without, they are. `None` when that does not
-/// show which pulls there were.
-fn with_new_items(
+/// Pulls in their order, and whether that is sure.
+type InOrder = (Vec<OnePull>, bool);
+
+/// The pulls of a second, no more than ten if there is a way to have so few. The number is how many there are at least.
+fn with_as_few_as_there_were(
     rows: &[OldRow],
     origins: &[Origin],
     joined: Joined,
-) -> Option<(Vec<OnePull>, bool)> {
-    // The first row of each name.
-    let mut names: Vec<usize> = Vec::new();
-    for at in 0..rows.len() {
-        if !names
-            .iter()
-            .any(|name| rows[*name].is_one_item_with(&rows[at]))
-        {
-            names.push(at);
+) -> (Vec<OnePull>, bool, usize) {
+    let new_items = NewItems::among(rows, origins);
+    // Two lists of one ten-pull have it in one order. Some ids say nothing about that, so it counts only as long as there
+    // are not too many.
+    let in_one_order =
+        |one_item: &[Pair]| put_together(rows, origins, joined, one_item, usize::MAX);
+    let in_any_order = |one_item: &[Pair]| put_together(rows, origins, joined, one_item, TEN);
+    for way in [&in_one_order as Way<'_>, &in_any_order] {
+        let (pulls, is_sure) = way(&[]);
+        if pulls.len() <= TEN {
+            // With two names of a new item for one, one more can be missing.
+            let fewest = new_items.fewest(way).min(pulls.len());
+            return (pulls, is_sure, fewest);
+        }
+        if let Some((pulls, is_sure)) = new_items.ten(way) {
+            return (pulls, is_sure, TEN);
         }
     }
-    let pairs_with = |can_be: &dyn Fn(usize, usize) -> bool| -> Vec<(usize, usize)> {
-        let pairs = names.iter().enumerate();
-        let pairs = pairs.flat_map(|(at, x)| names[at + 1..].iter().map(move |y| (*x, *y)));
-        pairs.filter(|(x, y)| can_be(*x, *y)).collect()
-    };
-    let is_new = |at: usize| rows[at].item.item_id.is_empty();
-    let looks_new = |x: usize, y: usize| can_be_a_new_item(&rows[x], &rows[y]);
-    // Every name of an item the catalog has is known. So of a new one all names are new, unless a tool changed one.
-    let of_new = pairs_with(&|x, y| is_new(x) && is_new(y) && looks_new(x, y));
-    let of_all = pairs_with(&looks_new);
-    let try_with = |pairs: &[(usize, usize)]| {
-        ten_with_pairs(pairs, |one_item| {
-            put_together(rows, origins, joined, one_item)
-        })
-    };
-    let items_of = |pulls: &[OnePull]| -> Vec<usize> {
+    let (pulls, is_sure) = in_any_order(&[]);
+    let (pulls, is_sure) = without_what_is_too_much(pulls, rows, origins, is_sure);
+    (pulls, is_sure, TEN)
+}
+
+/// Rows with two names that can be one item.
+type Pair = (usize, usize);
+
+/// Puts the rows of a second together, with the names of these pairs taken for one.
+type Way<'a> = &'a dyn Fn(&[Pair]) -> InOrder;
+
+/// Two sources that had different names for a new item have each pull of it twice. Nobody knows which names are one item,
+/// but when there are ten pulls with some of them taken for one, and more without, they are.
+struct NewItems<'a> {
+    rows: &'a [OldRow],
+    origins: &'a [Origin],
+    /// The first row of each name.
+    names: Vec<usize>,
+    /// Ways to take names for one, those with fewer names first. The catalog has every name of the items it knows, so
+    /// here nobody knows either name.
+    of_new: Vec<Vec<Pair>>,
+    /// The same, also for an item that is known: a tool can have changed its name.
+    of_all: Vec<Vec<Pair>>,
+}
+
+impl<'a> NewItems<'a> {
+    fn among(rows: &'a [OldRow], origins: &'a [Origin]) -> Self {
+        let is_new = |at: usize| rows[at].is_new();
+        let mut names: Vec<usize> = Vec::new();
+        // Nearly always there is none.
+        let any = if (0..rows.len()).any(is_new) {
+            rows.len()
+        } else {
+            0
+        };
+        for at in 0..any {
+            let mut there = names.iter();
+            if !there.any(|name| rows[*name].is_one_item_with(&rows[at])) {
+                names.push(at);
+            }
+        }
+        let mut pairs: Vec<Pair> = Vec::new();
+        for (at, x) in names.iter().enumerate() {
+            let others = names[at + 1..].iter();
+            let alike = others.filter(|y| can_be_a_new_item(&rows[*x], &rows[**y]));
+            pairs.extend(alike.map(|y| (*x, *y)));
+        }
+        let new = pairs.iter().copied();
+        Self {
+            rows,
+            origins,
+            names,
+            of_new: together(
+                &new.filter(|(x, y)| is_new(*x) && is_new(*y))
+                    .collect::<Vec<_>>(),
+            ),
+            of_all: together(&pairs),
+        }
+    }
+
+    /// The fewest pulls there can have been.
+    fn fewest(&self, way: Way<'_>) -> usize {
+        let counts = self.of_new.iter().map(|pairs| way(pairs).0.len());
+        counts.min().unwrap_or(usize::MAX)
+    }
+
+    /// The ten pulls there were. `None` when no way leads to ten, or two ways to different ones.
+    fn ten(&self, way: Way<'_>) -> Option<InOrder> {
+        [&self.of_new, &self.of_all].into_iter().find_map(|ways| {
+            let tens = ways.iter().map(|pairs| (pairs.len(), way(pairs)));
+            let mut tens = tens.filter(|(_, (pulls, _))| pulls.len() == TEN);
+            let (names, ten) = tens.next()?;
+            let items = self.items_of(&ten.0);
+            Some(
+                tens.take_while(|(more, _)| *more == names)
+                    .all(|(_, (pulls, _))| self.items_of(&pulls) == items)
+                    .then_some(ten),
+            )
+        })?
+    }
+
+    fn items_of(&self, pulls: &[OnePull]) -> Vec<usize> {
         let item_of = |pull| {
-            let name = best_name(pull, rows, origins);
-            let is_it = |other: &usize| rows[*other].is_one_item_with(&rows[name]);
-            names.iter().position(is_it).unwrap_or(names.len())
+            let name = best_name(pull, self.rows, self.origins);
+            let is_it = |other: &usize| self.rows[*other].is_one_item_with(&self.rows[name]);
+            self.names.iter().position(is_it).unwrap_or(usize::MAX)
         };
         let mut all: Vec<usize> = pulls.iter().map(item_of).collect();
         all.sort_unstable();
         all
-    };
-    let mut found = try_with(&of_new);
-    if found.is_empty() {
-        found = try_with(&of_all);
     }
-    let first = found.pop()?;
-    let is_one_answer = found
-        .iter()
-        .all(|(other, _)| items_of(other) == items_of(&first.0));
-    is_one_answer.then_some(first)
 }
 
-/// Takes as few of the pairs together as make ten pulls, and returns all ways to do that.
-fn ten_with_pairs(
-    pairs: &[(usize, usize)],
-    put_together: impl Fn(&[(usize, usize)]) -> (Vec<OnePull>, bool),
-) -> Vec<(Vec<OnePull>, bool)> {
-    let mut sets = vec![Vec::new()];
+/// All ways to take some of the pairs together, each name in one of them at most, those with fewer pairs first.
+fn together(pairs: &[Pair]) -> Vec<Vec<Pair>> {
+    let mut all: Vec<Vec<Pair>> = Vec::new();
+    let mut from = vec![Vec::new()];
     for _ in 0..MOST_NEW_ITEMS {
         let mut more = Vec::new();
-        for set in &sets {
+        for set in &from {
             let has = |at: usize| set.iter().any(|(x, y)| *x == at || *y == at);
-            let is_next = |pair: &&(usize, usize)| set.last().is_none_or(|last| *pair > last);
+            let is_next = |pair: &&Pair| set.last().is_none_or(|last| *pair > last);
             for (x, y) in pairs.iter().filter(is_next) {
                 if !has(*x) && !has(*y) {
                     more.push([set.as_slice(), &[(*x, *y)]].concat());
                 }
             }
         }
-        if more.len() > MOST_TO_TRY {
-            return Vec::new();
+        if all.len() + more.len() > MOST_TO_TRY {
+            break;
         }
-        let found = more.iter().map(|set| put_together(set));
-        let found: Vec<_> = found.filter(|(pulls, _)| pulls.len() == TEN).collect();
-        if !found.is_empty() {
-            return found;
-        }
-        sets = more;
+        all.extend(more.iter().cloned());
+        from = more;
     }
-    Vec::new()
+    all
 }
 
 /// The row of a pull that says which item it is: one with an item somebody knows, and of those the one with the best id.
 fn best_name(pull: &OnePull, rows: &[OldRow], origins: &[Origin]) -> usize {
     let order = |at: &usize| {
         let id = &rows[*at].pull.id;
-        let is_new = rows[*at].item.item_id.is_empty();
+        let is_new = rows[*at].is_new();
         (is_new, origins[*at], Reverse(id.len()), id.clone())
     };
     pull.iter().copied().min_by_key(order).unwrap_or_default()
 }
 
-/// The pulls that the rows of a second are, in their order, and whether that is sure. `one_item` are rows with two names
-/// that are taken for one item.
+/// The pulls that the rows of a second are. `one_item` are rows with two names that are taken for one item. When there are
+/// more than `most` in the order of the ids, the order does not count.
 fn put_together(
     rows: &[OldRow],
     origins: &[Origin],
     joined: Joined,
-    one_item: &[(usize, usize)],
-) -> (Vec<OnePull>, bool) {
+    one_item: &[Pair],
+    most: usize,
+) -> InOrder {
     let row = |at: usize| (&rows[at], origins[at]);
     let can_be_one = |x: usize, y: usize| {
         let is = |at: usize, name: usize| rows[at].is_one_item_with(&rows[name]);
@@ -448,7 +528,7 @@ fn put_together(
         pulls
     };
     let join = |a: &[OnePull], b: &[OnePull], in_order: bool| {
-        second::in_common((a.len(), b.len()), in_order, TEN, |x, y| {
+        second::in_common((a.len(), b.len()), in_order, most, |x, y| {
             let mut pairs = a[x].iter().flat_map(|x| b[y].iter().map(move |y| (*x, *y)));
             pairs
                 .all(|(x, y)| can_be_one(x, y))
@@ -481,17 +561,13 @@ fn put_together(
 }
 
 /// A second holds one pull or ten. When there are fewer than ten, `missing` ones are in no source, and two rows that were
-/// taken for one pull can be two of an item that was there more often: each source then lacks another one. So each item
-/// stays as often as it can have been there.
-fn with_all_that_can_be_missing(
-    pulls: Vec<OnePull>,
-    rows: &[OldRow],
-    missing: usize,
-) -> Vec<OnePull> {
+/// taken for one pull can be two of an item that was there more often: each source then lacks another one. Takes these
+/// rows out of the pulls, as many of each item as can have been there.
+fn that_can_be_missing(pulls: &mut [OnePull], rows: &[OldRow], missing: usize) -> Vec<usize> {
     // How many more each item has got, by one of its rows.
     let mut more: Vec<(usize, usize)> = Vec::new();
-    let mut all = Vec::with_capacity(pulls.len());
-    for mut pull in pulls {
+    let mut out = Vec::new();
+    for pull in pulls {
         let item = pull[0];
         let is_it = |(other, _): &(usize, usize)| rows[*other].is_one_item_with(&rows[item]);
         let at = more.iter().position(is_it).unwrap_or_else(|| {
@@ -500,11 +576,9 @@ fn with_all_that_can_be_missing(
         });
         let count = (pull.len() - 1).min(missing - more[at].1);
         more[at].1 += count;
-        let others = pull.split_off(pull.len() - count);
-        all.push(pull);
-        all.extend(others.into_iter().map(|row| vec![row]));
+        out.extend(pull.split_off(pull.len() - count));
     }
-    all
+    out
 }
 
 /// Nobody can make more than ten pulls in a second. So more rows are copies, also those that are alike in everything, when
@@ -670,14 +744,15 @@ fn drop_the_numbers_of_two_names(rows: &mut [OldRow]) {
     }
 }
 
-/// Keeps the row of each pull with the id that is worth most, and gives it the id that keeps the order.
+/// Keeps the row of each pull with the id that is worth most, and gives it the id that keeps the order. The doubts come
+/// behind them.
 fn with_ids(
     owner: Owner<'_>,
     second: (&str, &str),
     rows: Vec<OldRow>,
     origins: &[Origin],
-    mut pulls: Vec<OnePull>,
-    is_sure: bool,
+    (mut pulls, is_sure): InOrder,
+    doubts: Vec<(OldRow, String, Origin)>,
 ) -> Vec<OldRow> {
     let mut rows = rows;
     for pull in &mut pulls {
@@ -709,8 +784,9 @@ fn with_ids(
             Some((row, id, origins[at]))
         })
         .collect();
-    second::with_ids(owner, second, kept, is_sure)
-        .into_iter()
+    let mut all = second::with_ids(owner, second, kept, is_sure);
+    second::add_doubts(owner, second, &mut all, doubts.into_iter());
+    all.into_iter()
         .map(|(mut row, id)| {
             row.pull.id = id;
             row

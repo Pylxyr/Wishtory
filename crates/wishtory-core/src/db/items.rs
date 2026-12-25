@@ -1,8 +1,8 @@
 //! The `items` table: what each saved item is, once.
 
 use super::{
-    second::order_by_ids,
-    stored::{self, Placed, Stored},
+    second::{self, TEN},
+    stored::{self, Placed, Source, Stored, Written},
 };
 use crate::{
     error::AppError,
@@ -144,14 +144,38 @@ struct SavedItem {
     better: Option<Item>,
 }
 
-/// Of the rows of one second and pool that all turned out to be the same item, those that are another row under
-/// another name: `true` for each of them. Every row stands for one copy of each name at most, so as many stay as the
-/// name with the most of them has.
+/// Whether a row is another one of its second once more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Twice {
+    No,
+    /// See [`Stored::maybe_twice`].
+    Maybe,
+    Yes,
+}
+
+/// Of the rows of one second and pool that all turned out to be the same item, which are another row under another
+/// name. Every row stands for one copy of each name at most, so as many stay as the name with the most of them has.
 ///
 /// The items are the ones the rows had while nobody knew that. Rows whose items were matched even then are two pulls.
-pub fn copies_under_another_name(rows: &[(Origin, &str, &Item)]) -> Vec<bool> {
+///
+/// `others` is how many pulls of other items the second has. It holds one pull or ten. So when fewer than ten would stay,
+/// each source can have lost another one of the item, and only what is beyond ten is a copy for certain.
+pub fn copies_under_another_name(rows: &[(Origin, &str, &Item)], others: usize) -> Vec<Twice> {
     let copies = copies_among(rows, |a, b| !same_item(a, b));
-    copies.iter().map(Option::is_some).collect()
+    let all = rows.len() + others;
+    let mut certain = copies.iter().flatten().count();
+    if second::missing(all - certain) > 0 {
+        certain = all.saturating_sub(TEN);
+    }
+    let of = |copy: Option<usize>| match copy {
+        None => Twice::No,
+        Some(_) if certain > 0 => {
+            certain -= 1;
+            Twice::Yes
+        }
+        Some(_) => Twice::Maybe,
+    };
+    copies.into_iter().map(of).collect()
 }
 
 /// Of the rows of one second, pool and item, with the id of each and what its source called it, those that are the pull
@@ -219,8 +243,8 @@ fn settle(
             }
         }
         for (second, _) in seconds.into_iter().filter(|(_, count)| *count > 1) {
-            let gone = keep_once(tx, (game, &second), &names, table)?;
-            if gone > 0 {
+            let (gone, has_changed) = keep_once(tx, (game, &second), &names, table)?;
+            if has_changed {
                 changed.insert(second.0);
             }
             copies += gone;
@@ -249,12 +273,13 @@ fn seconds_with(
 }
 
 /// Removes the second copies of an item from one second; `names` are the saved items that turned out to be this one.
+/// Returns how many went, and whether anything changed.
 fn keep_once(
     tx: &Transaction<'_>,
     (game, (account, time, pool)): (Game, &Second),
     names: &[&SavedItem],
     table: &mut ItemTable,
-) -> Result<usize, AppError> {
+) -> Result<(usize, bool), AppError> {
     let (uid, zone): (String, i32) = tx.query_row(
         "SELECT uid, timezone FROM accounts WHERE id = ?1",
         [account],
@@ -269,38 +294,52 @@ fn keep_once(
     let mut before = stored::of_second(tx, *account, time)?;
     before.retain(|row| shared_wish_type(game.as_str(), &row.wish_type) == pool);
     let origins: Vec<Origin> = before.iter().map(|row| row.origin(&form)).collect();
-    let of_the_item: Vec<usize> = (0..before.len())
+    let mut rows: Vec<Placed> = before
+        .iter()
+        .cloned()
+        .zip(&origins)
+        .map(|(row, origin)| Placed {
+            row,
+            origin: *origin,
+        })
+        .collect();
+    let (_, is_sure) = stored::order_of(&rows);
+    let pulls = rows.iter().filter(|placed| !placed.row.maybe_twice).count();
+    let of_the_item: Vec<usize> = (0..rows.len())
         .filter(|at| names.iter().any(|name| name.row == before[*at].item_row))
+        .filter(|at| !before[*at].maybe_twice)
         .collect();
     let compared: Vec<_> = of_the_item
         .iter()
         .map(|at| (origins[*at], before[*at].id.as_str(), &before[*at].item))
         .collect();
-    let gone: Vec<usize> = of_the_item
+    // Where the game has told everything there are no others.
+    let is_complete = before.iter().any(|row| row.source == Source::CompleteList);
+    let others = if is_complete {
+        TEN
+    } else {
+        pulls - of_the_item.len()
+    };
+    let mut gone = Vec::new();
+    for (at, twice) in of_the_item
         .iter()
-        .zip(copies_under_another_name(&compared))
-        .filter_map(|(at, is_copy)| is_copy.then_some(*at))
-        .collect();
-    if gone.is_empty() {
-        return Ok(0);
+        .zip(copies_under_another_name(&compared, others))
+    {
+        match twice {
+            Twice::No => {}
+            Twice::Maybe => rows[*at].row.maybe_twice = true,
+            Twice::Yes => gone.push(*at),
+        }
     }
-    let ids: Vec<(&str, Origin)> = before
-        .iter()
-        .zip(&origins)
-        .map(|(row, origin)| (row.id.as_str(), *origin))
-        .collect();
-    let (_, is_sure) = order_by_ids(&ids);
-    let rows = (0..before.len())
-        .filter(|at| !gone.contains(at))
-        .map(|at| {
-            let (row, origin) = (before[at].clone(), origins[at]);
-            (Placed { row, origin }, ())
-        })
-        .collect();
-    let mut after: Vec<Stored> = stored::numbered(owner, (time, pool), rows, is_sure)
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !gone.contains(at))
+        .map(|(_, placed)| (placed, ()));
+    let mut after: Vec<Stored> = stored::numbered(owner, (time, pool), rows.collect(), is_sure)
         .into_iter()
         .map(|(row, ())| row)
         .collect();
-    stored::replace(tx, *account, &before, &mut after, (table, game))?;
-    Ok(gone.len())
+    let written = stored::replace(tx, *account, &before, &mut after, (table, game))?;
+    Ok((gone.len(), written != Written::Nothing))
 }

@@ -389,19 +389,30 @@ fn two_names_with_a_number_nobody_can_check_are_one_pull_once_the_catalog_knows_
         pull
     };
     // Two of it in one ten-pull, from a tool in English and from the game in Japanese.
-    let real = ["1704391560000000109", "1704391560000000209"];
-    let rows = [
-        new_item("7", "Brand New"),
-        new_item("8", "Brand New"),
-        new_item(real[0], "新しい"),
-        new_item(real[1], "新しい"),
-    ];
+    let real = |at: usize| format!("17043915600000{:05}", at * 100 + 9);
+    let of_the_game = (1..=10).map(|at| match at {
+        1 | 2 => new_item(&real(at), "新しい"),
+        _ => paimon(&real(at), "Raven Bow"),
+    });
+    let of_the_tool = [new_item("7", "Brand New"), new_item("8", "Brand New")];
+    let rows: Vec<Pull> = of_the_game.chain(of_the_tool.clone()).collect();
+    let knows_both = with_a_new_hero(&["Brand New", "新しい"]);
+    // With one more of another name, no two names alone make it ten.
+    let one_more = paimon("9", "Slingshot");
+    old_file(&folder, 5, &[rows.clone(), vec![one_more]].concat());
+    let db = folder.open();
+    assert_eq!(ids(&db, "hk4e", UID).len(), 13, "nobody can tell yet");
+    db.use_catalog(knows_both.clone()).unwrap();
+    assert_eq!(ids(&db, "hk4e", UID).len(), 11);
+
+    // Ten pulls of which each source has lost one of the new item: they are ten, whatever its names.
+    let folder = Folder::new("upgrade-two-names-in-ten");
+    let rows = [&rows[1..10], &of_the_tool[..1]].concat();
     old_file(&folder, 5, &rows);
     let db = folder.open();
-    assert_eq!(ids(&db, "hk4e", UID).len(), 4, "nobody can tell yet");
-    db.use_catalog(with_a_new_hero(&["Brand New", "新しい"]))
-        .unwrap();
-    assert_eq!(ids(&db, "hk4e", UID), real);
+    assert_eq!(ids(&db, "hk4e", UID).len(), 10);
+    db.use_catalog(knows_both).unwrap();
+    assert_eq!(ids(&db, "hk4e", UID).len(), 10);
 }
 
 #[test]
@@ -591,6 +602,82 @@ fn a_new_item_with_two_names_pushes_no_known_one_out_of_a_ten_pull() {
     let (left, copies) = upgraded("upgrade-new-in-ten-rounded", 5, &rows);
     assert_eq!((left.len(), copies), (10, 8), "{left:?}");
     assert_eq!(how_often(&left)["Bloodtainted Greatsword"], 3, "{left:?}");
+}
+
+#[test]
+fn a_new_item_with_two_names_hides_no_pull_that_another_place_shows() {
+    // Two slingshots were made, and each tool has lost one of them. In the order of both lists they are two. The other
+    // way to come to ten is one slingshot out of its place, and a new item more.
+    let chinese = [
+        ("2", "新英雄"),
+        ("3", "Kühle Klinge"),
+        ("4", "Kühle Klinge"),
+        ("5", "アンバー"),
+        ("6", "彈弓"),
+        ("7", "新英雄"),
+        ("8", "Kühle Klinge"),
+        ("9", "沐浴龍血的劍"),
+        ("10", "鴉羽弓"),
+    ];
+    let english = [
+        ("1704394800000060928", "Slingshot"),
+        ("1704394800000061440", "Cool Steel"),
+        ("1704394800000061696", "Cool Steel"),
+        ("1704394800000061952", "Amber"),
+        ("1704394800000062208", "Brand New Hero"),
+        ("1704394800000062464", "Cool Steel"),
+    ];
+    // Both can have a number for the new item too, which the catalog does not know either.
+    let with_numbers = |rows: &[(&str, &str)]| -> Vec<Pull> {
+        let mut rows = rows_of(rows);
+        for row in &mut rows {
+            if ["新英雄", "Brand New Hero"].contains(&row.name.as_str()) {
+                row.item_id = "10009998".into();
+            }
+        }
+        rows
+    };
+    let rows = [with_numbers(&chinese), with_numbers(&english)].concat();
+    let (left, copies) = upgraded("upgrade-new-with-number", 5, &rows);
+    assert_eq!((left.len(), copies), (10, 5), "{left:?}");
+    assert_eq!(how_often(&left)["Slingshot"], 2, "{left:?}");
+    let rows = [rows_of(&chinese), rows_of(&english)].concat();
+    let (left, copies) = upgraded("upgrade-new-in-order", 5, &rows);
+    assert_eq!((left.len(), copies), (10, 5), "{left:?}");
+    assert_eq!(how_often(&left)["Slingshot"], 2, "{left:?}");
+}
+
+#[test]
+fn a_new_item_with_two_names_can_hide_that_a_pull_is_missing() {
+    // The game's list of ten pulls, of which a tool's row took the id of the last one: it was another item. With the
+    // two names of the new item there seem to be ten.
+    let game = [
+        ("1704394800000063068", "Diluc"),
+        ("1704394800000063168", "Brand New Hero"),
+        ("1704394800000063268", "Slingshot"),
+        ("1704394800000063468", "Raven Bow"),
+        ("1704394800000063668", "Bloodtainted Greatsword"),
+        ("1704394800000063968", "Raven Bow"),
+        ("1704394800000064368", "Slingshot"),
+        ("1704394800000064468", "Amber"),
+        ("1704394800000064668", "Raven Bow"),
+    ];
+    let tool = [
+        ("1704394800000062976", "다이루크"),
+        ("1704394800000063232", "新英雄"),
+        ("1704394800000063488", "Arco de Cuervo"),
+        ("1704394800000063744", "Gran Espada Sangrienta"),
+        ("1704394800000064000", "Arco de Cuervo"),
+        ("1704394800000064256", "Tirachinas"),
+        ("1704394800000064512", "Эмбер"),
+        ("1704394800000064768", "Arco de Cuervo"),
+    ];
+    let rows = [rows_of(&game), rows_of(&tool)].concat();
+    let (left, copies) = upgraded("upgrade-new-and-one-gone", 5, &rows);
+    let count = how_often(&left);
+    // The two bows more that the tool has cannot both be missing, as one is all there is room for.
+    assert_eq!((count["Amber"], count["Raven Bow"]), (2, 4), "{left:?}");
+    assert_eq!((left.len(), copies), (15, 2), "{left:?}");
 }
 
 #[test]

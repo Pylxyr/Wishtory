@@ -114,16 +114,22 @@ impl ImportSummary {
         );
         if saved.maybe_twice > 0 {
             self.warnings.push(format!(
-                "{} of UID {uid} may be saved twice: for some seconds there are more pulls than one ten-pull has, or the same item more than once, and nothing shows which are copies. All of them were kept.",
+                "{} of UID {uid} may be saved twice: for some seconds there are more pulls than one ten-pull has, and nothing shows which are copies. All of them were kept.",
                 pulls(saved.maybe_twice)
+            ));
+        }
+        if saved.doubts > 0 {
+            self.warnings.push(format!(
+                "{} of UID {uid} may be a pull that is saved already: no source has the whole ten-pull, so nothing shows it. They are kept and marked in the history, and count in no number until a source has all ten.",
+                pulls(saved.doubts)
             ));
         }
     }
 }
 
 /// Whether a list has its newest pulls first, by which way most of its times go; `None` when nothing in it shows that.
-/// Takes the wish and the time of each pull. The first and the last time of the list do not tell, because some tools write one wish after the other. Where
-/// the wishes alone say nothing, the two wishes of one pool do together.
+/// Takes the wish and the time of each pull. The first and the last time of the list do not tell, because some tools
+/// write one wish after the other. Where the wishes alone say nothing, the two wishes of one pool do together.
 fn is_newest_first<'a>(
     game: Game,
     pulls: impl Iterator<Item = (&'a str, &'a str)>,

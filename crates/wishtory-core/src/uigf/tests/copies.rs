@@ -2,7 +2,7 @@
 //! copy: a pull that is there twice can be put right later, a lost one cannot.
 
 use super::{
-    files::{SECOND, UID, file_of, from_the_game, names, paimon, row, that_knows_the_hero},
+    files::{SECOND, UID, doubts, file_of, from_the_game, names, paimon, row, that_knows_the_hero},
     *,
 };
 use crate::db::{AccountPulls, Download, SyncMarks};
@@ -238,13 +238,25 @@ fn ids_of_a_uid_that_ends_in_zeros_are_believed() {
 
 #[test]
 fn a_file_that_knows_the_place_of_a_pull_puts_it_there() {
-    let items = ["Raven Bow", "Jean", "Cool Steel", "Slingshot"];
-    let of_paimon = paimon(&["raven_bow", "jean", "cool_steel", "slingshot"]);
-    let with_a_hole = [
-        row("1704394800000000301", "Raven Bow", 3, SECOND),
-        row("1704394800000000303", "Cool Steel", 3, SECOND),
-        row("1704394800000000304", "Slingshot", 3, SECOND),
+    let items = [
+        "Raven Bow",
+        "Jean",
+        "Cool Steel",
+        "Slingshot",
+        "Magic Guide",
+        "Black Tassel",
+        "Emerald Orb",
+        "Debate Club",
+        "Skyrider Sword",
+        "Harbinger of Dawn",
     ];
+    let keys = items.map(|name| name.to_lowercase().replace(' ', "_"));
+    let of_paimon = paimon(&keys.each_ref().map(String::as_str));
+    let mut with_a_hole: Vec<Value> = (301..)
+        .zip(items)
+        .map(|(n, name)| row(&format!("1704394800000000{n}"), name, 3, SECOND))
+        .collect();
+    with_a_hole.remove(1);
     // Whichever comes first.
     let db = temp_db("place-first");
     import(&db, &of_paimon).unwrap();
@@ -264,12 +276,14 @@ fn a_file_that_knows_the_place_of_a_pull_puts_it_there() {
         file_of("other", UID, &rows.collect())
     };
     let oldest_first = of_a_tool(&items);
-    let newest_first = of_a_tool(&["Slingshot", "Cool Steel", "Jean", "Raven Bow"]);
+    let mut backwards = items;
+    backwards.reverse();
+    let newest_first = of_a_tool(&backwards);
     for whole in [&of_paimon, &oldest_first, &newest_first] {
         let db = temp_db("place-later");
         give(&db, &with_a_hole);
         give(&db, &[row("", "Jean", 5, SECOND)]);
-        assert_eq!(names(&db, UID).len(), 4);
+        assert_eq!(names(&db, UID).len(), 10);
         assert_eq!(import(&db, whole).unwrap().added, 0);
         assert_eq!(names(&db, UID), items);
     }
@@ -335,8 +349,9 @@ fn a_list_that_ends_inside_a_ten_pull_removes_none_of_it() {
 #[test]
 fn two_tools_that_count_from_one_keep_a_new_item_in_its_place() {
     let file = |hero: &str| -> Vec<Value> {
-        let items = ["Slingshot", "Slingshot", hero].into_iter().zip(1..);
-        items
+        let mut items = ["Slingshot"; 10];
+        items[2] = hero;
+        (items.into_iter().zip(1..))
             .map(|(name, n)| row(&n.to_string(), name, 3, SECOND))
             .collect()
     };
@@ -346,7 +361,8 @@ fn two_tools_that_count_from_one_keep_a_new_item_in_its_place() {
     // A third one has other numbers, and one that names both.
     give(&db, &file("새로운 영웅"));
     db.use_catalog(that_knows_the_hero()).unwrap();
-    let expected = ["Slingshot", "Slingshot", "Brand New Hero"];
+    let mut expected = ["Slingshot"; 10];
+    expected[2] = "Brand New Hero";
     assert_eq!(names(&db, UID), expected);
 }
 
@@ -437,4 +453,258 @@ fn our_own_file_says_which_ids_only_look_rounded() {
         &[row("1704394800000064512", "Cool Steel", 3, SECOND)],
     );
     assert_eq!(ids(&there), [real]);
+}
+
+/// The ten-pull above with the places that a source has of it.
+fn part_of_ten(places: &[usize], ids: impl Iterator<Item = String>) -> Vec<Value> {
+    let rows = ten(ids).into_iter().enumerate();
+    rows.filter_map(|(at, row)| places.contains(&at).then_some(row))
+        .collect()
+}
+
+/// Two sources that both lack pulls of the ten above: the first has the first bow and the first sword, the second
+/// another bow and another sword. Five pulls are saved for certain, and two rows that can be another one or not.
+fn with_two_holes(name: &str) -> (TempDb, [Vec<Value>; 2]) {
+    let db = temp_db(name);
+    let one = part_of_ten(&[0, 2, 3, 7], of_the_game(101, 1));
+    let two = part_of_ten(&[1, 4, 6], without_ids());
+    give(&db, &one);
+    let summary = give(&db, &two);
+    assert_eq!((summary.added, summary.skipped), (1, 0));
+    let said = &summary.warnings[0];
+    assert!(said.starts_with("2 pulls of UID"), "{said}");
+    assert!(said.contains("no source has the whole ten-pull"), "{said}");
+    (db, [one, two])
+}
+
+#[test]
+fn two_sources_with_a_hole_each_keep_what_can_be_two_pulls() {
+    let (db, files) = with_two_holes("two-holes");
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (7, 2));
+    // Neither file read again adds one, and our own file carries which ones they are.
+    let before = ids(&db);
+    for file in &files {
+        let again = give(&db, file);
+        assert_eq!((again.added, doubts(&db)), (0, 2));
+        assert_eq!(ids(&db), before);
+    }
+    let (ours, _) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+    let there = temp_db("two-holes-elsewhere");
+    for added in [5, 0] {
+        assert_eq!(import(&there, &ours).unwrap().added, added);
+        assert_eq!((names(&there, UID).len(), doubts(&there)), (7, 2));
+    }
+    assert_eq!(import(&db, &ours).unwrap().added, 0);
+    assert_eq!(ids(&db), before);
+}
+
+#[test]
+fn whoever_has_the_whole_ten_pull_says_what_was_there_twice() {
+    // A file with every pull, whatever its ids are.
+    let whole = [
+        ten(without_ids()),
+        ten((1..).map(|n: i64| n.to_string())),
+        ten(of_the_game(101, 1)),
+    ];
+    for whole in whole {
+        let (db, _) = with_two_holes("whole-ten");
+        give(&db, &whole);
+        assert_eq!(names(&db, UID), TEN);
+        assert_eq!(doubts(&db), 0);
+    }
+    // And the game.
+    let (db, _) = with_two_holes("whole-ten-of-the-game");
+    let ids: Vec<String> = of_the_game(101, 1).take(10).collect();
+    let mut list: Vec<_> = (ids.iter().zip(TEN))
+        .map(|(id, name)| (id.as_str(), name, SECOND))
+        .collect();
+    list.push(("1704481200000000300", "Jean", "2024-01-06 03:04:05"));
+    from_the_server(&db, &list);
+    assert_eq!(names(&db, UID)[..10], TEN);
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 0));
+}
+
+#[test]
+fn a_pull_that_may_be_there_twice_becomes_one_when_a_source_has_more_of_it() {
+    let (db, _) = with_two_holes("three-holes");
+    // A third source with a hole that has two bows, but nothing on the swords.
+    let third = part_of_ten(&[0, 1, 3, 8, 9], without_ids());
+    let summary = give(&db, &third);
+    // The second slingshot, the last pull, and the bow that counts from now on.
+    assert_eq!(summary.added, 3);
+    let (saved, notes) = (
+        db.pulls_for("hk4e", UID).unwrap(),
+        db.notes_for(Game::Hk4e, UID).unwrap(),
+    );
+    let sure = saved.iter().filter(|pull| {
+        pull.name == "Raven Bow" && !notes.get(&pull.id).is_some_and(|note| note.maybe_twice)
+    });
+    assert_eq!(sure.count(), 2);
+}
+
+#[test]
+fn of_two_items_in_another_order_nobody_knows_which_is_there_twice() {
+    // One source has the slingshot before the bow, the other one behind it. So one of the two was pulled twice.
+    let db = temp_db("crossed");
+    give(&db, &part_of_ten(&[3, 5], of_the_game(101, 1)));
+    let mut other = part_of_ten(&[5, 8], without_ids());
+    // Its times show that it has the oldest pull first.
+    other.push(row("", "Jean", 5, "2024-01-06 03:04:05"));
+    for _ in 0..2 {
+        give(&db, &other);
+        let mut left = names(&db, UID);
+        left.sort_unstable();
+        let both = ["Jean", "Raven Bow", "Raven Bow", "Slingshot", "Slingshot"];
+        assert_eq!(
+            (left.as_slice(), doubts(&db)),
+            (both.map(String::from).as_slice(), 2)
+        );
+    }
+    // The whole ten-pull says how often each is there.
+    give(&db, &ten(of_the_game(101, 1)));
+    assert_eq!(names(&db, UID)[..10], TEN);
+    assert_eq!((names(&db, UID).len(), doubts(&db)), (11, 0));
+}
+
+#[test]
+fn a_rounded_id_that_two_rows_have_does_not_make_a_second_pull_of_them() {
+    // The file has its one pull twice, and nothing says whether it is one.
+    let db = temp_db("doubled-and-rounded");
+    give(&db, &[row("1704394800000000415", "Raven Bow", 3, SECOND)]);
+    let twice = vec![row("1704394800000000512", "Raven Bow", 3, SECOND); 2];
+    for _ in 0..2 {
+        assert_eq!(give(&db, &twice).added, 0);
+        assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
+    }
+}
+
+#[test]
+fn a_ten_pull_that_two_sources_complete_has_no_order_until_one_has_it_whole() {
+    let db = temp_db("completed-by-two");
+    let is_in_place = |db: &Db| {
+        let pulls = db.load(Game::Hk4e, UID).unwrap().unwrap().pulls;
+        assert_eq!(pulls.len(), 10);
+        let count = pulls.iter().filter(|pull| pull.is_in_place).count();
+        assert!(count == 0 || count == 10, "{count}");
+        count == 10
+    };
+    give(&db, &part_of_ten(&[0, 2, 4, 6, 8], of_the_game(101, 1)));
+    give(&db, &part_of_ten(&[1, 3, 5, 7, 9], without_ids()));
+    assert!(!is_in_place(&db));
+    give(&db, &ten(of_the_game(101, 1)));
+    assert!(is_in_place(&db));
+    assert_eq!(names(&db, UID), TEN);
+}
+
+#[test]
+fn the_place_of_a_pull_between_equal_ones_is_not_known() {
+    // The first source lacks the two at the fourth place, the second one of the three bows behind them. Which one that
+    // was decides between which of the bows of the first source the two belong.
+    let db = temp_db("between-equals");
+    let list = |names: &[&str]| -> Vec<Value> {
+        let at_the_time = names
+            .iter()
+            .map(|name| row("", name, rank_of(name), SECOND));
+        // Its times show that it has the oldest pull first.
+        let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+        at_the_time.chain([later]).collect()
+    };
+    let start = ["Slingshot", "Cool Steel", "Jean"];
+    let bows = [
+        "Raven Bow",
+        "Raven Bow",
+        "Raven Bow",
+        "Magic Guide",
+        "Slingshot",
+    ];
+    give(&db, &list(&[&start[..], &bows].concat()));
+    give(
+        &db,
+        &list(&[&start[..], &["Diona", "Diona"], &bows[1..]].concat()),
+    );
+    let pulls = db.load(Game::Hk4e, UID).unwrap().unwrap().pulls;
+    assert_eq!(pulls.len(), 11);
+    assert!(pulls[..10].iter().all(|pull| !pull.is_in_place));
+}
+
+#[test]
+fn a_new_item_is_found_in_its_place_when_the_pull_before_it_is_missing() {
+    // Between equal bows. The second source has the new hero by another name and lacks the bow before it.
+    let db = temp_db("new-item-in-its-place");
+    let list = |names: &[&str]| -> Vec<Value> {
+        let at_the_time = names
+            .iter()
+            .map(|name| row("", name, rank_of(name), SECOND));
+        let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+        at_the_time.chain([later]).collect()
+    };
+    let mut ten = ["Raven Bow"; 10];
+    (ten[4], ten[6], ten[8]) = ("Slingshot", "Brand New Hero", "Cool Steel");
+    give(&db, &list(&ten));
+    let mut other = ten.to_vec();
+    other[6] = "新しい英雄";
+    other.remove(5);
+    assert_eq!(give(&db, &list(&other)).added, 0);
+    assert_eq!(names(&db, UID)[..10], ten);
+}
+
+#[test]
+fn a_name_nobody_knows_makes_no_other_pull_a_copy() {
+    // The new name can be a known weapon in another language as well as a new one. Whatever it is taken for, all ten of
+    // the first source are pulls.
+    let list = |names: &[&str]| -> Vec<Value> {
+        let at_the_time = names.iter().map(|name| row("", name, 3, SECOND));
+        let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+        at_the_time.chain([later]).collect()
+    };
+    let mut ten = ["Raven Bow"; 10];
+    (ten[2], ten[4], ten[6]) = ("Brand New Sword", "Slingshot", "Other New Sword");
+    for lacks in 0..10 {
+        let db = temp_db("name-nobody-knows");
+        give(&db, &list(&ten));
+        let mut other = ten.to_vec();
+        (other[2], other[6]) = ("新しい剣", "別の剣");
+        other.remove(lacks);
+        give(&db, &list(&other));
+        let saved = names(&db, UID);
+        for name in [
+            "Raven Bow",
+            "Brand New Sword",
+            "Slingshot",
+            "Other New Sword",
+        ] {
+            let count =
+                |names: &mut dyn Iterator<Item = &str>| names.filter(|n| *n == name).count();
+            let (had, has) = (
+                count(&mut ten.into_iter()),
+                count(&mut saved.iter().map(String::as_str)),
+            );
+            assert!(
+                has >= had,
+                "without {lacks}: {name} {has} of {had} in {saved:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_names_that_can_be_one_item_give_up_no_pull() {
+    // Both sources lack a bow, and each has the new item by a name of its own. Taken for two items, everything that
+    // both have makes a whole ten-pull, with one bow less than there was.
+    let db = temp_db("two-names-one-item");
+    let list = |name: &str, lacks: usize| -> Vec<Value> {
+        let mut ten = ["Raven Bow"; 10].to_vec();
+        ten[3] = name;
+        ten.remove(lacks);
+        let at_the_time = ten.iter().map(|name| row("", name, 3, SECOND));
+        let later = row("", "Jean", 5, "2024-01-06 03:04:05");
+        at_the_time.chain([later]).collect()
+    };
+    give(&db, &list("Brand New Sword", 7));
+    give(&db, &list("新しい剣", 1));
+    let bows = names(&db, UID)
+        .iter()
+        .filter(|name| *name == "Raven Bow")
+        .count();
+    assert_eq!(bows, 9);
 }

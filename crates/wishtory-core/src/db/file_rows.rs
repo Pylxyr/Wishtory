@@ -80,8 +80,8 @@ struct Reader<'a> {
     seconds: BTreeMap<Second<'a>, Vec<usize>>,
     /// Seconds whose order got lost when copies went.
     out_of_order: HashSet<Second<'a>>,
-    /// Those that may have copies, but nothing proves it.
-    maybe_twice: HashSet<Second<'a>>,
+    /// The rows that may be another pull of their second once more, as our own file says or as they look.
+    doubts: BTreeMap<Second<'a>, Vec<usize>>,
     done: FileRows,
 }
 
@@ -104,6 +104,7 @@ impl<'a> Reader<'a> {
         let mut done = FileRows::default();
         let mut rows = Vec::with_capacity(from.account.pulls.len());
         let mut seconds: BTreeMap<Second<'_>, Vec<usize>> = BTreeMap::new();
+        let mut doubts: BTreeMap<Second<'_>, Vec<usize>> = BTreeMap::new();
         for (at, pull) in from.account.pulls.iter().enumerate() {
             let pool = shared_wish_type(game.as_str(), &pull.gacha_type);
             let second = seconds.entry((&pull.time, pool)).or_default();
@@ -111,7 +112,14 @@ impl<'a> Reader<'a> {
                 done.too_many += 1;
                 continue;
             }
-            second.push(rows.len());
+            if from.maybe_twice.contains(&at) {
+                doubts
+                    .entry((&pull.time, pool))
+                    .or_default()
+                    .push(rows.len());
+            } else {
+                second.push(rows.len());
+            }
             let rank_from = if from.worked_out.contains(&at) {
                 RankFrom::Counters
             } else {
@@ -135,7 +143,7 @@ impl<'a> Reader<'a> {
             rows,
             seconds,
             out_of_order: HashSet::new(),
-            maybe_twice: HashSet::new(),
+            doubts,
             done,
         }
     }
@@ -320,23 +328,44 @@ impl<'a> Reader<'a> {
     }
 
     /// More rows than anybody can make pulls in a second. And a second has one or ten, so when a few are left of it and
-    /// all of them are there twice, that may be one pull or two.
+    /// all of them are there twice, that may be one pull or two: one counts, and the other stays beside it.
     fn drop_what_is_too_much(&mut self) {
         let seconds: Vec<Second<'a>> = self.seconds.keys().copied().collect();
         for second in seconds {
             let rows = &self.seconds[&second];
             if rows.len() > TEN {
-                match self.the_ten_of(rows) {
-                    Some(kept) => self.keep(second, kept),
-                    None => {
-                        self.maybe_twice.insert(second);
-                    }
+                if let Some(kept) = self.the_ten_of(rows) {
+                    self.keep(second, kept);
                 }
             } else if rows.len() < TEN {
                 let groups = self.by_item(rows);
-                if groups.iter().map(Vec::len).fold(0, greatest_common_divisor) > 1 {
-                    self.maybe_twice.insert(second);
+                let times = groups.iter().map(Vec::len).fold(0, greatest_common_divisor);
+                let pulls = if times > 1 {
+                    self.one_of(rows, times)
+                } else {
+                    None
+                };
+                // Two ids of the game are two pulls.
+                let can_be_one = |same: &Vec<usize>| {
+                    let id = |at: &usize| (self.rows[*at].origin, self.rows[*at].id);
+                    let is_it = |(a, b)| pull_id::can_be_one_pull(id(a), id(b));
+                    let pairs = same.iter().enumerate();
+                    pairs
+                        .flat_map(|(at, a)| same[at + 1..].iter().map(move |b| (a, b)))
+                        .all(is_it)
+                };
+                let Some((pulls, is_in_order)) =
+                    pulls.filter(|(pulls, _)| pulls.iter().all(can_be_one))
+                else {
+                    continue;
+                };
+                if !is_in_order {
+                    self.out_of_order.insert(second);
                 }
+                let kept: Vec<usize> = pulls.iter().map(|same| self.best_of(same)).collect();
+                let others = rows.iter().copied().filter(|at| !kept.contains(at));
+                self.doubts.entry(second).or_default().extend(others);
+                self.seconds.insert(second, kept);
             }
         }
     }
@@ -577,10 +606,14 @@ impl<'a> Reader<'a> {
                 }
             }
             is_sure |= rows.len() == 1;
+            let doubts = self.doubts.remove(&(time, pool)).unwrap_or_default();
             let rows = Rows {
-                list: rows.iter().map(|at| self.placed(*at)).collect(),
+                list: rows
+                    .iter()
+                    .map(|at| self.placed(*at, false))
+                    .chain(doubts.iter().map(|at| self.placed(*at, true)))
+                    .collect(),
                 is_sure,
-                maybe_twice: self.maybe_twice.contains(&(time, pool)),
             };
             let second = (time.to_owned(), pool.to_owned());
             self.done.seconds.insert(second, rows);
@@ -588,7 +621,7 @@ impl<'a> Reader<'a> {
         self.done
     }
 
-    fn placed(&self, at: usize) -> Placed {
+    fn placed(&self, at: usize, maybe_twice: bool) -> Placed {
         let row = &self.rows[at];
         let pull = &self.from.account.pulls[row.at];
         let has_an_id = row.origin != Origin::None && pull_id::is_usable(row.id);
@@ -601,6 +634,7 @@ impl<'a> Reader<'a> {
                 gacha_id: pull.gacha_id.clone(),
                 source: Source::of_file(row.id, row.origin),
                 count: pull.count,
+                maybe_twice,
                 item_row: 0,
                 item: row.item.clone(),
             },

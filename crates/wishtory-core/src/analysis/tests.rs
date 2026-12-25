@@ -1,5 +1,5 @@
 use super::*;
-use crate::{catalog::Catalog, insights::PoolPity, models::Pull};
+use crate::{catalog::Catalog, db::SavedPull, insights::PoolPity, models::Pull};
 use std::sync::Arc;
 
 /// `id`, wish type, rank and item id; one pull a minute from 2024-01-01 on.
@@ -50,6 +50,28 @@ pub fn read_covered(game: Game, pulls: &[Pull], covered: &[(&str, &str, &str)]) 
             to: clock::parse(to).unwrap(),
         })
         .collect();
+    let data = GameData {
+        names: &names,
+        banners: &BannerSet::bundled(),
+        rules: &RuleSet::bundled(),
+    };
+    Analysis::new(account, data)
+}
+
+/// A history in which the pulls with the same number are of one second. `(number, rank, item id)`, on Genshin's
+/// character banner; `change` is what differs from the game's own complete list.
+fn of_seconds(rows: &[(usize, u8, &str)], change: impl Fn(usize, &mut SavedPull)) -> Analysis {
+    let pulls: Vec<Pull> = (rows.iter().enumerate())
+        .map(|(at, (second, rank, item))| Pull {
+            id: (at + 1).to_string(),
+            ..pull(Game::Hk4e, "301", *second, *rank, item)
+        })
+        .collect();
+    let names = Names::new(Arc::new(Catalog::bundled()));
+    let mut account = SavedAccount::of(&names, Game::Hk4e, 8, &pulls);
+    for (at, pull) in account.pulls.iter_mut().enumerate() {
+        change(at, pull);
+    }
     let data = GameData {
         names: &names,
         banners: &BannerSet::bundled(),
@@ -661,4 +683,144 @@ fn the_rules_and_the_banner_list_decide_not_the_code() {
         (placed.name.as_str(), &placed.featured[..]),
         ("Jean's Banner", &["Jean".to_string()][..])
     );
+}
+
+#[test]
+fn a_ten_pull_with_a_hole_says_that_pulls_are_missing() {
+    // A lost 50/50, four of a ten-pull, and a single pull.
+    let rows = [
+        (0, 5, JEAN),
+        (1, 3, "a"),
+        (1, 3, "b"),
+        (1, 4, "c"),
+        (1, 3, "d"),
+        (2, 3, "e"),
+    ];
+    let a = of_seconds(&rows, |_, pull| pull.is_complete = false);
+    let run = a.run(Pool::Character).unwrap();
+    // One of the six others can have been a 5★, and nobody knows where among the four they were.
+    assert_eq!((run.pity, run.at_least, run.incomplete), (1, true, true));
+    assert_eq!((run.four_pity, run.four_at_least), (1, true));
+    assert_eq!(run.guaranteed, None);
+    assert_eq!((a.pulls[3].pity, a.pulls[3].at_least), (Some(1), true));
+    // The game itself knows how many there were.
+    let a = of_seconds(&rows, |_, _| ());
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.pity, run.at_least, run.incomplete), (5, false, false));
+    assert_eq!(run.guaranteed, Some(true));
+}
+
+#[test]
+fn a_ten_pull_with_a_hole_at_the_very_beginning_is_no_empty_counter() {
+    let mut rows = vec![(0, 3, "a"); 4];
+    rows.push((1, 5, JEAN));
+    let a = of_seconds(&rows, |_, pull| pull.is_complete = false);
+    let five = a.run(Pool::Character).unwrap().fives[0];
+    assert_eq!((five.pity, five.whole), (1, false));
+}
+
+#[test]
+fn of_a_second_with_more_rows_than_pulls_ten_count() {
+    let with = |rank: u8, item: &'static str| {
+        let mut rows = vec![(0, 5, JEAN)];
+        rows.extend([(1, 3, "a"); 12]);
+        rows[3] = (1, rank, item);
+        rows.push((2, 3, "b"));
+        of_seconds(&rows, |_, pull| pull.is_complete = false)
+    };
+    let a = with(3, "a");
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.pity, run.at_least, run.incomplete), (11, false, false));
+    assert_eq!((run.guaranteed, run.total), (Some(true), 14));
+    // Which place a 4★ or a 5★ had is not known.
+    let a = with(4, "c");
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!(
+        (run.pity, run.at_least, run.guaranteed),
+        (11, false, Some(true))
+    );
+    assert_eq!((run.four_pity, run.four_at_least), (1, true));
+    assert_eq!((run.fours[0].pity, run.fours[0].whole), (2, false));
+    assert!(run.current_fours.is_empty());
+    let a = with(5, LIMITED);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.fives[1].pity, run.fives[1].whole), (1, false));
+    assert_eq!((run.pity, run.at_least), (1, true));
+}
+
+#[test]
+fn a_pull_that_may_be_there_twice_is_shown_and_not_counted() {
+    let rows = [
+        (0, 5, JEAN),
+        (1, 3, "a"),
+        (1, 5, LIMITED),
+        (1, 5, LIMITED),
+        (2, 3, "b"),
+    ];
+    let a = of_seconds(&rows, |at, pull| {
+        (pull.is_complete, pull.maybe_twice) = (false, at == 3);
+    });
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.total, run.fives.len()), (4, 2));
+    assert_eq!((a.pulls[3].pity, a.pulls[3].outcome), (None, None));
+    let table = a.history();
+    assert_eq!((table.id.len(), table.maybe_twice), (5, vec![1]));
+    let insights = a.insights(quiet_day());
+    assert_eq!((insights.total, insights.five_stars), (4, 2));
+    assert_eq!(insights.months[0].pulls, 4);
+    assert_eq!(insights.busiest_day.unwrap().pulls, 4);
+    let hero = insights
+        .collection
+        .iter()
+        .find(|have| have.item_id == LIMITED);
+    assert_eq!(hero.unwrap().count, 1);
+    assert_eq!(a.highlights(&["3", "4"].into()).len(), 1);
+    // One pull listed twice, or two of a ten-pull: then a 5★ can be among the others.
+    let rows = [(0, 5, JEAN), (1, 3, "a"), (1, 3, "a"), (2, 3, "b")];
+    let a = of_seconds(&rows, |at, pull| {
+        (pull.is_complete, pull.maybe_twice) = (false, at == 2);
+    });
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.total, run.pity, run.at_least), (3, 1, true));
+}
+
+#[test]
+fn a_ten_pull_in_an_unknown_order_says_only_what_holds_for_every_order() {
+    // A lost 50/50, three pulls, a ten-pull that two sources had in different orders, and two pulls.
+    let with = |second: &[(u8, &'static str)]| {
+        let mut rows = vec![(0, 5, JEAN), (1, 3, "a"), (2, 3, "a"), (3, 3, "a")];
+        rows.extend([(4, 3, "b"); 10]);
+        for (row, (rank, item)) in rows[7..].iter_mut().zip(second) {
+            *row = (4, *rank, *item);
+        }
+        rows.extend([(5, 3, "a"), (6, 3, "a")]);
+        of_seconds(&rows, |at, pull| {
+            pull.is_complete = false;
+            pull.is_in_place = !(4..14).contains(&at);
+        })
+    };
+    // Without a 5★ all ten count, wherever they were.
+    let a = with(&[(4, "c")]);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.pity, run.at_least, run.incomplete), (15, false, false));
+    assert_eq!((run.fours[0].pity, run.fours[0].whole), (5, false));
+    assert_eq!((run.four_pity, run.four_at_least), (2, true));
+    assert!(run.current_fours.is_empty(), "nobody knows its place");
+    // A 5★ was the first of them, or a later one. What it was is known all the same.
+    let a = with(&[(5, LIMITED), (4, "c")]);
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.fives[1].pity, run.fives[1].whole), (4, false));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, SURE]);
+    assert_eq!((run.pity, run.at_least, run.incomplete), (2, true, false));
+    assert_eq!(run.guaranteed, Some(false));
+    // Of two nobody knows which was the first.
+    let a = with(&[(5, LIMITED), (5, JEAN), (4, "c")]);
+    let run = a.run(Pool::Character).unwrap();
+    let two: Vec<_> = run.fives[1..].iter().map(|s| (s.pity, s.whole)).collect();
+    assert_eq!(two, [(1, false), (1, false)]);
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, NEVER, LOSS]);
+    assert_eq!((run.guaranteed, run.incomplete), (None, false));
+    // How many 5★ there were among how many pulls does not depend on the order.
+    let whole = run.longest_whole();
+    assert_eq!((whole.pulls, whole.fives), (15, 2));
 }

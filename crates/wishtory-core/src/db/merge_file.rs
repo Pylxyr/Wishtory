@@ -76,10 +76,7 @@ pub fn save_file(
     }
     merge.take_to_their_seconds(&mut seconds);
     let changed = merge.save(seconds)?;
-    let mut done = merge.done;
-    if !done.added.is_empty() {
-        done.maybe_twice = done.maybe_twice.max(from.maybe_twice);
-    }
+    let done = merge.done;
     if coverage::add_file(tx, account, from)? || changed {
         stored::raise_revision(tx, account)?;
     }
@@ -239,7 +236,6 @@ impl FileMerge<'_> {
             for row in &before {
                 self.taken.remove(&row.id);
             }
-            let maybe_twice = new.maybe_twice;
             let mut met = self
                 .meeting
                 .meet((&second.0, &second.1), saved, new, From::File, |id| {
@@ -251,12 +247,10 @@ impl FileMerge<'_> {
             let items = (&mut items, game);
             let written = stored::replace(self.tx, self.account, &before, &mut met.after, items)?;
             changed |= written != Written::Nothing;
-            // Beyond ten there are copies for certain, only not which rows. A whole ten-pull has none.
-            self.done.maybe_twice += match met.after.len() {
-                count if count > TEN => count - TEN,
-                count if maybe_twice && count < TEN => count - count / 2,
-                _ => 0,
-            };
+            // Beyond ten there are copies for certain, only not which rows.
+            let doubts = met.after.iter().filter(|row| row.maybe_twice).count();
+            self.done.maybe_twice += (met.after.len() - doubts).saturating_sub(TEN);
+            self.done.doubts += met.doubts;
             self.done.added.append(&mut met.added);
             self.done.repeats_removed += met.repeats;
             self.done.not_in_the_games_list += met.refused;

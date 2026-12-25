@@ -128,6 +128,8 @@ export type HistoryTable = {
   /** The positions in `pity` that say "at least": the run began before the first saved pull, or pulls of it are missing. There are only a few of these, in rising order. */
   pity_at_least: Array<number>,
   outcome: Array<PullOutcome | null>,
+  /** The positions of the pulls that may be another one of their second once more, in rising order. Of these ten-pulls no source has all ten, so nobody can tell. They are in no number, and `pity` and `outcome` say nothing for them. */
+  maybe_twice: Array<number>,
 };
 
 // ---- Insights ----

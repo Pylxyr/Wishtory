@@ -10,6 +10,12 @@
 //!   guarantee allows. The counters start again at such a place, because a 5★ may be among the missing pulls: from
 //!   there they count what is proven, and the run that crosses it is "at least this many" too. The pool is marked
 //!   incomplete, and whether the next 5★ is guaranteed is unknown until a later 5★ settles it.
+//! * A wish makes one pull or ten. So a second with two to nine pulls shows that others are missing, unless the game
+//!   itself has told all of it, and nobody knows where among them they were: the counters start again at each. More than
+//!   ten rows hold copies, and ten of them count.
+//! * Two sources can have a ten-pull in different orders. Then the place of a 5★ or a 4★ in it is unknown, but not that
+//!   there were ten: a run that goes on through all of them is ten longer, and one that ends in it is at least one.
+//! * A pull that may be another one of its second once more is in no number.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is.
 //! * A 5★ that the catalog does not know, or that does not belong on its banner, has no result, and leaves open
 //!   whether the next one is guaranteed.
@@ -18,7 +24,7 @@ use crate::{
     banners::{BannerIndex, Judge, Moment, Window},
     catalog::{BannerEntry, BannerSet},
     clock,
-    db::{SavedAccount, Stamp, Stretch},
+    db::{SavedAccount, SavedPull, Stamp, Stretch, TEN},
     identity::Names,
     models::{Game, Kind, Pool, PoolSpec},
     odds::PoolOdds,
@@ -73,6 +79,8 @@ pub struct AnalysedPull {
     /// It took at least so many: part of the run is not saved.
     pub at_least: bool,
     pub outcome: Option<Outcome>,
+    /// It may be another pull of the same item in its second once more, so it is in no number.
+    pub maybe_twice: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +105,92 @@ pub struct Star {
 pub struct Whole {
     pub pulls: u32,
     pub fives: u32,
+}
+
+/// What the saved pulls of a second say about how many were made in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Second {
+    /// One pull, ten, or as many as the game says there were.
+    #[default]
+    Whole,
+    /// Others are missing, and nobody knows before which of them. Or copies are there, and a 5★ can be one of them.
+    HasAHole,
+    /// Ten pulls, but not in which order.
+    Shuffled(Shuffled),
+}
+
+/// A row of a ten-pull in an unknown order. More than ten rows hold copies, and it is unknown which they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shuffled {
+    is_first: bool,
+    /// Not beyond the tenth.
+    counts: bool,
+    /// How many of them there are among the ten.
+    fives: usize,
+    fours: usize,
+}
+
+impl Second {
+    /// For every pull the second it is in.
+    fn of_each(
+        pulls: &[SavedPull],
+        pools: &[Option<Pool>],
+        rank: impl Fn(&SavedPull) -> u8,
+    ) -> Vec<Self> {
+        #[derive(Default)]
+        struct Rows {
+            count: usize,
+            seen: usize,
+            fives: usize,
+            fours: usize,
+            is_complete: bool,
+            is_shuffled: bool,
+            has_doubts: bool,
+        }
+        let mut seconds: HashMap<(&str, Pool), Rows> = HashMap::new();
+        for (pull, pool) in pulls.iter().zip(pools) {
+            let Some(pool) = *pool else {
+                continue;
+            };
+            let rows = seconds.entry((&pull.time, pool)).or_default();
+            if pull.maybe_twice {
+                rows.has_doubts = true;
+                continue;
+            }
+            rows.count += 1;
+            rows.is_complete |= pull.is_complete;
+            rows.is_shuffled |= !pull.is_in_place;
+            rows.fives += usize::from(rank(pull) == 5);
+            rows.fours += usize::from(rank(pull) == 4);
+        }
+        let mut of_each = Vec::with_capacity(pulls.len());
+        for (pull, pool) in pulls.iter().zip(pools) {
+            let second = pool.filter(|_| !pull.maybe_twice);
+            let second = second.map(|pool| (pull.time.as_str(), pool));
+            let Some(rows) = second.and_then(|second| seconds.get_mut(&second)) else {
+                of_each.push(Self::Whole);
+                continue;
+            };
+            rows.seen += 1;
+            of_each.push(match rows.count {
+                _ if rows.is_complete => Self::Whole,
+                2..TEN => Self::HasAHole,
+                // Listed twice, or two pulls of a ten-pull.
+                1 if rows.has_doubts => Self::HasAHole,
+                count if count > TEN && rows.fives > 1 => Self::HasAHole,
+                count if count > TEN || (count == TEN && rows.is_shuffled) => {
+                    Self::Shuffled(Shuffled {
+                        is_first: rows.seen == 1,
+                        counts: rows.seen <= TEN,
+                        fives: rows.fives,
+                        fours: rows.fours,
+                    })
+                }
+                _ => Self::Whole,
+            });
+        }
+        of_each
+    }
 }
 
 /// The beginning of the account, when its oldest saved pull is one of its first.
@@ -180,6 +274,10 @@ pub struct PoolRun {
     since_known: Option<Whole>,
     longest_whole: Whole,
     covered: Covered,
+    /// The second of the last pull.
+    second: Second,
+    /// The counters before that second, while the order in it is unknown.
+    before: (u32, u32),
     /// When the pool is open, on the account's server clock; `None` for one that always is.
     seasons: Option<Vec<Window>>,
 }
@@ -232,6 +330,8 @@ impl PoolRun {
                 current: 0,
                 holds_the_last: false,
             },
+            second: Second::Whole,
+            before: (0, 0),
             seasons: spec.pool.comes_and_goes().then(|| index.seasons(spec.pool)),
         }
     }
@@ -287,23 +387,64 @@ impl PoolRun {
         self.four_at_least = true;
     }
 
+    /// Goes on to the next pull, or to the end. What is known after a ten-pull whose order is not: whether a 5★ or a 4★
+    /// was in it, but not how many pulls ago.
+    fn leave_the_last_second(&mut self, next: Second) {
+        let last = std::mem::replace(&mut self.second, next);
+        let Second::Shuffled(ten) = last else {
+            return;
+        };
+        if matches!(next, Second::Shuffled(next) if !next.is_first) {
+            return;
+        }
+        if ten.fives > 0 {
+            (self.pity, self.at_least) = (0, true);
+        }
+        if ten.fives > 1 {
+            self.guaranteed = None;
+        }
+        if ten.fours > 0 {
+            (self.four_pity, self.four_at_least) = (0, true);
+        }
+    }
+
     /// Counts one more pull.
-    fn count(&mut self, at: Option<i64>, rank: u8, start: Start) {
+    fn count(&mut self, at: Option<i64>, rank: u8, start: Start, second: Second) {
         if self.total == 0 {
             self.begin(at, start);
         }
-        if self.covered.crosses_a_gap(at) && self.total > 0 {
+        let has_a_hole = [self.second, second].contains(&Second::HasAHole);
+        self.leave_the_last_second(second);
+        if (self.covered.crosses_a_gap(at) && self.total > 0) || has_a_hole {
             self.break_off();
         }
-        let too_long = |odds: &PoolOdds| self.pity + u32::from(rank != 5) >= odds.hard;
+        // Whether the run ends here, or can have.
+        let is_last = match second {
+            Second::Shuffled(ten) => ten.fives > 0,
+            _ => rank == 5,
+        };
+        let too_long = |odds: &PoolOdds| self.pity + u32::from(!is_last) >= odds.hard;
         if self.four_pity >= LONGEST_FOUR_RUN || self.odds.as_ref().is_some_and(too_long) {
             // Somewhere since the last 5★ or 4★, so nothing of that part is a measure of luck.
             self.since_known = None;
             self.break_off();
         }
         self.total += 1;
-        self.pity += 1;
-        self.four_pity += 1;
+        let (mut ends_five, mut ends_four) = (false, false);
+        if let Second::Shuffled(ten) = second {
+            if ten.is_first {
+                self.before = (self.pity, self.four_pity);
+            }
+            if ten.fives > 1 {
+                self.guaranteed = None;
+            }
+            if !ten.counts {
+                return;
+            }
+            (ends_five, ends_four) = (ten.fives > 0, ten.fours > 0);
+        }
+        self.pity += u32::from(!ends_five);
+        self.four_pity += u32::from(!ends_four);
         if let Some(whole) = &mut self.since_known {
             whole.pulls += 1;
         }
@@ -311,6 +452,7 @@ impl PoolRun {
 
     /// After the last pull: whether later ones may be missing.
     fn finish(&mut self, start: Start) {
+        self.leave_the_last_second(Second::Whole);
         if self.total == 0 {
             self.begin(None, start);
         } else if self.covered.goes_on() && !self.is_over() {
@@ -319,16 +461,27 @@ impl PoolRun {
     }
 
     fn five(&mut self, pull: usize) -> Star {
-        let star = Star {
-            pull,
-            pity: std::mem::take(&mut self.pity),
-            whole: !std::mem::take(&mut self.at_least),
+        let star = if let Second::Shuffled(ten) = self.second {
+            // The first of the ten, or a later one. Of two, one can come right after the other.
+            Star {
+                pull,
+                pity: if ten.fives == 1 { self.before.0 } else { 0 } + 1,
+                whole: false,
+            }
+        } else {
+            Star {
+                pull,
+                pity: std::mem::take(&mut self.pity),
+                whole: !std::mem::take(&mut self.at_least),
+            }
         };
         self.fives.push(star);
         self.current_fours.clear();
         // The first 5★ after an unknown start is not counted: it only says that the counter is empty now.
         match &mut self.since_known {
             Some(whole) => whole.fives += 1,
+            // In a ten-pull without an order it was empty at some place that nobody knows.
+            None if matches!(self.second, Second::Shuffled(_)) => {}
             unknown => *unknown = Some(Whole::default()),
         }
         star
@@ -336,12 +489,20 @@ impl PoolRun {
 
     fn four(&mut self, pull: usize) -> Star {
         // A 5★ in between does not start this count again: the games guarantee a 4★ on a counter of its own.
-        let star = Star {
-            pull,
-            pity: std::mem::take(&mut self.four_pity),
-            whole: !std::mem::take(&mut self.four_at_least),
+        let star = if let Second::Shuffled(ten) = self.second {
+            Star {
+                pull,
+                pity: if ten.fours == 1 { self.before.1 } else { 0 } + 1,
+                whole: false,
+            }
+        } else {
+            self.current_fours.push(self.pity);
+            Star {
+                pull,
+                pity: std::mem::take(&mut self.four_pity),
+                whole: !std::mem::take(&mut self.four_at_least),
+            }
         };
-        self.current_fours.push(self.pity);
         self.fours.push(star);
         star
     }
@@ -415,15 +576,16 @@ impl Analysis {
                 PoolRun::new(spec, game, data.rules, &index, of_pool)
             })
             .collect();
+        let seconds = Second::of_each(&saved, &pools, |pull| items[pull.item].rank);
         let mut results = Vec::with_capacity(saved.len());
         for (at, pull) in saved.iter().enumerate() {
-            let Some(run) = pools[at].and_then(|pool| runs.iter_mut().find(|r| r.pool == pool))
-            else {
+            let pool = pools[at].filter(|_| !pull.maybe_twice);
+            let Some(run) = pool.and_then(|pool| runs.iter_mut().find(|r| r.pool == pool)) else {
                 results.push((None, None));
                 continue;
             };
             let item = &items[pull.item];
-            run.count(times[at], item.rank, start);
+            run.count(times[at], item.rank, start, seconds[at]);
             results.push(match item.rank {
                 5 => {
                     let outcome = moment(at)
@@ -471,6 +633,7 @@ impl Analysis {
                 pity: star.map(|star: Star| star.pity),
                 at_least: star.is_some_and(|star| !star.whole),
                 outcome,
+                maybe_twice: pull.maybe_twice,
             })
             .collect();
         Self {

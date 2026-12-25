@@ -5,7 +5,8 @@
 //! What has to hold after every step, whatever the order was:
 //!
 //! * Every pull a source has given and nobody removed is there once. Only an item nobody knows yet may be there once
-//!   for each of its names.
+//!   for each of its names. A row that may be another one once more is marked, and only while no source has the whole
+//!   ten-pull.
 //! * There is no row that no source has given.
 //! * A pull keeps its time, its wish, its item and its rarity, and an id the game gave it stays.
 //! * The pulls of a second are in the order they were made in.
@@ -74,6 +75,7 @@ enum Step {
     Paimon {
         span: Span,
         newest_first: bool,
+        holes: Option<u64>,
     },
     Tool {
         span: Span,
@@ -166,6 +168,7 @@ impl Case {
             4..18 if is_genshin => Step::Paimon {
                 span: span(random, from, at),
                 newest_first: random.chance(30),
+                holes: holes(random),
             },
             4..45 => Step::Tool {
                 span: span(random, from, at),
@@ -264,7 +267,33 @@ fn tool(random: &mut Random, world: &World, zone: i32) -> Tool {
             ])
         },
         twice: random.chance(20),
+        holes: holes(random),
     }
+}
+
+fn holes(random: &mut Random) -> Option<u64> {
+    random.chance(20).then(|| random.below(1_000_000) as u64)
+}
+
+/// Without some of the pulls of every third ten-pull.
+fn with_holes(given: Vec<Made>, holes: Option<u64>) -> Vec<Made> {
+    let Some(number) = holes else {
+        return given;
+    };
+    let by_chance = |id: i64, one_in: usize| {
+        let mut random = Random::new(number ^ id.unsigned_abs());
+        random.below(7);
+        random.below(one_in) == 0
+    };
+    let ten_pulls = given.chunk_by(|a, b| a.at == b.at);
+    ten_pulls
+        .flat_map(|ten| {
+            let has_holes = ten.len() > 1 && by_chance(ten[0].at, 3);
+            ten.iter()
+                .filter(move |m| !has_holes || !by_chance(m.id, 3))
+        })
+        .copied()
+        .collect()
 }
 
 fn part(made: &[Made], (from, to): Span) -> Vec<Made> {
@@ -288,12 +317,38 @@ struct Known {
     left_out: BTreeSet<i64>,
     /// Pulls that may be there twice, as the app has said.
     maybe_twice: BTreeSet<i64>,
+    /// The seconds of which one source had every pull.
+    whole: BTreeSet<i64>,
+    /// How many of an item one source had in a second. With other ones missing in every source nobody knows whether two
+    /// sources mean the same one.
+    most: BTreeMap<(i64, usize), usize>,
     /// The other account, as text.
     other: Option<String>,
 }
 
 impl Known {
-    fn of(made: &[Made], numbered: bool, channelled: bool) -> Self {
+    fn of(all: &[Made], made: &[Made], numbered: bool, channelled: bool) -> Self {
+        let mut held = Self::without_holes(made, numbered, channelled);
+        for ten in made.chunk_by(|a, b| a.at == b.at) {
+            let at = ten[0].at;
+            for m in ten {
+                *held.most.entry((at, m.thing)).or_default() += 1;
+            }
+            let every = part(all, (at, at));
+            if ten.len() == every.len() {
+                held.whole.insert(at);
+                continue;
+            }
+            held.torn.insert(at);
+            // One pull that is left of ten looks like a single one.
+            if ten.len() == 1 {
+                held.left_out.extend(every.iter().map(|m| m.id));
+            }
+        }
+        held
+    }
+
+    fn without_holes(made: &[Made], numbered: bool, channelled: bool) -> Self {
         let ids = |when: bool| made.iter().filter(move |_| when).map(|m| m.id).collect();
         // A number that looks as if a tool had rounded it shows by the others of its ten-pull that nobody has.
         let is_plain = |id: i64| id % 100 != 0 && id % 256 != 0;
@@ -310,6 +365,13 @@ impl Known {
         }
     }
 
+    /// A ten-pull of which nothing is left shows nowhere.
+    fn lose(&mut self, every: &[Made], given: &[Made]) {
+        let left: BTreeSet<i64> = given.iter().map(|m| m.at).collect();
+        let gone = every.iter().filter(|m| !left.contains(&m.at));
+        self.left_out.extend(gone.map(|m| m.id));
+    }
+
     fn join(&mut self, other: &Self) {
         self.seen.extend(&other.seen);
         self.numbered.extend(&other.numbered);
@@ -317,10 +379,17 @@ impl Known {
         self.left_out.extend(&other.left_out);
         self.torn.extend(&other.torn);
         self.maybe_twice.extend(&other.maybe_twice);
+        self.whole.extend(&other.whole);
+        for (of, count) in &other.most {
+            let most = self.most.entry(*of).or_default();
+            *most = (*most).max(*count);
+        }
     }
 }
 
 /// The pulls one row or more can be, and those rows.
+/// Positions in the pulls of the case, and in the rows of the export.
+type MadeAndSaved = (Vec<usize>, Vec<usize>);
 type Group<'a> = (Vec<&'a Made>, Vec<&'a Pull>);
 
 /// The rule that was broken, and how.
@@ -472,8 +541,8 @@ impl<'a> Play<'a> {
         let (file, game) = (until_now(had.file), until_now(had.game));
         let is_known = |m: &&Made| !self.whose.world.things[m.thing].new;
         let kept: Vec<Made> = file.iter().filter(is_known).copied().collect();
-        let mut held = Known::of(&kept, false, true);
-        held.join(&Known::of(&game, true, true));
+        let mut held = Known::of(&self.case.made, &kept, false, true);
+        held.join(&Known::of(&self.case.made, &game, true, true));
         let times = || kept.iter().chain(&game).map(|m| m.at);
         if let (Some(from), Some(to)) = (times().min(), times().max()) {
             let ids: BTreeSet<i64> = kept.iter().chain(&game).map(|m| m.id).collect();
@@ -496,16 +565,23 @@ impl<'a> Play<'a> {
                 let (rows, held) = self.older_rows(at, had);
                 self.import(self.whose.older_export(&rows), held)?;
             }
-            Step::Paimon { span, newest_first } => {
-                let given = part(made, (span.0, span.1.min(at)));
-                self.import(
-                    self.whose.paimon(&given, *newest_first),
-                    Known::of(&given, false, true),
-                )?;
+            Step::Paimon {
+                span,
+                newest_first,
+                holes,
+            } => {
+                let every = part(made, (span.0, span.1.min(at)));
+                let given = with_holes(every.clone(), *holes);
+                let mut held = Known::of(made, &given, false, true);
+                held.lose(&every, &given);
+                self.import(self.whose.paimon(&given, *newest_first), held)?;
             }
             Step::Tool { span, tool } => {
-                let given = part(made, (span.0, span.1.min(at)));
-                let held = Known::of(&given, tool.ids == Ids::Real, self.game() != Game::Nap);
+                let every = part(made, (span.0, span.1.min(at)));
+                let given = with_holes(every.clone(), tool.holes);
+                let is_real = tool.ids == Ids::Real;
+                let mut held = Known::of(made, &given, is_real, self.game() != Game::Nap);
+                held.lose(&every, &given);
                 self.import(self.whose.file(&given, *tool), held)?;
             }
             Step::Refresh {
@@ -587,7 +663,8 @@ impl<'a> Play<'a> {
             .filter(|m| ids.contains(&m.id))
             .copied()
             .collect();
-        self.known.join(&Known::of(&given, true, true));
+        self.known
+            .join(&Known::of(&self.case.made, &given, true, true));
         self.known.numbered.extend(&ids);
         self.known
             .torn
@@ -651,10 +728,9 @@ impl<'a> Play<'a> {
     /// A file without a pull is refused, which is fine.
     fn import(&mut self, text: String, mut held: Known) -> Result<(), Broken> {
         let count = |play: &Self| {
-            play.db()
-                .pulls_for(play.game().as_str(), play.case.uid)
-                .unwrap()
-                .len()
+            let accounts = play.db().list_accounts().unwrap();
+            let is_it = |a: &&Account| a.game == play.game() && a.uid == play.case.uid;
+            accounts.iter().find(is_it).map_or(0, |a| a.pull_count)
         };
         let before = count(self);
         let read = uigf::import(self.db(), &text);
@@ -670,7 +746,7 @@ impl<'a> Play<'a> {
             held.maybe_twice.clone_from(&held.seen);
         }
         self.known.join(&held);
-        let (added, now) = (read.added, count(self));
+        let (added, now) = (i64::try_from(read.added).unwrap(), count(self));
         // A file can also show that two rows of an unknown item are one pull.
         if now > before + added || (self.learned && now < before + added) {
             return broken(
@@ -703,6 +779,8 @@ impl<'a> Play<'a> {
         }
         let world = self.whose.world;
         let rows = self.db().pulls_for(game.as_str(), uid)?;
+        let notes = self.db().notes_for(game, uid)?;
+        let is_marked = |row: &Pull| notes.get(&row.id).is_some_and(|note| note.maybe_twice);
         let zone = self.db().timezone_of(game, uid)?.unwrap_or(self.whose.zone);
         // From the server's clock to the one the account is saved with.
         let moved = i64::from(zone - self.whose.zone) * 3_600;
@@ -753,13 +831,28 @@ impl<'a> Play<'a> {
             if made.is_empty() {
                 return broken("no row that nobody has given", how());
             }
-            if rows.len() < made.len() {
+            let most = self.known.most.get(&(*at, made[0].thing)).copied();
+            let is_whole = self.known.whole.contains(at);
+            let given = if is_whole {
+                made.len()
+            } else {
+                most.unwrap_or(0)
+            };
+            if rows.len() < given {
                 return broken("no pull is lost", how());
             }
             let may_be_twice = made.iter().any(|m| self.known.maybe_twice.contains(&m.id));
-            if rows.len() > made.len() && !may_be_twice && (is_clear || rows.len() > made.len() * 4)
-            {
+            let counted = rows.iter().filter(|row| !is_marked(row)).count();
+            if counted > made.len() && !may_be_twice && (is_clear || counted > made.len() * 4) {
                 return broken("no pull is there twice", how());
+            }
+            let of_second = |m: &&usize| self.case.made[**m].at == *at;
+            let all_clear = self.learned
+                || !(seen.iter().filter(of_second))
+                    .any(|m| world.things[self.case.made[*m].thing].new);
+            let is_ten = part(&self.case.made, (*at, *at)).len() == 10;
+            if is_whole && is_ten && all_clear && !may_be_twice && counted < rows.len() {
+                return broken("whoever has the whole ten-pull settles it", how());
             }
             if is_clear
                 && rows
@@ -791,11 +884,15 @@ impl<'a> Play<'a> {
             if to > now {
                 return broken("no stretch reaches into the future", clock::format(to));
             }
+            // A second with two to nine pulls shows by itself that others are missing.
+            let shows_it =
+                |m: &Made| self.known.torn.contains(&m.at) && !self.known.whole.contains(&m.at);
             let missing = self.case.made.iter().find(|m| {
                 world.list_of(m.wish) == stretch.wish_type
                     && (from..=to).contains(&m.at)
                     && !self.known.seen.contains(&m.id)
                     && !self.known.left_out.contains(&m.id)
+                    && !shows_it(m)
             });
             if let Some(m) = missing {
                 return broken(
@@ -817,50 +914,60 @@ impl<'a> Play<'a> {
             self.compared.1 += 1;
             return Ok(());
         }
-        if rows.len() > seen.len() {
-            self.compared.1 += 1; // some are there twice, as the app has said
-            return Ok(());
+        // The pulls of a second and the rows that count, each in their order.
+        let mut seconds: BTreeMap<(i64, &str), MadeAndSaved> = BTreeMap::new();
+        for at in &seen {
+            let m = &self.case.made[*at];
+            let second = seconds.entry((m.at, world.shared(m.wish))).or_default();
+            second.0.push(*at);
         }
-        let as_made: Vec<usize> = seen.iter().map(|at| self.case.made[*at].thing).collect();
-        let as_saved: Vec<usize> = rows
-            .iter()
-            .map(|row| world.thing_of(row).unwrap())
-            .collect();
-        let is_torn = |second: i64| {
-            let unnumbered = |m: &Made| !self.known.numbered.contains(&m.id);
-            self.known.torn.contains(&second)
-                && part(&self.case.made, (second, second))
-                    .iter()
-                    .any(unnumbered)
-        };
-        let is_wrong =
-            |at: &usize| as_made[*at] != as_saved[*at] && !is_torn(self.case.made[seen[*at]].at);
-        if let Some(at) = (0..as_made.len()).find(is_wrong) {
-            let second = &rows[at].time;
-            let saved: Vec<String> = rows
+        for (at, row) in rows.iter().enumerate().filter(|(_, row)| !is_marked(row)) {
+            let time = clock::parse(&row.time).unwrap() - moved;
+            let second = seconds.entry((time, world.shared(&row.gacha_type)));
+            second.or_default().1.push(at);
+        }
+        let mut pairs = Vec::new();
+        for ((at, _), (made, saved)) in &seconds {
+            if saved.len() > made.len() {
+                self.compared.1 += 1; // some are there twice, as the app has said
+                return Ok(());
+            }
+            let as_made = made.iter().map(|at| self.case.made[*at].thing);
+            let as_saved = saved.iter().map(|at| world.thing_of(&rows[*at]).unwrap());
+            if as_made.eq(as_saved) {
+                pairs.extend(saved.iter().copied().zip(made.iter().copied()));
+                continue;
+            }
+            let unnumbered = |at: &usize| !self.known.numbered.contains(&self.case.made[*at].id);
+            // Of a ten-pull with holes in every source nobody knows the order, unless the ids of the game show it.
+            if self.known.torn.contains(at) && made.iter().any(unnumbered) {
+                continue;
+            }
+            let saved: Vec<String> = saved
                 .iter()
-                .filter(|r| r.time == *second)
-                .map(|r| format!("{} {}", r.id, r.item_id))
+                .map(|at| format!("{} {}", rows[*at].id, rows[*at].item_id))
                 .collect();
-            let time = self.case.made[seen[at]].at;
-            let made: Vec<String> = part(&self.case.made, (time, time))
+            let made: Vec<String> = made
                 .iter()
+                .map(|at| &self.case.made[*at])
                 .map(|m| format!("{} {}", m.id, world.things[m.thing].id))
                 .collect();
             return broken(
                 "a second is in order",
-                format!("{second}\nsaved {saved:#?}\nmade {made:#?}"),
+                format!("{}\nsaved {saved:#?}\nmade {made:#?}", clock::format(*at)),
             );
         }
-        if as_made != as_saved {
-            self.compared.1 += 1;
-            return Ok(());
-        }
-        self.compare_the_counters(&seen, zone)
+        self.compare_the_counters(&seen, &pairs, zone)
     }
 
     /// What the app says for certain about counters and results has to be true.
-    fn compare_the_counters(&mut self, seen: &[usize], zone: i32) -> Result<(), Broken> {
+    /// `pairs` says which row is which pull.
+    fn compare_the_counters(
+        &mut self,
+        seen: &[usize],
+        pairs: &[(usize, usize)],
+        zone: i32,
+    ) -> Result<(), Broken> {
         let made = &self.case.made;
         let world = self.whose.world;
         let known = &self.known;
@@ -909,7 +1016,8 @@ impl<'a> Play<'a> {
                 world.things[m.thing].names[0]
             )
         };
-        for (pull, at) in analysis.pulls.iter().zip(seen) {
+        for (row, at) in pairs {
+            let pull = &analysis.pulls[*row];
             let real = &self.counters[*at];
             let rank = world.things[made[*at].thing].rank;
             let pity = if rank == 5 {
@@ -995,6 +1103,7 @@ impl<'a> Play<'a> {
             item_ids: true,
             clock: Clock::Stated(self.whose.zone),
             twice: false,
+            holes: None,
         };
         let everything = (0, now);
         self.step(
