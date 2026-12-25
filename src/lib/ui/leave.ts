@@ -13,14 +13,16 @@ export const melts = (): number => (motionOn() && !answersKey() ? MELT : 0);
 interface Left { art: HTMLElement; box: DOMRect; copy: HTMLElement; parts: { part: HTMLElement; strength: number }[] }
 
 /** What of a place can be seen, as a copy that does not need the place any more. */
-function copyOf(art: HTMLElement, box: DOMRect, floor: DOMRect): Left {
-  const copy = art.cloneNode(false) as HTMLElement, style = getComputedStyle(art), parts: Left['parts'] = [];
+function copyOf(art: HTMLElement, floor: HTMLElement, ground: DOMRect): Left {
+  const copy = art.cloneNode(false) as HTMLElement, style = getComputedStyle(art), box = art.getBoundingClientRect(), parts: Left['parts'] = [];
+  let around = 1; // where nobody is known yet the whole place cannot be seen
+  for (let e = art.parentElement; e && e !== floor; e = e.parentElement) around *= Number(getComputedStyle(e).opacity);
   copy.setAttribute('aria-hidden', 'true');
   copy.dataset.leaves = '';
   for (const own of ['--stretch', '--reach']) copy.style.setProperty(own, style.getPropertyValue(own));
-  Object.assign(copy.style, { position: 'absolute', zIndex: '-1', pointerEvents: 'none', left: `${box.x - floor.x}px`, top: `${box.y - floor.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+  Object.assign(copy.style, { position: 'absolute', zIndex: '-1', pointerEvents: 'none', left: `${box.x - ground.x}px`, top: `${box.y - ground.y}px`, width: `${box.width}px`, height: `${box.height}px` });
   for (const one of art.querySelectorAll<HTMLElement>('.picture, .emblem')) {
-    const { opacity, visibility } = getComputedStyle(one), strength = visibility === 'hidden' ? 0 : Number(opacity);
+    const { opacity, visibility } = getComputedStyle(one), strength = visibility === 'hidden' ? 0 : around * Number(opacity);
     if (!strength) continue;
     const part = one.cloneNode(true) as HTMLElement, drawn = one.querySelector('canvas');
     if (drawn) part.querySelector('canvas')!.getContext('2d')?.drawImage(drawn, 0, 0); // a copy of a canvas is empty
@@ -40,11 +42,10 @@ const stays = (a: DOMRect, b: DOMRect) => [a.x - b.x, a.y - b.y, a.width - b.wid
  */
 export function leaveBehind(floor: HTMLElement): () => void {
   const places = () => [...floor.querySelectorAll<HTMLElement>('.art:not([data-leaves])')], ground = floor.getBoundingClientRect();
-  const stood = places().map((art) => copyOf(art, art.getBoundingClientRect(), ground)).filter(({ parts }) => parts.length);
+  const stood = places().map((art) => copyOf(art, floor, ground));
   return () => {
-    if (!stood.length) return; // the page has only been opened
     const now = places(), stayed = new Set(now.filter((art) => stood.some((one) => one.art === art && stays(one.box, art.getBoundingClientRect()))));
-    const gone = stood.filter(({ art }) => !stayed.has(art));
+    const gone = stood.filter(({ art, parts }) => parts.length && !stayed.has(art));
     floor.prepend(...gone.map(({ copy }) => copy));
     for (const art of now) if (!stayed.has(art)) beginnings.get(art)?.();
     const there = () => places().every((art) => art.querySelector('.picture.visible, .emblem'));

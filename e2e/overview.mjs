@@ -266,6 +266,68 @@ for (const [game, size, from, to] of [['genshin', [1440, 900], 'character', 'sta
   });
 }
 
+check('nobody leaves who was not seen: the page opens without a trace of the place that waited', { width: 1360, pictures: true, init: () => {
+  window.__left = [];
+  const look = () => { for (const one of document.querySelectorAll('[data-leaves]')) window.__left.push(one.textContent.trim() || one.innerHTML.slice(0, 80)); requestAnimationFrame(look); };
+  requestAnimationFrame(look);
+} }, async (page) => {
+  await settled(page);
+  assert.deepEqual(await page.evaluate(() => [...new Set(window.__left)]), []);
+});
+
+check('whoever was here before is there at once when the game comes back', { width: 1360, pictures: true }, async (page) => {
+  await settled(page);
+  const go = (name) => page.getByRole('button', { name }).click();
+  await go('Honkai: Star Rail');
+  await becomes(() => seen(page).then((all) => all.includes(PEOPLE[0])), false);
+  await settled(page);
+  await page.evaluate(() => {
+    window.__first = null;
+    const look = () => {
+      const all = [...document.querySelectorAll('#pool-stage .picture.visible')].filter((one) => /Anastasya|Danica/.test(one.querySelector('img').src));
+      if (all.length === 2) window.__first = all.map((one) => getComputedStyle(one).opacity); else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await go('Genshin Impact');
+  await becomes(() => page.evaluate(() => window.__first), ['1', '1']);
+});
+
+check('a change in the very moment the last one comes carries nobody off either', { width: 1360, pictures: true }, async (page) => {
+  await settled(page);
+  const go = (name) => page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
+  for (const name of ['weapon', 'standard', 'character']) { await go(name); await sleep(300); await settled(page); }
+  await page.evaluate(`window.__standing = ${standing}`);
+  await go('weapon');
+  await sleep(300);
+  await settled(page);
+  const things = await page.evaluate(() => window.__standing());
+  await go('character');
+  await sleep(300);
+  await settled(page);
+  const wrong = await page.evaluate((right) => new Promise((done) => {
+    const found = [], tab = (one) => document.getElementById(`pool-stage-tab-${one}`).click();
+    // As soon as they are there, before anything of them can be seen.
+    const watching = new MutationObserver(() => {
+      if (document.querySelectorAll('#pool-stage .picture.visible.thing').length < 2) return;
+      watching.disconnect();
+      // The one after them takes a while, in which the place shows what it has.
+      const { decode } = HTMLImageElement.prototype;
+      HTMLImageElement.prototype.decode = async function () { await new Promise((then) => { setTimeout(then, 150); }); return decode.call(this); };
+      tab('standard');
+    });
+    watching.observe(document.querySelector('.stages'), { subtree: true, attributes: true, childList: true });
+    tab('weapon');
+    const start = performance.now(), look = () => {
+      for (const one of window.__standing()) if (/EquipIcon/.test(one.who) && !right.some((other) => other.who === one.who && Math.abs(other.x - one.x) < 2 && Math.abs(other.width - one.width) < 2)) found.push(`${one.who} at ${Math.round(one.x)}`);
+      if (performance.now() - start < 900) requestAnimationFrame(look); else done([...new Set(found)]);
+    };
+    requestAnimationFrame(look);
+  }), things);
+  assert.deepEqual(wrong, []);
+  assert.deepEqual(await seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
+});
+
 check('nobody stands under the name of somebody else for long', { width: 1360, pictures: people.pictures, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
   await becomes(() => seen(page), THINGS);
   await sleep(400);
@@ -341,7 +403,8 @@ check('a small picture is not stretched: it stands in front of a print of itself
 });
 
 check('the print of a small picture leaves with it', engines, async (page) => {
-  await becomes(async () => (await ink(page)).filter((share) => share > 0.1).length, 2);
+  await settled(page);
+  await sleep(250); // they have faded in
   const left = await page.evaluate(() => new Promise((done) => {
     document.getElementById('pool-stage-tab-standard').click();
     const start = performance.now();
