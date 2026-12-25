@@ -1218,3 +1218,61 @@ fn whatever_the_order_every_pull_is_saved_once_and_in_its_place() {
         "too few histories in which the counters are known"
     );
 }
+
+#[test]
+fn zz_debug() {
+    let Ok(seed) = std::env::var("ZZ") else {
+        return;
+    };
+    let rule = std::env::var("ZZRULE").unwrap();
+    let rule: &'static str = Box::leak(rule.into_boxed_str());
+    let (case, how) = shrink(Case::new(seed.parse().unwrap()), rule);
+    println!("{}\n{how}", describe(&case));
+    let folder = Folder::new("zz");
+    let mut play = Play::new(&case, &folder);
+    let mut steps = &case.steps[..];
+    let show = |play: &Play<'_>, what: &str| {
+        println!("--- {what}");
+        for p in play.db().pulls_for(play.game().as_str(), case.uid).unwrap() {
+            println!(
+                "   {} {} {} {} {}",
+                p.time, p.id, p.gacha_type, p.rank_type, p.name
+            );
+        }
+    };
+    if let Some(((at, Step::Upgrade { version, had }), rest)) = steps.split_first() {
+        let (rows, _) = play.older_rows(*at, had);
+        for p in &rows {
+            println!(
+                "   old {} {} {} {} {}",
+                p.time, p.id, p.gacha_type, p.rank_type, p.name
+            );
+        }
+        let r = play.upgrade(*at, *version, had);
+        show(&play, "upgrade");
+        if let Err(e) = r {
+            println!("{}: {}", e.rule, e.how);
+            return;
+        }
+        steps = rest;
+    } else {
+        play.open().map_err(|e| e.how).unwrap();
+    }
+    for (at, step) in steps {
+        let r = play.step(*at, step);
+        show(&play, &format!("{step:?}"));
+        if let Err(e) = r {
+            println!("{}: {}", e.rule, e.how);
+            return;
+        }
+        if let Err(e) = play.check(*at) {
+            println!("{}: {}", e.rule, e.how);
+            return;
+        }
+    }
+    let r = play.finale();
+    show(&play, "finale");
+    if let Err(e) = r {
+        println!("{}: {}", e.rule, e.how);
+    }
+}

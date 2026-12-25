@@ -174,8 +174,14 @@ fn can_be_one((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined: Join
 }
 
 /// One real id in a hundred looks as if a tool had rounded it. It is whole when the others of its second are, and none of
-/// them can be the pull it was rounded from. Two of ten happen, but more than two are what a tool left.
-fn believe_what_the_others_show(rows: &mut [OldRow], origins: &mut [Origin], joined: Joined) {
+/// them can be the pull it was rounded from. Two of ten happen, but more than two are what a tool left. Only those of a
+/// UID that ends in two zeros look so all the time.
+fn believe_what_the_others_show(
+    owner: Owner<'_>,
+    rows: &mut [OldRow],
+    origins: &mut [Origin],
+    joined: Joined,
+) {
     let unclear: Vec<usize> = (0..rows.len())
         .filter(|at| origins[*at] == Origin::Unclear)
         .collect();
@@ -183,12 +189,13 @@ fn believe_what_the_others_show(rows: &mut [OldRow], origins: &mut [Origin], joi
         .iter()
         .filter(|origin| **origin == Origin::Game)
         .count();
-    let are_enough = match unclear.len() {
-        1 => whole >= 2,
-        2 => whole >= 8,
-        _ => false,
+    let is_a_surprise = |at: &&usize| !owner.ends_like_the_uid(&rows[**at].pull.id);
+    let enough = match unclear.iter().filter(is_a_surprise).count() {
+        0 | 1 => unclear.len().max(2),
+        2 => unclear.len().max(8),
+        _ => return,
     };
-    if whole + unclear.len() > TEN || !are_enough {
+    if unclear.is_empty() || whole + unclear.len() > TEN || whole < enough {
         return;
     }
     let is_another_too = |x: usize| {
@@ -244,7 +251,7 @@ fn settle_second(
         .iter()
         .map(|row| form.origin(&row.pull.id, &row.pull.gacha_type, &row.pull.time))
         .collect();
-    believe_what_the_others_show(&mut rows, &mut origins, joined);
+    believe_what_the_others_show(owner, &mut rows, &mut origins, joined);
     trust_the_names(&mut rows, &origins);
     if rows.len() == 1 && origins[0] != Origin::Own {
         // Nearly all of them.
