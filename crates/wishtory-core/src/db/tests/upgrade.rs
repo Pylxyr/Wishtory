@@ -105,6 +105,15 @@ fn an_upgrade_takes_the_rarity_of_a_known_item_from_the_catalog() {
 
 /// What is left of old rows after the upgrade: the id and name of each pull, and how many copies the person is told of.
 fn upgraded(tag: &str, version: u32, rows: &[Pull]) -> (Vec<(String, String)>, u32) {
+    let (left, notice) = upgraded_with_notice(tag, version, rows);
+    (left, notice.map_or(0, |notice| notice.pulls_saved_twice))
+}
+
+fn upgraded_with_notice(
+    tag: &str,
+    version: u32,
+    rows: &[Pull],
+) -> (Vec<(String, String)>, Option<UpgradeNotice>) {
     let folder = Folder::new(tag);
     old_file(&folder, version, rows);
     let db = folder.open();
@@ -113,8 +122,7 @@ fn upgraded(tag: &str, version: u32, rows: &[Pull]) -> (Vec<(String, String)>, u
         let pulls = db.pulls_for(account.game.as_str(), &account.uid).unwrap();
         left.extend(pulls.into_iter().map(|p| (p.id, p.name)));
     }
-    let notice = db.upgrade_notice().unwrap();
-    (left, notice.map_or(0, |notice| notice.pulls_saved_twice))
+    (left, db.upgrade_notice().unwrap())
 }
 
 fn made(place: usize) -> String {
@@ -1033,4 +1041,111 @@ fn between_two_numbers_that_follow_each_other_there_was_no_pull() {
     let is_a_book = |name: &str| ["Favonius Codex", "Кодекс Фавония"].contains(&name);
     let books = left.iter().filter(|(_, name)| is_a_book(name)).count();
     assert_eq!((left.len(), books), (10, 2), "{left:?}");
+}
+
+/// A row that has the name of one item and the number of another.
+fn with_the_number(id: &str, name: &str, number: &str) -> Pull {
+    let mut row = of_the_ten(id, name, 3);
+    row.item_id = number.into();
+    row
+}
+
+#[test]
+fn a_row_with_the_name_of_one_pull_and_the_number_of_another_shows_both() {
+    // A tool rounds, and the slingshot at 64668 got the id of the bow behind it. Older versions then left the bow out.
+    // The next file had every id whole, with item numbers. Its bow was taken for the row with that id and only gave it
+    // its number, and its slingshot was saved as one more.
+    let real = [
+        ("1704394800000063232", "Bloodtainted Greatsword"),
+        ("1704394800000063488", "Cool Steel"),
+        ("1704394800000063744", "Bloodtainted Greatsword"),
+        ("1704394800000064256", "Slingshot"),
+        ("1704394800000064512", "Bloodtainted Greatsword"),
+    ];
+    let behind = [
+        ("1704394800000065280", "Cool Steel"),
+        ("1704394800000065536", "Bloodtainted Greatsword"),
+        ("1704394800000065792", "Magic Guide"),
+    ];
+    let of_both = with_the_number("1704394800000064768", "Slingshot", "15301");
+    let rows = |more: &[(&str, &str)]| -> Vec<Pull> {
+        let mut rows = [rows_of(&real), rows_of(more), rows_of(&behind)].concat();
+        rows.push(of_both.clone());
+        rows
+    };
+    let said = |notice: Option<UpgradeNotice>| {
+        notice.map(|said| {
+            [
+                said.pulls_saved_twice,
+                said.pulls_maybe_twice,
+                said.pulls_brought_back,
+            ]
+        })
+    };
+    let (left, notice) = upgraded_with_notice(
+        "upgrade-name-and-number",
+        5,
+        &rows(&[("1704394800000064668", "Slingshot")]),
+    );
+    let count = how_often(&left);
+    assert_eq!(
+        (left.len(), said(notice)),
+        (10, Some([0, 0, 1])),
+        "{left:?}"
+    );
+    assert_eq!((count["Slingshot"], count["Raven Bow"]), (2, 1));
+    assert!(left.contains(&("1704394800000064768".into(), "Raven Bow".into())));
+    // Without the slingshot in the next file there is one row for both.
+    let (left, notice) = upgraded_with_notice("upgrade-name-and-number-2", 5, &rows(&[]));
+    let count = how_often(&left);
+    assert_eq!(
+        (left.len(), said(notice)),
+        (10, Some([0, 0, 1])),
+        "{left:?}"
+    );
+    assert_eq!((count["Slingshot"], count["Raven Bow"]), (2, 1));
+    // Where all ten are there without the bow, its number was wrong.
+    let (left, notice) = upgraded_with_notice(
+        "upgrade-name-and-number-3",
+        5,
+        &rows(&[("1704394800000065024", "Magic Guide")]),
+    );
+    assert_eq!((left.len(), said(notice)), (10, None));
+    assert_eq!(how_often(&left).get("Raven Bow"), None);
+}
+
+#[test]
+fn a_pull_that_only_one_of_two_ways_to_read_the_rows_has_stays_with_a_mark() {
+    // Two files of one ten-pull that both lack pulls. The slingshot and the book stand the other way round in them, so
+    // either there were two slingshots or two books, ten pulls both times, and no number tells.
+    let behind = [
+        "Diluc",
+        "Cool Steel",
+        "Jean",
+        "Raven Bow",
+        "Amber",
+        "Keqing",
+    ];
+    let rounded = ["Slingshot", "Magic Guide"].into_iter().chain(behind);
+    let counted = [(2, "Magic Guide"), (4, "Slingshot")].into_iter();
+    let counted = counted.chain((6..).zip(behind).chain([(12, "Mona")]));
+    let mut rows: Vec<Pull> = counted
+        .map(|(number, name)| paimon(&number.to_string(), name))
+        .collect();
+    for (at, name) in rounded.enumerate() {
+        let id = format!("17043948000000{}", 60416 + 512 * at);
+        // As a tool in another language has it, or the older version had joined them.
+        rows.push(Pull {
+            gacha_type: "400".into(),
+            ..paimon(&id, name)
+        });
+    }
+    let (left, notice) = upgraded_with_notice("upgrade-either-way", 5, &rows);
+    let count = how_often(&left);
+    assert_eq!(
+        (count["Slingshot"], count["Magic Guide"]),
+        (2, 2),
+        "{left:?}"
+    );
+    assert_eq!((left.len(), notice.unwrap().pulls_maybe_twice), (11, 2));
 }

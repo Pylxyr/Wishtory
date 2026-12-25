@@ -258,7 +258,8 @@ impl Names {
 }
 
 /// A catalog item as it is stored.
-fn known(item: &CatalogItem) -> Item {
+/// The item as the catalog has it.
+pub fn known(item: &CatalogItem) -> Item {
     Item {
         item_id: item.id.clone(),
         name: item.name.clone(),

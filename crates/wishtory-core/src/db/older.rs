@@ -14,8 +14,8 @@ use super::{
     second::{self, Entry, TEN},
 };
 use crate::{
-    identity::{Item, Names, Number, RankFrom, fold, same_item},
-    models::{Game, Pull, shared_wish_type},
+    identity::{Item, Names, Number, RankFrom, fold, known, same_item},
+    models::{Game, Kind, Pull, shared_wish_type},
     pull_id::{self, Form, Origin, Owner},
 };
 use std::cmp::Reverse;
@@ -52,14 +52,40 @@ impl Spelled {
     }
 }
 
-/// Takes the item number off a row of an older version when it belongs to another item than the name. Returns whether
-/// it is certain which item the row is.
-pub fn check_the_number(names: &Names, game: Game, pull: &mut Pull) -> bool {
+/// What the item number of a row says that an older version saved.
+#[derive(Debug, Clone, Default)]
+pub struct Checked {
+    /// Whether it is certain which item the row is.
+    pub is_certain: bool,
+    /// The item with the number, when the row has the name of another one. A pull of it had the same id, and older
+    /// versions only filled its number into the row that was there.
+    pub also: Option<Item>,
+}
+
+impl Checked {
+    /// A row that nothing speaks against.
+    pub fn certain() -> Self {
+        Self {
+            is_certain: true,
+            also: None,
+        }
+    }
+}
+
+/// Takes the item number off a row of an older version when it belongs to another item than the name.
+pub fn check_the_number(names: &Names, game: Game, pull: &mut Pull) -> Checked {
     let number = names.number_beside_the_name(game, pull);
+    let also = (number != Number::Fits)
+        .then(|| names.get(game, pull.item_id.trim()))
+        .flatten()
+        .map(known);
     if number == Number::OfAnother {
         pull.item_id.clear();
     }
-    number != Number::Unproven
+    Checked {
+        is_certain: number != Number::Unproven,
+        also,
+    }
 }
 
 /// A row an older version saved, with what is known about it now.
@@ -68,8 +94,8 @@ pub struct OldRow {
     pub pull: Pull,
     pub spelled: Spelled,
     pub item: Item,
-    /// Whether `item` is certain; see [`check_the_number`]. When it is not, only the names count.
-    pub is_certain: bool,
+    /// See [`Checked`]. When the item is not certain, only the names count.
+    pub checked: Checked,
     /// Whether the others of its second show that the id is the one the game gave, although it looks rounded.
     pub has_its_id: bool,
     /// See [`Stored::maybe_twice`](super::stored::Stored::maybe_twice).
@@ -83,7 +109,7 @@ impl OldRow {
     }
 
     fn is_one_item_with(&self, other: &Self) -> bool {
-        if self.is_certain && other.is_certain {
+        if self.checked.is_certain && other.checked.is_certain {
             same_item(&self.item, &other.item)
         } else {
             fold(&self.spelled.name) == fold(&other.spelled.name)
@@ -111,12 +137,15 @@ pub struct Copies {
     pub dropped: usize,
     /// So many of the rows that stay may be copies, and nothing shows whether they are, or which ones.
     pub kept: usize,
+    /// Pulls the older version had left out, of which the row of another pull still has the number.
+    pub brought_back: usize,
 }
 
 impl std::ops::AddAssign for Copies {
     fn add_assign(&mut self, more: Self) {
         self.dropped += more.dropped;
         self.kept += more.kept;
+        self.brought_back += more.brought_back;
     }
 }
 
@@ -137,9 +166,8 @@ pub fn settle(
         in_time.then_with(|| pool(a).cmp(&pool(b)))
     });
     let form = Form::of(owner);
-    let before = rows.len();
-    let mut settled = Vec::with_capacity(before);
-    let mut kept = 0;
+    let mut settled = Vec::with_capacity(rows.len());
+    let mut copies = Copies::default();
     let mut rows = rows.into_iter().peekable();
     while let Some(first) = rows.next() {
         let pool = shared_wish_type(owner.game.as_str(), &first.pull.gacha_type).to_owned();
@@ -151,12 +179,11 @@ pub fn settle(
         }) {
             second.push(next);
         }
-        let (second, open) = settle_second(owner, &form, (&time, &pool), second, joined);
-        kept += open.max(second.len().saturating_sub(TEN));
+        let (second, of_it) = settle_second(owner, &form, (&time, &pool), second, joined);
+        copies += of_it;
         settled.extend(second);
     }
-    let dropped = before - settled.len();
-    (settled, Copies { dropped, kept })
+    (settled, copies)
 }
 
 /// Older versions left every time as its source had it. A pull whose id shows that it is right on another clock than
@@ -215,7 +242,7 @@ fn are_two_sources((a, x): (&OldRow, Origin), (b, y): (&OldRow, Origin), joined:
 
 /// Whether two rows can be one item because nobody knows one of the names yet.
 fn can_be_a_new_item(a: &OldRow, b: &OldRow) -> bool {
-    let has_a_number = |row: &OldRow| row.is_certain && !row.item.item_id.is_empty();
+    let has_a_number = |row: &OldRow| row.checked.is_certain && !row.item.item_id.is_empty();
     (a.is_new() || b.is_new())
         && !a.is_one_item_with(b)
         && !(has_a_number(a) && has_a_number(b))
@@ -270,7 +297,7 @@ fn believe_what_the_others_show(
 fn trust_the_names(rows: &mut [OldRow], origins: &[Origin]) {
     for (row, origin) in rows.iter_mut().zip(origins) {
         let name = row.pull.name.trim();
-        let is_named_by_its_number = !row.is_certain && row.item.name != name;
+        let is_named_by_its_number = !row.checked.is_certain && row.item.name != name;
         if is_named_by_its_number && *origin > Origin::Game {
             row.pull.item_id.clear();
             row.item = Item {
@@ -285,17 +312,70 @@ fn trust_the_names(rows: &mut [OldRow], origins: &[Origin]) {
     }
 }
 
+/// A tool that rounds can give the pull before or behind another one its id. Older versions then left out the second of
+/// the two. When it came with the number of its item, that was filled into the row of the first, which so has the name
+/// of one pull and the number of the other. Both were made: the one with the number is brought back. Returns how many.
+fn find_the_pulls_whose_id_was_taken(rows: &mut Vec<OldRow>, origins: &mut Vec<Origin>) -> usize {
+    let mut found = 0;
+    for at in 0..rows.len() {
+        // The numbers of tools begin again in every file, so there the other pull can have been made at any time.
+        if origins[at] != Origin::Unclear {
+            continue;
+        }
+        let Some(item) = rows[at].checked.also.clone() else {
+            continue;
+        };
+        let game = Game::parse(&rows[at].pull.game).unwrap_or(Game::Hk4e);
+        let kind = Kind::parse(&item.kind).map(|kind| kind.game_word(game));
+        let other = OldRow {
+            pull: Pull {
+                item_id: item.item_id.clone(),
+                name: item.name.clone(),
+                item_type: kind.unwrap_or(&item.kind).into(),
+                rank_type: item.rank,
+                lang: item.lang.clone(),
+                ..rows[at].pull.clone()
+            },
+            item,
+            checked: Checked::certain(),
+            ..rows[at].clone()
+        };
+        let id = |y: usize| (origins[y], rows[y].pull.id.as_str());
+        let is_there_again = (0..rows.len()).any(|y| {
+            y != at
+                && origins[y].is_the_games()
+                && rows[y].is_one_item_with(&rows[at])
+                // A name nobody knows can be another spelling of the item with the number.
+                && rows[y].checked.also != rows[at].checked.also
+                && pull_id::can_be_one_pull(id(y), id(at))
+        });
+        if is_there_again {
+            // The next file did not find the first pull any more, and saved it once more with another id.
+            rows[at] = other;
+            found += 1;
+        } else if rows[at].checked.is_certain
+            && (2..TEN).contains(&rows.len())
+            && !rows.iter().any(|row| row.is_one_item_with(&other))
+        {
+            rows.push(other);
+            origins.push(Origin::Unclear);
+            found += 1;
+        }
+    }
+    found
+}
+
 /// The rows of a second that are one pull; the first one stays.
 type OnePull = Vec<usize>;
 
-/// Returns the rows that stay, and how many of them may be copies although there is room for them.
+/// Returns the rows that stay, and what became of the others.
 fn settle_second(
     owner: Owner<'_>,
     form: &Form<'_>,
     second: (&str, &str),
     rows: Vec<OldRow>,
     joined: Joined,
-) -> (Vec<OldRow>, usize) {
+) -> (Vec<OldRow>, Copies) {
     let mut rows = rows;
     let mut origins: Vec<Origin> = rows
         .iter()
@@ -303,6 +383,9 @@ fn settle_second(
         .collect();
     believe_what_the_others_show(owner, &mut rows, &mut origins, joined);
     trust_the_names(&mut rows, &origins);
+    let before = rows.len();
+    let brought_back = find_the_pulls_whose_id_was_taken(&mut rows, &mut origins);
+    let (all, has_two_with_one_id) = (rows.len(), rows.len() > before);
     if rows.len() == 1 && origins[0] != Origin::Own {
         // Nearly all of them.
         let rows = if origins[0] == Origin::None {
@@ -317,7 +400,7 @@ fn settle_second(
         } else {
             rows
         };
-        return (rows, 0);
+        return (rows, Copies::default());
     }
     let (together, fewest) = with_as_few_as_there_were(&rows, &origins, joined);
     let Together {
@@ -333,7 +416,7 @@ fn settle_second(
             second::missing(fewest),
         ));
     }
-    is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls);
+    is_sure &= !have_taken_a_place(&mut rows, &mut origins, &pulls) && !has_two_with_one_id;
     let doubts: Vec<_> = doubts
         .into_iter()
         .map(|at| {
@@ -346,7 +429,12 @@ fn settle_second(
     let open = doubts.len();
     let mut rows = with_ids(owner, second, rows, &origins, (pulls, is_sure), doubts);
     drop_the_numbers_of_two_names(&mut rows);
-    (rows, open)
+    let copies = Copies {
+        dropped: all - rows.len(),
+        kept: open.max(rows.len().saturating_sub(TEN)),
+        brought_back,
+    };
+    (rows, copies)
 }
 
 /// Pulls in their order, and whether that is sure.
@@ -916,7 +1004,7 @@ fn drop_the_numbers_of_two_names(rows: &mut [OldRow]) {
     let has_another_name = |row: &OldRow, other: &OldRow| {
         let number = &other.item.item_id;
         // An item the catalog knows has its name from there.
-        let is_unknown = !row.is_certain && fold(&row.item.name) == fold(&row.spelled.name);
+        let is_unknown = !row.checked.is_certain && fold(&row.item.name) == fold(&row.spelled.name);
         is_unknown
             && !number.is_empty()
             && row.item.item_id == *number
@@ -958,7 +1046,7 @@ fn with_ids(
                 ..named.pull
             };
             (row.spelled, row.item) = (named.spelled, named.item);
-            row.is_certain = named.is_certain;
+            row.checked.is_certain = named.checked.is_certain;
         }
     }
     let mut rows: Vec<Option<OldRow>> = rows.into_iter().map(Some).collect();

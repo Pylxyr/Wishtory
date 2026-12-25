@@ -22,7 +22,7 @@ pub use clocks::Said;
 pub use coverage::Stretch;
 pub use items::{Twice, copies_under_another_name};
 pub use merge::{Download, Saved, SyncMarks, Ticket};
-pub use older::{Copies, Joined, OldRow, Spelled, check_the_number, settle};
+pub use older::{Checked, Copies, Joined, OldRow, Spelled, check_the_number, settle};
 pub use safety::{LastImport, SafetyCopy, SafetyReason, UpgradeNotice};
 pub use second::{TEN, are_all_pulls};
 
@@ -906,13 +906,14 @@ impl Db {
         Ok(self
             .reader()
             .query_row(
-                "SELECT pulls_saved_twice, pulls_maybe_twice, safety_copy_id FROM upgrade_notice",
+                "SELECT pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id FROM upgrade_notice",
                 [],
                 |r| {
                     Ok(UpgradeNotice {
                         pulls_saved_twice: r.get(0)?,
                         pulls_maybe_twice: r.get(1)?,
-                        safety_copy_id: r.get(2)?,
+                        pulls_brought_back: r.get(2)?,
+                        safety_copy_id: r.get(3)?,
                     })
                 },
             )

@@ -89,6 +89,16 @@ impl ImportSummary {
         }
     }
 
+    /// Says that an older version had left out pulls that its file still shows.
+    fn brought_back(&mut self, count: usize, uid: &str) {
+        if count > 0 {
+            self.warnings.push(format!(
+                "An older Wishtory had left out {} of UID {uid}, because another pull had the same id. The file still shows which items they were, so they are back.",
+                pulls(count)
+            ));
+        }
+    }
+
     /// Counts what became of the pulls of an account.
     fn saved(&mut self, uid: &str, saved: &Saved) {
         self.added += saved.added.len();

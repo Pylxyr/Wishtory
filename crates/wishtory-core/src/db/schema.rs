@@ -72,6 +72,7 @@ const TABLES: &str = "
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         pulls_saved_twice INTEGER NOT NULL, pulls_maybe_twice INTEGER NOT NULL,
+        pulls_brought_back INTEGER NOT NULL,
         safety_copy_id TEXT NOT NULL) STRICT;
     CREATE TABLE last_steps (
         step TEXT PRIMARY KEY,
@@ -121,12 +122,13 @@ pub fn upgrade(
         if found != Copies::default()
             && let Some(safety_copy) = safety_copy
         {
-            let [dropped, kept] =
-                [found.dropped, found.kept].map(|count| i64::try_from(count).unwrap_or(i64::MAX));
+            let [dropped, kept, back] = [found.dropped, found.kept, found.brought_back]
+                .map(|count| i64::try_from(count).unwrap_or(i64::MAX));
             tx.execute(
-                "INSERT INTO upgrade_notice (id, pulls_saved_twice, pulls_maybe_twice, safety_copy_id)
-                 VALUES (1, ?1, ?2, ?3)",
-                params![dropped, kept, safety_copy],
+                "INSERT INTO upgrade_notice
+                    (id, pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id)
+                 VALUES (1, ?1, ?2, ?3, ?4)",
+                params![dropped, kept, back, safety_copy],
             )?;
         }
     } else {
@@ -228,9 +230,10 @@ fn carry_over(tx: &Transaction, names: &Names) -> Result<Copies, AppError> {
         if copies != Copies::default() {
             wlog!(
                 Level::Info,
-                "{} pull(s) were saved twice, as two sources had them. Each is kept once; the history as it was is in the safety copy. {} more may be there twice.",
+                "{} pull(s) were saved twice, as two sources had them. Each is kept once; the history as it was is in the safety copy. {} more may be there twice. {} that an older version had left out are there again.",
                 copies.dropped,
-                copies.kept
+                copies.kept,
+                copies.brought_back
             );
         }
         tx.execute_batch("DROP TABLE old_pulls;")?;
@@ -313,18 +316,18 @@ fn carry_pulls(
             copies += save_account(tx, accounts, &mut items, rows)?;
         }
         let spelled = older::Spelled::of(&pull, pull.rank_type);
-        let mut is_certain = true;
+        let mut checked = older::Checked::certain();
         // A game this version does not know keeps what it has; see `save_account`.
         let game = Game::parse(&pull.game).unwrap_or(Game::Hk4e);
         if Game::parse(&pull.game).is_some() {
             pull.rank_type = old_rank(game, pull.rank_type);
-            is_certain = older::check_the_number(names, game, &mut pull);
+            checked = older::check_the_number(names, game, &mut pull);
         }
         of_account.push(OldRow {
             item: names.describe(game, &pull, RankFrom::File),
             pull,
             spelled,
-            is_certain,
+            checked,
             has_its_id: false,
             maybe_twice: false,
         });

@@ -8,7 +8,7 @@ use super::{
 use crate::{
     clock,
     db::{
-        AccountPulls, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
+        AccountPulls, Checked, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
         are_all_pulls, check_the_number, copies_under_another_name, settle,
     },
     error::AppError,
@@ -270,6 +270,7 @@ impl FileReader<'_> {
                 &uid,
                 "the file has them twice, as two sources had them. Each was saved once.",
             );
+            summary.brought_back(copies.brought_back, &uid);
         } else if self.ours {
             let copies = read.drop_copies_under_another_name(&reader, owner);
             summary.leave_out(
@@ -320,7 +321,7 @@ struct Row {
     own_id: bool,
     spelled: Spelled,
     /// Whether it is certain which item it is.
-    is_certain: bool,
+    checked: Checked,
     /// What our own file says about it.
     note: Note,
 }
@@ -333,7 +334,7 @@ impl Rows {
             item: reader.item_of(&row),
             pull: row.pull,
             spelled: row.spelled,
-            is_certain: row.is_certain,
+            checked: row.checked,
             has_its_id: false,
             maybe_twice: false,
         });
@@ -344,7 +345,7 @@ impl Rows {
                 own_id: false,
                 pull: row.pull,
                 spelled: row.spelled,
-                is_certain: row.is_certain,
+                checked: row.checked,
                 note: Note {
                     rank_is_worked_out: false, // no older version kept that
                     id_is_whole: row.has_its_id,
@@ -547,12 +548,16 @@ impl RowReader<'_> {
             count: text_of(row, "count").parse().unwrap_or(1),
         };
         let spelled = Spelled::of(&pull, stated.unwrap_or(rank_type));
-        let is_certain = !self.is_older || check_the_number(self.names, self.game, &mut pull);
+        let checked = if self.is_older {
+            check_the_number(self.names, self.game, &mut pull)
+        } else {
+            Checked::certain()
+        };
         Ok(Row {
             pull,
             own_id,
             spelled,
-            is_certain,
+            checked,
             note: Note {
                 rank_is_worked_out: self.is_ours
                     && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,

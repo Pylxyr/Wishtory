@@ -562,6 +562,8 @@ export type UpgradeNotice = {
   pulls_saved_twice: number,
   /** Pulls that may still be there twice: two sources had them, but nothing proves that they are the same. All were kept. A refresh or a file that has every pull puts it right. */
   pulls_maybe_twice: number,
+  /** Pulls that the older version had left out of a ten-pull, because the row of another one had their id. That row still said which item they were. */
+  pulls_brought_back: number,
   /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
   safety_copy_id: string,
 };

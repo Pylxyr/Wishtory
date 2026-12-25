@@ -97,6 +97,9 @@ pub struct UpgradeNotice {
     /// Pulls that may still be there twice: two sources had them, but nothing proves that they are the same. All were kept.
     /// A refresh or a file that has every pull puts it right.
     pub pulls_maybe_twice: u32,
+    /// Pulls that the older version had left out of a ten-pull, because the row of another one had their id. That row
+    /// still said which item they were.
+    pub pulls_brought_back: u32,
     /// The history as it was before. Its file is this id with `.db`, in the folder of the safety copies.
     pub safety_copy_id: String,
 }
@@ -471,24 +474,22 @@ fn bring_back(
     // the notice stays as it is: still there, or dismissed.
     let notice = conn
         .query_row(
-            "SELECT pulls_saved_twice, pulls_maybe_twice, safety_copy_id FROM upgrade_notice",
+            "SELECT pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id FROM upgrade_notice",
             [],
             |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
+                let counts: [i64; 3] = [r.get(0)?, r.get(1)?, r.get(2)?];
+                Ok((counts, r.get::<_, String>(3)?))
             },
         )
         .optional()
         .unwrap_or_default(); // the present history may be damaged
     copy.execute("DELETE FROM upgrade_notice", [])?;
-    if let Some((twice, maybe, copy_id)) = notice {
+    if let Some(([twice, maybe, back], copy_id)) = notice {
         copy.execute(
-            "INSERT INTO upgrade_notice (id, pulls_saved_twice, pulls_maybe_twice, safety_copy_id)
-             VALUES (1, ?1, ?2, ?3)",
-            params![twice, maybe, copy_id],
+            "INSERT INTO upgrade_notice
+                (id, pulls_saved_twice, pulls_maybe_twice, pulls_brought_back, safety_copy_id)
+             VALUES (1, ?1, ?2, ?3, ?4)",
+            params![twice, maybe, back, copy_id],
         )?;
     }
     note(&copy, RESTORED, id, 0)?;
