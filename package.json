@@ -19,9 +19,10 @@
     "e2e:shell": "node e2e/shell.mjs",
     "e2e:overview": "node e2e/overview.mjs",
     "catalog:update": "node scripts/update-catalog.mjs",
-    "catalog:test": "node --test scripts/update-catalog.test.mjs scripts/prepare-catalog.test.mjs scripts/track-banners.test.mjs scripts/changelog.test.mjs scripts/sync-manifest.test.mjs scripts/update-materials.test.mjs",
+    "catalog:test": "node --test scripts/update-catalog.test.mjs scripts/prepare-catalog.test.mjs scripts/track-banners.test.mjs scripts/changelog.test.mjs scripts/sync-manifest.test.mjs scripts/update-materials.test.mjs scripts/update-icons.test.mjs",
     "banners:track": "node scripts/track-banners.mjs",
     "catalog:sync": "node scripts/sync-manifest.mjs",
+    "icons:update": "node scripts/update-icons.mjs",
     "materials:update": "node scripts/update-materials.mjs",
     "scripts:test": "python3 -m unittest discover -s scripts -p \"test_*.py\"",
     "catalog:sign": "node scripts/sign-catalog.mjs"
