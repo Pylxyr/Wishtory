@@ -557,6 +557,7 @@ impl<'a> Reader<'a> {
     /// Puts the rows of every second in the order the pulls were made in, as far as the file shows it.
     fn sort(mut self) -> FileRows {
         let directions = self.directions();
+        let whole = self.pools_with_every_pull();
         for ((time, pool), mut rows) in std::mem::take(&mut self.seconds) {
             let number = |at: &usize| self.rows[*at].id.parse::<i64>().unwrap_or(0);
             let mut is_sure = self.from.is_in_order && !self.out_of_order.contains(&(time, pool));
@@ -608,6 +609,9 @@ impl<'a> Reader<'a> {
             }
             is_sure |= rows.len() == 1;
             let doubts = self.doubts.remove(&(time, pool)).unwrap_or_default();
+            let is_alone = rows.len() == 1
+                && doubts.is_empty()
+                && whole.get(pool).is_some_and(|oldest| *oldest < time);
             let rows = Rows {
                 list: rows
                     .iter()
@@ -616,11 +620,27 @@ impl<'a> Reader<'a> {
                     .collect(),
                 is_sure,
                 is_one_list: !self.from.is_ours,
+                is_alone,
             };
             let second = (time.to_owned(), pool.to_owned());
             self.done.seconds.insert(second, rows);
         }
         self.done
+    }
+
+    /// The pools of which the list has every pull after its oldest second, as far as it shows: no ten-pull there lacks one.
+    /// With the time of that second, which can be the end of a ten-pull the list was cut in. Our own files say themselves
+    /// what may be there twice.
+    fn pools_with_every_pull(&self) -> HashMap<&'a str, &'a str> {
+        let mut oldest: HashMap<&str, &str> = HashMap::new();
+        let mut has_holes = HashSet::new();
+        for ((time, pool), rows) in self.seconds.iter().filter(|_| !self.from.is_ours) {
+            if *oldest.entry(pool).or_insert(time) != *time && second::missing(rows.len()) > 0 {
+                has_holes.insert(*pool);
+            }
+        }
+        oldest.retain(|pool, _| !has_holes.contains(pool));
+        oldest
     }
 
     fn placed(&self, at: usize, maybe_twice: bool) -> Placed {

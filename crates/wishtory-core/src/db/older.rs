@@ -721,6 +721,29 @@ fn put_together(
         pulls.iter().map(row).collect()
     };
     let (mut open, mut more) = (Vec::new(), 0);
+    let are_alike = |a: &OnePull, b: &OnePull| {
+        let (x, y) = (a[0], b[0]);
+        let id = |at: usize| (origins[at], rows[at].pull.id.as_str());
+        rows[x].is_one_item_with(&rows[y]) && pull_id::can_be_one_pull(id(x), id(y))
+    };
+    // Of several equal pulls the older versions saved the ones that were more, whichever they were. So a row stands where
+    // any of the equal ones was, as long as there are not more such rows than pulls that can be meant.
+    let whichever_it_was = |a: &[OnePull], b: &[OnePull], same: &[Option<usize>]| {
+        let pairs = |same: &[Option<usize>]| same.iter().flatten().count();
+        let worth = |x: usize, y: usize| are_one(&a[x], &b[y]).then_some(second::POSSIBLE);
+        let alike = |x: usize, y: usize| are_alike(&a[x], &b[y]).then_some(second::POSSIBLE);
+        let lists = (a.len(), b.len());
+        let possible = second::in_common(lists, false, most, worth, |_| 0);
+        let found = second::in_common(lists, true, most, alike, |_| 0);
+        let count = |same: &[Option<usize>], item: usize| {
+            let of_it = same.iter().zip(b).filter(|(x, pull)| {
+                x.is_some() && rows[pull[0]].is_one_item_with(&rows[b[item][0]])
+            });
+            of_it.count()
+        };
+        let is_enough = (0..b.len()).all(|y| count(&found, y) <= count(&possible, y));
+        (pairs(&found) > pairs(same) && is_enough).then_some(found)
+    };
     // The rows of `b` that are left, with the ones of `a` they are. The two lists can lack different pulls, and then there
     // can be several ways to put them together that are equally good. What is a pull in only some of them is open.
     let mut join = |a: &[OnePull], b: Vec<OnePull>, in_order: bool| {
@@ -728,6 +751,12 @@ fn put_together(
         let before = |y: usize| u32::from(y > 0 && follow(&b[y - 1], &b[y]));
         let mut same = second::in_common((a.len(), b.len()), in_order, most, worth, before);
         let pairs = |same: &[Option<usize>]| same.iter().flatten().count();
+        if in_order
+            && pairs(&same) < b.len()
+            && let Some(found) = whichever_it_was(a, &b, &same)
+        {
+            return (b, found);
+        }
         if !in_order || a.len().max(b.len()) >= TEN {
             return (b, same);
         }
@@ -749,13 +778,7 @@ fn put_together(
         more += alone - (left.len() - pairs(&same));
         (left, same)
     };
-    // Of several equal pulls the older versions saved the ones that were more, whichever they were. So when both lists
-    // have a pull that the other one lacks, the place of such a one shows nothing.
-    let are_alike = |a: &OnePull, b: &OnePull| {
-        let (x, y) = (a[0], b[0]);
-        let id = |at: usize| (origins[at], rows[at].pull.id.as_str());
-        rows[x].is_one_item_with(&rows[y]) && pull_id::can_be_one_pull(id(x), id(y))
-    };
+    // So when both lists have a pull that the other one lacks, the place of such a one shows nothing.
     let is_clear = |a: &[OnePull], b: &[OnePull], same: &[Option<usize>]| {
         let pairs = same.iter().flatten().count();
         let is_the_only_one = |(y, pull): (usize, &OnePull)| {

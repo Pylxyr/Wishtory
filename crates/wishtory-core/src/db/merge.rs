@@ -303,6 +303,7 @@ impl Merge<'_> {
             list: list.collect(),
             is_sure: true,
             is_one_list: true,
+            is_alone: false,
         };
         let saved = self.saved.remove(second).unwrap_or_default();
         let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
@@ -383,6 +384,7 @@ pub fn move_to_the_servers_clock(
                 list: list.collect(),
                 is_sure,
                 is_one_list: false,
+                is_alone: false,
             };
             arrive.insert((time, second.1.clone()), rows);
         }

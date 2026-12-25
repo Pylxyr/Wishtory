@@ -237,6 +237,16 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
             .count();
         found = better;
     }
+    let mut of_two_names = Vec::new();
+    if !fits(&found) {
+        let too_many = a.len() + b.len() - found.iter().flatten().count() - most;
+        of_two_names = saved_under_two_names(a, &found, too_many).unwrap_or_default();
+        for (copy, stays) in &of_two_names {
+            for x in found.iter_mut().filter(|x| **x == Some(*copy)) {
+                *x = Some(*stays);
+            }
+        }
+    }
     let is_one_way = in_order && a.len().max(b.len()) < TEN;
     // Of several pairs only an id of the game says which it is. A rounded one speaks for the neighbours as well, and one
     // of Wishtory is the place in a list that can lack something.
@@ -252,7 +262,9 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         .then(|| in_one_order_from_behind(a.len(), b.len(), guesses, proven, guess))
         .filter(|late| *late != found && open.is_empty());
     let is_shown = |x: usize, y: usize| is_alike(x, y) || worth(x, y).is_some();
-    let copies = join(a, b, &mut found, is_shown);
+    let mut copies = join(a, b, &mut found, is_shown);
+    of_two_names.retain(|(copy, _)| !copies.iter().any(|(there, _)| there == copy));
+    copies.append(&mut of_two_names);
     let mut new_of: Vec<Option<usize>> = vec![None; a.len()];
     for (y, x) in found.iter().enumerate() {
         if let Some(x) = x {
@@ -579,9 +591,52 @@ fn pair_the_unknown(
         is_one(b, &of_saved)
     });
     let pair = |x: usize, y: usize| could(x, y).then_some(POSSIBLE);
+    // The ids of the game show the order of those that have one, and the new list has all of them in its order.
+    let is_in_order = |better: &Vec<Option<usize>>| {
+        let mut games: Vec<usize> = better.iter().flatten().copied().collect();
+        games.retain(|x| a[*x].origin <= Origin::Game);
+        games.sort_by_key(|x| a[*x].id.parse::<i64>().unwrap_or(0));
+        let can_be = |x: usize, y: usize| {
+            worth(games[x], y)
+                .or_else(|| guess(games[x], y).filter(|_| better[y] == Some(games[x])))
+        };
+        let placed = in_one_order(games.len(), b.len(), can_be);
+        !new.is_sure || placed.iter().flatten().count() == games.len()
+    };
     there_is_no_choice
         .then(|| in_any_order(a.len(), found.to_vec(), pair))
-        .filter(|better| better.iter().flatten().count() == needed)
+        .filter(|better| better.iter().flatten().count() == needed && is_in_order(better))
+}
+
+/// When there would still be more pulls than there can be, two saved rows with names nobody knows are one pull, if a tool
+/// can have made the id of one of the other one's. The ones that go, each with the one that stays. `None` when that are
+/// not as many as are too much.
+fn saved_under_two_names(
+    a: &[Row<'_>],
+    found: &[Option<usize>],
+    too_many: usize,
+) -> Option<Vec<(usize, usize)>> {
+    let is_new = |x: usize| !a[x].is_known && a[x].origin.is_the_games();
+    let is_found = |x: usize| found.contains(&Some(x));
+    let mut copies: Vec<(usize, usize)> = Vec::new();
+    for x in (0..a.len()).filter(|x| is_new(*x)) {
+        for y in (x + 1..a.len()).filter(|y| is_new(*y)) {
+            let (one, other) = (&a[x], &a[y]);
+            if !is_one_item(one.item, other.item)
+                && looks_alike(one.item, other.item)
+                && pull_id::can_be_one_pull((one.origin, one.id), (other.origin, other.id))
+                // Not when the new list has both.
+                && !(is_found(x) && is_found(y))
+            {
+                let is_better = one.origin <= other.origin;
+                copies.push(if is_better { (y, x) } else { (x, y) });
+            }
+        }
+    }
+    let mut rows: Vec<usize> = copies.iter().flat_map(|(x, y)| [*x, *y]).collect();
+    rows.sort_unstable();
+    let is_clear = rows.windows(2).all(|two| two[0] != two[1]);
+    (is_clear && copies.len() == too_many).then_some(copies)
 }
 
 /// Whether kind and rarity allow that two names are one item.

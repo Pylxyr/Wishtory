@@ -27,6 +27,8 @@ pub struct Rows {
     /// other way round. Our own files have what several sources had: a pull can be there under two names, and what
     /// nobody knew about the order nobody knows still.
     pub is_one_list: bool,
+    /// Whether the list shows that its one pull of the second was made alone, and not in a ten-pull it has lost.
+    pub is_alone: bool,
 }
 
 /// Which source it is, which decides what becomes of rows that only one side has.
@@ -551,7 +553,7 @@ impl Meeting<'_> {
         let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
         doubts.leave_open(open.iter().filter_map(other));
         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
-        let is_settled = is_complete || is_ruled_out;
+        let is_settled = is_complete || is_ruled_out || (new.is_alone && rows.len() == 1);
         let room = if is_settled {
             0
         } else {

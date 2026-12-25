@@ -1108,3 +1108,34 @@ fn an_id_goes_to_a_pull_only_when_it_is_certain_which_one_it_is() {
     give(&db, &in_order(&all));
     assert_eq!(ids(&db), after);
 }
+
+#[test]
+fn a_list_that_goes_on_around_a_pull_shows_that_it_was_made_alone() {
+    let later = |hours: u32| format!("2024-01-05 {:02}:04:05", 3 + hours);
+    let single = row("", "Jean", 5, SECOND);
+    let rest = |ten: usize| -> Vec<Value> {
+        let ten = TEN.iter().take(ten).zip(20..);
+        let ten = ten.map(|(name, id)| row(&id.to_string(), name, rank_of(name), &later(1)));
+        ten.chain([row("40", "Diluc", 5, &later(2))]).collect()
+    };
+    let before = row("1", "Slingshot", 3, "2024-01-04 03:04:05");
+    let alone = row("10", "Jean", 5, SECOND);
+    // Whether the list has a pull before it, how many of a later ten-pull it has, and whether the mark stays.
+    for (tag, has_one_before, ten, marks) in [
+        ("whole", true, 10, 0),
+        // The oldest pull of a list can be the last of a ten-pull that was cut off.
+        ("oldest", false, 10, 1),
+        // This one has lost some elsewhere, so it can have here.
+        ("holes", true, 7, 1),
+    ] {
+        let db = temp_db(&format!("made-alone-{tag}"));
+        import(&db, &file_of("other", UID, &json!([single, single]))).unwrap();
+        assert_eq!((names(&db, UID).len(), doubts(&db)), (2, 1));
+        let mut list = [vec![alone.clone()], rest(ten)].concat();
+        if has_one_before {
+            list.insert(0, before.clone());
+        }
+        import(&db, &file_of("other", UID, &json!(list))).unwrap();
+        assert_eq!(doubts(&db), marks, "{tag}");
+    }
+}

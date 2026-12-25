@@ -1183,3 +1183,81 @@ fn two_rows_that_no_file_can_have_had_both_are_one_pull_for_certain_and_one_perh
         assert_eq!(said, u32::try_from(marked).unwrap(), "{at}");
     }
 }
+
+#[test]
+fn a_bow_that_came_last_is_no_proof_of_a_pull_nobody_else_has() {
+    // The hero at 64768 is in no row: the tool gave the bow before him his id, so 0.8.1 left him out twice. Paimon.moe
+    // does not know him either. Of its two bows the first one was taken for the tool's, and the second one was added,
+    // behind the sword. That does not show a tenth pull. Either the two names of a hero are two, or one pull is missing,
+    // and any row can be that of it.
+    let of_the_game = [
+        ("63668", "Холодное лезвие", 3),
+        ("63768", "까마귀깃 활", 3),
+        ("63868", "Холодное лезвие", 3),
+        ("63968", "탄궁", 3),
+        ("64268", "新しい英雄", 5),
+        ("64668", "까마귀깃 활", 3),
+        ("64968", "엠버", 4),
+        ("65168", "迪盧克", 5),
+        ("65468", "Codex de Favonius", 4),
+    ];
+    let rounded = [
+        ("63744", "Cool Steel", 3),
+        ("64000", "Slingshot", 3),
+        ("64256", "Brand New Hero", 5),
+        ("64768", "Raven Bow", 3),
+        ("65024", "Amber", 4),
+        ("65280", "Diluc", 5),
+        ("65536", "Favonius Codex", 4),
+    ];
+    let mut rows = Vec::new();
+    for (end, name, rank) in of_the_game.into_iter().chain(rounded) {
+        rows.push(of_the_ten(&format!("17043948000000{end}"), name, rank));
+    }
+    rows.push(of_the_ten(&made(2), "Cool Steel", 3));
+    rows.push(of_the_ten(&made(4), "Raven Bow", 3));
+    let folder = Folder::new("upgrade-bow-came-last");
+    old_file(&folder, 5, &rows);
+    let db = folder.open();
+    let left = names(&db);
+    let heroes = ["Brand New Hero", "新しい英雄"].map(|name| left.contains(&name.to_owned()));
+    assert_eq!(heroes, [true; 2], "{left:?}");
+    let marked = db
+        .upgrade_notice()
+        .unwrap()
+        .map(|said| said.pulls_maybe_twice);
+    assert_eq!((left.len(), marked), (16, Some(6)), "{left:?}");
+
+    // The file of the tool again. He is behind the second bow there. So the one that is saved in front of it, with an id of
+    // the game, is not him but the first hero, who was saved under both names.
+    let ten = [
+        ("63744", "Cool Steel", 3),
+        ("63744", "Raven Bow", 3),
+        ("63744", "Cool Steel", 3),
+        ("64000", "Slingshot", 3),
+        ("64256", "Brand New Hero", 5),
+        ("64768", "Raven Bow", 3),
+        ("64768", "Brand New Hero", 5),
+        ("65024", "Amber", 4),
+        ("65280", "Diluc", 5),
+        ("65536", "Favonius Codex", 4),
+    ];
+    let row = |(end, name, rank): (&str, &str, u8), time: &str| {
+        let pull = of_the_ten(&format!("17043948000000{end}"), name, rank);
+        json!({"id": pull.id, "gacha_type": "301", "uigf_gacha_type": "301", "name": name, "time": time,
+            "item_type": pull.item_type, "rank_type": rank.to_string(), "count": "1"})
+    };
+    let mut list: Vec<Value> = ten.iter().map(|pull| row(*pull, TIME)).collect();
+    let mut later = row(ten[0], "2024-01-06 03:04:05");
+    later["id"] = "1704481200000060160".into();
+    list.push(later);
+    let file = json!({
+        "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.0"},
+        "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": list}]
+    });
+    let summary = crate::uigf::import(&db, &file.to_string()).unwrap();
+    let mut expected: Vec<&str> = ten.iter().map(|(_, name, _)| *name).collect();
+    expected[4] = "新しい英雄";
+    assert_eq!(names(&db)[..10], expected);
+    assert_eq!((summary.added, names(&db).len()), (2, 11));
+}
