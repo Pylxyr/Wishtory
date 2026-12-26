@@ -60,6 +60,7 @@ export type FourStar = {
   is_character: boolean,
 };
 
+/** The counter of one pool. A Departure Warp that is over has none. Its times are on the clock of the account's server, like those of the pulls. The banners of `get_banners` are in UTC, so whoever compares the two needs the time zone of the account. */
 export type PoolPity = {
   pool: PoolKey,
   label: string,
@@ -69,7 +70,7 @@ export type PoolPity = {
   at_least: boolean,
   hard_pity: number,
   soft_pity: number | null,
-  /** Pulls since the last 4★. A 5★ does not reset it. */
+  /** Pulls since the last 4★. A 5★ does not reset it. It can be 10 and more, because a 5★ on the tenth pull pushes the 4★ back: then the next pull that is no 5★ is one, and "of 10" would be wrong. */
   four_pity: number,
   four_at_least: boolean,
   /** Positions (1-based) in the current run of `pity` pulls that gave a 4★. */
@@ -222,7 +223,7 @@ export type Insights = {
   collection: Array<OwnedItem>,
 };
 
-/** How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has no featured one (the Chronicled Wish too, whose chosen path is not in the history). On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not in the history, so none is assumed; with one, the next 5★ is certain. */
+/** How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has no featured one (the Chronicled Wish too, whose chosen path is not in the history). On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not in the history, so none is assumed; with one, the next 5★ is certain. On Zenless' Rescreening and Reverberation channels the first S-Rank of every period is the one the person picked. So a plan for one copy is about that one as long as none came in this period, and a plan for more is about any S-Rank. */
 export type PullPlan = {
   pool: PoolKey,
   copies: number,
@@ -238,7 +239,7 @@ export type PullPlan = {
   guaranteed: boolean | null,
   /** `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1. */
   cdf: Array<number>,
-  /** False when the pool has no featured item: the plan is then about any 5★. */
+  /** False when the pool has no featured item: the plan is then about any 5★. That is so on the Standard, Stellar, Chronicled, Departure, Bangboo, Rescreening and Reverberation pools. */
   featured: boolean,
 };
 
