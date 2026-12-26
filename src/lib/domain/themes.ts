@@ -41,11 +41,13 @@ export interface Palette {
    * `bg`, so it can stand on the bare backdrop; `accent` and `purple` cannot in every theme.
    */
   gold: string; purple: string; ok: string; err: string;
+  /** Gold as a sign and a surface, which may shine: 3:1 is enough there. On a light look `gold` itself, for words, is bronze. */
+  goldBright: string;
 }
 
 const MEANING = {
-  dark: { gold: '#f2bd4b', purple: '#b48cf2', ok: '#55d39b', err: '#ff8585' },
-  light: { gold: '#6f4900', purple: '#6a3fc4', ok: '#0f6644', err: '#ab2222' }
+  dark: { gold: '#f2bd4b', goldBright: '#f2bd4b', purple: '#b48cf2', ok: '#55d39b', err: '#ff8585' },
+  light: { gold: '#6f4900', goldBright: '#b57500', purple: '#6a3fc4', ok: '#0f6644', err: '#ab2222' }
 };
 /** How opaque a panel is, as the two hexadecimal digits CSS wants after a colour. */
 const PANEL_ALPHA = 'eb';

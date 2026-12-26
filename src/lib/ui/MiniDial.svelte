@@ -50,9 +50,9 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
   .genshin svg { stroke-linecap: round; }
   path { stroke: var(--track); }
-  .soft { stroke: var(--gold-soft); }
+  .soft { stroke: color-mix(in srgb, var(--gold-bright) 46%, transparent); }
   .lit { stroke: var(--accent); }
-  .lit.soft { stroke: var(--gold); }
+  .lit.soft { stroke: var(--gold-bright); }
   .count {
     position: relative;
     font: var(--display-weight) calc(var(--across) * 0.44) / 1 var(--font-display); font-variant-numeric: lining-nums;

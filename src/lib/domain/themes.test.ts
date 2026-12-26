@@ -21,6 +21,10 @@ describe('every theme is readable', () => {
       expect(contrast(c.accentInk, blend(c.accent, c.text, 0.1)), 'and under the pointer').toBeGreaterThanOrEqual(4.5);
       expect(contrast(c.accent, blend(over(c.panel, c.bg), c.text, 0.08)), 'a link in a row under the pointer').toBeGreaterThanOrEqual(4.5);
       expect(contrast(c.control, over(c.panel, c.bg)), 'the outline of a field').toBeGreaterThanOrEqual(3);
+      // Gold as a sign (the ticks of a dial, the frame of a 5★) must be seen; only words need the darker one.
+      for (const [name, surface] of Object.entries(surfaces).filter(([name]) => name !== 'panel over a bright patch'))
+        expect(contrast(c.goldBright, surface), `the gold of signs on ${name}`).toBeGreaterThanOrEqual(3);
+      expect(contrast(c.goldBright, '#000000'), 'and shines: no darker than it has to be').toBeGreaterThanOrEqual(5);
     });
   }
 });

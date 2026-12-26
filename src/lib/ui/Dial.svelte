@@ -73,11 +73,11 @@
   .dial { position: relative; width: 100%; aspect-ratio: 1; container-type: inline-size; }
   svg { display: block; width: 100%; height: 100%; overflow: visible; }
   path { fill: var(--track); }
-  .soft { fill: var(--gold-soft); }
+  .soft { fill: var(--gold-soft); stroke: var(--gold-line); stroke-width: 0.6; }
   .near { fill: color-mix(in srgb, var(--accent) 50%, transparent); }
-  .near.soft { fill: color-mix(in srgb, var(--gold) 60%, var(--gold-soft)); }
+  .near.soft { fill: color-mix(in srgb, var(--gold-bright) 60%, var(--gold-soft)); }
   .lit { fill: var(--accent); }
-  .lit.soft { fill: var(--gold); }
+  .lit.soft { fill: var(--gold-bright); }
   .lit.four { fill: var(--purple); }
   .middle { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; }
   .count { font: var(--display-weight) 36cqw / 0.95 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: lining-nums; }

@@ -47,7 +47,7 @@
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
     border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: var(--stroke) solid transparent;
   }
-  .five { border-color: var(--gold); background: var(--gold-wash); }
+  .five { border-color: var(--gold-bright); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
