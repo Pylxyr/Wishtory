@@ -1,14 +1,11 @@
 import { errorDetails } from '../domain/error-details';
 import { session } from './session.svelte';
 import { startup } from './startup.svelte';
-import { toasts } from './toasts.svelte';
 
-/** For a "Copy error details" button: puts what a report needs on the clipboard, without links or account numbers. */
-export async function copyErrorDetails(problem: unknown): Promise<void> {
+/** Puts what a report needs on the clipboard, without links or account numbers, and says whether that worked. `CopyDetails` is its button. */
+export async function copyErrorDetails(problem: unknown): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(errorDetails(problem, { version: startup.version ?? '(version unknown)', page: session.page, game: session.game }));
-    toasts.ok('Error details copied.');
-  } catch {
-    toasts.error({ code: 'file', message: 'The details could not be copied. Try again.' });
-  }
+    return true;
+  } catch { return false; }
 }

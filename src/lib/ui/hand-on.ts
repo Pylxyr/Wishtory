@@ -21,6 +21,19 @@ export const lastByKey = (): boolean => byKey;
 /** Whether what happens now is the answer to a key. It is there at once then: nothing moves or fades. The style sheets ask `:root.by-key`. */
 export const answersKey = (): boolean => byKey && performance.now() - keyAt < ANSWER_MS;
 
+/** What a click presses: the words beside a box press the box. */
+function pressedBy({ target }: Event): Element | null {
+  const at = target instanceof Element ? target.closest('button, a, input, select, textarea, label') ?? target : null;
+  return at instanceof HTMLLabelElement ? at.control ?? at : at;
+}
+let firstOn: Element | null = null;
+globalThis.addEventListener?.('click', (e) => { if (e.detail < 2) firstOn = pressedBy(e); }, true);
+/**
+ * Whether a click was meant for what it lands on. The second one of a double click was not, when the first one has brought
+ * something else under the pointer: the next message, a dialog, or a button of it that has moved.
+ */
+export const aimed = (click: MouseEvent): boolean => click.detail < 2 || pressedBy(click) === firstOn;
+
 /** The field somebody was in last, of each dialog that is open. */
 export const fieldOf = new WeakMap<HTMLDialogElement, HTMLElement>();
 

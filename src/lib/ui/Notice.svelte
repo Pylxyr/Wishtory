@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { handOn } from './hand-on';
+  import { aimed, handOn } from './hand-on';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
 
@@ -40,7 +40,7 @@
       </div>
     {/if}
   </div>
-  {#if onclose}<IconButton icon="close" label="Close this message" onclick={onclose} />{/if}
+  {#if onclose}<IconButton icon="close" label="Close this message" onclick={(e) => { if (aimed(e)) onclose(); }} />{/if}
 </div>
 
 <style>

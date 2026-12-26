@@ -19,8 +19,7 @@
   --for: var(--out); --fade: var(--vanishes, var(--ease-out));
   opacity: 0; scale: var(--shut-scale, none); translate: var(--shut-move, none); clip-path: var(--shut-clip, none); pointer-events: none;
 }
-/* `there` is for what only changes its place. */
-@starting-style { .opens:not(.there) { opacity: 0; scale: var(--shut-scale, none); translate: var(--shut-move, none); clip-path: var(--shut-clip, none); } }
+@starting-style { .opens { opacity: 0; scale: var(--shut-scale, none); translate: var(--shut-move, none); clip-path: var(--shut-clip, none); } }
 
 /* What opens from a control needs no name of its own; `place` says where that control is, in `--from-x` and `--from-y`. */
 .opens.hint { --in: calc(var(--quick) * 5 / 6); } /* a tooltip */

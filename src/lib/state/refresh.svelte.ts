@@ -18,6 +18,9 @@ export type RefreshState =
 /** "Genshin: " in front of a message about another game than the one on screen. */
 const named = (game: GameId) => (game === session.game ? '' : `${INFO[game].short}: `);
 
+/** What a message about stopping a refresh is about. */
+const STOP = 'stop-refresh';
+
 /** Reading new pulls from the game. One refresh runs at a time. How it ended is said in passing; what has to be read or settled stands above the page. */
 class Refresh {
   state = $state.raw<RefreshState>({ phase: 'idle' });
@@ -39,9 +42,12 @@ class Refresh {
     try {
       if (link) await backend.fetchHistory(game, link, full, onEvent);
       else await backend.refreshFromGame(game, full, onEvent);
-    } catch (e) {
-      this.state = { phase: 'failed', game, error: asError(e) };
-    }
+    } catch (e) { this.#end({ phase: 'failed', game, error: asError(e) }); }
+  }
+  /** However it ended: that it could not be stopped has nothing more to say. */
+  #end(state: RefreshState) {
+    this.state = state;
+    toasts.settled(STOP);
   }
 
   /** Asks the running refresh to stop, which it does once the page it is reading has arrived. */
@@ -50,7 +56,7 @@ class Refresh {
     this.state = { ...this.state, cancelling: true };
     try { await backend.cancelRefresh(); } catch (e) {
       if (this.state.phase === 'running') this.state = { ...this.state, cancelling: false };
-      toasts.error(e);
+      toasts.error(e, { about: STOP });
     }
   }
 
@@ -67,9 +73,9 @@ class Refresh {
     switch (event.kind) {
       case 'progress': this.state = { ...this.state, message: event.message, progress: event.progress }; break;
       case 'finished': void this.#finish(game, event.summary); break;
-      case 'failed': this.state = { phase: 'failed', game, error: event.error }; break;
+      case 'failed': this.#end({ phase: 'failed', game, error: event.error }); break;
       case 'cancelled':
-        this.state = { phase: 'idle' };
+        this.#end({ phase: 'idle' });
         toasts.info(`${named(game)}Refresh stopped. Everything saved before is still there.`);
         break;
       default: event satisfies never;
@@ -81,7 +87,7 @@ class Refresh {
     await accounts.load().catch(() => {}); // the account may be new, and only one that is listed can be picked
     prefs.accountOf[game] = summary.uid; // whoever is signed in to the game is who the person wants to see
     await library.reload(); // and says itself when the new figures cannot be read
-    this.state = { phase: 'done', game, summary };
+    this.#end({ phase: 'done', game, summary });
     this.highlights = summary.highlights;
     if (summary.added) toasts.ok(`${named(game)}${plural(summary.added, 'new pull')} saved.`);
     else toasts.info(`${named(game)}No new pulls since the last refresh.`);

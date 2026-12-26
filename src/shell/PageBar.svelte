@@ -17,10 +17,17 @@
   const called = (info: (typeof INFO)[keyof typeof INFO]) => (short.current ? info.short : info.name);
   const title = $derived(inGame ? called(session.info) : 'Wishtory');
   const notes = $derived(appNotes());
+  /** Says how much of the window it takes, for what lies over the page and must leave it free. */
+  function measured(node: HTMLElement) {
+    const { style } = document.documentElement;
+    const size = new ResizeObserver(() => style.setProperty('--bar-height', `${node.offsetHeight}px`));
+    size.observe(node);
+    return () => { size.disconnect(); style.removeProperty('--bar-height'); };
+  }
   const tabs = $derived((inGame ? GAME_PAGES : APP_PAGES).map((id: PageId) => ({ id, label: PAGE_LABEL[id], note: notes[id] })));
 </script>
 
-<header>
+<header {@attach measured}>
   <!-- The names of all three games take their room, each in its own face, so that nothing beside them moves from game to game. -->
   <div class="title">
     {#each GAMES as game (game)}<span data-game={game} aria-hidden="true">{called(INFO[game])}</span>{/each}

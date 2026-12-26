@@ -93,28 +93,52 @@ describe('toasts', () => {
     expect(where()).toEqual([['Inside', 'corner'], ['Before', 'corner']]);
   });
 
-  it('stands in a dialog one at a time, and its time runs only while it does', () => {
+  it('has room for one note in a dialog, beside the error, and its time runs only while it stands', () => {
     vi.useFakeTimers();
-    const dialog = {}, stands = () => toasts.inDialog(dialog)?.text, leave = toasts.enter(dialog);
+    const dialog = {}, leave = toasts.enter(dialog);
+    const stands = () => { const { calm, error, waiting } = toasts.standing(dialog); return [calm.map((t) => t.text).join(), error?.text, waiting.length]; };
     toasts.info('First');
     toasts.error('A problem');
     toasts.ok('Saved');
-    expect(stands()).toBe('Saved');
+    expect(stands()).toEqual(['Saved', 'A problem', 0]);
     vi.advanceTimersByTime(10_000);
-    expect([stands(), toasts.list.length], 'the first could not be read yet').toEqual(['A problem', 2]);
-    vi.advanceTimersByTime(60_000);
-    toasts.close(toasts.inDialog(dialog)!.id);
-    expect(stands()).toBe('First');
-    vi.advanceTimersByTime(9_000);
-    expect(stands()).toBe('First');
+    expect(stands(), 'the first could not be read yet').toEqual(['First', 'A problem', 0]);
     toasts.error('Another problem');
-    toasts.info('First');
-    expect([stands(), toasts.list.length], 'said again, it comes to the front').toEqual(['First', 2]);
-    toasts.error('The last one');
+    toasts.error('A problem');
+    expect(stands(), 'said again, it comes to the front').toEqual(['First', 'A problem', 1]);
     leave();
-    expect([stands(), toasts.list.map((t) => t.text)]).toEqual([undefined, ['Another problem', 'First', 'The last one']]);
+    expect(stands()).toEqual(['', undefined, 0]);
+    expect(toasts.list.map((t) => t.text)).toEqual(['First', 'Another problem', 'A problem']);
     vi.advanceTimersByTime(10_000);
-    expect(toasts.list.map((t) => t.text), 'in the corner all can be read').toEqual(['Another problem', 'The last one']);
+    expect(toasts.list.map((t) => t.text), 'in the corner it could be read').toEqual(['Another problem', 'A problem']);
+  });
+
+  it('takes the error of an action away once that has worked, and no other', () => {
+    toasts.error('It is in use.', { about: 'export' });
+    toasts.error('It is in use.', { about: 'nickname' });
+    toasts.error('It could not be read.');
+    toasts.error('It is full.', { about: 'export' });
+    expect(toasts.list.map((t) => [t.text, t.about])).toEqual([['It is in use.', 'nickname'], ['It could not be read.', undefined], ['It is full.', 'export']]);
+    toasts.ok('Saved.', { about: 'export' });
+    toasts.settled('nickname');
+    expect(toasts.list.map((t) => t.text)).toEqual(['It could not be read.', 'Saved.']);
+  });
+
+  it('counts a message as shown only in the dialog that is in front', () => {
+    vi.useFakeTimers();
+    const texts = () => toasts.list.map((t) => t.text);
+    toasts.info('In the corner');
+    const leaveLower = toasts.enter({});
+    toasts.info('In the lower dialog');
+    const leaveUpper = toasts.enter({});
+    vi.advanceTimersByTime(60_000);
+    expect(texts(), 'nobody can have read them').toEqual(['In the corner', 'In the lower dialog']);
+    leaveUpper();
+    vi.advanceTimersByTime(10_000);
+    expect(texts()).toEqual(['In the corner']);
+    leaveLower();
+    vi.advanceTimersByTime(10_000);
+    expect(texts()).toEqual([]);
   });
 
   it('does not repeat itself, and lets the oldest go when there are many', () => {
@@ -122,19 +146,18 @@ describe('toasts', () => {
     toasts.ok('Same');
     expect(toasts.list).toHaveLength(1);
     for (let i = 0; i < 9; i++) toasts.info(`Number ${i}`);
-    expect(toasts.list.map((t) => t.text)).toEqual(['Number 5', 'Number 6', 'Number 7', 'Number 8']);
+    expect(toasts.list.map((t) => t.text)).toEqual(['Number 6', 'Number 7', 'Number 8']);
   });
 
   it('never pushes out an error, however much comes after it', () => {
     toasts.info('Older');
     toasts.error('Not read yet');
     for (let i = 0; i < 5; i++) toasts.ok(`Number ${i}`);
-    expect(toasts.list.map((t) => t.text)).toEqual(['Not read yet', 'Number 2', 'Number 3', 'Number 4']);
+    expect(toasts.list.map((t) => t.text)).toEqual(['Not read yet', 'Number 3', 'Number 4']);
     for (let i = 0; i < 6; i++) toasts.error(`Problem ${i}`);
     expect(toasts.list.filter((t) => t.kind === 'error')).toHaveLength(7);
     toasts.ok('Saved.');
-    expect(toasts.list.at(-1)!.text, 'what somebody just did is always answered').toBe('Saved.');
-    expect(toasts.list.filter((t) => t.kind !== 'error')).toHaveLength(1);
+    expect(toasts.standing(null).calm.map((t) => t.text), 'what somebody just did is always answered').toEqual(['Number 4', 'Saved.']);
   });
 });
 

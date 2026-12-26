@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { toasts } from '../state/toasts.svelte';
-  import { fieldOf, giveBack } from './hand-on';
+  import { aimed, fieldOf, giveBack } from './hand-on';
   import IconButton from './IconButton.svelte';
   import { opens } from './opens';
   import ToastList from './ToastList.svelte';
@@ -29,7 +29,6 @@
   const id = $props.id();
   /** Stands for this dialog among the places a short message can come to. */
   const place = {};
-  const said = $derived(toasts.inDialog(place));
 
   /**
    * The field somebody is in stays in view, with its name above it and the words below: also when a message takes room from
@@ -141,13 +140,14 @@
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
   <dialog class="cut opens rises" tabindex="-1" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" bind:this={dialog} transition:opens onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }} onkeydowncapture={onlyOnce}
+    onclickcapture={(e) => { if (!aimed(e)) { e.preventDefault(); e.stopPropagation(); } }}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
     <div class="content">
       <h2 {id}>{title}</h2>
       <div class="body" id="{id}-body" {@attach keepInView}>{@render children()}</div>
       <!-- Only what is in the dialog can be used, so what is said meanwhile stands here, and not over its buttons. -->
-      <div class="said" {@attach (box) => { if (said) box.scrollTop = 0; }}><ToastList list={said ? [said] : []} /></div>
+      <div class="said"><ToastList {place} /></div>
       {#if actions}<footer>{@render actions()}</footer>{/if}
       <!-- Last, so that a dialog opens with focus on what it is about: its first field, or its first button. -->
       <IconButton class="cross" icon="close" label="Close" disabled={locked} onclick={close} />
@@ -166,8 +166,8 @@
   .content > :global(.cross) { position: absolute; top: calc(var(--edge) - var(--space-2)); right: calc(var(--edge) - var(--space-2)); }
   .body { display: grid; gap: var(--space-4); overflow: auto; scroll-padding-block: var(--space-2); min-height: 0; padding: var(--space-1) var(--edge) var(--edge); }
   .said { flex: none; max-height: 40vh; overflow: auto; }
-  .said:has(:global([data-message])) { padding: var(--space-3) var(--edge) var(--edge); }
-  .body:has(+ .said :global([data-message])) { padding-bottom: var(--space-1); } /* so that what is scrolled ends short of the messages */
+  .said:has(:global([data-message]:not([inert]))) { padding: var(--space-3) var(--edge) var(--edge); }
+  .body:has(+ .said :global([data-message]:not([inert]))) { padding-bottom: var(--space-1); } /* so that what is scrolled ends short of the messages */
   footer { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-3); padding: var(--space-4) var(--edge); border-top: 1px solid var(--line); }
   @media (max-width: 639.98px), (max-height: 559.98px) { .content { --edge: var(--space-4); } }
   /* Lower than any real window, so one that was zoomed in: there is no room to keep anything in view, and all of it scrolls. */

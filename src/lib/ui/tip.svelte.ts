@@ -5,6 +5,8 @@ export interface Tip {
   /** The shortcut that does the same, as it is written on the keys: "Ctrl+R". */
   keys?: string;
   side: 'below' | 'right';
+  /** It is news and not a description, and whoever shows it has it read out. */
+  now: boolean;
   owner: HTMLElement;
 }
 
@@ -30,7 +32,7 @@ class Tips {
     if (tip && !tip.owner.isConnected) tip = null; // gone while the pointer was still resting on it
     this.shown?.owner.removeAttribute('aria-describedby');
     // A tooltip that only repeats the name would be read out twice.
-    if (tip && tip.text !== tip.owner.ariaLabel) tip.owner.setAttribute('aria-describedby', 'tooltip');
+    if (tip && !tip.now && tip.text !== tip.owner.ariaLabel) tip.owner.setAttribute('aria-describedby', 'tooltip');
     this.shown = tip;
   }
 }
@@ -39,11 +41,11 @@ export const tips = new Tips();
 /**
  * Gives a button a tooltip: `<button {@attach tip('Genshin Impact', { keys: 'Ctrl+1' })}>`. It shows under the pointer and
  * at once for the keyboard, and goes with Escape or a click. It is never the name of the button: that is its text or its
- * `aria-label`. An `IconButton` has one already. No text, no tooltip.
+ * `aria-label`. An `IconButton` has one already. No text, no tooltip. With `now` it is there as soon as it is attached.
  */
-export const tip = (text: string | null | undefined, { keys, side = 'below' }: { keys?: string; side?: Tip['side'] } = {}): Attachment<HTMLElement> => (owner) => {
+export const tip = (text: string | null | undefined, { keys, side = 'below', now = false }: { keys?: string; side?: Tip['side']; now?: boolean } = {}): Attachment<HTMLElement> => (owner) => {
   if (!text) return;
-  const mine: Tip = { text, keys, side, owner };
+  const mine: Tip = { text, keys, side, now, owner };
   if (keys) owner.setAttribute('aria-keyshortcuts', keys.replace('Ctrl', 'Control'));
   const on = {
     pointerenter: (e: PointerEvent) => { if (e.pointerType !== 'touch') tips.show(mine, REST_MS); },
@@ -53,6 +55,7 @@ export const tip = (text: string | null | undefined, { keys, side = 'below' }: {
     click: () => tips.hide()
   };
   for (const [name, run] of Object.entries(on)) owner.addEventListener(name, run as EventListener);
+  if (now) tips.show(mine);
   return () => {
     for (const [name, run] of Object.entries(on)) owner.removeEventListener(name, run as EventListener);
     if (tips.shown?.owner === owner) tips.hide();

@@ -1,8 +1,7 @@
 <script lang="ts">
   // What concerns the whole app stands in one strip above the page: the most urgent message, and the others behind a button.
-  import { copyErrorDetails } from '../lib/state';
   import { giveBack, lastByKey } from '../lib/ui/hand-on';
-  import { Button, IconButton, Notice } from '../lib/ui';
+  import { Button, CopyDetails, Notice } from '../lib/ui';
   import { opens, shut } from '../lib/ui/opens';
   import { opensFrom } from '../lib/ui/place';
   import { messages, type Strip } from './messages.svelte';
@@ -44,7 +43,7 @@
     {text}
     {#snippet actions()}
       {#if action}<Button small icon={action.icon} busy={action.busy} onclick={action.run}>{action.label}</Button>{/if}
-      {#if problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(problem)} />{/if}
+      {#if problem}<CopyDetails {problem} />{/if}
     {/snippet}
     {#snippet end()}
       {#if more}<Button small kind="quiet" icon="down" popovertarget={id} aria-expanded={open}>{more} more<span class="visually-hidden"> {more === 1 ? 'message' : 'messages'}</span></Button>{/if}

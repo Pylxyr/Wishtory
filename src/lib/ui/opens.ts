@@ -3,7 +3,8 @@ import type { TransitionConfig } from 'svelte/transition';
 /** Said to what Svelte takes away, with the click and before anybody sees it: whoever has focus in there hands it on now. */
 export const LEAVES = 'leaves';
 
-const longest = (times: string) => Math.max(...times.split(',').map((time) => parseFloat(time) * (time.trim().endsWith('ms') ? 1 : 1000)));
+/** The longest of the times a style names: `100ms, 0.2s`. */
+export const milliseconds = (times: string): number => Math.max(...times.split(',').map((time) => parseFloat(time) * (time.trim().endsWith('ms') ? 1 : 1000)));
 
 /**
  * For what opens and closes and stands in an `{#if}` or an `{#each}`: `<div class="opens" transition:opens>`. The styles in
@@ -17,7 +18,7 @@ export const opens = (node: HTMLElement) => (now?: { direction: 'in' | 'out' }):
   }
   node.dispatchEvent(new Event(LEAVES));
   node.ariaHidden = 'true';
-  return { duration: longest(getComputedStyle(node).transitionDuration) };
+  return { duration: milliseconds(getComputedStyle(node).transitionDuration) };
 };
 
 /** Closes a popover that is open, with the click. */

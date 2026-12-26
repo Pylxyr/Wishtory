@@ -28,7 +28,8 @@ export interface Strip {
 const removed = (doubles: number, file: string) => `${plural(doubles, 'doubled pull')} from a ${file} ${doubles === 1 ? 'was' : 'were'} removed`;
 const CHANGED = 'Totals and pity may have changed.';
 
-const failing = (what: () => Promise<void>) => () => what().catch((e) => toasts.error(e));
+/** An action that says only when it does not work, and until it does. */
+const failing = (about: string, what: () => Promise<void>) => () => what().then(() => toasts.settled(about), (e) => toasts.error(e, { about }));
 
 /** News that nobody asked for. It never pushes a page that is already there: it comes with a page. */
 const UNASKED: readonly Strip['id'][] = ['catalog', 'upgrade'];
@@ -110,7 +111,7 @@ class Messages {
     const done = startup.upgrade;
     return done && {
       id: 'upgrade', kind: 'info', title: removed(done.pulls_saved_twice, 'Paimon.moe file'), text: `${CHANGED} A safety copy is kept.`,
-      action: { label: 'Show the safety copy', run: failing(backend.openSafetyFolder) }, close: failing(() => startup.dismissUpgrade())
+      action: { label: 'Show the safety copy', run: failing('safety-folder', backend.openSafetyFolder) }, close: failing('dismiss-upgrade', () => startup.dismissUpgrade())
     };
   }
 

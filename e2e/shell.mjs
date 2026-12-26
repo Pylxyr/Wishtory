@@ -799,25 +799,23 @@ check('a dialog keeps focus inside, closes in every way, and gives focus back', 
 });
 
 check('what is said while a dialog is open stands in it, and can be read and closed there', { query: '?gallery' }, async (page) => {
-  const say = (kind, text) => page.evaluate(async ([kind, text]) => (await import('/src/lib/state/index.ts')).toasts[kind](text), [kind, text]);
-  const corner = page.getByRole('region', { name: 'Messages' }), dialog = page.getByRole('alertdialog'), count = (place) => place.locator('[data-message]').count();
-  await say('error', 'From before');
+  const corner = page.getByRole('region', { name: 'Messages' }), dialog = page.getByRole('alertdialog'), count = (place) => place.locator('[data-message]:not([inert])').count();
+  await say(page, ['error', 'From before']);
   await page.locator('#dialog-button').click();
-  for (const words of ['The first one', 'The second one', 'The third one']) await say('error', { code: 'file', message: words });
-  await say('ok', 'Saved');
-  const stands = () => dialog.locator('[data-message]').allInnerTexts().then((all) => all.map((words) => words.trim()));
-  await becomes(stands, ['Saved']); // one at a time: the last one
+  await say(page, ...['The first one', 'The second one', 'The third one'].map((words) => ['error', words]), ['ok', 'Saved']);
+  const stands = () => standing(page, 'dialog');
+  await becomes(stands, ['Saved', 'The third one']); // the last note, and the last error with a count of the others
   assert.equal(await count(corner), 1, 'what was said before stays where it is, like the rest of the page');
   assert.deepEqual(await misfits(page), []);
-  // By pointer: the message goes, the one before it comes back, and the dialog stays.
-  await message(page, 'Saved').getByRole('button', { name: 'Close this message' }).click();
+  // By pointer: the message goes, and the dialog stays.
+  await message(page, 'Saved').getByRole('button', CLOSE).click();
   await becomes(stands, ['The third one']);
   assert.equal(await dialog.count(), 1);
   // By key: Tab goes from the body over the message to the buttons, and focus never leaves the dialog.
   await dialog.getByRole('switch').focus();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  await becomes(() => page.evaluate(() => document.activeElement.textContent.trim()), 'The second one');
+  await becomes(() => page.evaluate(() => document.activeElement.querySelector('.text')?.textContent), 'The second one');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await becomes(stands, ['The first one']);
@@ -826,7 +824,7 @@ check('what is said while a dialog is open stands in it, and can be read and clo
   await becomes(stands, []);
   assert.equal(await dialog.getByRole('switch').evaluate((e) => document.activeElement === e), true, 'after the last one it is back in the field somebody was in');
   // The same words again, which stand in the corner and cannot be reached there now.
-  await say('error', 'From before');
+  await say(page, ['error', 'From before']);
   await becomes(async () => [await count(corner), await count(dialog)], [0, 1]);
   await page.keyboard.press('Escape');
   await becomes(() => dialog.count(), 0);
@@ -970,6 +968,112 @@ check('Enter that is held down sends no form of a dialog, whoever gets the focus
   await page.keyboard.up('Enter');
   await page.keyboard.press('Enter');
   assert.equal(await sent(), 1);
+});
+/** Lets the app say something, as a page does: `['error', 'The words', { about: 'export' }]`. */
+const say = (page, ...all) => page.evaluate(async (all) => {
+  const { toasts } = await import('/src/lib/state/index.ts');
+  for (const [kind, words, said] of all) toasts[kind](kind === 'error' ? { code: said?.code ?? 'file', message: words } : words, said);
+}, all);
+const CLOSE = { name: 'Close this message' };
+/** The words of every message that stands in the corner or in a dialog, from the top. */
+const standing = (page, where = '.toasts') => page.locator(`${where} [data-message]:not([inert]) .text`).allTextContents();
+
+check('an error stays in sight whatever else is said, and goes for good once its action has worked', { query: '?gallery' }, async (page) => {
+  const FAILED = 'The export could not be saved.';
+  for (const where of ['.toasts', 'dialog']) {
+    if (where === 'dialog') await page.locator('#dialog-button').click();
+    await say(page, ['error', FAILED, { about: 'export' }], ['ok', 'Nickname saved.'], ['info', 'A game catalog update is waiting.']);
+    await becomes(async () => (await standing(page, where)).includes(FAILED), true);
+    for (const words of [FAILED, 'A game catalog update is waiting.']) assert.equal(await message(page, words).locator('.text').isVisible(), true, `${where}: ${words}`);
+    // Another action that fails hides it only behind a count, and one that works takes only its own error away.
+    await say(page, ['error', 'The nickname could not be saved.', { about: 'nickname' }]);
+    await page.locator(where).getByRole('button', { name: '1 more error' }).waitFor();
+    await say(page, ['ok', 'Nickname saved.', { about: 'nickname' }]);
+    await becomes(async () => (await standing(page, where)).includes('The nickname could not be saved.'), false);
+    await becomes(async () => (await standing(page, where)).includes(FAILED), true);
+    await say(page, ['ok', 'Export saved.', { about: 'export' }]);
+    await becomes(async () => (await standing(page, where)).includes(FAILED), false);
+    assert.equal((await standing(page, where)).at(-1), 'Export saved.', where);
+  }
+});
+checkSizes('many unread errors fold into one, can all be read, and never cover the page bar', {
+  sizes: [[640, 480], [960, 504], [1440, 900]],
+  act: async (page, size) => {
+    const LONG_ERROR = 'could not be read or changed. Try again; if it keeps happening, restart Wishtory. (database is locked)';
+    await say(page, ...['first', 'second', 'third', 'fourth'].map((which) => ['error', `The ${which} file ${LONG_ERROR}`, { code: 'database' }]));
+    const more = page.getByRole('button', { name: '3 more errors' }), stand = async () => (await standing(page)).map((words) => words.split(' ')[1]);
+    await more.waitFor();
+    assert.deepEqual(await stand(), ['fourth']);
+    const under = await page.locator('header').evaluate((e) => e.getBoundingClientRect().bottom);
+    const free = async (when) => {
+      await page.waitForTimeout(300);
+      const [box, tops] = await page.locator('.toasts').evaluate((e) => [e.getBoundingClientRect().top, [...e.querySelectorAll('[data-message]')].map((one) => one.getBoundingClientRect().top)]);
+      assert.ok(Math.max(box, Math.min(...tops)) >= under, `${size}, ${when}: ${JSON.stringify([box, tops, under])}`);
+      assert.deepEqual(await misfits(page), [], `${size}, ${when}`);
+    };
+    await free('folded');
+    await more.click();
+    await becomes(stand, ['first', 'second', 'third', 'fourth']);
+    await free('unfolded');
+    await message(page, 'The first file').getByRole('button', CLOSE).click(); // it can be reached, and only it goes
+    await becomes(stand, ['second', 'third', 'fourth']);
+    await page.getByRole('button', { name: '2 more errors' }).click();
+    await becomes(stand, ['fourth']);
+    await message(page, 'The fourth file').getByRole('button', CLOSE).click();
+    await becomes(stand, ['third']); // the ones nobody has read come forward
+    await page.getByRole('button', { name: '1 more error' }).waitFor();
+  }
+});
+check('the second click of a double click presses nothing that has come into the same place meanwhile', {
+  query: '?gallery&upgraded=120', width: 1280, height: 720,
+  mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'x' } }) }; }
+}, async (page) => {
+  /** As slow as a double click can be, so that the next message has come by then. */
+  const twice = async (cross) => {
+    const { x, y, width, height } = await cross.boundingBox();
+    await page.mouse.click(x + width / 2, y + height / 2);
+    await page.waitForTimeout(350);
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+    await page.waitForTimeout(300);
+  };
+  for (const where of ['.toasts', 'dialog']) {
+    if (where === 'dialog') {
+      await twice(page.locator('#dialog-button')); // the second one is beside the dialog, where a click closes it
+      assert.equal(await page.getByRole('alertdialog').count(), 1);
+      await page.evaluate(() => { window.pressed = []; document.querySelector('dialog').addEventListener('click', (e) => window.pressed.push(e.target.closest('button')?.ariaLabel ?? e.target.tagName)); });
+    }
+    await say(page, ['error', `First in ${where}`], ['error', `Second in ${where}`]);
+    await becomes(async () => (await standing(page, where)).at(-1), `Second in ${where}`);
+    await page.waitForTimeout(300);
+    await twice(message(page, `Second in ${where}`).getByRole('button', CLOSE));
+    assert.deepEqual((await standing(page, where)).filter((words) => words.endsWith(where)), [`First in ${where}`], where);
+    await message(page, `First in ${where}`).getByRole('button', CLOSE).click();
+    await becomes(async () => (await standing(page, where)).length, 0);
+  }
+  assert.deepEqual(await page.evaluate(() => window.pressed), ['Close this message', 'Close this message'], 'the dialog gets lower, and what is under the pointer then was not meant');
+  // The strip above the page: the next message comes to where the first one stood.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+r');
+  await message(page, 'Genshin could not be refreshed').waitFor();
+  await twice(message(page, 'Genshin could not be refreshed').getByRole('button', CLOSE));
+  assert.equal(await message(page, '120 doubled pulls').locator('visible=true').count(), 1);
+});
+check('"Copy error details" says so on its own button, once, and the error stays where it is', { query: '?gallery' }, async (page) => {
+  for (const where of ['.toasts', 'dialog']) {
+    if (where === 'dialog') await page.locator('#dialog-button').click();
+    const PROBLEM = `Something unexpected in ${where}`;
+    await say(page, ['error', PROBLEM, { code: 'other' }]);
+    const copy = message(page, PROBLEM).getByRole('button', { name: 'Copy error details' });
+    await copy.click();
+    await becomes(async () => (await page.getByRole('tooltip').allInnerTexts()).join(), 'Copied');
+    assert.deepEqual(await standing(page, where), [PROBLEM], `${where}: no message of its own`);
+    // Read out once: one text in one live region.
+    assert.equal(await page.getByText('Copied', { exact: true }).evaluateAll((all) => all.filter((e) => e.closest('[role=status], [aria-live]:not([aria-live=off])')).length), 1, where);
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Error: other/);
+    await page.mouse.move(10, 10);
+    await message(page, PROBLEM).getByRole('button', CLOSE).click();
+  }
 });
 check('a message closed by a click leaves focus on nothing a key would press, and none waits for ever', {}, async (page) => {
   const say = (kind, words) => page.evaluate(async ([kind, words]) => (await import('/src/lib/state/index.ts')).toasts[kind](kind === 'error' ? { code: 'file', message: words } : words), [kind, words]);
@@ -1558,11 +1662,11 @@ check('focus goes on when a message is closed: to the next one, then to the page
   await page.keyboard.press('Enter');
   await becomes(now, 'page');
 
-  await page.evaluate(async () => { const { toasts } = await import('/src/lib/state/index.ts'); toasts.error('First'); toasts.error('Second'); });
-  await message(page, 'First').getByRole('button', { name: 'Close this message' }).focus();
-  await page.keyboard.press('Enter');
-  await becomes(now, 'Second');
+  await say(page, ['error', 'First'], ['error', 'Second']);
   await message(page, 'Second').getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.press('Enter');
+  await becomes(now, 'First');
+  await message(page, 'First').getByRole('button', { name: 'Close this message' }).focus();
   await page.keyboard.press('Enter');
   await becomes(now, 'page');
 });
@@ -1611,6 +1715,7 @@ check('what an upgrade did is told once and has no way back', { query: '?upgrade
   await notice.getByRole('button', { name: 'Close this message' }).click();
   await becomes(() => notice.count(), 0);
   assert.equal(await calls(page, 'dismiss_upgrade_notice'), 2);
+  await becomes(() => standing(page), []); // it worked, so nobody has to close its error
 });
 
 check('a number that is a minimum says so, and a plan says what it counts on', { query: '?gallery&pulls=220' }, async (page) => {
@@ -1647,7 +1752,7 @@ check('a history that cannot be read says so, and can be tried again', {
 }, async (page) => {
   await message(page, 'The history file is damaged.').waitFor();
   await page.getByRole('button', { name: 'Copy error details' }).first().click();
-  await page.getByText('Error details copied.').waitFor();
+  await becomes(async () => (await page.getByRole('tooltip').allInnerTexts()).join(), 'Copied');
   assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Wishtory .*\nPage: overview, genshin\nError: database\nThe history file is damaged\.$/);
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).click();

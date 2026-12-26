@@ -12,8 +12,8 @@
   import type { PageId } from './lib/domain/pages';
   import { motionOn } from './lib/motion';
   import Backdrop from './lib/scene/Backdrop.svelte';
-  import { catalog, clock, copyErrorDetails, rememberScroll, scenery, session, startup, theme } from './lib/state';
-  import { Button, EmptyState, Toasts, Tooltip } from './lib/ui';
+  import { catalog, clock, rememberScroll, scenery, session, startup, theme } from './lib/state';
+  import { Button, CopyDetails, EmptyState, Toasts, Tooltip } from './lib/ui';
   import Outline from './shell/Outline.svelte';
   import PageBar from './shell/PageBar.svelte';
   import Rail from './shell/Rail.svelte';
@@ -52,7 +52,7 @@
       {#each startup.error?.message.match(/"[^"\\/]+"[.,]?|[^"\\/]+[\\/]?|["\\/]/g) ?? [] as piece, i (i)}{#if /^"./.test(piece)}<span class="whole">{piece}</span>{:else}{piece}<wbr>{/if}{/each}
       {#snippet actions()}
         <Button kind="primary" onclick={() => location.reload()}>Try again</Button>
-        <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(startup.error)}>Copy error details</Button>
+        <CopyDetails words problem={startup.error} />
       {/snippet}
     </EmptyState>
   </main>
@@ -72,7 +72,7 @@
                   Something went wrong while drawing it. Your saved history is not affected.
                   {#snippet actions()}
                     <Button kind="primary" onclick={reset}>Try again</Button>
-                    <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(problem)}>Copy error details</Button>
+                    <CopyDetails words {problem} />
                   {/snippet}
                 </EmptyState>
               {/snippet}
