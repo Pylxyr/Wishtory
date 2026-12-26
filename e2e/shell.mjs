@@ -54,17 +54,25 @@ check('every page can be reached and shows itself', {}, async (page) => {
  * its left edge, the game's name, which keeps its baseline, and the mark under a tab, which every game draws its own way.
  *
  * The Overview's stage is measured and set in the frame that builds it, which the browser counts as a shift although nothing
- * of it was painted before. So the stage is looked at after every frame instead: `__painted` holds each way it was seen.
+ * of it was painted before. So the stage is looked at after every frame instead: `__painted` holds each way it was seen. One that
+ * was built after the last frame had begun is not looked at yet: nobody has seen it.
  */
 const noteShifts = () => {
   window.__shifts = [];
   window.__painted = [''];
+  let stages = null, built = 0, frame = 0;
+  new MutationObserver(() => {
+    const now = document.querySelector('#page .stages');
+    if (now !== stages) [stages, built] = [now, performance.now()];
+  }).observe(document, { childList: true, subtree: true });
+  const next = () => requestAnimationFrame(() => { frame = performance.now(); setTimeout(look); });
   const look = () => {
+    next();
+    if (built > frame) return;
     const seen = [...document.querySelectorAll('#page .stages :is(h2, .says, .banner, .below)')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(' ');
     if (seen !== window.__painted.at(-1)) window.__painted.push(seen);
-    requestAnimationFrame(() => setTimeout(look));
   };
-  requestAnimationFrame(() => setTimeout(look));
+  next();
   const name = (node) => {
     const e = node?.nodeType === 3 ? node.parentElement : node;
     return e ? `${e.localName}.${[...e.classList].join('.')} "${e.textContent.trim().slice(0, 24)}"` : 'what is gone';
