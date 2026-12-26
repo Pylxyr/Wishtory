@@ -35,7 +35,7 @@ fn without(_: i64) -> String {
 fn file(rows: &[Row], id: fn(i64) -> String) -> String {
     let row = |time: &str, id: String, name: &str| {
         let rank = match name {
-            "Jean" => "5",
+            "Jean" | "Brand New Hero" | "新しい英雄" => "5",
             "Diona" => "4",
             _ => "3",
         };
@@ -197,4 +197,90 @@ fn a_file_with_one_rounded_id_for_two_ten_pulls_can_be_read() {
     ];
     let after = read_each_twice("one-rounded-id", &[file(&four, digits15)]);
     assert_eq!(after, [["60000", ""]]);
+}
+
+#[test]
+fn pulls_with_two_ids_of_the_game_are_two_when_every_item_of_the_file_is_there_twice() {
+    // What is left of three ten-pulls. A file that is made of two lists has everything twice as well, but not with two
+    // ids of the game.
+    let rows = [
+        ("04:05", 60_101, "Cool Steel"),
+        ("04:05", 60_202, "Cool Steel"),
+        ("05:05", 60_303, "Slingshot"),
+        ("05:05", 60_404, "Slingshot"),
+        ("06:05", 60_505, "Raven Bow"),
+        ("06:05", 60_606, "Raven Bow"),
+    ];
+    let mut only_these: Value =
+        serde_json::from_str(&file(&rows, |end| real(end).to_string())).unwrap();
+    only_these["hk4e"][0]["list"].as_array_mut().unwrap().pop();
+    let folder = Folder::new("all-twice");
+    let db = folder.open();
+    uigf::tests::import(&db, &only_these.to_string()).unwrap();
+    let all = rows.map(|(_, end, _)| real(end).to_string());
+    assert_eq!(ids(&db, "hk4e", UID), all);
+}
+
+#[test]
+fn an_id_of_the_game_stays_when_a_new_item_makes_a_ten_pull_look_too_long() {
+    // A whole ten-pull in three lists. One calls a hero that nobody knows yet by another name, so that there seem to be
+    // eleven. The ids of the game are right all the same.
+    let first = [
+        ("06:05", 61_338, "Cool Steel"),
+        ("06:05", 61_380, "Cool Steel"),
+    ];
+    let second = [
+        ("06:05", 61_340, "Raven Bow"),
+        ("06:05", 61_349, "Cool Steel"),
+        ("06:05", 61_350, "Raven Bow"),
+        ("06:05", 61_356, "Brand New Hero"),
+        ("06:05", 61_365, "Raven Bow"),
+        ("06:05", 61_370, "Raven Bow"),
+    ];
+    let third = [
+        ("06:05", 61_349, "Cool Steel"),
+        ("06:05", 61_356, "新しい英雄"),
+        ("06:05", 61_359, "Cool Steel"),
+        ("06:05", 61_374, "Cool Steel"),
+    ];
+    let whole = |end: i64| real(end).to_string();
+    let files = [
+        file(&first, whole),
+        file(&second, without),
+        file(&third, whole),
+    ];
+    let after = read_each_twice("one-too-many", &files);
+    let games: Vec<&String> = after[2].iter().filter(|end| !end.is_empty()).collect();
+    assert_eq!(
+        games,
+        ["61338", "61349", "61356", "61359", "61374", "61380"]
+    );
+}
+
+#[test]
+fn a_ten_pull_that_a_list_had_whole_keeps_both_of_two_new_items_when_their_other_name_comes() {
+    // Nobody knows the hero yet. One list has two of the ten pulls and calls it by another name than the one with all
+    // ten, which has the hero twice. The third has the id of the first list and the name of the second.
+    let ten = [
+        ("05:05", 52_045, "Raven Bow"),
+        ("05:05", 52_052, "Raven Bow"),
+        ("05:05", 52_058, "Raven Bow"),
+        ("05:05", 52_061, "Cool Steel"),
+        ("05:05", 52_069, "Cool Steel"),
+        ("05:05", 52_073, "新しい英雄"),
+        ("05:05", 52_074, "Cool Steel"),
+        ("05:05", 52_076, "新しい英雄"),
+        ("05:05", 52_077, "Cool Steel"),
+        ("05:05", 52_080, "Cool Steel"),
+    ];
+    let whole = |end: i64| real(end).to_string();
+    let of_another_name = [("05:05", 52_076, "Brand New Hero"), ten[9]];
+    let files = [
+        file(&of_another_name, whole),
+        file(&ten, js),
+        file(&[ten[7], ten[9]], whole),
+    ];
+    let after = read_each_twice("both-heroes", &files);
+    assert_eq!(after[1].len(), 10);
+    assert_eq!(after[2].len(), 10);
 }

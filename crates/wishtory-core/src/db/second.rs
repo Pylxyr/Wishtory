@@ -210,27 +210,38 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         found = better;
     }
     let fits = |found: &[Option<usize>]| a.len() + b.len() - found.iter().flatten().count() <= most;
-    if !fits(&found) {
-        // More than there can be: ids that contradict each other were made up on one side.
-        let are_records =
-            |x: usize, y: usize| a[x].origin == Origin::Record && b[y].origin == Origin::Record;
-        found = in_any_order(a.len(), found, |x, y| {
-            let can_be_one = is_alike(x, y) && !are_records(x, y);
-            worth(x, y).or(can_be_one.then_some(POSSIBLE))
-        });
-    }
     // Rows whose names only may mean one item: nothing shows it, so it proves nothing more. An item without a known name
     // is likelier to be another one without than one the catalog knows.
     let guess = |x: usize, y: usize| {
         let known = u32::from(a[x].is_known) + u32::from(b[y].is_known);
         (known < 2 && looks_alike(a[x].item, b[y].item)).then_some(POSSIBLE - 10 * (known + 1))
     };
-    if !fits(&found) {
-        let better = pair_the_unknown(saved, new, most, &found, worth, guess);
+    let with_guesses = |found: &[Option<usize>], guess: &dyn Fn(usize, usize) -> Option<u32>| {
+        let better = pair_the_unknown(saved, new, most, found, worth, guess);
         let by_the_ids = || pair_as_the_game_has_them(a, b.len(), most, worth, guess);
-        found = better
-            .or_else(|| by_the_ids().filter(|_| new.is_sure))
-            .unwrap_or(found);
+        better.or_else(|| by_the_ids().filter(|_| new.is_sure))
+    };
+    if !fits(&found) {
+        // More than there can be. An item with two names explains it, and every id of the game is right then.
+        let as_the_ids_allow = |x: usize, y: usize| {
+            let ids = [&a[x], &b[y]].map(|row| (row.origin, row.id));
+            guess(x, y).filter(|_| pull_id::can_be_one_pull(ids[0], ids[1]))
+        };
+        let better = with_guesses(&found, &as_the_ids_allow);
+        if let Some(better) = better.filter(|better| fits(better)) {
+            found = better;
+        } else {
+            // Ids that contradict each other were made up on one side.
+            let are_records =
+                |x: usize, y: usize| a[x].origin == Origin::Record && b[y].origin == Origin::Record;
+            found = in_any_order(a.len(), found, |x, y| {
+                let can_be_one = is_alike(x, y) && !are_records(x, y);
+                worth(x, y).or(can_be_one.then_some(POSSIBLE))
+            });
+            if !fits(&found) {
+                found = with_guesses(&found, &guess).unwrap_or(found);
+            }
+        }
     }
     let is_guessed = |(y, x): (usize, &Option<usize>)| x.is_some_and(|x| worth(x, y).is_none());
     let pairs = found.iter().enumerate();

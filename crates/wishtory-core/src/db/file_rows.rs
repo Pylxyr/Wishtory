@@ -474,7 +474,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The pulls of a second that is listed so many times, each with its copies, and whether they are in the order they
-    /// were made in. `None` when an item is not there often enough.
+    /// were made in. `None` when an item is not there often enough, or has more ids of the game than it has pulls then: two
+    /// of them are two pulls.
     fn one_of(&self, rows: &[usize], times: usize) -> Option<(Vec<Vec<usize>>, bool)> {
         let groups = self.by_item(rows);
         if groups
@@ -488,6 +489,7 @@ impl<'a> Reader<'a> {
             let first = &self.rows[rows[0]].item;
             rows.iter()
                 .all(|at| is_one_item(first, &self.rows[*at].item))
+                && !self.have_two_ids_of_the_game(rows)
         };
         // One list after the other, or every row several times in its place.
         let lists: Vec<Vec<usize>> = (0..count)
@@ -501,14 +503,24 @@ impl<'a> Reader<'a> {
             return Some((doubled, true));
         }
         let mut pulls: Vec<Vec<usize>> = groups
-            .iter()
-            .flat_map(|group| {
+            .into_iter()
+            .flat_map(|mut group| {
+                group.sort_by_key(|at| self.rows[*at].origin > Origin::Game);
                 let pulls = group.len() / times;
                 (0..pulls).map(move |at| group.iter().skip(at).step_by(pulls).copied().collect())
             })
             .collect();
         pulls.sort_by_key(|same: &Vec<usize>| same[0]);
-        Some((pulls, false))
+        let is_right = !pulls.iter().any(|same| self.have_two_ids_of_the_game(same));
+        is_right.then_some((pulls, false))
+    }
+
+    fn have_two_ids_of_the_game(&self, rows: &[usize]) -> bool {
+        let rows = rows.iter().map(|at| &self.rows[*at]);
+        let mut ids = rows
+            .filter(|row| row.origin <= Origin::Game)
+            .map(|row| row.id);
+        ids.next().is_some_and(|first| ids.any(|id| id != first))
     }
 
     /// The row of a pull that says the most.

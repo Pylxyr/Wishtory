@@ -258,6 +258,11 @@ pub fn by_second(
     seconds
 }
 
+/// Whether these are all pulls of their second, as a list that had every one of them says.
+fn are_proven(rows: &[Placed]) -> bool {
+    [1, TEN].contains(&rows.len()) && rows.iter().all(|placed| placed.row.is_proven)
+}
+
 fn count_of(rows: &[Placed], item: &Item) -> usize {
     let same = rows
         .iter()
@@ -468,11 +473,15 @@ impl Meeting<'_> {
         );
         let Compared {
             saved_of,
-            copies,
+            mut copies,
             again,
             open,
             late,
         } = compared;
+        // A list with every pull of the second has shown that none of them is another one by a second name.
+        if are_proven(&saved) {
+            copies.clear();
+        }
         let mut met = Met {
             repeats: copies.len(),
             ..Met::default()
@@ -720,10 +729,7 @@ impl Meeting<'_> {
             }
             _ => false,
         };
-        let are_flagged = |rows: &[Placed]| {
-            [1, TEN].contains(&rows.len()) && rows.iter().all(|placed| placed.row.is_proven)
-        };
-        let has_as_many = |list: &[Placed]| list.len() == pulls && are_flagged(list);
+        let has_as_many = |list: &[Placed]| list.len() == pulls && are_proven(list);
         met.are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
         let is_settled = is_complete || is_ruled_out || met.are_proven;
         let room = if is_settled {
