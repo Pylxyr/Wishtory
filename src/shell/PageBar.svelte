@@ -53,6 +53,7 @@
   @media (max-width: 899.98px) {
     header { --row: 3.5rem; }
     .tabs { order: 1; flex-basis: 100%; }
+    .title { grid-template-rows: var(--row); } /* three faces on one baseline would make it higher than the row */
     .title > * { line-height: var(--row); }
   }
   @media (max-height: 699.98px) { header { --row: 3.5rem; } }

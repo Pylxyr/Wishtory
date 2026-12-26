@@ -915,7 +915,8 @@ check('the same count a second time is no news: the dial goes on as if nobody ha
   let asked = 0;
   window.__wishtoryMock = {
     check_catalog: async (_, real) => ({ ...await real(), status: 'applied' }),
-    get_pity: async (_, real) => {
+    get_pity: async ({ game }, real) => {
+      if (game !== 'genshin') return real(); // the other games' figures are asked for ahead of their pages
       if (asked++) while (!(window.dial.at(-1)?.lit >= 55)) await new Promise((done) => { requestAnimationFrame(done); });
       window.__answers = asked;
       return real();
