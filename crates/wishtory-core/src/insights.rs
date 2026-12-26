@@ -125,8 +125,9 @@ pub struct PoolPity {
     /// when no source has ever had a whole list of it.
     pub complete_to: Option<String>,
     /// The times in which pulls of this pool may be missing and nobody but the person knows it, and those they have already
-    /// spoken about. Oldest first, so the last one is what `pity` depends on when `at_least` is true. Times are left out in
-    /// which the saved pulls themselves show that some are missing.
+    /// spoken about, oldest first. Times are left out in which the saved pulls themselves show that some are missing. When
+    /// `at_least` is true, what `pity` depends on is the newest one that is not answered with `nothing`; none when
+    /// `incomplete` explains it, because they show a newer place.
     pub gaps: Vec<Gap>,
     /// Newest first: at most 50 and 20. `get_pool_stars` returns the rest.
     pub recent_fives: Vec<FiveStar>,
@@ -282,6 +283,8 @@ pub struct Insights {
     /// Most pulls made on one server day.
     #[cfg_attr(test, ts(inline))]
     pub busiest_day: Option<BusiestDay>,
+    /// Every pool with a guarantee that is open now or has pulls. Genshin's Beginners' Wish has none, and so no rate to
+    /// compare with. `total` counts its pulls all the same, so show them as a part of their own.
     pub pools: Vec<PoolInsight>,
     /// Every month from the first pull to the last, empty months included.
     pub months: Vec<MonthCount>,
