@@ -164,7 +164,7 @@
      visible before the browser has seen it hidden, and would be there at once. */
   .visible { visibility: visible; opacity: 1; transition: opacity var(--calm) var(--ease-out); }
   @starting-style { .visible { opacity: 0; } }
-  .known { transition: none; }
+  .known, :global(:root[data-motion='less']) .picture { transition: none; } /* the other half of the change, `melts`, asks `motionOn` */
   img { position: absolute; max-width: none; user-select: none; }
 
   /*

@@ -24,7 +24,7 @@
   .track { position: relative; flex: none; margin-left: auto; width: 2.75rem; height: 1.5rem; border: var(--stroke) solid var(--control); border-radius: var(--radius-control); background: var(--panel-2); }
   .track::after {
     content: ''; position: absolute; top: calc(0.25rem - var(--stroke)); left: calc(0.25rem - var(--stroke)); width: 1rem; height: 1rem; border-radius: calc(var(--radius-control) - var(--space-1)); background: var(--muted);
-    transition: transform var(--quick) var(--ease-out);
+    transition: transform var(--quick) var(--ease-in-out);
   }
   input:checked + .track { background: var(--accent); border-color: transparent; }
   input:checked + .track::after { background: var(--accent-ink); transform: translateX(1.25rem); }

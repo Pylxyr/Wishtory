@@ -1627,9 +1627,9 @@ check('the look follows the choice and the system', { scheme: 'light' }, async (
   const look = () => page.evaluate(() => ({ ...document.documentElement.dataset }));
   await becomes(look, { game: 'genshin', mode: 'light', motion: 'on' });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await becomes(look, { game: 'genshin', mode: 'dark', motion: 'off' });
+  await becomes(look, { game: 'genshin', mode: 'dark', motion: 'less' });
   await page.keyboard.press('Control+2');
-  await becomes(look, { game: 'star_rail', mode: 'dark', motion: 'off' });
+  await becomes(look, { game: 'star_rail', mode: 'dark', motion: 'less' });
 });
 
 check('theme, brightness and animations change at once and are kept', { store: { 'wishtory.page': 'settings' } }, async (page) => {

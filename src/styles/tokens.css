@@ -50,10 +50,10 @@
   /* Depth is a border and a lighter surface; only what floats over the page adds this. `[data-mode]` picks it. */
   --float: inset 0 1px 0 rgb(255 255 255 / 0.06);
 
-  /* Motion: only these four durations, and only `transform`, `opacity` and `clip-path` move. What appears eases out,
-     what leaves eases in. */
+  /* Motion: only these four durations, and only `transform`, `opacity` and `clip-path` move. `--ease-out` for what comes and what
+     goes, `--ease-in-out` for what changes its place. Nothing eases in: a slow start is exactly where the eye is. */
   --instant: 100ms; --quick: 150ms; --calm: 200ms; --slow: 300ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 :root[data-mode='light'] {
   --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07);

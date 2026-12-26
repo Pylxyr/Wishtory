@@ -54,7 +54,8 @@
   .words span[aria-live] { white-space: nowrap; }
   b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .turning { display: inline-block; margin-right: var(--space-2); vertical-align: -0.15em; }
-  .turning > :global(svg) { display: block; animation: turn 900ms linear infinite; }
+  .turning > :global(svg) { display: block; }
+  :global(:root[data-motion='on']) .turning > :global(svg) { animation: turn 600ms linear infinite; }
   @keyframes turn { to { transform: rotate(1turn); } }
   .both { position: relative; }
   .both > span + span { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; }
