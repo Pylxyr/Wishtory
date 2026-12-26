@@ -51,3 +51,6 @@ export function copyLabel(game: GameId, kind: ItemKind, count: number): { short:
   const level = Math.min(last, first + count - 1);
   return { short: `${letter}${level}`, name: `${name} ${level}`, spare: count - 1 - (level - first) };
 }
+
+/** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. The rerun pools of Zenless have a word of their own. */
+export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '').replace(/^.* (?=(Rescreening|Reverberation)$)/, '');

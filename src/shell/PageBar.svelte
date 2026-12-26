@@ -3,9 +3,10 @@
   import { GAMES, INFO } from '../lib/domain/games';
   import { APP_PAGES, GAME_PAGES, isGamePage, PAGE_LABEL, type PageId } from '../lib/domain/pages';
   import { refresh, session } from '../lib/state';
-  import { Button, Tabs, tip } from '../lib/ui';
+  import { Tabs } from '../lib/ui';
   import AccountMenu from './AccountMenu.svelte';
   import { appNotes } from './notes.svelte';
+  import RefreshPlace from './RefreshPlace.svelte';
 
   /** The id of the element that shows the page. */
   let { controls }: { controls: string } = $props();
@@ -26,11 +27,9 @@
     <h1>{title}</h1>
   </div>
   <div class="tabs"><Tabs label="Pages of {title}" {tabs} {controls} selected={session.page} onselect={(page) => session.openPage(page)} /></div>
-  {#if inGame}
-    <AccountMenu />
-    <!-- The strip below the bar says how far it is; the button keeps its word, and with it its width. -->
-    <Button kind="primary" busy={refresh.running} onclick={() => refresh.start()} {@attach tip(`Read new pulls from ${session.info.short}`, { keys: 'Ctrl+R' })}>Refresh</Button>
-  {/if}
+  {#if inGame}<AccountMenu />{/if}
+  <!-- On the app's own pages only while one runs, which can always be stopped. -->
+  {#if inGame || refresh.running}<RefreshPlace />{/if}
 </header>
 
 <style>

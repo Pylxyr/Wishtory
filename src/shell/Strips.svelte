@@ -36,9 +36,9 @@
 
 <svelte:window onresize={() => { if (open) document.getElementById(id)?.hidePopover(); }} />
 
-{#snippet message({ kind, title, text, count, action, problem, close }: Strip, more: number)}
+{#snippet message({ kind, title, text, action, problem, close }: Strip, more: number)}
   <Notice strip {kind} {title} onclose={close}>
-    {#if count}<span aria-live="off">{count}</span>{:else}{text}{/if}
+    {text}
     {#snippet actions()}
       {#if action}<Button small icon={action.icon} busy={action.busy} onclick={action.run}>{action.label}</Button>{/if}
       {#if problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(problem)} />{/if}

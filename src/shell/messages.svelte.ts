@@ -2,7 +2,6 @@ import { SvelteSet } from 'svelte/reactivity';
 import { backend } from '../lib/backend/client';
 import type { ApiError } from '../lib/backend/types.gen';
 import { plural } from '../lib/domain/format';
-import { INFO } from '../lib/domain/games';
 import { isGamePage } from '../lib/domain/pages';
 import { refreshFailure, refreshWarning } from '../lib/domain/refresh-help';
 import { catalog, isUnexpected, library, refresh, session, startup, toasts } from '../lib/state';
@@ -11,14 +10,12 @@ import type { IconName } from '../lib/ui';
 /** One message that stands above the page until it is settled or put away. */
 export interface Strip {
   /** Another id is another message, which a screen reader reads out. */
-  id: 'figures' | 'failed' | 'running' | 'catalog' | 'refreshed' | 'upgrade';
+  id: 'figures' | 'failed' | 'catalog' | 'refreshed' | 'upgrade';
   kind: 'info' | 'error';
   /** What has happened. Both this and `text` fit on one line each when the words are our own. */
   title: string;
   /** What it means, or what to do about it. */
   text?: string;
-  /** In place of `text`, what keeps changing: shown, and not read out every time. */
-  count?: string;
   /** The one thing to do about it. */
   action?: { label: string; icon?: IconName; busy?: boolean; run: () => unknown };
   /** Set when there is more to it than the message says, so that its details can be copied for a report. */
@@ -37,8 +34,8 @@ class Messages {
   /** Which of them are being tried again. */
   #trying = new SvelteSet<Strip['id']>();
 
-  /** What runs comes first: it can be stopped, and nobody should have to look for that. */
-  list = $derived([this.#running(), this.#figures(), this.#failed(), this.#catalog(), this.#refreshed(), this.#upgrade()].filter((s) => s !== null));
+  /** A refresh that runs is not among them: it says so in the place of its button, and nothing is pushed down for it. */
+  list = $derived([this.#figures(), this.#failed(), this.#catalog(), this.#refreshed(), this.#upgrade()].filter((s) => s !== null));
 
   /** What the page shows is not there, or is not true any more. Only the pages of a game show it. */
   #figures(): Strip | null {
@@ -55,16 +52,6 @@ class Messages {
     return {
       id: 'failed', kind: 'error', ...refreshFailure(now.error, now.game), action: { label: 'Use a history link', icon: 'link', run: () => refresh.openLink(now.game) },
       problem: isUnexpected(now.error) || now.error.code === 'network' ? now.error : undefined, close: () => refresh.dismiss()
-    };
-  }
-  #running(): Strip | null {
-    const now = refresh.state;
-    if (now.phase !== 'running') return null;
-    const { message, progress, cancelling } = now;
-    return {
-      id: 'running', kind: 'info', title: now.game === session.game ? message : `${INFO[now.game].short}: ${message}`,
-      count: progress ? `Pool ${progress.pool_index + 1} of ${progress.pool_count}, ${plural(progress.pulls, 'pull')} read` : undefined,
-      action: { label: 'Stop refresh', busy: cancelling, run: () => refresh.cancel() }
     };
   }
   #catalog(): Strip | null {

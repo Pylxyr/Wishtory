@@ -31,10 +31,8 @@ describe('the strips above the page', () => {
     expect(ids()).toEqual(['refreshed', 'upgrade']);
     vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });
     refresh.state = { phase: 'running', game: 'genshin', message: 'Reading', progress: null, cancelling: false };
-    expect(ids()).toEqual(['running', 'catalog', 'upgrade']);
+    expect(ids(), 'a refresh that runs says so in the place of its button').toEqual(['catalog', 'upgrade']);
     vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
-    refresh.state = { ...refresh.state };
-    expect(ids(), 'what runs can be stopped, and nobody should have to look for that').toEqual(['running', 'figures', 'catalog', 'upgrade']);
     refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'network', message: 'No answer.' } };
     expect(ids()).toEqual(['figures', 'failed', 'catalog', 'upgrade']);
   });
@@ -71,10 +69,7 @@ describe('the strips above the page', () => {
   });
 
   it('name the game only when it is not the one on screen, and offer the way out for it', async () => {
-    refresh.state = { phase: 'running', game: 'genshin', message: 'Reading Weapon wish…', progress: { pool_label: 'Weapon wish', pool_index: 1, pool_count: 4, pulls: 60 }, cancelling: false };
-    expect(messages.list[0]).toMatchObject({ title: 'Reading Weapon wish…', count: 'Pool 2 of 4, 60 pulls read' });
     await session.openGame('star_rail');
-    expect(messages.list[0].title).toBe('Genshin: Reading Weapon wish…');
     refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'auth_expired', message: 'The sign-in has ended.' } };
     expect(messages.list[0]).toMatchObject({ kind: 'error', title: 'Genshin could not be refreshed: the sign-in has ended', text: 'In Genshin, open Wish, then History. Refresh once it loads.' });
     messages.list[0].action!.run();

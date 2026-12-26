@@ -8,8 +8,7 @@ import { outcomeWords, type OutcomeWords } from '../../lib/domain/outcome';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
 import { duration, momentLabel } from '../../lib/domain/time';
 
-/** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. The rerun pools of Zenless have a word of their own. */
-export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '').replace(/^.* (?=(Rescreening|Reverberation)$)/, '');
+export { shortPool } from '../../lib/domain/games';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 

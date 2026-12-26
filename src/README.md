@@ -215,7 +215,7 @@ Menu, tabs, tooltip, dialog and messages bring their keyboard handling and give 
   | :--- | :--- |
   | It went well, or is good to know | `toasts.ok(…)`, `toasts.info(…)`: in the corner, gone after ten seconds. Nothing that must be read belongs there |
   | Something the person just did went wrong | `toasts.error(e)`, or a `Notice` next to the thing itself, such as in its panel. Both stay until they are closed. A toast offers "Copy error details" when the cause is not one the person can put right; for a button of your own there is `copyErrorDetails(problem)` in `lib/state`, which leaves out links and account numbers |
-  | It concerns the whole app: figures that cannot be read, a refresh that runs or failed | The strip above the page, from the list in `shell/messages.svelte.ts`. One at a time: first a refresh that runs, because it can be stopped, then the most urgent; the others behind "2 more". A page adds nothing there |
+  | It concerns the whole app: figures that cannot be read, a refresh that failed | The strip above the page, from the list in `shell/messages.svelte.ts`. One at a time, the most urgent first; the others behind "2 more". A page adds nothing there. A refresh that runs says so in the place of its button (`shell/RefreshPlace.svelte`) |
 
   While a dialog is open nothing outside it can be used, so a toast that comes then stands in the dialog, above its buttons. There is one at a time, the last one; when it is closed, the one before it comes back. What nobody has read goes on in the corner when the dialog closes.
 

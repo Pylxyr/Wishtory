@@ -72,16 +72,18 @@ const noteShifts = () => {
   new PerformanceObserver((list) => {
     for (const { sources } of list.getEntries()) for (const { node, previousRect: a, currentRect: b } of sources) {
       const e = node?.nodeType === 3 ? node.parentElement : node;
-      if (e?.closest('.account, h1, .stages') || (!node && a.height <= 16)) continue;
-      window.__shifts.push(`${name(node)} ${Math.round(a.x)},${Math.round(a.y)} to ${Math.round(b.x)},${Math.round(b.y)}`);
+      const own = e?.closest('.stages, .strip') ? 'stage' : e?.closest('.reading') ? 'reading' : e?.closest('.account, h1') ? 'words' : !node && a.height <= 16 ? 'mark' : '';
+      window.__shifts.push({ own, moved: `${name(node)} ${Math.round(a.x)},${Math.round(a.y)} to ${Math.round(b.x)},${Math.round(b.y)}` });
     }
   }).observe({ type: 'layout-shift', buffered: true });
 };
-/** The shifts since the last time it was asked, after the browser has had time to draw and to report them. */
-const shifted = async (page) => {
+/** The shifts since the last time it was asked, after the browser has had time to draw and to report them; `but` leaves out. */
+const shifted = async (page, but = []) => {
   await page.waitForTimeout(400);
-  return page.evaluate(() => window.__shifts.splice(0));
+  return (await page.evaluate(() => window.__shifts.splice(0))).filter((s) => !but.includes(s.own)).map((s) => s.moved);
 };
+/** What a change of game may move: see `noteShifts`. */
+const OF_ANOTHER_GAME = ['stage', 'words', 'mark'];
 /** How often the stage was painted in a new way since the last time it was asked. A page that is built is painted once. */
 const repainted = (page) => page.evaluate(() => window.__painted.splice(0, window.__painted.length - 1).length);
 
@@ -89,7 +91,7 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`not
   await page.route(/\.woff2/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
   await page.reload();
   await page.locator('#page h2').first().waitFor();
-  assert.deepEqual(await shifted(page), [], 'at the start');
+  assert.deepEqual(await shifted(page, OF_ANOTHER_GAME), [], 'at the start');
   assert.equal(await repainted(page), 1, 'the stage at the start');
   // What does not change from game to game stands exactly where it stood: the tabs, the button and the account's edge.
   const places = () => page.evaluate(() => [...document.querySelectorAll('header [role=tab], header .primary, .rail button')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })
@@ -99,10 +101,57 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`not
     await page.keyboard.press(key);
     await becomes(() => heading(page).textContent(), width < 1104 ? name.replace(/^Honkai: | Impact| Zone Zero/g, '') : name);
     await page.locator('#page h2').first().waitFor();
-    assert.deepEqual(await shifted(page), [], key);
+    assert.deepEqual(await shifted(page, OF_ANOTHER_GAME), [], key);
     assert.equal(await repainted(page), 1, `the stage, ${key}`);
     assert.deepEqual(await places(), before, `everything stays at its place, ${key}`);
   }
+});
+
+for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`a refresh answers where it was pressed and nothing else moves, ${width} wide`, { width, height, query: '?slow=1', mock: noteShifts }, async (page) => {
+  await page.locator('#page h2').first().waitFor();
+  const button = page.locator('header button').last(), box = (l) => l.evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
+  const beside = () => page.locator('header :is([role=tab], h1, .account), #page, #page .stages').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y].map(Math.round).join(); }));
+  const at = await box(button), before = await beside(), [x, y] = [(at.left + at.right) / 2, (at.top + at.bottom) / 2];
+  await shifted(page);
+  await page.mouse.click(x, y);
+  const stop = page.getByRole('button', { name: 'Cancel refresh' }), words = page.locator('header .reading');
+  await becomes(() => words.locator('b').textContent(), '60');
+  const [now, said] = [await box(stop), await box(words)];
+  assert.ok(now.left <= x && x <= now.right && now.top <= y && y <= now.bottom, 'the way to stop it is where the finger was');
+  assert.deepEqual([now.left, now.right, now.top].map(Math.round), [at.left, at.right, at.top].map(Math.round), 'the button keeps its place and its width');
+  assert.ok(said.right <= now.left, 'the progress grows to the left of it');
+  for (const other of await page.locator('header :is([role=tab], h1, .account)').all()) {
+    const o = await box(other);
+    assert.ok(o.right <= said.left || o.left >= said.right || o.bottom <= said.top || o.top >= said.bottom, `it covers nothing: ${await other.innerText()}`);
+  }
+  assert.equal((await words.innerText()).replace(/\s+/g, ' ').trim(), 'Weapon, 60 read');
+  const unseen = await words.locator('.wide').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().width <= 1));
+  assert.deepEqual(unseen, width < 900 ? [true, true] : [false, false], 'in the smallest window only the number is seen');
+  assert.equal(await words.evaluate((e) => [...e.querySelectorAll('*')].concat(e).some((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).textOverflow === 'ellipsis')), false, 'its words are not cut off');
+  assert.deepEqual(await beside(), before, 'while it runs');
+  await page.getByText('10 new pulls saved.').waitFor({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).waitFor();
+  assert.deepEqual(await beside(), before, 'when it is over');
+  // What the new pulls change is on the stage and on the tabs of the pools, and the progress changes its own words.
+  assert.deepEqual(await shifted(page, ['stage', 'reading']), [], 'from the click to the end');
+});
+
+check('a refresh keeps the keyboard where it is, and a second click of a double click does not cancel it', { query: '?slow=1' }, async (page) => {
+  const focus = () => page.evaluate(() => document.activeElement.innerText.replace(/\s+/g, ' ').trim());
+  await page.getByRole('button', { name: 'Refresh', exact: true }).focus();
+  await page.keyboard.down('Enter');
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter'); // a key that is held down repeats
+  await page.keyboard.up('Enter');
+  await becomes(focus, 'Cancel refresh');
+  assert.equal(await calls(page, 'cancel_refresh'), 0);
+  await page.locator('header .reading b').waitFor();
+  await page.keyboard.press('Enter');
+  await page.getByText(/^Refresh stopped/).waitFor({ timeout: 5000 });
+  await becomes(focus, 'Refresh');
+  await page.getByRole('button', { name: 'Refresh', exact: true }).dblclick();
+  await page.getByRole('button', { name: 'Cancel refresh' }).waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await calls(page, 'cancel_refresh'), 1, 'only the Enter before');
 });
 
 check('what a key does happens at once: no view transition and nothing that moves in the frame', { mock: () => {
@@ -238,7 +287,7 @@ check('each game keeps its own hand: tiles, corners, marks and lines', { prefs: 
 });
 
 check('title, tabs, account and button of the bar stand on one line in every game', {}, async (page) => {
-  const feet = () => page.evaluate(() => Object.fromEntries(Object.entries({ title: 'h1', tab: 'header [role=tab] .label', account: 'header .account .name', button: 'header .primary' }).map(([what, where]) => {
+  const feet = () => page.evaluate(() => Object.fromEntries(Object.entries({ title: 'h1', tab: 'header [role=tab] .label', account: 'header .account .name', button: 'header .place .both > span' }).map(([what, where]) => {
     const words = [...document.querySelector(where).childNodes].find((n) => n.nodeType === 3 && n.data.trim()), line = document.createElement('span');
     const foot = Object.assign(document.createElement('span'), { style: 'display:inline-block;width:0;height:0' });
     words.replaceWith(line);
@@ -258,8 +307,10 @@ check('title, tabs, account and button of the bar stand on one line in every gam
   }
   const before = await feet();
   await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).refresh.state = { phase: 'running', game: 'zenless', message: 'Reading', progress: null, cancelling: false }; });
-  await page.locator('header .turning').waitFor();
-  assert.deepEqual(await feet(), before, 'nothing moves when a refresh begins');
+  await page.getByRole('button', { name: 'Cancel refresh' }).waitFor();
+  const { button, ...rest } = before, during = await feet();
+  assert.deepEqual({ ...during, button: undefined }, { ...rest, button: undefined }, 'nothing moves when a refresh begins');
+  assert.ok(Math.abs(during.button - button) <= 1, `the button stays on the line: ${during.button} and ${button}`);
 });
 
 check('a row of tabs stays clear of the mark of the row above it', { query: '?gallery', width: 640, height: 720 }, async (page) => {
@@ -896,8 +947,8 @@ check('a page has exactly the height that is left, whatever stands above it', { 
   });
   const before = await left();
   assert.deepEqual([before.scrolls, before.gap], [false, 0]);
-  await page.keyboard.press('Control+r');
-  await page.getByText(/Reading/).waitFor();
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).refresh.state = { phase: 'failed', game: 'genshin', error: { code: 'auth_expired', message: 'The sign-in in the history link has ended.' } }; });
+  await message(page, 'Genshin could not be refreshed').waitFor();
   const during = await left();
   assert.deepEqual([during.scrolls, during.gap], [false, 0]);
   assert.ok(during.height < before.height - 40, 'the strip takes its room from the page');
@@ -980,8 +1031,9 @@ check('the shortcuts', {}, async (page) => {
 check('a refresh can be stopped, and names its own game', { query: '?slow=1' }, async (page) => {
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await page.keyboard.press('Control+2');
-  await page.getByText(/^Genshin: Reading/).waitFor();
-  await page.getByRole('button', { name: 'Stop refresh' }).click();
+  await page.locator('header .reading').getByText(/^Genshin:/).waitFor();
+  await page.locator('header .reading b').waitFor(); // the mock forgets a wish to stop that comes before it has begun
+  await page.getByRole('button', { name: 'Cancel refresh' }).click();
   await page.getByText(/^Genshin: Refresh stopped/).waitFor({ timeout: 5000 });
   assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).count(), 1);
 });
@@ -1023,7 +1075,7 @@ check('the link a person pastes does not stay in the window', { query: '?slow=1'
   await page.getByRole('checkbox', { name: 'Download all pulls again' }).check(); // counts with the button, so it is no switch
   assert.equal(await page.getByRole('dialog').getByRole('switch').count(), 0);
   await page.getByRole('button', { name: 'Read pulls' }).click();
-  await page.getByText(/Reading/).waitFor();
+  await page.locator('header .reading').getByText(/Reading|Character/).waitFor();
   assert.ok(!(await page.content()).includes('SECRET'));
   assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('SECRET'));
   assert.equal(await page.evaluate(() => window.__wishtoryCalls.find((c) => c.cmd === 'fetch_history').args.full), true);
@@ -1267,8 +1319,10 @@ check('a refresh that runs can always be stopped, whatever else there is to say'
   await message(page, 'could not be loaded').waitFor();
   await page.evaluate(() => { delete window.__wishtoryMock.refresh_from_game; });
   await page.keyboard.press('Control+r');
-  await message(page, 'Pool 1 of 4').getByRole('button', { name: 'Stop refresh' }).click();
-  await page.getByText(/^Refresh stopped/).waitFor({ timeout: 5000 });
+  await page.keyboard.press('Control+,'); // on the app's own pages too
+  await page.locator('header .reading b').waitFor();
+  await page.getByRole('button', { name: 'Cancel refresh' }).click();
+  await page.getByText(/^Genshin: Refresh stopped|^Refresh stopped/).waitFor({ timeout: 5000 });
 });
 
 check('the list of the other messages stays under the first one, also when that one changes', { ...troubled, width: 640, height: 720 }, async (page) => {
@@ -1279,14 +1333,14 @@ check('the list of the other messages stays under the first one, also when that 
   const gap = () => page.evaluate(() => Math.round(document.querySelector('#more-messages').getBoundingClientRect().top - document.querySelector('main [data-message]').getBoundingClientRect().bottom));
   await becomes(gap, 4);
   const change = (words) => page.evaluate(async (words) => { // what is said first becomes much longer, then something else comes first
-    const { library, refresh } = await import('/src/lib/state/index.ts');
-    window.__wishtoryMock.get_pity = () => { throw { code: 'database', message: words }; };
-    if (words) await library.reload(); else refresh.state = { phase: 'running', game: 'genshin', message: 'Reading', progress: null, cancelling: false };
+    const { library } = await import('/src/lib/state/index.ts');
+    window.__wishtoryMock.get_pity = words ? () => { throw { code: 'database', message: words }; } : undefined;
+    await library.reload();
   }, words);
   await change('The history file is damaged, and this is a long way of saying so that needs several lines in a window like this one, whatever its face.');
   await becomes(gap, 4);
-  await change('');
-  await message(page, 'Reading').waitFor();
+  await change(''); // the figures can be read again, and the failed refresh comes first
+  await message(page, 'could not be refreshed').waitFor();
   await becomes(gap, 4);
   assert.equal(await others.isVisible(), true);
   await others.getByRole('button', { name: 'Close this message' }).focus();
