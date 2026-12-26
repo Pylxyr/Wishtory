@@ -44,7 +44,8 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
-use stored::{Source, Written};
+pub use stored::Source;
+use stored::Written;
 
 /// Read-only connections next to the writer. The database is in WAL mode, so a refresh's merge
 /// does not block a read, and two reads do not wait for each other.
@@ -178,8 +179,7 @@ pub struct SavedPull {
     pub gacha_id: String,
     /// Position in [`SavedAccount::items`].
     pub item: usize,
-    /// The game has told every pull of its second.
-    pub is_complete: bool,
+    pub source: Source,
     /// The ids of its second show in which order the pulls of it were made.
     pub is_in_place: bool,
     /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
@@ -187,13 +187,10 @@ pub struct SavedPull {
 }
 
 /// Says of the pulls of every second whether their ids show the order. A single one is in its place anyway.
-fn find_the_places(owner: Owner<'_>, pulls: &mut [SavedPull], sources: &[Source]) {
-    let records = pulls
-        .iter()
-        .zip(sources)
-        .filter(|(_, source)| source.is_official());
+fn find_the_places(owner: Owner<'_>, pulls: &mut [SavedPull]) {
+    let records = pulls.iter().filter(|pull| pull.source.is_official());
     let form =
-        Form::of(owner).as_seen_in(records.map(|(pull, _)| (pull.id.as_str(), pull.time.as_str())));
+        Form::of(owner).as_seen_in(records.map(|pull| (pull.id.as_str(), pull.time.as_str())));
     let mut from = 0;
     while from < pulls.len() {
         let is_of_it = |pull: &&SavedPull| pull.time == pulls[from].time;
@@ -213,7 +210,7 @@ fn find_the_places(owner: Owner<'_>, pulls: &mut [SavedPull], sources: &[Source]
                 .filter(|at| !pulls[**at].maybe_twice)
                 .map(|at| {
                     let pull = &pulls[*at];
-                    let origin = if sources[*at].is_official() {
+                    let origin = if pull.source.is_official() {
                         Origin::Record
                     } else {
                         form.origin(&pull.id, &pull.wish_type, &pull.time)
@@ -273,7 +270,7 @@ impl SavedAccount {
                     wish_type: pull.gacha_type.clone(),
                     gacha_id: pull.gacha_id.clone(),
                     item: at,
-                    is_complete: true,
+                    source: Source::CompleteList,
                     is_in_place: true,
                     maybe_twice: false,
                 }
@@ -794,7 +791,6 @@ impl Db {
             }
         }
         let mut pulls = Vec::new();
-        let mut sources = Vec::new();
         {
             let mut query = tx.prepare_cached(
                 "SELECT id, time, wish_type, gacha_id, item, source, maybe_twice FROM pulls
@@ -805,15 +801,13 @@ impl Db {
                 let Some(item) = places.get(&row.get(4)?) else {
                     continue; // cannot happen: the item is a foreign key
                 };
-                let source = Source::read(row.get(5)?);
-                sources.push(source);
                 pulls.push(SavedPull {
                     id: row.get(0)?,
                     time: row.get(1)?,
                     wish_type: row.get(2)?,
                     gacha_id: row.get(3)?,
                     item: *item,
-                    is_complete: source == Source::CompleteList,
+                    source: Source::read(row.get(5)?),
                     is_in_place: true,
                     maybe_twice: row.get(6)?,
                 });
@@ -824,7 +818,7 @@ impl Db {
             uid,
             zone: timezone,
         };
-        find_the_places(owner, &mut pulls, &sources);
+        find_the_places(owner, &mut pulls);
         Ok(Some(SavedAccount {
             stamp: Stamp {
                 account,

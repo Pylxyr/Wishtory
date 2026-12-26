@@ -85,13 +85,8 @@ fn say_what_nothing_shows(
     if !from.is_ours {
         let index = BannerIndex::new(&banners.banners, game, analysis.timezone);
         let can_be_a_rerun = |pull: &&AnalysedPull| {
-            let rerun = match pull.pool {
-                Some(Pool::Character) => Pool::Rescreening,
-                Some(Pool::Weapon) => Pool::Reverberation,
-                _ => return false,
-            };
-            added.contains(pull.id.as_str())
-                && !index.live(rerun, clock::parse(&pull.time)).is_empty()
+            let is_open = |rerun| !index.live(rerun, clock::parse(&pull.time)).is_empty();
+            added.contains(pull.id.as_str()) && pull.pool.and_then(Pool::rerun).is_some_and(is_open)
         };
         summary.maybe_of_a_rerun(uid, analysis.pulls.iter().filter(can_be_a_rerun).count());
     }

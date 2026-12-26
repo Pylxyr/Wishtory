@@ -742,7 +742,7 @@ fn a_ten_pull_with_a_hole_says_that_pulls_are_missing() {
         (1, 3, "d"),
         (2, 3, "e"),
     ];
-    let a = of_seconds(&rows, |_, pull| pull.is_complete = false);
+    let a = of_seconds(&rows, |_, pull| pull.source = Source::File);
     let run = a.run(Pool::Character).unwrap();
     // One of the six others can have been a 5★, and nobody knows where among the four they were.
     assert_eq!((run.pity, run.at_least, run.incomplete), (1, true, true));
@@ -760,7 +760,7 @@ fn a_ten_pull_with_a_hole_says_that_pulls_are_missing() {
 fn a_ten_pull_with_a_hole_at_the_very_beginning_is_no_empty_counter() {
     let mut rows = vec![(0, 3, "a"); 4];
     rows.push((1, 5, JEAN));
-    let a = of_seconds(&rows, |_, pull| pull.is_complete = false);
+    let a = of_seconds(&rows, |_, pull| pull.source = Source::File);
     let five = a.run(Pool::Character).unwrap().fives[0];
     assert_eq!((five.pity, five.whole), (1, false));
 }
@@ -772,7 +772,7 @@ fn of_a_second_with_more_rows_than_pulls_ten_count() {
         rows.extend([(1, 3, "a"); 12]);
         rows[3] = (1, rank, item);
         rows.push((2, 3, "b"));
-        of_seconds(&rows, |_, pull| pull.is_complete = false)
+        of_seconds(&rows, |_, pull| pull.source = Source::File)
     };
     // Which place a 4★ or a 5★ had is not known.
     let a = with(4, "c");
@@ -801,7 +801,7 @@ fn a_pull_that_may_be_there_twice_is_shown_and_not_counted() {
         (2, 3, "b"),
     ];
     let a = of_seconds(&rows, |at, pull| {
-        (pull.is_complete, pull.maybe_twice) = (false, at == 3);
+        (pull.source, pull.maybe_twice) = (Source::File, at == 3);
     });
     let run = a.run(Pool::Character).unwrap();
     assert_eq!((run.total, run.fives.len()), (4, 2));
@@ -821,7 +821,7 @@ fn a_pull_that_may_be_there_twice_is_shown_and_not_counted() {
     // One pull listed twice, or two of a ten-pull: then a 5★ can be among the others.
     let rows = [(0, 5, JEAN), (1, 3, "a"), (1, 3, "a"), (2, 3, "b")];
     let a = of_seconds(&rows, |at, pull| {
-        (pull.is_complete, pull.maybe_twice) = (false, at == 2);
+        (pull.source, pull.maybe_twice) = (Source::File, at == 2);
     });
     let run = a.run(Pool::Character).unwrap();
     assert_eq!((run.total, run.pity, run.at_least), (3, 1, true));
@@ -838,7 +838,7 @@ fn a_ten_pull_in_an_unknown_order_says_only_what_holds_for_every_order() {
         }
         rows.extend([(5, 3, "a"), (6, 3, "a")]);
         of_seconds(&rows, |at, pull| {
-            pull.is_complete = false;
+            pull.source = Source::File;
             pull.is_in_place = !(4..14).contains(&at);
         })
     };
@@ -971,7 +971,10 @@ fn one_pull_of_unknown_rarity_leaves_a_ten_pull_in_no_order_open() {
     rows.push((3, 3, "b"));
     let of = |is_in_place: bool| {
         let a = of_seconds(&rows, |_, pull| {
-            (pull.is_complete, pull.is_in_place) = (is_in_place, is_in_place);
+            pull.is_in_place = is_in_place;
+            if !is_in_place {
+                pull.source = Source::File;
+            }
         });
         let run = a.run(Pool::Character).unwrap();
         assert!(run.at_least && !run.incomplete && run.guaranteed.is_none());

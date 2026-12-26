@@ -4,7 +4,11 @@ use super::{
     files::{UID, file_of, row},
     *,
 };
-use crate::db::{AccountPulls, Download, SyncMarks};
+use crate::{
+    analysis::{Analysis, GameData},
+    db::{AccountPulls, Download, SavedAccount, Source, SyncMarks},
+    models::Pool,
+};
 
 /// Pulls of the character wish an hour apart, with a 4★ in every ten; `five` is the one that is a 5★.
 fn an_hour_apart(count: usize, five: Option<usize>) -> Vec<Value> {
@@ -80,6 +84,61 @@ fn of_zenless(app: &str, times: [&str; 2]) -> String {
         "nap": [{"uid": "1300000009", "timezone": 8, "lang": "en-us", "list": list}]
     })
     .to_string()
+}
+
+#[test]
+fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
+    // On 25 August 2026 only the Rescreening channel featured Yuzuha. As an agent of the Exclusive Channel she would be
+    // a lost one, and the next one would be certain.
+    let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
+    let shown = |db: &Db| {
+        let account = db.load(Game::Nap, "1300000009").unwrap().unwrap();
+        let data = GameData {
+            names: &names,
+            banners: &BannerSet::bundled(),
+            rules: &crate::rules::RuleSet::bundled(),
+        };
+        let analysis = Analysis::new(account, data);
+        let run = analysis.run(Pool::Character).unwrap();
+        (run.fives[0].outcome, run.guaranteed)
+    };
+    let db = temp_db("rerun-decides-nothing");
+    let file = of_zenless("other", ["2026-08-25 12:00:00", "2026-08-25 13:00:00"]);
+    import(&db, &file).unwrap();
+    assert_eq!(shown(&db), (None, None));
+    // Another agent that no lost search gave before Custom Search, and that a rerun channel does not feature: Ellen in
+    // July 2024 was the one of her channel, whoever says so.
+    let db = temp_db("rerun-is-not-open");
+    let ellen = file
+        .replace("1411", "1191")
+        .replace("2026-08-25", "2024-07-10");
+    import(&db, &ellen).unwrap();
+    assert_eq!(shown(&db).1, Some(false));
+}
+
+#[test]
+fn only_the_games_own_list_tells_a_channel_from_its_rerun() {
+    // Yuzuha and the engine Metanukimorphosis were on the two rerun channels that day.
+    let guaranteed = |channel: &str, pool: Pool, item: &str, source: Source| {
+        let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
+        let mut pull = crate::analysis::tests::pull(Game::Nap, channel, 0, 5, item);
+        pull.time = "2026-08-25 12:00:00".into();
+        let mut account = SavedAccount::of(&names, Game::Nap, 8, &[pull]);
+        account.pulls[0].source = source;
+        let data = GameData {
+            names: &names,
+            banners: &BannerSet::bundled(),
+            rules: &crate::rules::RuleSet::bundled(),
+        };
+        Analysis::new(account, data).run(pool).unwrap().guaranteed
+    };
+    for (channel, pool, item, known) in [
+        ("2", Pool::Character, "1411", Some(true)),
+        ("3", Pool::Weapon, "14141", Some(false)),
+    ] {
+        assert_eq!(guaranteed(channel, pool, item, Source::Game), known);
+        assert_eq!(guaranteed(channel, pool, item, Source::WholeId), None);
+    }
 }
 
 #[test]

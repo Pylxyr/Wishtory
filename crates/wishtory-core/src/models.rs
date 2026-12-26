@@ -312,6 +312,15 @@ impl Pool {
         )
     }
 
+    /// The rerun channel that Zenless reports under the number of this one.
+    pub fn rerun(self) -> Option<Pool> {
+        match self {
+            Pool::Character => Some(Pool::Rescreening),
+            Pool::Weapon => Some(Pool::Reverberation),
+            _ => None,
+        }
+    }
+
     /// Pools whose featured 5★ is a Light Cone, W-Engine or weapon.
     pub fn gives_weapons(self) -> bool {
         matches!(

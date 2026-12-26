@@ -24,13 +24,14 @@
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is. One
 //!   that is not featured has lost in any case, but it says nothing about luck when a won one would not have been known.
 //! * A 5★ that the catalog does not know, or that does not belong on its banner, has no result, and leaves open
-//!   whether the next one is guaranteed.
+//!   whether the next one is guaranteed. So has one of a Zenless channel that can be from the rerun channel beside it,
+//!   because only the game's own list tells the two apart.
 
 use crate::{
     banners::{BannerIndex, Judge, Moment, Window},
     catalog::{BannerEntry, BannerSet},
     clock,
-    db::{SavedAccount, SavedPull, Stamp, Stretch, TEN},
+    db::{SavedAccount, SavedPull, Source, Stamp, Stretch, TEN},
     identity::{Item, Names, rank_among},
     models::{Game, Kind, Pool, PoolSpec},
     odds::PoolOdds,
@@ -202,7 +203,7 @@ impl Second {
                 continue;
             }
             rows.count += 1;
-            rows.is_complete |= pull.is_complete;
+            rows.is_complete |= pull.source == Source::CompleteList;
             rows.is_shuffled |= !pull.is_in_place;
             rows.of_unknown_rarity += usize::from(rank(pull).is_none());
             rows.fives += usize::from(rank(pull) == Some(5));
@@ -745,17 +746,19 @@ impl Analysis {
             let Some(run) = pool.and_then(|pool| runs.iter_mut().find(|r| r.pool == pool)) else {
                 continue;
             };
-            let item = &items[pull.item];
+            let (item, source) = (&items[pull.item], pull.source);
             run.count((at, times[at]), item.known_rank(), start, seconds[at]);
             match item.rank {
                 5 => {
                     // A weapon on a character banner is a mistake in the data and proves nothing.
                     let fits = (item.kind == Kind::Weapon) == run.pool.gives_weapons();
+                    let is_open =
+                        |pull: &Moment<'_>| !source.is_official() && judge.can_be_of_a_rerun(*pull);
                     let moment = moment(at).filter(|_| fits && run.has_featured());
-                    run.five(
-                        at,
-                        moment.and_then(|moment| judge.lost(moment, &item.name, placed[at])),
-                    );
+                    let lost = moment
+                        .filter(|pull| !is_open(pull))
+                        .and_then(|pull| judge.lost(pull, &item.name, placed[at]));
+                    run.five(at, lost);
                 }
                 4 => run.four(at),
                 _ => {}

@@ -389,6 +389,15 @@ impl<'a> Judge<'a> {
         (banner.is_none() && live.is_empty()).then_some(false)
     }
 
+    /// Whether a 5★ can be from the rerun channel beside its own: that one featured it at the time. Only the game tells
+    /// the two apart. UIGF has no numbers for the rerun channels, so other tools write their pulls as ordinary ones.
+    pub fn can_be_of_a_rerun(&self, pull: Moment<'_>) -> bool {
+        pull.pool.rerun().is_some_and(|rerun| {
+            let live = self.index.live(rerun, pull.at);
+            live.iter().any(|banner| features(banner, pull.item_id))
+        })
+    }
+
     /// How many pulls of a list were made while their banner was open. On a wrong clock there are fewer. A limited 5★
     /// shows which banner that is, and in Star Rail and Zenless it does so for every pull with the same `gacha_id`.
     fn in_their_time<'p>(
