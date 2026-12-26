@@ -4,8 +4,14 @@ import type { TransitionConfig } from 'svelte/transition';
 import { motionOn } from '../motion/preference';
 import { answersKey } from './hand-on';
 
-/** How each large picture on the page is told to begin anew where it stands now, by its element. `Art` enters itself. */
-export const beginnings = new WeakMap<Element, () => void>();
+interface Place {
+  /** Since when somebody else stands in for the one who should be there; null when nobody does. */
+  readonly waitsSince: number | null;
+  /** To begin anew where it stands now. If it has to wait, it has waited since then. */
+  begin: (since: number) => void;
+}
+/** Each large picture on the page, by its element. `Art` enters itself. */
+export const beginnings = new WeakMap<Element, Place>();
 
 /** As long as the pictures that come take, `--calm`. */
 const MELT = 200;
@@ -50,11 +56,13 @@ const stays = (a: DOMRect, b: DOMRect) => [a.x - b.x, a.y - b.y, a.width - b.wid
 export function leaveBehind(floor: HTMLElement): () => void {
   const places = () => [...floor.querySelectorAll<HTMLElement>('.art:not([data-leaves])')], ground = floor.getBoundingClientRect();
   const stood = places().map((art) => copyOf(art, floor, ground));
+  // Those who were waited for already are not given more time by another change: the last ones would stand under one name after the other.
+  const since = Math.min(performance.now(), ...places().map((art) => beginnings.get(art)?.waitsSince ?? Infinity));
   return () => {
     const now = places(), stayed = new Set(now.filter((art) => stood.some((one) => one.art === art && stays(one.box, art.getBoundingClientRect()))));
     const gone = stood.filter(({ art, parts }) => parts.length && !stayed.has(art));
     floor.prepend(...gone.map(({ copy }) => copy));
-    for (const art of now) if (!stayed.has(art)) beginnings.get(art)?.();
+    for (const art of now) if (!stayed.has(art)) beginnings.get(art)?.begin(since);
     const there = () => places().every((art) => art.querySelector('.picture.visible, .emblem'));
     const leave = () => {
       if (!floor.isConnected) return;

@@ -364,6 +364,26 @@ check('nobody stands under the name of somebody else for long', { width: 1360, p
   assert.deepEqual(await holes(page), []);
 });
 
+const nobody = host(/AvatarImg/);
+check('who left stands no longer under other names when the pool changes again and again', { width: 1360, pictures: nobody.pictures, prefs: { poolOf: { genshin: 'weapon' } } }, async (page) => {
+  await becomes(() => seen(page), THINGS);
+  await sleep(400);
+  // Two people come, then one, then two: places come, go and move while everybody is still waited for.
+  const wrong = await page.evaluate(() => new Promise((done) => {
+    const start = performance.now(), next = ['character', 'standard', 'character', 'standard'];
+    const change = () => { document.getElementById(`pool-stage-tab-${next.shift()}`).click(); if (next.length) setTimeout(change, 180); };
+    const look = () => {
+      const most = Math.max(0, ...[...document.querySelectorAll('.stages .picture')].map((one) => Number(getComputedStyle(one).opacity)));
+      if (most < 0.5 || performance.now() - start > 5000) done(performance.now() - start); else requestAnimationFrame(look);
+    };
+    change();
+    look();
+  }));
+  assert.ok(wrong > 400 && wrong < 750, `the weapons stood there for ${Math.round(wrong)} ms`);
+  nobody.held = null;
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
+});
+
 check('a picture fades in on a page that does not measure where it stands either, also one that is decoded already', { width: 1360, query: '?gallery', pictures: true }, async (page) => {
   const place = page.locator('.arts .art').first();
   await becomes(() => place.locator('.picture.visible').count(), 1);

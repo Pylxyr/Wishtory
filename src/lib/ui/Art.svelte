@@ -54,9 +54,9 @@
   const wanted = $derived(pictures.best(artUrls(item)));
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
   let shown = $state.raw<{ url: string; who: string; atOnce: boolean } | null>(null);
-  /** Whose picture is taking longer than a person should look at the wrong one, or at nothing. */
-  let lateFor = $state('');
-  const late = $derived(lateFor === who);
+  const waits = $derived(shown?.who !== who);
+  /** It is taking longer than a person should look at the wrong one, or at nothing. */
+  let late = $state(false);
 
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
   /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
@@ -74,9 +74,17 @@
   /** The colours of the small pictures that stand in front of a print of themselves, by address. */
   let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
 
+  let waitsSince: number | null = null, patience: ReturnType<typeof setTimeout>;
+  function waitFrom(since: number) {
+    waitsSince = since;
+    clearTimeout(patience);
+    patience = setTimeout(() => { late = true; waitsSince = null; }, since + PATIENCE - performance.now());
+  }
+  // From the first change on whose picture has not come. The ones after it do not begin to count again.
   $effect(() => {
-    const waitingFor = who, timer = setTimeout(() => { lateFor = waitingFor; }, PATIENCE);
-    return () => { clearTimeout(timer); lateFor = ''; }; // whoever comes back has as much time as before
+    if (!waits) return;
+    waitFrom(performance.now());
+    return () => { clearTimeout(patience); late = false; waitsSince = null; };
   });
 
   /** How long a picture waits to be measured or printed before it is shown as it is. */
@@ -94,11 +102,15 @@
   let known = $state.raw(untrack(() => (wanted && pictures.seen(wanted) ? wanted : null)));
   /** For a place that is new or another one: what stood here has been left behind there, and what stands here now has just come. */
   const begins: Attachment<HTMLElement> = (node) => {
-    beginnings.set(node, () => {
-      known = null;
-      leaving = [];
-      if (shown && shown.url !== wanted) shown = null;
-      for (const one of node.querySelectorAll('.visible, .emblem')) one.animate({ opacity: [0, 1] }, { duration: melts(), easing: COMES });
+    beginnings.set(node, {
+      get waitsSince() { return waitsSince; },
+      begin(since) {
+        if (waitsSince !== null) waitFrom(since);
+        known = null;
+        leaving = [];
+        if (shown && shown.url !== wanted) shown = null;
+        for (const one of node.querySelectorAll('.visible, .emblem')) one.animate({ opacity: [0, 1] }, { duration: melts(), easing: COMES });
+      }
     });
   };
 
