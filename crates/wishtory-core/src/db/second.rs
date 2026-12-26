@@ -274,7 +274,7 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         worth(x, y).map(|worth| if worth == CERTAIN { CERTAIN } else { POSSIBLE })
     };
     let mut open = if is_one_way {
-        what_stays_open(a, b, &mut found, proven, |_| 0)
+        what_stays_open(a, b, &mut found, most, proven, |_| 0)
     } else {
         Vec::new()
     };
@@ -360,12 +360,16 @@ fn in_one_order_from_behind(
 
 /// Two lists that are in their order and lack different pulls can be compared in several ways that are equally good: of
 /// a bow and a sword that one list has the other way round, either the bow is the same or the sword. Two names that the
-/// catalog does not know can be one item too. For every item, as many new rows as that makes a difference for. All of
-/// them get a saved one.
+/// catalog does not know can be one item too. For every item, as many new rows as that makes a difference for.
+///
+/// And the best way need not be the true one. An item that both lists have left is there once for certain, and twice only
+/// when there would be more than `most` pulls in every way to compare them that takes the two for one. All of the rows get a
+/// saved one.
 pub fn what_stays_open(
     a: &[Row<'_>],
     b: &[Row<'_>],
     found: &mut [Option<usize>],
+    most: usize,
     worth: impl Fn(usize, usize) -> Option<u32>,
     before: impl Fn(usize) -> u32,
 ) -> Vec<usize> {
@@ -373,9 +377,7 @@ pub fn what_stays_open(
         in_one_order_with(a.len(), b.len(), 0, worth, |_, _| None, &before)
     };
     let (value, in_order) = best_with(&|x, y| worth(x, y).filter(|_| found[y] == Some(x)));
-    if value != best_with(&worth).0 || in_order != found {
-        return Vec::new(); // the order did not decide
-    }
+    let the_order_decided = value == best_with(&worth).0 && in_order == found;
     let or_two_names = |x: usize, y: usize| {
         worth(x, y).or_else(|| {
             let (one, other) = (&a[x], &b[y]);
@@ -385,37 +387,94 @@ pub fn what_stays_open(
             can_be_one.then_some(POSSIBLE)
         })
     };
+    let needed = (a.len() + b.len()).saturating_sub(most);
     let mut open = Vec::new();
     for first in 0..b.len() {
         let is_it = |y: usize| is_one_item(b[y].item, b[first].item);
         if (0..first).any(is_it) {
             continue;
         }
-        // Among the best ways the one with the most pairs of this item, and the one with the fewest.
-        let pairs_when = |counts: bool, worth: &dyn Fn(usize, usize) -> Option<u32>| {
-            let more = |x: usize, y: usize| {
-                worth(x, y).map(|worth| worth * 64 + u32::from(is_it(y) == counts))
-            };
-            let none = |_: usize, _: usize| None;
-            let before = |y: usize| before(y) * 64;
-            let (_, found) = in_one_order_with(a.len(), b.len(), 0, more, none, before);
-            let pairs = found.iter().enumerate();
-            pairs.filter(|(y, x)| x.is_some() && is_it(*y)).count()
-        };
-        let most = pairs_when(true, &worth);
-        let fewest = pairs_when(false, &worth).min(pairs_when(false, &or_two_names));
         let mine = (0..b.len()).filter(|y| is_it(*y));
         let (paired, alone): (Vec<usize>, Vec<usize>) = mine.partition(|y| found[*y].is_some());
-        open.extend(paired.iter().rev().take(paired.len() - fewest));
-        for y in alone.into_iter().rev().take(most - paired.len()) {
-            let is_free = |x: &usize| worth(*x, y).is_some() && !found.contains(&Some(*x));
-            if let Some(x) = (0..a.len()).rev().find(is_free) {
+        if the_order_decided {
+            // Among the best ways the one with the fewest pairs of this item.
+            let fewest = |worth: &dyn Fn(usize, usize) -> Option<u32>| {
+                let more =
+                    |x: usize, y: usize| worth(x, y).map(|worth| worth * 64 + u32::from(!is_it(y)));
+                let none = |_: usize, _: usize| None;
+                let before = |y: usize| before(y) * 64;
+                let (_, found) = in_one_order_with(a.len(), b.len(), 0, more, none, before);
+                let pairs = found.iter().enumerate();
+                pairs.filter(|(y, x)| x.is_some() && is_it(*y)).count()
+            };
+            let fewest = fewest(&worth).min(fewest(&or_two_names));
+            open.extend(paired.iter().rev().take(paired.len() - fewest));
+        }
+        let is_free = |found: &[Option<usize>], x: usize, y: usize| {
+            worth(x, y).is_some() && !found.contains(&Some(x))
+        };
+        if !alone
+            .iter()
+            .any(|y| (0..a.len()).any(|x| is_free(found, x, *y)))
+        {
+            continue;
+        }
+        // Which of several equal pulls has which id, their places do not show.
+        let or_another_id = |x: usize, y: usize| {
+            let are_two = a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
+            let is_alike = is_it(y) && is_one_item(a[x].item, b[y].item) && !are_two;
+            or_two_names(x, y).or(is_alike.then_some(POSSIBLE))
+        };
+        let possible = most_of_one_item((a.len(), b.len()), needed, or_another_id, is_it);
+        for y in alone
+            .into_iter()
+            .rev()
+            .take(possible.saturating_sub(paired.len()))
+        {
+            if let Some(x) = (0..a.len()).rev().find(|x| is_free(found, *x, y)) {
                 found[y] = Some(x);
                 open.push(y);
             }
         }
     }
     open
+}
+
+/// How many rows of one item can be the same pull when both sides are in the order they were made in: the most in all
+/// ways that have at least `needed` pairs, and every one that is certain.
+fn most_of_one_item(
+    (a, b): (usize, usize),
+    needed: usize,
+    worth: impl Fn(usize, usize) -> Option<u32>,
+    is_it: impl Fn(usize) -> bool,
+) -> usize {
+    // For so many pairs of the item, and from the rows `x` and `y` on: how many pairs are certain, and how many there are.
+    let of_it = (0..b).filter(|y| is_it(*y)).count().min(a);
+    let at = |x: usize, y: usize| x * (b + 1) + y;
+    let mut best: Vec<Vec<Option<(usize, usize)>>> = Vec::with_capacity(of_it + 1);
+    for count in 0..=of_it {
+        let mut of_count = vec![(count == 0).then_some((0, 0)); at(a, b) + 1];
+        for x in (0..a).rev() {
+            for y in (0..b).rev() {
+                let pair = worth(x, y).and_then(|worth| {
+                    let rest = if is_it(y) {
+                        best.get(count.checked_sub(1)?)?[at(x + 1, y + 1)]?
+                    } else {
+                        of_count[at(x + 1, y + 1)]?
+                    };
+                    Some((rest.0 + usize::from(worth == CERTAIN), rest.1 + 1))
+                });
+                let without = of_count[at(x + 1, y)].max(of_count[at(x, y + 1)]);
+                of_count[at(x, y)] = pair.max(without);
+            }
+        }
+        best.push(of_count);
+    }
+    let certain = best.iter().filter_map(|best| Some(best[0]?.0)).max();
+    let is_possible = |count: &usize| {
+        best[*count][0].is_some_and(|(sure, pairs)| Some(sure) == certain && pairs >= needed)
+    };
+    (0..=of_it).rfind(is_possible).unwrap_or(0)
 }
 
 /// Which of the rows of one side is each row of the other, as many as possible. `worth` says whether two can be one pull,

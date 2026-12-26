@@ -503,3 +503,61 @@ fn an_item_that_only_its_english_name_is_known_of_can_be_the_one_another_languag
     let heroes = saved.iter().filter(|(name, _)| name == "Brand New Hero");
     assert_eq!((saved.len(), heroes.count()), (11, 2), "{saved:?}");
 }
+
+/// How many pulls of an item count after these files, and how many more rows of it are marked. Each file is read twice.
+fn how_many(tag: &str, files: &[String], item: &str) -> (usize, usize) {
+    let folder = Folder::new(tag);
+    let db = folder.open();
+    for file in files.iter().flat_map(|file| [file, file]) {
+        uigf::tests::import(&db, file).unwrap();
+    }
+    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    let is_it = |pull: &&SavedPull| {
+        account.items[pull.item].name == item && !pull.time.starts_with("2024-01-06")
+    };
+    let (marked, counted): (Vec<&SavedPull>, Vec<&SavedPull>) = account
+        .pulls
+        .iter()
+        .filter(is_it)
+        .partition(|pull| pull.maybe_twice);
+    (counted.len(), marked.len())
+}
+
+#[test]
+fn a_pull_that_two_lists_with_gaps_have_in_another_place_counts_once() {
+    // Each list lacks pulls of the ten. Where most pulls are the same in both, one item is there twice: before the others
+    // and behind them. With one of the others there once more it is a single pull, and that makes no more than ten either.
+    const SWORD: &str = "Cool Steel";
+    const BOW: &str = "Raven Bow";
+    const SLING: &str = "Slingshot";
+    let count = |tag: &str, lists: [&[&'static str]; 2], item: &str| {
+        let files = lists.map(|names| {
+            let rows: Vec<Row> = names.iter().map(|name| ("04:05", 0, *name)).collect();
+            file(&rows, without)
+        });
+        how_many(tag, &files, item)
+    };
+    let bow = count(
+        "place-of-a-bow",
+        [&[SWORD, SWORD, BOW, SLING], &[BOW, SWORD, SWORD, SLING]],
+        BOW,
+    );
+    let before = count(
+        "place-before-bows",
+        [
+            &["Diona", BOW, BOW, BOW],
+            &[SLING, BOW, BOW, "Diona", SLING, BOW],
+        ],
+        "Diona",
+    );
+    let behind = count(
+        "place-behind-swords",
+        [
+            &[SWORD, SWORD, BOW, "Diona", SLING],
+            &[SWORD, "Diona", SLING, SWORD, BOW, SLING, BOW],
+        ],
+        "Diona",
+    );
+    // One that counts, and one that is marked.
+    assert_eq!([bow, before, behind], [(1, 1); 3]);
+}

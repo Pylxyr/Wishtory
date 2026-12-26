@@ -773,7 +773,8 @@ fn put_together(
             return (b, same);
         }
         let alone = b.len() - pairs(&same);
-        let is_open = second::what_stays_open(&as_rows(a), &as_rows(&b), &mut same, worth, before);
+        let is_open =
+            second::what_stays_open(&as_rows(a), &as_rows(&b), &mut same, TEN, worth, before);
         let (left, same): (Vec<_>, Vec<_>) = b
             .into_iter()
             .zip(same)
