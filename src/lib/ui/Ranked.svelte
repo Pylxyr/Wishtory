@@ -8,8 +8,9 @@
   const parts = $derived(text.split(new RegExp(`(${r5}|${r4}|${r3})`)));
 </script>
 
-{#each parts as part, i (i)}{#if i % 2}<span>{part}</span>{:else}{part}{/if}{/each}
+<!-- One element, so that it is one sentence in a grid too, where every piece would have a place of its own. -->
+<span>{#each parts as part, i (i)}{#if i % 2}<span class="rank">{part}</span>{:else}{part}{/if}{/each}</span>
 
 <style>
-  span { white-space: nowrap; }
+  .rank { white-space: nowrap; }
 </style>

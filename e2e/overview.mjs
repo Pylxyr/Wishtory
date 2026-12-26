@@ -667,6 +667,19 @@ check('one pull is one pull', { width: 1360, query: '?pulls=1' }, async (page) =
   await saysNot(page, /undefined|NaN|null/);
 });
 
+check('a pool that gave nothing yet says so on one line', { width: 1440, height: 900, query: '?pulls=1' }, async (page) => {
+  for (const [game, rank] of [['Genshin Impact', '5★'], ['Honkai: Star Rail', '5★'], ['Zenless Zone Zero', 'S-Rank']]) {
+    await page.getByRole('button', { name: game }).click();
+    await says(page, `No ${rank} from here is saved yet.`);
+    const lines = await stage(page).locator('.last').evaluate((sentence) => {
+      const words = document.createRange();
+      words.selectNodeContents(sentence);
+      return words.getBoundingClientRect().height / parseFloat(getComputedStyle(sentence).fontSize);
+    });
+    assert.ok(lines < 2, `${game}: it is ${lines.toFixed(1)} times as high as its letters`);
+  }
+});
+
 check('fifty thousand pulls are there at once', { width: 1920, height: 1080, query: '?pulls=50000' }, async (page) => {
   await ready(page);
   await stage(page).getByRole('spinbutton').fill('80');
