@@ -393,6 +393,50 @@ check('what is on can be told from what is off in the contrast themes of Windows
   assert.ok(await differs(page, options) > 0.3, 'the chosen option');
 });
 
+check('in the contrast themes of Windows the chosen tab of every game and the dots of news can be seen', {}, async (page) => {
+  await page.locator('#page h2').first().waitFor();
+  const settle = async () => { await page.mouse.move(0, 0); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(300); };
+  /** The strip under the words of a tab, where its mark is. */
+  const foot = async (name) => { const { x, y, width, height } = await tab(page, name).boundingBox(); return page.screenshot({ clip: { x, y: y + height - 9, width, height: 10 } }); };
+  /** A dot, against the same place without it. */
+  const seen = async (dot) => {
+    const box = await dot.boundingBox(), there = await page.screenshot({ clip: box });
+    await dot.evaluate((e) => { e.style.visibility = 'hidden'; });
+    const gone = await page.screenshot({ clip: box });
+    await dot.evaluate((e) => { e.style.visibility = ''; });
+    return differs(page, [there, gone]);
+  };
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    for (const game of [1, 2, 3]) {
+      const looks = [];
+      await page.keyboard.press(`Control+${game}`);
+      for (const choose of [() => page.keyboard.press('Control+f'), () => tab(page, 'Overview').click()]) {
+        await choose();
+        await settle();
+        looks.push(await foot('History')); // the same tab, chosen and not
+      }
+      assert.ok(await differs(page, looks) > 0.04, `the mark of the chosen tab, game ${game}, ${colorScheme}`);
+    }
+    await page.keyboard.press('Control+1'); // the rail's last button is not the open one, then
+    assert.ok(await seen(page.locator('.rail .dot')) > 0.3, `the dot in the rail, ${colorScheme}`);
+    await page.keyboard.press('Control+,');
+    await settle();
+    assert.ok(await seen(page.locator('header .tabs .dot').first()) > 0.3, `the dot of a tab, ${colorScheme}`);
+    await page.keyboard.press('Control+1');
+  }
+});
+
+check('a box that is not available looks like it in the contrast themes of Windows', { query: '?gallery' }, async (page) => {
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    const gray = await page.evaluate(() => { const e = Object.assign(document.createElement('i'), { style: 'color: GrayText' }); document.body.append(e); const { color } = getComputedStyle(e); e.remove(); return color; });
+    const looks = (name) => page.getByRole('region', { name: 'Fields' }).locator('label.checkbox', { hasText: name }).evaluate((e) => [getComputedStyle(e.querySelector('.label')).color, getComputedStyle(e.querySelector('.box')).borderTopColor, getComputedStyle(e.querySelector('.box svg')).color]);
+    assert.deepEqual(await looks('Not possible now'), [gray, gray, gray], colorScheme);
+    assert.notEqual((await looks('Count everything again'))[0], gray, colorScheme);
+  }
+});
+
 check('a hint is read out after the name of its field, and not in it as well', { query: '?gallery' }, async (page) => {
   for (const [role, name] of [['checkbox', 'Count everything again'], ['switch', 'Show animations']]) assert.equal(await page.getByRole('region', { name: 'Fields' }).getByRole(role, { name, exact: true }).count(), 1, name);
 });

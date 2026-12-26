@@ -65,7 +65,6 @@
   }
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
   :global(:root.by-key) button::after { transition: none; } /* what a key does is simply done */
-  @media (forced-colors: active) { button::after { --accent: Highlight; } }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { gap: var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
   .rich button { display: flex; align-items: center; gap: var(--tab-inner, var(--space-3)); padding: var(--tab-padding, var(--space-2) var(--space-4) var(--space-2) var(--space-3)); border-radius: var(--radius-control) var(--radius-control) 0 0; text-align: left; white-space: normal; font-weight: 400; }
@@ -76,4 +75,6 @@
   .rich button:nth-child(n)::after { bottom: -1px; }
   :global([data-game='genshin']) .rich button::after { bottom: -0.375rem; }
   .dot { position: absolute; top: 0.5rem; right: -0.5rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--accent); }
+  /* Contrast themes take surfaces and gradients away, and the marks and the dots are made of them. */
+  @media (forced-colors: active) { button::after, .dot { forced-color-adjust: none; --accent: Highlight; } }
 </style>

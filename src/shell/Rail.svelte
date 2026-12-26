@@ -48,4 +48,5 @@
   .on { --surface: var(--accent); color: var(--accent-ink); }
   .dot { position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
   .on .dot { background: var(--accent-ink); }
+  @media (forced-colors: active) { .tile:not(.on) .dot { forced-color-adjust: none; background: Highlight; } }
 </style>

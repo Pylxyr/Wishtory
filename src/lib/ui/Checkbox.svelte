@@ -38,4 +38,8 @@
   .disabled input + .box { background: var(--track); border-color: transparent; }
   .disabled input:checked + .box { color: var(--off); }
   input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Windows paints all words in one colour in its contrast themes: what is not available takes the grey it has for that. */
+  @media (forced-colors: active) {
+    .disabled, .disabled .muted, .disabled input + .box, .disabled input:checked + .box { color: GrayText; border-color: GrayText; }
+  }
 </style>
