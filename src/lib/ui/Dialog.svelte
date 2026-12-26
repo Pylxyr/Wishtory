@@ -33,12 +33,14 @@
 
   /**
    * The field somebody is in stays in view, with its name above it and the words below: also when a message takes room from
-   * the body, and when the words that say what is wrong only come now.
+   * the body, and when the words that say what is wrong only come now. Never while a button is held down, or what it was pressed on
+   * would be somewhere else when it is let go: then it waits until the click is over.
    */
   function keepInView(body: HTMLElement) {
     let field: HTMLElement | undefined, whole: Element | null | undefined, room = { width: Infinity, height: Infinity }; // a message can come before the first size is known
+    let pressed = false;
     const show = () => {
-      if (!field || field !== document.activeElement) return;
+      if (pressed || !field || field !== document.activeElement) return;
       whole?.scrollIntoView({ block: 'nearest' });
       field.scrollIntoView({ block: 'nearest' }); // the field itself, where there is no room for all of it
     };
@@ -56,9 +58,18 @@
       if (whole) words.observe(whole, { childList: true, characterData: true, subtree: true });
       show();
     };
+    const press = () => { pressed = true; };
+    const release = () => setTimeout(() => { pressed = false; show(); }); // the click itself comes right after the release
     size.observe(body);
     body.addEventListener('focusin', came);
-    return () => { size.disconnect(); words.disconnect(); };
+    window.addEventListener('pointerdown', press, true);
+    for (const end of ['pointerup', 'pointercancel']) window.addEventListener(end, release, true);
+    return () => {
+      size.disconnect();
+      words.disconnect();
+      window.removeEventListener('pointerdown', press, true);
+      for (const end of ['pointerup', 'pointercancel']) window.removeEventListener(end, release, true);
+    };
   }
 
   /**
@@ -113,6 +124,15 @@
     if (!open || node.open || !node.isConnected) return;
     if (locked) node.showModal(); else close();
   }
+  /**
+   * Enter that is held down goes on in whatever gets the focus meanwhile, and would send its form or press its button. Only the first
+   * one counts, except where it is a new line.
+   */
+  function onlyOnce(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || !e.repeat || e.target instanceof HTMLTextAreaElement) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   /** A click outside closes, but not when the press began inside (selecting text), nor when it would lose something typed. */
   let pressedOutside = false, typed = false;
 </script>
@@ -120,7 +140,7 @@
 {#if open}
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
   <dialog class="cut opens rises" tabindex="-1" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" bind:this={dialog} transition:opens onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
-    oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
+    oncancel={(e) => { e.preventDefault(); if (!locked) close(); }} onkeydowncapture={onlyOnce}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
     <div class="content">

@@ -932,6 +932,45 @@ check('a dialog starts where nothing is lost by the next key, or where its page 
   await page.getByRole('button', { name: 'Open a form at its name' }).click();
   await becomes(now, ['text', '']);
 });
+check('a click on what is partly below the edge of a dialog counts: nothing scrolls between press and release', { query: '?gallery', width: 640, height: 480 }, async (page) => {
+  await page.getByRole('button', { name: 'Open a form', exact: true }).click();
+  const box = page.getByRole('dialog').getByRole('checkbox', { name: 'Save the pictures too' }), body = page.locator('dialog .body');
+  await page.getByRole('dialog').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished))); // it stands where it stays
+  const edge = await box.evaluate((e) => { // 18 of its pixels show
+    const body = e.closest('.body');
+    body.scrollTop += e.getBoundingClientRect().top + 18 - body.getBoundingClientRect().bottom;
+    return { x: e.getBoundingClientRect().x + 10, y: body.getBoundingClientRect().bottom };
+  });
+  const at = await body.evaluate((e) => e.scrollTop);
+  await page.mouse.move(edge.x, edge.y - 3);
+  await page.mouse.down();
+  await page.waitForTimeout(100);
+  assert.equal(await body.evaluate((e) => e.scrollTop), at, 'it waits for the release');
+  await page.mouse.up();
+  assert.equal(await box.isChecked(), true);
+  await becomes(() => box.evaluate((e) => e.getBoundingClientRect().bottom <= e.closest('.body').getBoundingClientRect().bottom), true); // and then all of it can be seen
+});
+check('Enter that is held down sends no form of a dialog, whoever gets the focus meanwhile', { query: '?gallery' }, async (page) => {
+  await page.getByRole('button', { name: 'Open a form', exact: true }).click();
+  await page.evaluate(() => { // a page with a form of its own, which knows nothing of all this
+    const form = document.createElement('form');
+    form.innerHTML = '<label>Of a page <input id="own"></label>';
+    window.sent = 0;
+    form.onsubmit = (e) => { e.preventDefault(); window.sent++; };
+    document.querySelector('dialog .body').append(form);
+  });
+  const field = page.locator('#own'), sent = () => page.evaluate(() => window.sent);
+  await field.focus();
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).toasts.error({ code: 'file', message: 'An error' }); });
+  await message(page, 'An error').getByRole('button', { name: 'Close this message' }).focus();
+  await page.keyboard.down('Enter');
+  await becomes(() => field.evaluate((e) => document.activeElement === e), true);
+  for (let i = 0; i < 3; i++) await page.keyboard.down('Enter');
+  assert.equal(await sent(), 0);
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  assert.equal(await sent(), 1);
+});
 check('a message closed by a click leaves focus on nothing a key would press, and none waits for ever', {}, async (page) => {
   const say = (kind, words) => page.evaluate(async ([kind, words]) => (await import('/src/lib/state/index.ts')).toasts[kind](kind === 'error' ? { code: 'file', message: words } : words), [kind, words]);
   const left = () => page.getByRole('region', { name: 'Messages' }).locator('[data-message]').count();

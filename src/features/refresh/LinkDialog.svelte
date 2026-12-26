@@ -29,7 +29,7 @@
     For when Wishtory cannot find your {refresh.linkGame && INFO[refresh.linkGame].short} history by itself. What you paste goes only to the game’s own servers and is not kept.
   </p>
   <TextField label="Address" hint="Starts with https://" bind:value={link} bind:error check={wrong} bind:this={field}
-    onkeydown={(e) => { if (e.key === 'Enter' && !e.repeat) use(); }} />
+    onkeydown={(e) => { if (e.key === 'Enter') use(); }} />
   <Checkbox label="Download all pulls again" bind:checked={full} />
   {#snippet actions()}
     <Button onclick={() => refresh.closeLink()}>Cancel</Button>
