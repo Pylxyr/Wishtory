@@ -1564,6 +1564,14 @@ check('with animations off nothing moves, not even the shade behind a dialog', {
   assert.deepEqual([...new Set(lasting)], ['0s']);
 });
 
+check('the shade behind a dialog is there in an engine that hands it no tokens', {}, async (page) => {
+  await page.evaluate(() => document.documentElement.style.setProperty('--shade', 'initial')); // what an older WebKitGTK sees
+  await page.getByRole('button', { name: 'Lumine' }).click();
+  await page.getByRole('menuitem', { name: 'Use a history link' }).click();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('dialog[open]'), '::backdrop').backgroundColor), 'rgba(0, 0, 0, 0.6)');
+});
+
 check('a finger leaves no hover behind on what it touched', { }, async (page) => {
   const rules = await page.evaluate(() => {
     const loose = [];

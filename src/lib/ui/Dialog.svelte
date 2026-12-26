@@ -130,7 +130,8 @@
     max-width: calc(100vw - 2 * var(--space-4)); max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius);
     --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-panel); position: fixed; background: none; color: var(--text); box-shadow: var(--float); animation: rise var(--calm) var(--ease-out);
   }
-  dialog::backdrop { background: var(--shade); animation: dim var(--calm) var(--ease-out); }
+  /* An older WebKitGTK hands no tokens to `::backdrop`, so the shade is written here as well. */
+  dialog::backdrop { background: var(--shade, rgb(0 0 0 / 0.6)); animation: dim var(--calm) var(--ease-out); }
   @keyframes rise { from { opacity: 0; transform: translateY(0.5rem); } }
   @keyframes dim { from { opacity: 0; } }
   /* Title, messages and buttons stay in view; a long text scrolls between them. */
