@@ -35,12 +35,6 @@ impl Window {
     pub fn holds(self, at: i64) -> bool {
         self.start <= at && self.end.is_none_or(|end| at <= end)
     }
-
-    /// The first and the last second in UTC, when this is a window on the clock of `zone`.
-    pub fn in_utc(self, zone: i32) -> (i64, Option<i64>) {
-        let utc = |at: i64| at - i64::from(zone) * HOUR;
-        (utc(self.start), self.end.map(utc))
-    }
 }
 
 /// How far a moment given in UTC+8 has to be moved to stand on the account's clock.
@@ -108,6 +102,22 @@ fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
             Some(end)
         },
     })
+}
+
+/// The first and the last second in UTC in which a banner is open, for a page to show. `window` is on the clock of `zone`.
+///
+/// The list lets the first phase of a Genshin or Zenless version begin at 15:00 of the day before, where the last phase
+/// ends. Pulls are looked up with that, so that none is between two windows. But the version opens at 11:00 in UTC+8.
+pub fn open_in_utc(entry: &BannerEntry, window: Window, zone: i32) -> (i64, Option<i64>) {
+    let utc = |at: i64| at - i64::from(zone) * HOUR;
+    let opens_later = entry.game != "hkrpg" && entry.start.ends_with("15:00:00");
+    let until_the_version = if opens_later {
+        20 * HOUR + from_utc8(zone)
+    } else {
+        0
+    };
+    let start = window.start + until_the_version;
+    (utc(start), window.end.map(utc))
 }
 
 /// The beginning of the day of a version, or the moment it really opened on this server if that was earlier: 11:00 in

@@ -218,6 +218,46 @@ fn a_banner_is_over_in_america_when_the_next_version_opens_there() {
     assert_eq!(collabs.len(), 2);
 }
 
+#[test]
+fn a_banner_that_comes_with_a_version_is_shown_from_the_moment_the_version_opens() {
+    let set = BannerSet::bundled();
+    // Everywhere at 11:00 in UTC+8. The list has 15:00 of the day before, where the last phase ends.
+    for (game, id, opens) in [
+        (
+            Game::Hk4e,
+            "hk4e-character-2026-12-16",
+            "2026-12-16T03:00:00Z",
+        ),
+        (
+            Game::Nap,
+            "nap-character-2026-12-02",
+            "2026-12-02T03:00:00Z",
+        ),
+    ] {
+        for zone in [8, 1, -5] {
+            let list = crate::contract::BannerList::new(&set, game, zone).banners;
+            let found = list.into_iter().find(|b| b.id == id).unwrap();
+            assert_eq!(found.start, opens, "{id} {zone}");
+        }
+    }
+    // The second phase begins on every server's own clock.
+    let list = crate::contract::BannerList::new(&set, Game::Hk4e, 8).banners;
+    let second = list.iter().find(|b| b.id == "hk4e-character-2026-04-28");
+    assert_eq!(second.unwrap().start, "2026-04-28T10:00:00Z");
+    // No pull is looked up in another way for it, and no clock is chosen in another way.
+    let index = BannerIndex::new(&set.banners, Game::Hk4e, 8);
+    let rules = RuleSet::bundled();
+    let judge = Judge::new(rules.game(Game::Hk4e), &index, 8);
+    let banner = set
+        .banners
+        .iter()
+        .find(|b| b.id == "hk4e-character-2026-12-16");
+    let limited = &banner.unwrap().featured_5[0];
+    let pull = moment(Pool::Character, "2026-12-15 15:00:00", limited);
+    assert_eq!(index.place(pull).map(|b| &b.id), banner.map(|b| &b.id));
+    assert_eq!(judge.in_their_time([(pull, "")].into_iter()), 1);
+}
+
 /// Zenless 3.4 runs three Exclusive Channels at once from 2027-01-01 (Sunbringer and Robin until
 /// 01-12, Alice until 01-12, Kafka until 01-21), the same for the W-Engine channels. The real list
 /// must tell them apart by featured 5-star, and leave the rest alone while they overlap.

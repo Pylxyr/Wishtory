@@ -136,7 +136,9 @@ impl BannerList {
             generated_at: set.generated_at.clone(),
             banners: of_game
                 .into_iter()
-                .filter_map(|(b, window)| BannerEntry::new(b, window.in_utc(timezone)))
+                .filter_map(|(b, window)| {
+                    BannerEntry::new(b, banners::open_in_utc(b, window, timezone))
+                })
                 .collect(),
         }
     }
