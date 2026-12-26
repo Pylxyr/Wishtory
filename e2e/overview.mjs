@@ -848,7 +848,16 @@ check('the dial takes its time for what is new, is quick for another pool, and d
   await slowly('pulls that were added', () => {}, added);
 });
 
-check('the same count a second time is no news: the dial goes on as if nobody had answered', { width: 1360, mock: `(${noteDial})(); (${() => {
+/** For the page time goes on by one sixtieth of a second with every frame, however long a busy PC takes for it. */
+const frameClock = () => {
+  const next = window.requestAnimationFrame.bind(window);
+  let now = 0;
+  const tick = () => { now += 1000 / 60; next(tick); };
+  next(tick);
+  performance.now = () => now;
+  window.requestAnimationFrame = (run) => next(() => run(now));
+};
+check('the same count a second time is no news: the dial goes on as if nobody had answered', { width: 1360, mock: `(${frameClock})(); (${noteDial})(); (${() => {
   // The catalog was brought up to date when the app opened, and everything is read again. That answer comes when the dial is nearly there.
   let asked = 0;
   window.__wishtoryMock = {
@@ -990,6 +999,99 @@ const ragged = (page) => page.locator('#page').evaluate((all) => [...all.querySe
 /** From here up nothing on the page needs scrolling. */
 const onScreen = ([width, height]) => width >= 960 && height >= 504;
 
+const MINIMUM = { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' } } };
+for (const [what, options] of [['genshin', at('genshin')], ['star_rail', at('star_rail')], ['zenless', at('zenless')], ['six pools', { ...at('zenless'), query: '?day=2026-09-01' }], ['a counter that is not known', MINIMUM]]) {
+  check(`all pools show who is on or none does, and all do wherever each of them has the room, ${what}`, { ...options, height: 900, pictures: true }, async (page) => {
+    await settled(page);
+    const wrong = [], some = { shown: 0, none: 0 };
+    for (let width = 640; width <= 2560; width += width < 1600 ? 24 : 120) {
+      await page.setViewportSize({ width, height: 900 });
+      const { fit, shown } = await page.evaluate(async () => {
+        for (let i = 0; i < 2; i++) await new Promise((done) => { requestAnimationFrame(done); });
+        const pools = [...document.querySelectorAll('#page [role=tab] .pool')].filter((pool) => pool.querySelector('.faces')), box = (one) => one.getBoundingClientRect();
+        return {
+          fit: pools.map((pool) => box(pool.querySelector('.known')).width + parseFloat(getComputedStyle(pool).columnGap) + box(pool.querySelector('.faces')).width <= box(pool).width + 0.1),
+          shown: pools.map((pool) => box(pool.querySelector('.faces')).top < box(pool).bottom && box(pool.querySelector('.faces')).height > 0)
+        };
+      });
+      some[shown.includes(true) ? 'shown' : 'none']++;
+      if (shown.some((one) => one !== fit.every(Boolean))) wrong.push(`${width}: room for ${fit.filter(Boolean).length} of ${fit.length}, shown by ${shown.filter(Boolean).length}`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.ok(some.shown && some.none, 'there are windows with the room and windows without it');
+  });
+}
+/** Six pools in the evening between two banners, when nobody knows what comes next: the longest words there are, in every one of them. */
+const LONGEST = () => {
+  const open = (pool, more) => ({ ...pool, guaranteed: null, at_least: true, ...more });
+  window.__wishtoryMock = {
+    get_banners: async (_, real) => ({ ...await real(), banners: [] }),
+    get_pity: async ({ game }, real) => {
+      const all = (await real()).map((pool) => open(pool)), more = { collab: 'Collaboration Warp', collab_weapon: 'Collaboration Light Cone Warp', beginner: 'Departure Warp' };
+      return game === 'star_rail' ? [...all, ...Object.entries(more).map(([pool, label]) => open(all[1], { pool, label }))] : all;
+    }
+  };
+};
+for (const [what, options, words, most] of [
+  ['zenless as it is', { ...at('zenless'), query: '?day=2026-09-01' }, ['50/50', '7 d left'], 1],
+  ['zenless with the longest words', { ...at('zenless'), query: '?day=2026-09-01', mock: LONGEST }, ['Not known yet', 'No banner now'], 1],
+  ['zenless with one less', { ...at('zenless'), query: '?day=2026-09-01', mock: () => { window.__wishtoryMock = { get_pity: async (_, real) => (await real()).slice(0, 5) }; } }, ['50/50', '7 d left'], 1],
+  ['star_rail with the longest words', { ...at('star_rail'), mock: LONGEST }, ['Not known yet'], 2]
+]) {
+  check(`many pools never push the stage out of the window, and none is told of in part, ${what}`, options, async (page) => {
+    const count = what.endsWith('one less') ? 5 : 6;
+    await becomes(() => page.locator('#page [role=tab]').count(), count);
+    for (const word of words) await strip(page).getByText(word).first().waitFor();
+    const wrong = [];
+    for (const height of [504, 800]) for (let width = 960; width <= 1700; width += width < 1300 ? 8 : 40) {
+      await page.setViewportSize({ width, height });
+      const { rows, over, parts, lost, told } = await page.evaluate(async () => {
+        for (let i = 0; i < 2; i++) await new Promise((done) => { requestAnimationFrame(done); });
+        const box = (one) => one.getBoundingClientRect(), tabs = [...document.querySelectorAll('#page [role=tab]')], main = document.getElementById('page');
+        const shown = [...document.querySelectorAll('#page [role=tab] :is(b, .facts > *)')].filter((one) => box(one).height && box(one).top < box(one.closest('.words')).bottom - 1);
+        return {
+          rows: new Set(tabs.map((tab) => Math.round(box(tab).top))).size, over: main.scrollHeight - main.clientHeight,
+          parts: shown.filter((one) => box(one).right > box(one.closest('.pool')).right + 1 || box(one).bottom > box(one.closest('.words')).bottom + 1).map((one) => one.textContent),
+          // A word goes only where there is no room for it after those before it.
+          lost: [...document.querySelectorAll('#page [role=tab] .facts')].flatMap((facts) => {
+            const room = box(facts.closest('.pool')).right - box(facts).left, gap = parseFloat(getComputedStyle(facts).columnGap);
+            let taken = -gap;
+            return [...facts.children].filter((one) => { taken += gap + box(one).width; return box(one).height && taken <= room && !shown.includes(one); }).map((one) => one.textContent);
+          }),
+          told: shown.filter((one) => one.matches('b')).length
+        };
+      });
+      // A low window has no line to spare. In a higher one a second row says more than words that are left out.
+      if (rows > (height < 600 || width >= 1040 ? 1 : most) || over > 0 || parts.length || lost.length || told < count) wrong.push(`${width}x${height}: ${rows} rows, ${over} px over, ${told} names, in part: ${parts.join(', ') || 'none'}, room for: ${lost.join(', ') || 'none'}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+}
+check('no frame shows who is on in some pools only, from the first one on', { ...MINIMUM, width: 1280, height: 720, pictures: true, init: () => {
+  // It tells what was painted. A look in an animation frame comes before the page has heard of the sizes in that frame.
+  const shown = window.__shown = new Map();
+  window.__some = [];
+  const painted = new IntersectionObserver((all) => {
+    for (const { target, intersectionRatio } of all) shown.set(target, intersectionRatio > 0.5); // what only touches the edge counts as seen otherwise
+    for (const one of shown.keys()) if (!one.isConnected) shown.delete(one);
+    window.__some.push(new Set(shown.values()).size > 1);
+  }, { threshold: 0.5 });
+  new MutationObserver(() => { for (const one of document.querySelectorAll('#page [role=tab] .faces')) if (!shown.has(one)) { shown.set(one, null); painted.observe(one); } })
+    .observe(document, { childList: true, subtree: true });
+} }, async (page) => {
+  await settled(page);
+  const now = () => page.evaluate(() => [...window.__shown.values()]);
+  assert.deepEqual(await now(), [false, false]);
+  await page.setViewportSize({ width: 1600, height: 720 });
+  await becomes(now, [true, true]);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await becomes(now, [false, false]);
+  for (const key of ['Control+2', 'Control+1']) { await page.keyboard.press(key); await sleep(300); await settled(page); }
+  const seen = await page.evaluate(() => window.__some);
+  assert.ok(seen.length > 4, `${seen.length} times`);
+  assert.equal(seen.filter(Boolean).length, 0, `of ${seen.length} times`);
+});
+
 /** What is no overflow but not right either: art without room to be seen, or with nothing but sky over it, a name wider
  * than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
 const cramped = (page, size) => page.evaluate((screen) => {
@@ -1011,7 +1113,8 @@ const cramped = (page, size) => page.evaluate((screen) => {
   };
   for (const figures of document.querySelectorAll('#page .figures')) {
     const empty = Math.min(...[...figures.querySelectorAll('.art')].map(sky));
-    if (empty > 0.45) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
+    // Letters that stand in for pictures are in the middle of the height a figure would have there.
+    if (empty > (figures.querySelector('.picture.visible') ? 0.45 : 0.5)) wrong.push(`over "${figures.querySelector('.who')?.textContent}" ${empty.toFixed(2)} of the stage is empty`);
     // What is framed hangs in the middle, with all that belongs to it.
     if (figures.querySelector('.visible img[src*="LightConeMaxFigures"]') && !figures.querySelector('.visible img:not([src*="LightConeMaxFigures"])')) {
       const box = figures.getBoundingClientRect(), [first] = figures.querySelectorAll('.face'), what = `"${first.querySelector('.who').textContent}"`;
@@ -1067,7 +1170,7 @@ async function faults(page, size, oneScreen = onScreen(size)) {
 }
 
 /** Also turned screens of 1440p and 4K, and small or low windows that were zoomed in. */
-const WINDOWS = [...SIZES, [1440, 2560], [2160, 3840], [853, 360], [490, 800], [320, 240]];
+const WINDOWS = [...SIZES, [1024, 768], [1440, 2560], [2160, 3840], [853, 360], [490, 800], [320, 240]];
 
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {

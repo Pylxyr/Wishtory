@@ -1,5 +1,6 @@
 <script lang="ts">
   // One pool in the strip: how far, whether the next 5★ is guaranteed, who is on and for how long.
+  import type { Attachment } from 'svelte/attachments';
   import { counterOf } from '../../lib/domain/dial';
   import { guaranteeWords } from '../../lib/domain/outcome';
   import { alwaysOpen, type Stage } from '../../lib/domain/stage';
@@ -9,15 +10,29 @@
   import { nameOf } from './names';
   import { shortPool, timeLeft } from './words';
 
-  interface Props { label: string; stage: Stage; counted: Counted }
-  let { label, stage, counted }: Props = $props();
+  interface Props {
+    label: string; stage: Stage; counted: Counted;
+    /** Told before it is painted, and whenever it changes: whether there is room for who is on beside the rest. */
+    onroom: (enough: boolean) => void;
+  }
+  let { label, stage, counted, onroom }: Props = $props();
   const pity = $derived(counted.kind === 'known' ? counted.pity : null);
   const words = $derived(pity && guaranteeWords(session.game, pity));
   const when = $derived(stage.ends !== null ? timeLeft(stage.ends - clock.now) : alwaysOpen(stage.pool) ? 'Always open' : catalog.running ? 'No banner now' : null);
+
+  let known = $state.raw<HTMLElement>();
+  /** The browser has put the faces on the second line when they found no room on the first one, so only that is asked. */
+  const tellsRoom: Attachment<HTMLElement> = (faces) => {
+    const beside = known, pool = faces.parentElement;
+    if (!beside || !pool) return;
+    const observer = new ResizeObserver(() => onroom(faces.offsetTop < beside.offsetTop + beside.offsetHeight));
+    for (const part of [pool, beside, faces]) observer.observe(part);
+    return () => { observer.disconnect(); onroom(true); };
+  };
 </script>
 
 <span class={['pool', { fixed: alwaysOpen(stage.pool) }]}>
-  <span class="known">
+  <span class="known" bind:this={known}>
     {#if pity}<MiniDial {...counterOf(pity)} hard={pity.hard_pity} soft={pity.soft_pity} />
     {:else if counted.kind === 'coming'}<span class="dial"><Skeleton height="100%" /></span>{/if}
     <span class="words">
@@ -29,7 +44,7 @@
     </span>
   </span>
   {#if stage.featured.length}
-    <span class="faces">
+    <span class="faces" {@attach tellsRoom}>
       {#each stage.featured as { id } (id)}<ItemIcon {id} name={nameOf(id)} rank={5} size={2} alone />{/each}
     </span>
   {/if}
@@ -51,9 +66,19 @@
   .gold { font-weight: 600; }
   .when { color: var(--muted); }
   .faces { display: flex; gap: var(--space-1); }
-  /* All pools show their faces or none does, and six pools need more room than four. */
-  @container page (width < 70rem) { .faces { display: none; } }
-  @container page (width < 100rem) { :global(.many) .faces { display: none; } }
-  @container page (width < 56rem) { :global(.many) .fixed .when { display: none; } }
+  /* All pools show their faces or none does: where one has no room for them (`Overview`), the others put them on that line too. */
+  :global(.faceless) .faces { translate: 0 4rem; }
+  @container page (width < 67rem) { :global(.many) { .fixed .when { display: none; } b { font-size: var(--size-small); } } }
+  /* In less than that a second row says all of it, where the window is high enough for one. Where it is not, the names alone decide how
+     wide a tab has to be, and what finds no room under them goes to the line that is not shown, as a whole. */
+  @container page (width < 58rem) and (height < 36rem) {
+    :global(.many) {
+      .faces { display: none; }
+      .known, .words { flex: 1; }
+      .facts { width: 0; min-width: 100%; }
+      /* A line is never left empty, so without this the first word would stay on it, cut off. */
+      .facts::before { content: ''; height: 100%; margin-right: calc(-1 * var(--space-3)); }
+    }
+  }
   @container page (width < 44rem) { b { font-size: var(--size-small); } }
 </style>

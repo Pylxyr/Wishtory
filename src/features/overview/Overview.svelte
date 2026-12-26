@@ -6,6 +6,7 @@
 <script lang="ts">
   // The page the app opens for: every pool in a strip, and the chosen one on its stage, in one window without scrolling.
   import { tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { below, beside, castOf, heightOf, isUpright, openPools, roomOf, stagesOf } from '../../lib/domain/stage';
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { followPointer } from '../../lib/motion';
@@ -37,6 +38,8 @@
     const at = (pool: PoolKey | undefined) => pools.findIndex((p) => p.pool === pool);
     return Math.max(0, at(prefs.poolOf[session.game]) < 0 ? at('character') : at(prefs.poolOf[session.game]));
   });
+  /** The pools that have no room in the strip for who is on. One of them is enough, and none shows it. */
+  const crowded = new SvelteSet<PoolKey>();
   const choose = (pool: PoolKey) => { prefs.poolOf[session.game] = pool; };
   /** Chooses a stage beside the chosen one. It leaves its place then, and focus with it goes to its tab. */
   async function bring(pool: PoolKey) {
@@ -76,9 +79,9 @@
 
 <div class="overview">
   {#if tabs.length}
-    <div class={['strip', { many: tabs.length > 4 }]}>
+    <div class={['strip', { many: tabs.length > 4, faceless: crowded.size }]}>
       <Tabs label="Banners of {session.info.name}" {tabs} selected={tabs[chosen].id} onselect={choose} controls="pool-stage">
-        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} counted={it.counted} />{/snippet}
+        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} counted={it.counted} onroom={(enough) => (enough ? crowded.delete(it.id) : crowded.add(it.id))} />{/snippet}
       </Tabs>
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
@@ -111,7 +114,9 @@
     .strip { --size: 2.25rem; --tab-inner: var(--space-2); --tab-padding: var(--space-1) var(--space-2); }
   }
   @container page (width < 86rem) { .many { --size: 2.25rem; --tab-padding: var(--space-1) 0.375rem; } }
-  @container page (width < 56rem) { .many { --size: 2rem; --tab-inner: 0.375rem; } }
+  /* Six pools with the longest names and words there are, both collaborations of Star Rail among them, take 67rem with those sizes and
+     58rem with these. */
+  @container page (width < 67rem) { .many { --size: 2rem; --tab-inner: 0.375rem; --tab-padding: var(--space-1); } }
 
   /* From 960 by 504 up it is one screen. In less the stage keeps the height it needs, and the page scrolls. */
   /* A stage that has no height of its own to ask about (`PoolStage`) asks for this room instead: it has the same name. */
