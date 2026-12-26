@@ -312,6 +312,14 @@ impl Pool {
         )
     }
 
+    /// Before this moment of the server's clock nobody could pull on it, so nothing is missing there. Only for pools whose
+    /// first day is known. The first banner in the list is not that day: for some pools the list begins years later.
+    ///
+    /// The two collaboration warps of Star Rail opened on 11 July 2025. That day is inferred, so the one before is named.
+    pub fn first_day(self) -> Option<&'static str> {
+        matches!(self, Pool::Collab | Pool::CollabWeapon).then_some("2025-07-10 00:00:00")
+    }
+
     /// The rerun channel that Zenless reports under the number of this one.
     pub fn rerun(self) -> Option<Pool> {
         match self {

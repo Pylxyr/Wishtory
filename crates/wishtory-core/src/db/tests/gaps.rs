@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    analysis::{Analysis, GameData, PoolRun},
+    analysis::{Analysis, GameData, Outcome, PoolRun},
     catalog::BannerSet,
     models::Pool,
     rules::RuleSet,
@@ -209,6 +209,41 @@ fn a_warp_that_is_kept_longer_shows_nothing_about_the_others() {
     let file = [collab, standard, between, late].concat();
     db.merge_many(&[of_star_rail(file)]).unwrap();
     assert_eq!(star_rail_state(&db, Pool::Character), (20, true, None));
+}
+
+#[test]
+fn nobody_is_asked_about_the_time_before_the_collaboration_began() {
+    let first_refresh = |name: &str, on: &str, list: Vec<Pull>| {
+        let folder = Folder::new(name);
+        let db = folder.open();
+        star_rail(&db, day(on), list);
+        let asked = |pool| {
+            let gaps = run_of(&db, Game::Hkrpg, pool).gaps.into_iter();
+            gaps.map(|gap| gap.between).collect::<Vec<_>>()
+        };
+        let state = star_rail_state(&db, Pool::Collab);
+        let five = run_of(&db, Game::Hkrpg, Pool::Collab).fives.pop();
+        let of_both = [asked(Pool::Collab), asked(Pool::CollabWeapon)];
+        (state, five, of_both, asked(Pool::Character))
+    };
+    let before = |to: i64| vec![Between { from: None, to }];
+    let year = 365 * 86_400;
+    // The server goes back two years for the collaboration, which is younger than that, and one year for the others.
+    let list = warps("21", day("2026-08-01"), 45, &[]);
+    let (state, _, asked, of_others) = first_refresh("collab-young", "2026-12-20", list.clone());
+    assert_eq!(state, (45, false, Some(false)));
+    assert_eq!(asked, [vec![], vec![]]);
+    assert_eq!(of_others, before(day("2026-12-20") - year - 1));
+    // So the first Saber was won.
+    let mut won = warps("21", day("2026-08-01"), 28, &[28]);
+    won[27].name = "Saber".into();
+    let (_, saber, ..) = first_refresh("collab-saber", "2026-12-20", won);
+    assert_eq!(saber.unwrap().outcome, Some(Outcome::Win));
+    // Two years later there was time for others before what the server still has.
+    let (state, _, asked, _) = first_refresh("collab-old", "2028-07-20", list);
+    assert_eq!(state, (45, true, None));
+    let earlier = before(day("2028-07-20") - 2 * year - 1);
+    assert_eq!(asked, [earlier.clone(), earlier]);
 }
 
 #[test]

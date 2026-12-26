@@ -4,9 +4,14 @@
 //! and "nothing is missing" closes that time for every wish, as if a source had it. Nobody is asked, and an answer counts for nothing,
 //! where the saved pulls show that some are missing: with none there, a wish would have more in a row without a star than
 //! the games allow, or two lost 5★ in a row.
+//!
+//! Before the first day of a wish nothing can be missing, so that time counts like an answer that nobody has to give.
 
 use super::{PoolRun, Second, Start, Step};
-use crate::db::{Answer, BEGINNING, Between, Missing, Stretch};
+use crate::{
+    clock,
+    db::{Answer, BEGINNING, Between, Missing, Stretch},
+};
 use std::collections::HashMap;
 
 /// A record that nobody could read leaves a gap of its second. There was a pull, so there is nothing to ask.
@@ -37,8 +42,17 @@ fn holds(stretches: &[Stretch], time: Between) -> bool {
 }
 
 impl Counted {
-    /// The times of the sources together with those the person answered for. An answer only closes what touches the time of
-    /// a source. Alone it would say something about a wish that no source was asked for.
+    /// The time in which nobody could pull on this wish yet, as [`Self::joined`] takes an answer. A pull from that time
+    /// shows that the day is wrong.
+    fn before_the_first_day(&self) -> Option<(i64, i64, bool)> {
+        let day = self.empty.pool.first_day().and_then(clock::parse)?;
+        let mut steps = self.steps.iter();
+        let is_right = steps.all(|step| step.at >= Some(day));
+        is_right.then_some((BEGINNING, day - 1, true))
+    }
+
+    /// The times of the sources together with those the person answered for, and the one before the first day. Such a time
+    /// only closes what touches the time of a source. Alone it would say something about a wish that no source was asked for.
     fn joined(&self, answers: &[Between]) -> Vec<Stretch> {
         struct Part {
             from: i64,
@@ -48,6 +62,7 @@ impl Counted {
         }
         let sources = self.stretches.iter().map(|s| (s.from, s.to, false));
         let answers = answers.iter().map(|a| (a.begin(), a.to, true));
+        let answers = answers.chain(self.before_the_first_day());
         let mut all: Vec<(i64, i64, bool)> = sources.chain(answers).collect();
         all.sort_unstable();
         let mut parts: Vec<Part> = Vec::new();
@@ -145,8 +160,8 @@ pub(super) fn count(pools: &[Counted], said: &[Answer], start: Start) -> Vec<Poo
     };
     let runs = pools.iter().map(|counted| {
         let joined = counted.joined(&answers);
-        let closes =
-            |answer: &&Between| holds(&joined, **answer) && !holds(&counted.stretches, **answer);
+        let without = counted.joined(&[]);
+        let closes = |answer: &&Between| holds(&joined, **answer) && !holds(&without, **answer);
         let answered = answers.iter().filter(closes).map(|answer| Gap {
             between: *answer,
             missing: Some(Missing::Nothing),
