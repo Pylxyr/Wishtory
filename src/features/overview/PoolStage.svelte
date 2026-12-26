@@ -51,7 +51,8 @@
   @container page (width < 33rem) { .shape { --under: 1; --lines: 1; } }
   .inside {
     --dial: min(56cqh, 28cqw, 36rem); --least: 16.5rem;
-    display: grid; grid-template: var(--rest) / minmax(0, 1fr) max(var(--dial), var(--least)); column-gap: var(--space-5); height: 100%;
+    display: grid; grid-template: var(--rest) / minmax(0, 1fr) max(var(--dial), var(--least)); height: 100%;
+    column-gap: max(var(--space-5), var(--gutter)); /* the art comes a gutter over its place when it leans, and never under a word */
   }
   .aside .inside > :global(:first-child) { order: 1; }
   .instead .inside { --least: min(40cqw, 22rem); }
@@ -67,8 +68,11 @@
     .inside { grid-template: var(--rest) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(max(36cqh, 8.5rem), 42cqw, 28rem); }
     .instead .inside { row-gap: var(--space-6); }
   }
-  /* Where the page scrolls, how to begin comes before who is on. */
-  @container page (width < 46rem) { .instead .inside { grid-template-rows: auto var(--rest); } }
+  /* Where the page scrolls, how far one is or how to begin comes before who is on. */
+  @container page (width < 46rem) {
+    .stage:not(.aside, .alone) .roomy .inside { grid-template-rows: auto var(--rest); }
+    .stage:not(.aside, .alone) .roomy .inside > :global(:last-child) { order: -1; }
+  }
   .named { display: grid; place-content: center; }
   h2 { position: static; margin: 0 calc(-1 * var(--space-3)); } /* its words, not its room, stand in line with the others */
   h2 span { position: relative; top: var(--display-shift); }

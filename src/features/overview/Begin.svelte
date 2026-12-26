@@ -38,6 +38,5 @@
     ol { gap: 0; }
     .ways { --control-height: var(--control-height-small); gap: var(--space-2); }
   }
-  @container page (width < 46rem) { .begin { order: -1; } }
   .other button { font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
 </style>

@@ -1092,8 +1092,8 @@ check('no frame shows who is on in some pools only, from the first one on', { ..
   assert.equal(seen.filter(Boolean).length, 0, `of ${seen.length} times`);
 });
 
-/** What is no overflow but not right either: art without room to be seen, or with nothing but sky over it, a name wider
- * than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
+/** What is no overflow but not right either: art without room to be seen, or with nothing but sky over it, words on it, a name
+ * wider than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
 const cramped = (page, size) => page.evaluate((screen) => {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), wrong = [];
   /** A frame that is as wide as its place cannot be higher; everything else can. */
@@ -1132,6 +1132,14 @@ const cramped = (page, size) => page.evaluate((screen) => {
     words.selectNodeContents(name);
     const wide = words.getBoundingClientRect().width;
     if (wide > place.width) wrong.push(`"${name.textContent}" is ${(wide / place.width).toFixed(2)} times as wide as the place of its figure`);
+  }
+  // Words never stand on the art, not even while it leans.
+  const LEAN = 6, art = [...document.querySelectorAll('#page .picture.visible')].map((one) => one.getBoundingClientRect());
+  for (const block of document.querySelectorAll('#page .stage :is(.words, .begin) :is(h2, p, li, button)')) {
+    if (!block.checkVisibility()) continue;
+    const box = block.getBoundingClientRect();
+    const over = Math.max(...art.map((one) => Math.min(one.right + LEAN - box.left, box.right - one.left + LEAN, one.bottom + LEAN - box.top, box.bottom - one.top + LEAN)));
+    if (over > 0.5) wrong.push(`"${block.innerText.slice(0, 30)}" stands ${over.toFixed(1)} px on the art`);
   }
   const main = document.querySelector('#pool-stage .dial[role=img]')?.getBoundingClientRect().width / rem;
   if (screen && main < 9) wrong.push(`the dial is only ${main.toFixed(1)} rem wide`);
@@ -1190,10 +1198,23 @@ for (const game of GAMES) {
   });
 }
 
+check('where a crowd leaves no room for both, how far one is comes before who is on', { ...at('star_rail'), width: 640, height: 480, pictures: true }, async (page) => {
+  await settled(page);
+  const { dial, field, faces, window } = await stage(page).evaluate((all) => {
+    const edges = (what) => { const { top, bottom } = all.querySelector(what).getBoundingClientRect(); return { top, bottom }; };
+    return { dial: edges('.dial[role=img]'), field: edges('[role=spinbutton]'), faces: edges('.figures'), window: innerHeight };
+  });
+  assert.equal(await stage(page).locator('.face').count(), 4);
+  assert.ok(Math.max(dial.bottom, field.bottom) <= window, `the dial ends at ${dial.bottom} and the pulls saved at ${field.bottom} of ${window}`);
+  assert.ok(faces.top >= Math.max(dial.bottom, field.bottom), `they stand at ${faces.top}`);
+});
+
+const UNSURE = () => { window.__wishtoryMock = { get_pity: async (_, real) => (await real()).map((pool) => ({ ...pool, guaranteed: null, at_least: true })) }; };
 const STATES = [
   ['somebody without an account', { ...at('genshin'), query: '?accounts=0' }], ['somebody without an account and four on the stage', { ...at('star_rail'), query: '?accounts=0' }],
   ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
   ['a counter that is only a minimum', { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' }, pullsToSpend: { 'genshin|700246813': 9999 } } }],
+  ['a guarantee that is not known', { ...at('genshin'), mock: UNSURE }],
   ['pictures that are not there', at('star_rail', { pictures: false })]
 ];
 for (const [name, options] of STATES) {
