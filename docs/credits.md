@@ -4,7 +4,11 @@
 
 - Wishtory is an unofficial fan project, not affiliated with or endorsed by HoYoverse / COGNOSPHERE, Google, or any project credited below.
 - No tool can offer a 100% guarantee. HoYoverse can change its terms or its detection at any time, and nothing here can promise how the publisher treats any third-party tool. Use Wishtory at your own risk.
-- The games and their names, characters and images belong to their owners. Soft-pity ranges are community estimates, because the games do not publish them.
+- The games and their names, characters, images and app icons belong to their owners. Soft-pity ranges are community estimates, because the games do not publish them.
+
+## The games
+
+[Genshin Impact](https://genshin.hoyoverse.com/), [Honkai: Star Rail](https://hsr.hoyoverse.com/) and [Zenless Zone Zero](https://zenless.hoyoverse.com/). The games, their names, characters, pictures and app icons belong to HoYoverse / COGNOSPHERE. Wishtory shows them so that you can tell the games apart. They are not covered by Wishtory's license. The app icons are the official ones, unchanged: © COGNOSPHERE. All rights reserved.
 
 ## Credits
 

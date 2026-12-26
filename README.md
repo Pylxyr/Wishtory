@@ -72,6 +72,10 @@ Read the [Privacy Policy](PRIVACY.md).
 | [Credits and disclaimers](docs/credits.md) | Projects Wishtory relies on |
 | [Developer guide](docs/development.md) | [Building the app](docs/redesign/BUILDING.md) · [Releasing](docs/releasing.md) · [Game catalog updates](docs/game-catalog-updates.md) |
 
+## Credits
+
+The games, their names, characters, pictures and app icons belong to HoYoverse / COGNOSPHERE. Wishtory shows them so that you can tell the games apart. They are not covered by Wishtory's license. The projects Wishtory relies on are listed in [Credits and disclaimers](docs/credits.md).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), for Wishtory's own code.

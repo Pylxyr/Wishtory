@@ -261,21 +261,17 @@ const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
 
 check('each game keeps its own hand: tiles, corners, marks and lines', { prefs: { mode: 'dark' } }, async (page) => {
   const tiles = () => page.evaluate(() => [...document.querySelectorAll('.rail .game')].map((t) => {
-    const { borderRadius, color } = getComputedStyle(t), drawn = t.querySelector('svg'), { width, height } = drawn?.getBoundingClientRect() ?? {};
-    return { mark: drawn?.innerHTML, size: `${width} by ${height}`, borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
+    const { borderRadius } = getComputedStyle(t);
+    return { borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control') };
   }));
-  const seen = [], marks = [];
+  const marks = [];
   for (const [i, cut] of [false, true, false].entries()) {
     await page.keyboard.press(`Control+${i + 1}`);
     await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel === document.querySelector('h1').textContent && !document.documentElement.dataset.move), true);
     await page.mouse.move(640, 500);
     const rail = await tiles();
-    // A mark of its own for each game, drawn and large enough to be told apart, and no letters anybody would write.
-    assert.equal(new Set(rail.map((t) => t.mark).filter(Boolean)).size, 3);
-    assert.deepEqual(rail.map((t) => t.size), Array(3).fill('28 by 28'));
-    assert.equal(await page.locator('.rail .game').allTextContents().then((words) => words.join('').trim()), '');
     assert.equal(new Set(rail.map((t) => t.borderRadius)).size, 3);
-    seen.push(rail.map((t) => (t.on ? null : t.color)));
+    assert.deepEqual(rail.map((t) => t.cut), ['0px', '0.5rem', '0px']);
     marks.push(await page.evaluate(() => { const m = getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'), '::after'); return `${m.width.slice(0, 2)} ${m.height} ${m.clipPath.slice(0, 7)}`; }));
     // The corner of the main button is cut in Star Rail only, and the ring around it is whole.
     const button = page.getByRole('button', { name: 'Refresh' });
@@ -286,14 +282,41 @@ check('each game keeps its own hand: tiles, corners, marks and lines', { prefs: 
     if (i > 0) assert.ok(alike(ring, inside) && alike(above, inside), `the ring in game ${i + 1}: ${ring} ${above} ${inside}`);
   }
   assert.equal(new Set(marks).size, 3, marks.join(' | '));
-  // A tile looks the same from every game, and under a theme that belongs to none.
-  assert.equal(new Set(seen.map((colours) => colours[0]).filter(Boolean)).size, 1);
-  const own = seen[0][2];
-  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).prefs.themeId = 'ocean'; });
-  await page.keyboard.press('Control+1');
-  await becomes(async () => (await tiles())[2].color, own);
   const stroke = (game) => page.evaluate((g) => { const e = Object.assign(document.createElement('i')); e.dataset.game = g; document.body.append(e); const s = getComputedStyle(e).getPropertyValue('--stroke'); e.remove(); return s; }, game);
   assert.deepEqual([await stroke('genshin'), await stroke('star_rail'), await stroke('zenless')], ['1px', '1px', '2px']);
+});
+
+check('each game has its own app icon in the rail, and only the open one stands in a frame', { prefs: { mode: 'dark' } }, async (page) => {
+  const tiles = page.locator('.rail .game');
+  const icons = () => tiles.evaluateAll((all) => all.map((t) => { const i = t.querySelector('img'); return [t.dataset.game, i?.naturalWidth, new RegExp(`${t.dataset.game}[^/]*\\.png`).test(i?.src)]; }));
+  await becomes(icons, [['genshin', 256, true], ['star_rail', 256, true], ['zenless', 256, true]]);
+  /** What stands two pixels inside the left edge of each tile, and beside it in the rail. */
+  const edges = async () => {
+    const at = await tiles.evaluateAll((all) => all.map((t) => { const { x, y, height } = t.getBoundingClientRect(); return [x + 1.5, y + height / 2]; }));
+    return colourAt(page, [...at, ...at.map(([x, y]) => [x - 6, y])]);
+  };
+  const strength = () => tiles.evaluateAll((all) => all.map((t) => Number(getComputedStyle(t.querySelector('img')).opacity)));
+  const frames = [];
+  for (const theme of ['game', 'ocean']) for (const open of [0, 1, 2]) {
+    await page.evaluate(async (theme) => { (await import('/src/lib/state/index.ts')).prefs.themeId = theme; }, theme);
+    await page.keyboard.press(`Control+${open + 1}`);
+    await page.mouse.move(640, 500);
+    await becomes(strength, [0, 1, 2].map((i) => (i === open ? 1 : 0.62)));
+    await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null);
+    frames.push((await edges())[open]);
+    const framed = await tiles.evaluateAll((all) => all.map((t) => t.getBoundingClientRect().width - t.querySelector('img').getBoundingClientRect().width));
+    assert.deepEqual(framed, [0, 1, 2].map((i) => (i === open ? 6 : 0)), 'around the icon, not over it');
+  }
+  for (const i of [0, 1, 2]) assert.ok(alike(frames[i], frames[i + 3]), 'in the colour of its game, whatever the theme');
+  assert.equal(new Set(frames.slice(0, 3).map(String)).size, 3);
+  await tiles.nth(0).hover();
+  await becomes(strength, [1, 0.62, 1]);
+  await page.mouse.move(640, 500);
+  // In a contrast theme all of them are as clear as they can be, and the frame alone says which one is open.
+  await page.emulateMedia({ forcedColors: 'active' });
+  await becomes(strength, [1, 1, 1]);
+  const [,, frame,,, beside] = await edges();
+  assert.ok(!alike(frame, beside), `${frame} on ${beside}`);
 });
 
 check('title, tabs, account and button of the bar stand on one line in every game', {}, async (page) => {

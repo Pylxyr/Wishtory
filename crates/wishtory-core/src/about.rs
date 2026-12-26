@@ -56,6 +56,30 @@ const fn credit(
 
 const GROUPS: &[CreditGroup] = &[
     CreditGroup {
+        title: "The games",
+        note: "The games, their names, characters, pictures and app icons belong to HoYoverse / COGNOSPHERE. Wishtory shows them so that you can tell the games apart. They are not covered by Wishtory's license.",
+        credits: &[
+            credit(
+                "Genshin Impact",
+                "Official site.",
+                "https://genshin.hoyoverse.com/",
+                "",
+            ),
+            credit(
+                "Honkai: Star Rail",
+                "Official site.",
+                "https://hsr.hoyoverse.com/",
+                "",
+            ),
+            credit(
+                "Zenless Zone Zero",
+                "Official site.",
+                "https://zenless.hoyoverse.com/",
+                "",
+            ),
+        ],
+    },
+    CreditGroup {
         title: "Data and references",
         note: "Wishtory relies on these independent projects and references for compatibility and verification.",
         credits: &[
@@ -288,6 +312,9 @@ mod tests {
             "https://github.com/Pylxyr/Wishtory/releases/",
             "https://github.com/Pylxyr/Wishtory/releases/tag/v0.1.0",
             "https://github.com/Pylxyr/Wishtory/releases/tag/v1.2.3-rc.1+b5",
+            "https://genshin.hoyoverse.com/",
+            "https://hsr.hoyoverse.com/",
+            "https://zenless.hoyoverse.com/",
             "https://uigf.org/",
             "https://paimon.moe/",
             "https://github.com/MadeBaruna/paimon-moe",

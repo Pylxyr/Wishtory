@@ -16,11 +16,9 @@
 <nav class="rail" aria-label="Games and settings">
   {#each GAMES as game, i (game)}
     {const on = $derived(inGame && session.game === game)}
-    <!-- Each in its own game's hand, whichever is open and whatever theme was chosen. -->
-    {const own = $derived(palette(INFO[game].themeId, theme.dark, game))}
-    <button type="button" class={['tile', 'cut', 'game']} data-game={game} style:--surface={on ? own.accent : own.panel2} style:--edge={on ? own.accent : own.line}
-      style:color={on ? own.accentInk : own.accent} aria-label={INFO[game].name} aria-current={on ? 'page' : undefined}
-      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><GameMark {game} /></button>
+    <!-- Each in its own game's hand and colour, whatever theme was chosen. The frame of the open one goes around its icon, not over it. -->
+    <button type="button" class={['tile', 'cut', 'game']} data-game={game} style:--own={palette(INFO[game].themeId, theme.dark, game).accent} aria-label={INFO[game].name} aria-current={on ? 'page' : undefined}
+      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><GameMark {game} size={on ? 2.625 : 3} /></button>
   {/each}
   <span class="space"></span>
   <button type="button" class={['tile', 'cut', { on: !inGame }]} aria-label={settings} aria-current={inGame ? undefined : 'page'}
@@ -36,15 +34,25 @@
     --surface: transparent; --edge: transparent; --cut: var(--cut-control);
     display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: var(--radius-control); color: var(--muted); transition: transform var(--quick) var(--ease-out);
   }
-  .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; transition: opacity var(--quick); }
+  .tile:not(.game)::after { content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; transition: opacity var(--quick); }
   @media (hover: hover) and (pointer: fine) {
     .tile:hover::after { opacity: 0.1; }
-    .tile:not(.game, .on):hover { color: var(--text); }
+    .tile:not(.on):hover { color: var(--text); }
+    .game:hover > :global(img) { opacity: 1; }
   }
+  .game > :global(img) { opacity: 0.62; transition: opacity var(--quick) var(--ease-out); }
+  .game:is([aria-current], :focus-visible) > :global(img) { opacity: 1; }
+  .game[aria-current] { --surface: var(--own); --edge: var(--own); }
+  .game[aria-current] > :global(img) { --corner: max(0px, var(--radius-control) - 0.1875rem); --cut: max(0px, var(--cut-control) - 0.11rem); } /* so that the frame is as wide along them */
   .tile:active { transform: scale(0.97); }
-  .tile[aria-current] { forced-color-adjust: none; } /* its own two colours belong together, also in a contrast theme */
+  .on { forced-color-adjust: none; } /* its own two colours belong together, also in a contrast theme */
   .on { --surface: var(--accent); color: var(--accent-ink); }
   .dot { position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
   .on .dot { background: var(--accent-ink); }
-  @media (forced-colors: active) { .tile:not(.on) .dot { forced-color-adjust: none; background: Highlight; } }
+  @media (forced-colors: active) {
+    .tile:not(.on) .dot { forced-color-adjust: none; background: Highlight; }
+    .game > :global(img) { opacity: 1; } /* the frame alone says which one is open */
+    .game[aria-current] { --surface: Highlight; --edge: Highlight; }
+    .game::before { forced-color-adjust: none; }
+  }
 </style>
