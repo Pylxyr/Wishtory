@@ -38,7 +38,7 @@
       <span class="banners" style="--total:{tiles}">
         {#each card.banners as b (b.id)}
           <span class="bgroup" style="--n:{Math.max(1, b.fives.length)}">
-            <span class="bname">{b.name}{#if several}<span class="faint">{dayLabel(b.start)} – {dayLabel(b.end)}</span>{/if}</span>
+            <span class="bname">{b.name}{#if several}<span class="faint">{dayLabel(b.start)}{#if b.end} – {dayLabel(b.end)}{/if}</span>{/if}</span>
             <span class="tiles">
               {#each b.fives as it (it.id)}
                 <span class="tile" class:weapon={card.weapon}>
@@ -68,11 +68,13 @@
 
     {#if card.live}
       <span class="foot">
-        <span class="when">
-          <b>{card.left} left</b>
-          <span class="bar" aria-hidden="true"><i style="transform:scaleX({card.ahead})"></i></span>
-          <span class="faint">Ends {dayLabel(card.end)}</span>
-        </span>
+        {#if card.end}
+          <span class="when">
+            <b>{card.left} left</b>
+            <span class="bar" aria-hidden="true"><i style="transform:scaleX({card.ahead})"></i></span>
+            <span class="faint">Ends {dayLabel(card.end)}</span>
+          </span>
+        {/if}
         {#if chips}
           <span class="fours" aria-label="{app.info.r4} rate-up">
             {#each card.fours.slice(0, FOURS) as it (it.id)}<span class="c4" title={it.name}><Art urls={iconUrls(it)} fallback={it.name.charAt(0)} /></span>{/each}

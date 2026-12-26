@@ -15,6 +15,10 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+/// An end from this year on says that nobody has named one. The list has to give one all the same, because versions up to
+/// 0.8.1 refuse a list without.
+const NO_END: &str = "2099";
+
 const DAY: i64 = 86_400;
 const HOUR: i64 = 3_600;
 
@@ -68,11 +72,12 @@ fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
     })
 }
 
-/// The first and the last second a banner is open on a server, in UTC.
-pub fn open_from_to(entry: &BannerEntry, zone: i32) -> Option<(i64, i64)> {
+/// The first and the last second a banner is open on a server, in UTC. The last is `None` when nobody has named it.
+pub fn open_from_to(entry: &BannerEntry, zone: i32) -> Option<(i64, Option<i64>)> {
     let window = window_of(entry, zone)?;
     let here = i64::from(zone) * HOUR;
-    Some((window.start - here, window.end - here))
+    let end = (entry.end.as_str() < NO_END).then_some(window.end - here);
+    Some((window.start - here, end))
 }
 
 /// The whole days of a featured window, stretched to when a version really opened on this server: 11:00 in UTC+8,

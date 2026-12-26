@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "banners_version": 5,
-  "generated_at": "2026-10-26T00:00:00Z",
+  "banners_version": 6,
+  "generated_at": "2026-12-26T00:00:00Z",
   "banners": [
     {"id": "hk4e-character-2020-09-28", "game": "hk4e", "pool": "character", "name": "Ballad in Goblets", "start": "2020-09-28 18:00:00", "end": "2020-10-20 17:59:59", "featured_5": ["10000022"]},
     {"id": "hk4e-character-2020-10-20", "game": "hk4e", "pool": "character", "name": "Sparkling Steps", "start": "2020-10-20 18:00:00", "end": "2020-11-11 17:59:59", "featured_5": ["10000029"]},
@@ -310,6 +310,7 @@
     {"id": "hkrpg-weapon-version-4-8-phase-i", "game": "hkrpg", "pool": "weapon", "name": "Version 4.8 Phase I", "start": "2026-12-23 11:00:00", "end": "2027-01-13 11:59:59", "featured_5": ["23063"], "featured_4": ["21013", "21015", "21043"]},
     {"id": "hkrpg-character-version-4-8-phase-ii", "game": "hkrpg", "pool": "character", "name": "Version 4.8 Phase II", "start": "2027-01-13 12:00:00", "end": "2027-02-02 15:00:00", "featured_5": ["1513"], "featured_4": ["1105", "1106", "1215"]},
     {"id": "hkrpg-weapon-version-4-8-phase-ii", "game": "hkrpg", "pool": "weapon", "name": "Version 4.8 Phase II", "start": "2027-01-13 12:00:00", "end": "2027-02-02 15:00:00", "featured_5": ["23064"], "featured_4": ["21013", "21015", "21043"]},
-    {"id": "hkrpg-collab-version-4-4", "game": "hkrpg", "pool": "collab", "name": "Version 4.4 Collaboration Warp", "start": "2026-07-24 12:00:00", "end": "2026-09-04 11:59:59", "featured_5": ["1508", "1509"]}
+    {"id": "hkrpg-collab-version-3-4", "game": "hkrpg", "pool": "collab", "name": "Version 3.4 Collaboration Warp", "start": "2025-07-11 12:00:00", "end": "2099-12-31 23:59:59", "featured_5": ["1014", "1015"]},
+    {"id": "hkrpg-collab-version-4-4", "game": "hkrpg", "pool": "collab", "name": "Version 4.4 Collaboration Warp", "start": "2026-07-24 12:00:00", "end": "2099-12-31 23:59:59", "featured_5": ["1508", "1509"]}
   ]
 }

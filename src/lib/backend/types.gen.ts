@@ -349,7 +349,8 @@ export type BannerEntry = {
   name: string,
   gacha_ids: Array<string>,
   start: string,
-  end: string,
+  /** null when nobody has named an end, as for the collaborations of Star Rail: say nothing about one then. */
+  end: string | null,
   featured_5: Array<string>,
   featured_4: Array<string>,
 };

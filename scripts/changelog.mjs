@@ -124,7 +124,8 @@ export function diffItems(before, after) {
   return out;
 }
 
-const window = (b) => `${b.start} to ${b.end}`;
+// An end in 2099 says that nobody has named one; see "Banner list" in docs/game-catalog-updates.md.
+const window = (b) => (b.end >= '2099' ? `${b.start}, no end named` : `${b.start} to ${b.end}`);
 
 export function diffBanners(before, after) {
   const out = [];
@@ -157,7 +158,7 @@ export function diffBanners(before, after) {
       (b) => `The ${g} banner ${label(b)} (${window(b)}) was removed.`,
       (n) => `${n} ${g} banners were removed.`);
     emit(out, 'banners', 'window', game, kinds.window, 'major',
-      (b) => `The dates of the ${g} banner ${label(b)} changed from ${window(b.was)} to ${window(b)}.`,
+      (b) => `The dates of the ${g} banner ${label(b)} changed. Before: ${window(b.was)}. Now: ${window(b)}.`,
       (n) => `The dates of ${n} ${g} banners changed.`);
     emit(out, 'banners', 'featured', game, kinds.featured, 'major',
       (b) => `The featured 5-star items of the ${g} banner ${label(b)} changed.`,

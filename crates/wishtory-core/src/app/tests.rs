@@ -323,7 +323,7 @@ async fn a_banner_opens_at_the_moment_it_opens_on_the_accounts_server() {
         let found = list.into_iter().find(|b| b.id == id).unwrap();
         (found.start, found.end)
     };
-    let text = |start: &str, end: &str| (start.to_owned(), end.to_owned());
+    let text = |start: &str, end: &str| (start.to_owned(), Some(end.to_owned()));
     // Version 4.8 of Star Rail opened everywhere at 11:00 in Asia. Its first half ends at noon of every server.
     let first = "hkrpg-character-version-4-8-phase-i";
     for (zone, end) in [
@@ -345,6 +345,11 @@ async fn a_banner_opens_at_the_moment_it_opens_on_the_accounts_server() {
     assert_eq!(
         of(Game::Hk4e, -5, second),
         text("2026-11-24T23:00:00Z", "2026-12-15T19:59:59Z")
+    );
+    // Nobody has named an end of the collaborations. The list has to give one, because 0.8.1 reads it too.
+    assert_eq!(
+        of(Game::Hkrpg, 8, "hkrpg-collab-version-4-4"),
+        ("2026-07-24T04:00:00Z".to_owned(), None)
     );
 }
 

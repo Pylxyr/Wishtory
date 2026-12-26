@@ -2,7 +2,8 @@ import type { BannerEntry, BannerPity, CatalogItem, GameId, BannerList } from '.
 import { dayLabel, remaining, serverNow, timeLeft } from './gameinfo';
 
 /** One banner running in a pool, with the 5★ it features: a card shows each banner as its own group. */
-export interface BannerGroup { id: string; name: string; start: string; end: string; fives: CatalogItem[] }
+/** `end` is null when nobody has named one. */
+export interface BannerGroup { id: string; name: string; start: string; end: string | null; fives: CatalogItem[] }
 
 /** One pity pool as a card: the banner running in it now (if any) together with the account's pity in it. */
 export interface PoolCard {
@@ -22,7 +23,8 @@ export interface PoolCard {
   /** The soonest-ending running banner's own name; empty for a permanent pool. */
   caption: string;
   start: string;
-  end: string;
+  /** Null when nobody has named one; then nothing is said about it. */
+  end: string | null;
   left: string;
   /** Share of the window still ahead (0 to 1). */
   ahead: number;
@@ -33,7 +35,7 @@ export interface PoolCard {
   empty: boolean;
 }
 
-export interface Upcoming { key: string; start: string; end: string; label: string; names: string }
+export interface Upcoming { key: string; start: string; end: string | null; label: string; names: string }
 
 const order = (pool: string) => (pool === 'character' ? 0 : pool === 'weapon' ? 1 : 2);
 const isWeapon = (key: string) => key.includes('weapon') || key === 'reverberation';
@@ -44,6 +46,9 @@ export function pityKey(b: BannerEntry): string {
   if (b.id.endsWith('-reverberation')) return 'reverberation';
   return b.pool;
 }
+
+/** The soonest end first, and what has none last. */
+const byEnd = (a: BannerEntry, b: BannerEntry) => (a.end === null ? 1 : b.end === null ? -1 : a.end.localeCompare(b.end));
 
 /** Every name, never a "+N": a reader should not have to guess who the extra ones are. */
 const names = (items: CatalogItem[]) => items.map((i) => i.name).join(' · ');
@@ -68,7 +73,7 @@ export function poolCards(
   if (!list) return { live: [], rest: [], upcoming: [] };
   const now = serverNow(tz);
   const mine = list.banners.filter((b) => b.game === game);
-  const running = mine.filter((b) => b.start <= now && now <= b.end).sort((a, b) => order(a.pool) - order(b.pool) || a.end.localeCompare(b.end));
+  const running = mine.filter((b) => b.start <= now && (b.end === null || now <= b.end)).sort((a, b) => order(a.pool) - order(b.pool) || byEnd(a, b));
   const groups = new Map<string, BannerEntry[]>();
   for (const b of running) groups.set(pityKey(b), [...(groups.get(pityKey(b)) ?? []), b]);
 
@@ -80,7 +85,7 @@ export function poolCards(
     return {
       key, label, weapon: isWeapon(key), banners: banners.map((b) => ({ id: b.id, name: b.name, start: b.start, end: b.end, fives: unique(b.featured_5.map((id) => find(gkey, id))) })), fives, fours: unique(banners.flatMap((b) => b.featured_4.map((id) => find(gkey, id)))),
       title: names(fives) || first.name, names: fives.length ? fives.map((f) => f.name) : [first.name], caption: first.name === names(fives) ? '' : first.name,
-      start: first.start, end: first.end, left: timeLeft(first.end, now), ahead: remaining(first.start, first.end, now),
+      start: first.start, end: first.end, left: first.end === null ? '' : timeLeft(first.end, now), ahead: first.end === null ? 0 : remaining(first.start, first.end, now),
       live: true, pity: p ?? zero(key, label), empty: !p
     };
   });

@@ -94,7 +94,8 @@ pub struct BannerEntry {
     pub name: String,
     pub gacha_ids: Vec<String>,
     pub start: String,
-    pub end: String,
+    /// null when nobody has named an end, as for the collaborations of Star Rail: say nothing about one then.
+    pub end: Option<String>,
     pub featured_5: Vec<String>,
     pub featured_4: Vec<String>,
 }
@@ -120,7 +121,7 @@ impl BannerEntry {
             name: b.name.clone(),
             gacha_ids: b.gacha_ids.clone(),
             start: moment(start),
-            end: moment(end),
+            end: end.map(moment),
             featured_5: b.featured_5.clone(),
             featured_4: b.featured_4.clone(),
         })

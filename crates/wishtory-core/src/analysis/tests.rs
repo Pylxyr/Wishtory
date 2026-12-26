@@ -95,7 +95,7 @@ fn of_rows(game: Game, rows: &[Row<'_>]) -> Analysis {
 
 /// A moment of the bundled banner list in which no collaboration and no rerun channel is open.
 pub fn quiet_day() -> i64 {
-    clock::parse("2026-10-10 00:00:00").unwrap()
+    clock::parse("2025-06-10 00:00:00").unwrap()
 }
 
 fn shown_at(a: &Analysis, now: i64) -> Vec<Pool> {
@@ -369,16 +369,16 @@ fn pools_out_of_season_are_hidden_until_used() {
 #[test]
 fn every_pool_open_now_has_a_counter_before_the_first_pull() {
     let at = |text| clock::parse(text).unwrap();
-    // Star Rail's collaboration ran from 2026-07-24 12:00 to 2026-09-04 11:59 on every server's own clock.
+    // Star Rail's collaborations opened on 2025-07-11 at 12:00 of every server's own clock, and nobody has named an end.
     let warps = of_rows(Game::Hkrpg, &[]);
     let always = [Pool::Character, Pool::Weapon, Pool::Standard];
     let with_collab = [&always[..], &[Pool::Collab, Pool::CollabWeapon]].concat();
     let zone = 8 * 3_600;
     for (local, expected) in [
-        ("2026-07-24 11:59:59", &always[..]),
-        ("2026-07-24 12:00:00", &with_collab[..]),
-        ("2026-09-04 11:59:59", &with_collab[..]),
-        ("2026-09-04 12:00:00", &always[..]),
+        ("2025-07-11 11:59:59", &always[..]),
+        ("2025-07-11 12:00:00", &with_collab[..]),
+        ("2026-09-04 12:00:00", &with_collab[..]),
+        ("2030-01-01 00:00:00", &with_collab[..]),
     ] {
         assert_eq!(shown_at(&warps, at(local) - zone), expected, "{local}");
     }

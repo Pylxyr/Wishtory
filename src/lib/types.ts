@@ -30,7 +30,7 @@ export interface GameMeta { game: GameId; banners: BannerFilter[] }
 export interface CatalogItem { game: string; id: string; name: string; aliases: string[]; rarity: number; kind: string; paimon_key: string | null }
 export interface GameCatalog { catalog_version: number; generated_at: string; items: CatalogItem[] }
 export interface BannerEntry {
-  id: string; game: GameId; pool: string; name: string; gacha_ids: string[]; start: string; end: string;
+  id: string; game: GameId; pool: string; name: string; gacha_ids: string[]; start: string; end: string | null;
   featured_5: string[]; featured_4: string[];
 }
 export interface BannerList { banners_version: number; generated_at: string; banners: BannerEntry[] }

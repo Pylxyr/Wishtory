@@ -16,7 +16,7 @@ const GAME_OF = { hk4e: 'genshin', hkrpg: 'star_rail', nap: 'zenless' } as const
 // The real API serialises the game as genshin / star_rail / zenless; the bundled file uses the saved-record keys.
 const bannerList: T.BannerList = {
   ...(banners as unknown as T.BannerList),
-  banners: (banners as unknown as { banners: Record<string, any>[] }).banners.map((b) => ({ featured_4: [], gacha_ids: [], ...b, game: GAME_OF[b.game as keyof typeof GAME_OF] })) as unknown as T.BannerEntry[]
+  banners: (banners as unknown as { banners: Record<string, any>[] }).banners.map((b) => ({ featured_4: [], gacha_ids: [], ...b, end: b.end >= '2099' ? null : b.end, game: GAME_OF[b.game as keyof typeof GAME_OF] })) as unknown as T.BannerEntry[]
 };
 
 let s = 1234567;
@@ -37,7 +37,7 @@ const FILTERS = Object.fromEntries((Object.keys(KEY) as GameId[]).map((g) => [g,
 const POOL_LABEL: Record<string, string> = { character: 'Character', weapon: 'Weapon', standard: 'Standard', chronicled: 'Chronicled', bangboo: 'Bangboo', collab: 'Collab Character', collab_weapon: 'Collab Light Cone', rescreening: 'Rescreening', reverberation: 'Reverberation' };
 /** "Event name · Featured A / Featured B", the core's `banner_label`, for the banner running at `time`. */
 function bannerNameAt(game: GameId, key: string, time: string): string | null {
-  const entry = bannerList.banners.filter((b) => b.game === game && b.pool === key && !/-(rescreening|reverberation)$/.test(b.id) && b.start <= time && time <= b.end).sort((a, b) => a.end.localeCompare(b.end))[0];
+  const entry = bannerList.banners.filter((b) => b.game === game && b.pool === key && !/-(rescreening|reverberation)$/.test(b.id) && b.start <= time && (b.end === null || time <= b.end)).sort((a, b) => (a.end ?? '9').localeCompare(b.end ?? '9'))[0];
   if (!entry) return null;
   const featured = entry.featured_5.map((id) => items.find((i) => i.game === KEY[game] && i.id === id)?.name ?? id);
   return `${entry.name} · ${featured.join(' / ')}`;

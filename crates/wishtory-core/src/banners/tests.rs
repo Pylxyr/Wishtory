@@ -259,6 +259,25 @@ fn zenless_3_4_overlapping_channels_resolve_in_the_bundled_list() {
     }
 }
 
+#[test]
+fn the_collaborations_of_star_rail_go_on_side_by_side() {
+    let list = BannerSet::bundled().banners;
+    let index = BannerIndex::new(&list, Game::Hkrpg, 8);
+    let id = |item: &str, time: &str| id_of(index.place(moment(Pool::Collab, time, item)));
+    let (first, second) = ("hkrpg-collab-version-3-4", "hkrpg-collab-version-4-4");
+    assert_eq!(id("1014", "2025-07-11 11:59:59"), None);
+    // Whatever is pulled while only the first one runs is from it.
+    assert_eq!(id("x", "2025-07-11 12:00:00"), Some(first));
+    assert_eq!(id("x", "2026-07-24 11:59:59"), Some(first));
+    for time in ["2026-08-01 12:00:00", "2027-08-01 12:00:00"] {
+        assert_eq!(id("1015", time), Some(first));
+        assert_eq!(id("1508", time), Some(second));
+        assert_eq!(id("x", time), None);
+        assert!(featured(Game::Hkrpg, 8, Pool::Collab, "1014", time));
+        assert!(lost(Game::Hkrpg, 8, Pool::Collab, "1003", time));
+    }
+}
+
 fn two_at_once() -> [BannerEntry; 2] {
     let window = ("2026-01-01 12:00:00", "2026-01-21 11:59:59");
     [
