@@ -209,7 +209,20 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     {
         found = better;
     }
+    // Whether every row that is left can be a pull of its own.
     let fits = |found: &[Option<usize>]| a.len() + b.len() - found.iter().flatten().count() <= most;
+    // Whether there can be as many pulls as they show. One side alone can have a new item under two names: a row too many
+    // and no pull.
+    let is_possible = |found: &[Option<usize>]| {
+        let mut pulls = a.clone();
+        for (y, x) in found.iter().enumerate() {
+            match x {
+                Some(x) => pulls[*x].origin = pulls[*x].origin.min(b[y].origin),
+                None => pulls.push(b[y]),
+            }
+        }
+        at_least(&pulls) <= most
+    };
     // Rows whose names only may mean one item: nothing shows it, so it proves nothing more. An item without a known name
     // is likelier to be another one without than one the catalog knows.
     let guess = |x: usize, y: usize| {
@@ -230,12 +243,12 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         let better = with_guesses(&found, &as_the_ids_allow);
         if let Some(better) = better.filter(|better| fits(better)) {
             found = better;
-        } else {
-            // Ids that contradict each other were made up on one side.
-            let are_records =
-                |x: usize, y: usize| a[x].origin == Origin::Record && b[y].origin == Origin::Record;
+        } else if !is_possible(&found) {
+            // Ids that contradict each other were made up on one side, unless only the game can have given both.
+            let are_two =
+                |x: usize, y: usize| a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
             found = in_any_order(a.len(), found, |x, y| {
-                let can_be_one = is_alike(x, y) && !are_records(x, y);
+                let can_be_one = is_alike(x, y) && !are_two(x, y);
                 worth(x, y).or(can_be_one.then_some(POSSIBLE))
             });
             if !fits(&found) {

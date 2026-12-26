@@ -284,3 +284,77 @@ fn a_ten_pull_that_a_list_had_whole_keeps_both_of_two_new_items_when_their_other
     assert_eq!(after[1].len(), 10);
     assert_eq!(after[2].len(), 10);
 }
+
+#[test]
+fn two_pulls_with_two_ids_of_the_game_stay_two_when_a_new_item_has_two_names() {
+    // Eight rows are saved, and two of them are one hero that nobody knows yet. With the three pulls of the last file it
+    // looks like eleven. Every id is one of the game, so no two of these pulls are one.
+    let first = [
+        ("04:05", 69_503, "Brand New Hero"),
+        ("04:05", 69_525, "Slingshot"),
+        ("04:05", 69_542, "Cool Steel"),
+    ];
+    let second = [
+        ("04:05", 0, "新しい英雄"),
+        ("04:05", 0, "Raven Bow"),
+        ("04:05", 0, "Raven Bow"),
+        ("04:05", 0, "Raven Bow"),
+        ("04:05", 0, "Raven Bow"),
+    ];
+    let third = [
+        ("04:05", 69_495, "Slingshot"),
+        ("04:05", 69_524, "Cool Steel"),
+        ("04:05", 69_555, "Cool Steel"),
+    ];
+    let whole = |end: i64| real(end).to_string();
+    let files = [
+        file(&first, whole),
+        file(&second, without),
+        file(&third, whole),
+    ];
+    let after = read_each_twice("two-names-eleven", &files);
+    let games: Vec<&String> = after[2].iter().filter(|end| !end.is_empty()).collect();
+    assert_eq!(
+        games,
+        ["69495", "69503", "69524", "69525", "69542", "69555"]
+    );
+}
+
+#[test]
+fn an_id_of_the_game_is_not_given_up_for_a_list_without_ids_that_was_read_before() {
+    // The list in the middle has eight pulls of the ten and no ids. The last one calls the new hero by another name, and
+    // that makes one row too many.
+    let first = [
+        ("06:05", 61_338, "Cool Steel"),
+        ("06:05", 61_380, "Cool Steel"),
+    ];
+    let second = [
+        ("06:05", 0, "Raven Bow"),
+        ("06:05", 0, "Raven Bow"),
+        ("06:05", 0, "Brand New Hero"),
+        ("06:05", 0, "Cool Steel"),
+        ("06:05", 0, "Raven Bow"),
+        ("06:05", 0, "Cool Steel"),
+        ("06:05", 0, "Cool Steel"),
+        ("06:05", 0, "Raven Bow"),
+    ];
+    let third = [
+        ("06:05", 61_349, "Cool Steel"),
+        ("06:05", 61_356, "新しい英雄"),
+        ("06:05", 61_359, "Cool Steel"),
+        ("06:05", 61_374, "Cool Steel"),
+        ("06:05", 61_380, "Cool Steel"),
+    ];
+    let whole = |end: i64| real(end).to_string();
+    let files = [
+        file(&first, whole),
+        file(&second, without),
+        file(&third, whole),
+    ];
+    let after = read_each_twice("no-ids-between", &files);
+    let games: Vec<&String> = after[2].iter().filter(|end| !end.is_empty()).collect();
+    assert_eq!(
+        games,
+        ["61338", "61349", "61356", "61359", "61374", "61380"]
+    );
+}
