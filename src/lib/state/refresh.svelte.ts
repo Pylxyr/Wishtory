@@ -37,7 +37,7 @@ class Refresh {
   async start({ game = session.game, full = false, link }: { game?: GameId; full?: boolean; link?: string } = {}): Promise<void> {
     if (this.running) return;
     this.highlights = [];
-    this.state = { phase: 'running', game, message: 'Looking for the history page you opened in the game…', progress: null, cancelling: false };
+    this.state = { phase: 'running', game, message: 'Looking for your history…', progress: null, cancelling: false };
     const onEvent = (event: RefreshEvent) => this.#take(game, event);
     try {
       if (link) await backend.fetchHistory(game, link, full, onEvent);

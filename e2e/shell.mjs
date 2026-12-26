@@ -151,6 +151,47 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480], [1080, 1920
   assert.deepEqual(await shifted(page, ['stage', 'reading']), [], 'from the click to the end');
 });
 
+for (const [width, height] of [[960, 1008], [1080, 1920], [1280, 720], [1440, 900]]) for (const name of ['Lumi', 'Wise and Belle of the Random Play shop 4']) check(`the words of a refresh are whole or not there, and the number always is, ${width} wide with a name of ${name.length}`, {
+  width, height, mock: `window.__wishtoryMock = { list_accounts: async (_, real) => (await real()).map((a) => ({ ...a, nickname: '${name}' })) };`
+}, async (page) => {
+  await page.locator('#page h2').first().waitFor();
+  const beside = () => page.locator('header, header :is([role=tab], h1, .account, .place button), #page').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }));
+  const idle = await beside();
+  assert.ok(Number(idle[0].split(',').at(-1)) <= 72, `the bar has one row: ${idle[0]}`);
+  /** What somebody sees of the words, and what of that is cut off or lies on something else. */
+  const seen = () => page.locator('header .reading').evaluate((e) => {
+    const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), room = e.getBoundingClientRect(), text = [], cut = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode, range = document.createRange(), around = [];
+      for (let p = node.parentElement; p !== e; p = p.parentElement) around.push(p);
+      if (!node.data.trim() || around.some((p) => p.offsetWidth <= 1)) continue; // only read out
+      range.selectNodeContents(node);
+      text.push(node.data);
+      const over = (r, box) => r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1;
+      const boxes = around.filter((p) => getComputedStyle(p).overflow !== 'visible').map((p) => p.getBoundingClientRect()).concat({ left: room.left, right: room.right, top: 0, bottom: document.querySelector('header').getBoundingClientRect().bottom });
+      if ([...range.getClientRects()].some((r) => boxes.some((box) => over(r, box)))) cut.push(node.data);
+    }
+    const sign = e.querySelector('svg').getBoundingClientRect();
+    return { text: text.join('').replace(/\s+/g, ' ').trim(), cut, sign: sign.left >= room.left - 1 && sign.right <= room.right + 1 };
+  });
+  const say = async (now) => {
+    await page.evaluate(async (now) => { const { refresh } = await import('/src/lib/state/index.ts'); refresh.state = { phase: 'running', game: 'genshin', message: '', progress: null, cancelling: false, ...now }; }, now);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const it = await seen(), what = JSON.stringify(now);
+    assert.deepEqual([it.cut, it.sign], [[], true], what);
+    assert.deepEqual(await beside(), idle, `nothing beside it moves, ${what}`);
+    return it.text;
+  };
+  const reading = (pool_label, pulls) => ({ message: `Reading ${pool_label}…`, progress: { pool_label, pool_index: 0, pool_count: 4, pulls } });
+  for (const [pool, short] of [['Character Event Wish', 'Character'], ['Chronicled Wish', 'Chronicled']]) for (const [pulls, number] of [[60, '60'], [12345, '12,345']]) {
+    const text = await say(reading(pool, pulls));
+    assert.ok([number, `${short}, ${number} read`].includes(text), text);
+    if (width === 1440) assert.equal(text, `${short}, ${number} read`, 'where there is room it says all');
+  }
+  for (const words of ['Looking for your history…', 'That link expired. Trying the next one (2 of 3)…', 'A message of the core that is much longer than any bar has room for beside the names of the pages, the account and the button, and that nobody has shortened for it, wherever it came from in the end']) assert.ok([words, ''].includes(await say({ message: words })), words);
+  await say({ ...reading('Character Event Wish', 60), cancelling: true });
+});
+
 check('a refresh keeps the keyboard where it is, and a second click of a double click does not cancel it', { query: '?slow=1' }, async (page) => {
   const focus = () => page.evaluate(() => document.activeElement.innerText.replace(/\s+/g, ' ').trim());
   await page.getByRole('button', { name: 'Refresh', exact: true }).focus();
