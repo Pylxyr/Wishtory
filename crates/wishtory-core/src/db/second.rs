@@ -372,7 +372,9 @@ fn in_one_order_from_behind(
 /// And the best way need not be the true one. An item that both lists have left is there once for certain, and twice only
 /// when something proves it: the places, because every way to take the two for one leaves more than `most` pulls,
 /// whichever of the equal pulls has which id; or the ids, wherever the pulls stand. The two are asked one by one: an id
-/// can stand at the wrong one of several equal pulls since an earlier list, and then both together prove too much.
+/// can stand at the wrong one of several equal pulls since an earlier list, and then both together prove too much. With a
+/// sword, a sword, a bow and a slingshot in one list and a bow, a sword, a sword and a slingshot in the other, there was
+/// one bow for certain, before the swords or behind them, so the second one stays open.
 ///
 /// All of the rows get a saved one.
 pub fn what_stays_open(

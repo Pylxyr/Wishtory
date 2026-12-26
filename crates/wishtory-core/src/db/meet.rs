@@ -344,10 +344,10 @@ impl Doubts {
     }
 
     /// Of two rows that are taken for one pull but can be two, the one that does not stand for it: the better one does.
-    /// `None` when an id that both have says that they are one.
+    /// `None` when an id that both have says that they are one. A rounded one does not: neighbours share it.
     fn between<'p>(saved: &'p Placed, new: &'p Placed) -> Option<&'p Placed> {
-        let has_an_id = new.origin.is_the_games() || new.origin == Origin::Own;
-        if has_an_id && saved.row.id == new.row.id {
+        let is_one_pulls = new.origin <= Origin::Game || new.origin == Origin::Own;
+        if is_one_pulls && saved.row.id == new.row.id {
             None
         } else if new.origin < saved.origin {
             Some(saved)

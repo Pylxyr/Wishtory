@@ -4,6 +4,7 @@
 use super::*;
 use crate::uigf;
 use serde_json::{Value, json};
+use std::ops::Range;
 
 const UID: &str = "800000009";
 
@@ -504,22 +505,26 @@ fn an_item_that_only_its_english_name_is_known_of_can_be_the_one_another_languag
     assert_eq!((saved.len(), heroes.count()), (11, 2), "{saved:?}");
 }
 
-/// How many pulls of an item count after these files, and how many more rows of it are marked. Each file is read twice.
-fn how_many(tag: &str, files: &[String], item: &str) -> (usize, usize) {
+/// The names of the rows of that ten-pull after these files, and whether each is marked. Each file is read twice.
+fn names_and_marks(tag: &str, files: &[String]) -> Vec<(String, bool)> {
     let folder = Folder::new(tag);
     let db = folder.open();
     for file in files.iter().flat_map(|file| [file, file]) {
         uigf::tests::import(&db, file).unwrap();
     }
     let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
-    let is_it = |pull: &&SavedPull| {
-        account.items[pull.item].name == item && !pull.time.starts_with("2024-01-06")
-    };
-    let (marked, counted): (Vec<&SavedPull>, Vec<&SavedPull>) = account
-        .pulls
-        .iter()
-        .filter(is_it)
-        .partition(|pull| pull.maybe_twice);
+    let of_the_ten = |pull: &&SavedPull| !pull.time.starts_with("2024-01-06");
+    let name = |pull: &SavedPull| account.items[pull.item].name.clone();
+    let pulls = account.pulls.iter().filter(of_the_ten);
+    pulls.map(|pull| (name(pull), pull.maybe_twice)).collect()
+}
+
+/// How many pulls of an item count after these files, and how many more rows of it are marked.
+fn how_many(tag: &str, files: &[String], item: &str) -> (usize, usize) {
+    let rows = names_and_marks(tag, files).into_iter();
+    let (marked, counted): (Vec<_>, Vec<_>) = rows
+        .filter(|(name, _)| name == item)
+        .partition(|(_, is_marked)| *is_marked);
     (counted.len(), marked.len())
 }
 
@@ -560,6 +565,47 @@ fn a_pull_that_two_lists_with_gaps_have_in_another_place_counts_once() {
     );
     // One that counts, and one that is marked.
     assert_eq!([bow, before, behind], [(1, 1); 3]);
+}
+
+#[test]
+fn a_pull_that_two_lists_with_one_rounded_id_leave_open_is_marked_and_not_dropped() {
+    const SWORD: &str = "Cool Steel";
+    const BOW: &str = "Raven Bow";
+    const SLING: &str = "Slingshot";
+    // Two lists that each lack pulls of a ten-pull: the names of its first ones, and which of them they have.
+    let after = |pulls: &[&'static str], lists: [Range<usize>; 2], id: fn(i64) -> String| {
+        let files = lists.map(|list| {
+            let end = |at: usize| 60_100 + 100 * i64::try_from(at).unwrap();
+            let rows: Vec<Row> = list.map(|at| ("04:05", end(at), pulls[at])).collect();
+            file(&rows, id)
+        });
+        names_and_marks("rounded-open", &files)
+    };
+    // What a spreadsheet leaves of the ids is the same for all ten. Only the places say that there were four.
+    let mut rows = after(&[SWORD, BOW, SLING, SWORD], [0..3, 1..4], digits15);
+    rows.sort();
+    let marks = rows
+        .iter()
+        .map(|(name, is_marked)| (name.as_str(), *is_marked));
+    let four = [(SWORD, false), (SWORD, true), (BOW, false), (SLING, false)];
+    assert_eq!(marks.collect::<Vec<_>>(), four);
+
+    // There are never fewer rows than the two lists prove: all but those that can be in both. No list here has each of its
+    // items twice or more often, or it could be one that has its pulls more than once.
+    let ten = [SWORD, BOW, SWORD, SLING, SWORD, SLING, BOW, BOW, BOW, SLING];
+    for (end, begin) in (3..7).flat_map(|end| (1..6).map(move |begin| (end, begin))) {
+        let (first, last) = (&ten[..end], &ten[begin..]);
+        let mut in_both = vec![vec![0; last.len() + 1]; first.len() + 1];
+        for (x, a) in first.iter().enumerate() {
+            for (y, b) in last.iter().enumerate() {
+                let one_more = in_both[x][y] + usize::from(a == b);
+                in_both[x + 1][y + 1] = one_more.max(in_both[x][y + 1]).max(in_both[x + 1][y]);
+            }
+        }
+        let proven = first.len() + last.len() - in_both[first.len()][last.len()];
+        let rows = after(&ten, [begin..10, 0..end], js).len();
+        assert!(rows >= proven, "{rows} of {proven}: {last:?}, {first:?}");
+    }
 }
 
 #[test]
