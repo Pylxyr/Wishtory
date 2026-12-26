@@ -131,3 +131,42 @@ impl From<serde_json::Error> for AppError {
         Self::Format(e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// Made up.
+    const KEY: &str = "secretkey123";
+
+    async fn error_of(address: &str) -> reqwest::Error {
+        let client = crate::net::client_builder().build().unwrap();
+        let link = format!("{address}/log?authkey={KEY}&game_biz=hk4e_global");
+        client.get(link).send().await.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn no_network_error_shows_the_key_of_the_login() {
+        // A server that hangs up on everybody, and an address nobody can ask.
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let hangs_up = async {
+            loop {
+                drop(server.accept().await);
+            }
+        };
+        let hung_up = tokio::select! {
+            error = error_of(&address) => error,
+            () = hangs_up => unreachable!(),
+        };
+        for error in [hung_up, error_of("ftp://gs.hoyoverse.com").await] {
+            assert!(error.to_string().contains(KEY), "as reqwest says it");
+            let error = AppError::from(error);
+            assert!(!format!("{error} {error:?}").contains(KEY));
+            let shown = ApiError::from(error);
+            assert_eq!(shown.code, ErrorCode::Network);
+            assert!(!format!("{shown:?}").contains(KEY));
+        }
+    }
+}
