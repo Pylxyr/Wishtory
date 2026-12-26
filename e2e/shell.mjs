@@ -92,7 +92,7 @@ const repainted = (page) => page.evaluate(() => {
   return ways;
 });
 
-for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`nothing jumps at the start or at a change of game, ${width} wide, even with fonts that take their time`, { width, height, mock: noteShifts }, async (page) => {
+for (const [width, height] of [[1440, 900], [960, 1008], [640, 480], [1080, 1920]]) check(`nothing jumps at the start or at a change of game, ${width} wide, even with fonts that take their time`, { width, height, mock: noteShifts }, async (page) => {
   await page.route(/\.woff2/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
   await page.reload();
   await page.locator('#page h2').first().waitFor();
@@ -114,7 +114,7 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`not
   }
 });
 
-for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`a refresh answers where it was pressed and nothing else moves, ${width} wide`, { width, height, query: '?slow=1', mock: noteShifts }, async (page) => {
+for (const [width, height] of [[1440, 900], [960, 1008], [640, 480], [1080, 1920]]) check(`a refresh answers where it was pressed and nothing else moves, ${width} wide`, { width, height, query: '?slow=1', mock: noteShifts }, async (page) => {
   await page.locator('#page h2').first().waitFor();
   const button = page.locator('header button').last(), box = (l) => l.evaluate((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
   const beside = () => page.locator('header :is([role=tab], h1, .account), #page, #page .stages').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y].map(Math.round).join(); }));
