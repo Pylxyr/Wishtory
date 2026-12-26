@@ -13,6 +13,8 @@ export interface Strip {
   /** Another id is another message, which a screen reader reads out. */
   id: 'figures' | 'failed' | 'catalog' | 'refreshed' | 'upgrade';
   kind: 'info' | 'error';
+  /** Set for news that asks nothing of anybody. It never pushes a page that is already there: it comes with the next one. */
+  waits?: true;
   /** What has happened. Both this and `text` fit on one line each when the words are our own. */
   title: string;
   /** What it means, or what to do about it. */
@@ -31,9 +33,7 @@ const CHANGED = 'Totals and pity may have changed.';
 /** An action that says only when it does not work, and until it does. */
 const failing = (about: string, what: () => Promise<void>) => () => what().then(() => toasts.settled(about), (e) => toasts.error(e, { about }));
 
-/** News that nobody asked for. It never pushes a page that is already there: it comes with a page. */
-const UNASKED: readonly Strip['id'][] = ['catalog', 'upgrade'];
-/** How long after a page came its news still counts as part of it. */
+/** How long after a page came the news still counts as part of it. */
 const WITH_THE_PAGE_MS = 100;
 
 /** The messages of the whole app, the most urgent first. A page shows only its own, which belong to something on it. */
@@ -47,7 +47,7 @@ class Messages {
   list = $derived([this.#figures(), this.#failed(), this.#catalog(), this.#refreshed(), this.#upgrade()].filter((s) => s !== null));
 
   /** The news that waits for the next page. A dot in the rail says that there is some. */
-  held = $derived(this.list.filter((s) => UNASKED.includes(s.id) && !this.#placed.has(s.id)));
+  held = $derived(this.list.filter((s) => s.waits && !this.#placed.has(s.id)));
   /** What stands above the page. */
   shown = $derived(this.list.filter((s) => !this.held.includes(s)));
 
@@ -62,7 +62,7 @@ class Messages {
       return () => clearTimeout(there);
     });
     $effect(() => {
-      const news = this.list.map((s) => s.id), now = coming;
+      const news = this.list.filter((s) => s.waits).map((s) => s.id), now = coming;
       untrack(() => {
         for (const id of this.#placed) if (!news.includes(id)) this.#placed.delete(id); // gone, and news again if it comes back
         if (now) for (const id of news) this.#placed.add(id);
@@ -110,7 +110,7 @@ class Messages {
   #upgrade(): Strip | null {
     const done = startup.upgrade;
     return done && {
-      id: 'upgrade', kind: 'info', title: removed(done.pulls_saved_twice, 'Paimon.moe file'), text: `${CHANGED} A safety copy is kept.`,
+      id: 'upgrade', kind: 'info', waits: true, title: removed(done.pulls_saved_twice, 'Paimon.moe file'), text: `${CHANGED} A safety copy is kept.`,
       action: { label: 'Show the safety copy', run: failing('safety-folder', backend.openSafetyFolder) }, close: failing('dismiss-upgrade', () => startup.dismissUpgrade())
     };
   }

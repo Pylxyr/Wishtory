@@ -1778,6 +1778,43 @@ check('nobody is kept from their history by banners that cannot be read', {
   await page.getByText(/ left$/).first().waitFor();
 });
 
+check('banners that cannot be loaded are said whenever that comes out, and on every page until they are there', {
+  mock: () => {
+    window.__late = 30;
+    window.__wishtoryMock = { get_banners: async (_, real) => { await new Promise((done) => { setTimeout(done, window.__late); }); if (window.__late) throw { code: 'network', message: 'No answer.' }; return real(); } };
+    // Whether it stands there, at every frame since `__stood` was emptied.
+    const look = () => { (window.__stood ??= []).push(document.querySelector('[data-messages]')?.textContent.includes('The banners could not be loaded') ?? false); requestAnimationFrame(look); };
+    requestAnimationFrame(look);
+  }
+}, async (page) => {
+  const said = message(page, 'The banners could not be loaded');
+  await said.waitFor();
+  for (const late of [150, 600]) {
+    await page.evaluate((late) => sessionStorage.setItem('late', late), late);
+    await page.addInitScript(() => { window.__late = Number(sessionStorage.getItem('late')); });
+    await page.reload();
+    await said.waitFor({ timeout: 5000 }).catch(() => assert.fail(`never said when it comes out after ${late} ms`));
+    await said.getByRole('button', { name: 'Try again' }).waitFor();
+  }
+  assert.doesNotMatch(await page.getByRole('button', { name: /^Open settings/ }).getAttribute('aria-label'), /banners/, 'it is not news that waits');
+  // Every page asks again, and that fails later than the page is there.
+  const stays = async (what, act) => {
+    const asked = await calls(page, 'get_banners');
+    await page.evaluate(() => { window.__stood = []; });
+    await act();
+    await becomes(async () => (await calls(page, 'get_banners')) > asked, true);
+    await page.waitForTimeout(800);
+    assert.deepEqual([...new Set(await page.evaluate(() => window.__stood))], [true], `it stands all the time, ${what}`);
+  };
+  await stays('on History', () => tab(page, 'History').click());
+  await stays('back on Overview', () => tab(page, 'Overview').click());
+  await stays('while it is tried again', () => said.getByRole('button', { name: 'Try again' }).click());
+  await stays('in another game', () => page.keyboard.press('Control+2'));
+  await page.evaluate(() => { window.__late = 0; });
+  await tab(page, 'History').click();
+  await becomes(() => said.count(), 0);
+});
+
 check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {

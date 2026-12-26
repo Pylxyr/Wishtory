@@ -16,6 +16,8 @@ export interface Trouble { error: ApiError; outdated: boolean }
 export class Answers {
   #entries = $state.raw<ReadonlyMap<string, Entry>>(new Map());
   #era = $state(0);
+  /** Why the last answer of all did not come, or null when it did. */
+  #last = $state.raw<ApiError | null>(null);
   #asking = new Map<string, { era: number; done: Promise<void> }>();
 
   /** The answer, or null until it is there. Reading it asks for it once, however many places read the same key. */
@@ -34,6 +36,15 @@ export class Answers {
   trouble(mine: (key: string) => boolean): Trouble | null {
     const failed = [...this.#entries].filter(([key, entry]) => entry.error && entry.visit === session.visit && mine(key)).map(([, entry]) => entry);
     return failed.length ? { error: failed[0].error!, outdated: failed.some((entry) => entry.value !== undefined) } : null;
+  }
+
+  /**
+   * Why there is no answer under a key, on whichever page. That stands until there is one, also while it is asked for again.
+   * For one that was not asked for since things changed, what the last answer said stands meanwhile: it is likely to end the same.
+   */
+  missing(key: string): ApiError | null {
+    const entry = this.#entries.get(key);
+    return entry && (entry.error || entry.era === this.#era) ? entry.error : this.#last;
   }
 
   /**
@@ -67,6 +78,7 @@ export class Answers {
     try { value = await ask(); } catch (e) { error = asError(e); }
     if (this.#asking.get(key)?.era === era) this.#asking.delete(key);
     if (era !== this.#era) return; // changed meanwhile; whoever needs this has asked again
+    this.#last = error;
     const before = this.#entries.get(key)?.value;
     this.#entries = new Map(this.#entries).set(key, { value: error ? before : value, error, era, visit });
   }
