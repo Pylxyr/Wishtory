@@ -293,14 +293,11 @@ fn an_answer_goes_wherever_the_history_goes() {
     assert_eq!(other.answers(Game::Hk4e, UID).unwrap(), said);
     assert_eq!(state(&other, Pool::Character), state(&db, Pool::Character));
     // Where a pull from that time is saved, it is not believed.
-    let (_, third) = {
-        let folder = Folder::new("answer-third");
-        let third = folder.open();
-        save_file(&third, pulls("302", day("2025-05-01"), 1, &[]));
-        let text = uigf::export_backup(&db, &crate::catalog::Catalog::bundled()).unwrap();
-        uigf::import(&third, &BannerSet::bundled(), &text).unwrap();
-        (folder, third)
-    };
+    let third_folder = Folder::new("answer-third");
+    let third = third_folder.open();
+    save_file(&third, pulls("302", day("2025-05-01"), 1, &[]));
+    let text = uigf::export_backup(&db, &crate::catalog::Catalog::bundled()).unwrap();
+    uigf::import(&third, &BannerSet::bundled(), &text).unwrap();
     assert_eq!(third.answers(Game::Hk4e, UID).unwrap(), said[..1]);
 
     // A safety copy holds it too.
