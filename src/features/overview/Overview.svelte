@@ -40,6 +40,7 @@
   });
   /** The pools that have no room in the strip for who is on. One of them is enough, and none shows it. */
   const crowded = new SvelteSet<PoolKey>();
+  const roomIn = (pool: PoolKey) => (enough: boolean) => { if (enough) crowded.delete(pool); else crowded.add(pool); };
   const choose = (pool: PoolKey) => { prefs.poolOf[session.game] = pool; };
   /** Chooses a stage beside the chosen one. It leaves its place then, and focus with it goes to its tab. */
   async function bring(pool: PoolKey) {
@@ -81,7 +82,7 @@
   {#if tabs.length}
     <div class={['strip', { many: tabs.length > 4, faceless: crowded.size }]}>
       <Tabs label="Banners of {session.info.name}" {tabs} selected={tabs[chosen].id} onselect={choose} controls="pool-stage">
-        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} counted={it.counted} onroom={(enough) => (enough ? crowded.delete(it.id) : crowded.add(it.id))} />{/snippet}
+        {#snippet tab(it)}<PoolTab label={it.label} stage={it.stage} counted={it.counted} onroom={roomIn(it.id)} />{/snippet}
       </Tabs>
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
