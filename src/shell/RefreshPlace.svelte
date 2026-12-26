@@ -74,7 +74,7 @@
   .cross { display: none; }
   .reading:global([data-short]) .wide { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* In the smallest window: the number and a cross. */
-  @media (max-width: 899.98px) {
+  @media (max-width: 959.98px) {
     .wide, .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .cross { display: inline-flex; }
   }

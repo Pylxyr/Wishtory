@@ -95,7 +95,7 @@
   /* `@container page (width < 50rem)`, and `cqw` and `cqh`, measure this box without its padding. */
   .page { container: page / size; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-5); }
   .page:focus-visible { outline-offset: -2px; }
-  @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
+  @media (max-width: 959.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
   @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
   main.failed { position: relative; grid-template: none; height: 100%; padding: 0 var(--gutter); }
   .whole { display: inline-block; max-width: 100%; }

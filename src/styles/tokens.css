@@ -67,4 +67,4 @@
    is a window that was zoomed in. Pixels are right here: a rem in a media query is always 16 px, and so is a real one in
    every window less than 1920 wide. A page asks its own room instead: `@container page (width < 50rem)`. */
 @media (max-width: 1279.98px) { :root { --gutter: 1.5rem; } }
-@media (max-width: 899.98px) { :root { --gutter: 1rem; } }
+@media (max-width: 959.98px) { :root { --gutter: 1rem; } }

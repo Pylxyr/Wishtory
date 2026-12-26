@@ -192,6 +192,35 @@ for (const [width, height] of [[960, 1008], [1080, 1920], [1280, 720], [1440, 90
   await say({ ...reading('Character Event Wish', 60), cancelling: true });
 });
 
+for (const name of ['Belle', 'Account 1', 'No account yet', 'Main account', 'My Europe server']) check(`an account name of ordinary length takes one line, and Refresh stands beside it, at every width: ${name}`, {
+  mock: `window.__wishtoryMock = { list_accounts: async (_, real) => ${name === 'No account yet' ? '[]' : `(await real()).map((a) => ({ ...a, nickname: '${name}' }))`} };`
+}, async (page) => {
+  const running = (on) => page.evaluate(async (on) => {
+    const { refresh, session } = await import('/src/lib/state/index.ts');
+    refresh.state = on ? { phase: 'running', game: session.game, message: 'Reading Character Event Wish…', progress: { pool_label: 'Character Event Wish', pool_index: 0, pool_count: 4, pulls: 12345 }, cancelling: false } : { phase: 'idle' };
+    await new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); }); // the short names of the games come with the first frame of a new size
+  }, on);
+  const faults = [];
+  for (const [key, game] of [[1, 'Genshin'], [2, 'Star Rail'], [3, 'Zenless']]) {
+    await page.keyboard.press(`Control+${key}`);
+    await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel.includes(document.querySelector('h1').textContent) && !document.documentElement.dataset.move), true);
+    for (const width of [640, 800, 899, 900, 920, 959, 960, 1000]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const on of [false, true]) {
+        await running(on);
+        const at = await page.evaluate(() => {
+          const box = (e) => e.getBoundingClientRect(), name = document.querySelector('header .account .name'), words = document.createRange();
+          words.selectNodeContents(name);
+          const [button, arrow, lines] = [box(document.querySelector('header .place button')), box(document.querySelector('header .account > :last-child')), new Set([...words.getClientRects()].map((r) => Math.round(r.top)))];
+          return { name: name.textContent, lines: lines.size, beside: button.top < box(name).bottom && button.bottom > box(name).top && button.left > arrow.right, arrow: Math.round(arrow.left - box(words).right) };
+        });
+        if (at.name !== name || at.lines !== 1 || !at.beside || at.arrow > 12) faults.push(`${game}, ${width}${on ? ', a refresh runs' : ''}: ${JSON.stringify(at)}`);
+      }
+    }
+  }
+  assert.deepEqual(faults, []);
+});
+
 check('a refresh keeps the keyboard where it is, and a second click of a double click does not cancel it', { query: '?slow=1' }, async (page) => {
   const focus = () => page.evaluate(() => document.activeElement.innerText.replace(/\s+/g, ' ').trim());
   await page.getByRole('button', { name: 'Refresh', exact: true }).focus();
