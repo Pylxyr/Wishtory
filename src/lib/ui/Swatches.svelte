@@ -12,6 +12,8 @@
   }
   let { label, options, value = $bindable(), onchange }: Props = $props();
   const name = $props.id();
+  /** Every name in every tile, unseen: so all are as wide as the longest one, and stand in even columns. */
+  const names = $derived(options.map((option) => option.label).join('\n'));
 
   const surface = (looks: readonly { bg: string }[]) => looks.length === 1 ? looks[0].bg
     : `linear-gradient(to right, ${looks.map(({ bg }, i) => `${bg} ${(i * 100) / looks.length}% ${((i + 1) * 100) / looks.length}%`).join(', ')})`;
@@ -27,7 +29,7 @@
           {#each option.looks as look, i (i)}<span class="band"><span class="accent" style:background={look.accent}></span></span>{/each}
           <span class="tick"><Icon name="check" size={0.75} /></span>
         </span>
-        <span class="name">{option.label}</span>
+        <span class="name" data-names={names}>{option.label}</span>
       </label>
     {/each}
   </div>
@@ -38,8 +40,10 @@
   .options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   label {
     display: grid; justify-items: center; align-content: start; gap: var(--space-1); min-width: 6rem; padding: var(--space-1); border-radius: var(--radius-control);
-    color: var(--muted); font-size: var(--size-small); line-height: 1.25; white-space: nowrap; cursor: pointer; user-select: none; /* a name takes one line, and the tile its width */
+    color: var(--muted); font-size: var(--size-small); line-height: 1.25; white-space: nowrap; cursor: pointer; user-select: none; /* a name takes one line */
   }
+  .name { text-align: center; }
+  .name::after { content: attr(data-names); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; white-space: pre; } /* as heavy as the chosen one, so that choosing widens nothing */
   label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 0; }
   label:has(:checked) { color: var(--text); font-weight: 600; }
   .picture { --edge: var(--control); --cut: var(--cut-control); display: flex; width: 100%; height: 3.25rem; border-radius: var(--radius-control); transition: transform var(--quick) var(--ease-out); }

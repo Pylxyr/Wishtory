@@ -689,6 +689,20 @@ check('a theme is chosen by seeing it: each swatch has its base and accent, and 
   assert.ok(await differs(page, [on, off]) > 0.04, 'the chosen swatch is marked');
 });
 
+for (const width of [640, 960, 1440]) check(`the swatches of the themes stand in even columns, and choosing one moves none, ${width} wide`, { query: '?gallery', width }, async (page) => {
+  const group = page.getByRole('radiogroup', { name: 'Theme' }), names = ['Follow the game', 'Astral', 'Teyvat'];
+  const tiles = () => group.locator('label').evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return { x: Math.round(r.x * 10) / 10, y: Math.round(r.y), width: Math.round(r.width * 10) / 10, cut: e.scrollWidth > e.clientWidth }; }));
+  await group.getByRole('radio').first().waitFor({ state: 'attached' });
+  const first = await tiles(), row = first.filter((t) => t.y === first[0].y).map((t) => t.x);
+  assert.ok(row.length > 2 && row.length < first.length, `several rows: ${row.length} of ${first.length}`);
+  assert.deepEqual([...new Set(first.map((t) => t.width))].length, 1, 'all are equally wide');
+  assert.deepEqual(first.filter((t) => t.cut || !row.includes(t.x)), [], 'each stands under one of the first row, with its whole name');
+  for (const name of names.reverse()) {
+    await group.getByRole('radio', { name }).check({ force: true });
+    assert.deepEqual(await tiles(), first, name);
+  }
+});
+
 check('tabs work with the keyboard', {}, async (page) => {
   await tab(page, 'Overview').focus();
   await page.keyboard.press('ArrowRight');
