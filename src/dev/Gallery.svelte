@@ -10,7 +10,7 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
+    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SelectField, SidePanel, Skeleton,
     Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
@@ -85,6 +85,7 @@
       <TextField label="Search" type="search" bind:value={search} />
       <TextField label="Passphrase" type="password" hint="At least 12 characters." bind:value={passphrase} />
       <NumberField label="Copies" max={7} bind:value={copies} />
+      <SelectField label="Sort by" options={[{ value: 'new', label: 'Newest first' }, { value: 'old', label: 'Oldest first' }]} value="new" />
     </div>
     <div class="stack">
       <p class="muted">With <PullsSaved hideLabel /> pulls saved, <b>91% chance</b></p>

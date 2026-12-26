@@ -25,6 +25,7 @@ export { default as Ranked } from './Ranked.svelte';
 export { default as SelectField } from './SelectField.svelte';
 export { default as SidePanel } from './SidePanel.svelte';
 export { default as Skeleton } from './Skeleton.svelte';
+export { default as Swatches } from './Swatches.svelte';
 export { default as Switch } from './Switch.svelte';
 export { default as Tabs } from './Tabs.svelte';
 export { default as TextField } from './TextField.svelte';

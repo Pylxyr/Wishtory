@@ -85,15 +85,20 @@ const shifted = async (page, but = []) => {
 };
 /** What a change of game may move: see `noteShifts`. */
 const OF_ANOTHER_GAME = ['stage', 'words', 'mark'];
-/** How often the stage was painted in a new way since the last time it was asked. A page that is built is painted once. */
-const repainted = (page) => page.evaluate(() => window.__painted.splice(0, window.__painted.length - 1).length);
+/** Each new way the stage was painted since the last time it was asked. A page that is built is painted in one way. */
+const repainted = (page) => page.evaluate(() => {
+  const ways = window.__painted.slice(1);
+  window.__painted.splice(0, window.__painted.length - 1); // the last one is what stands now
+  return ways;
+});
 
 for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`nothing jumps at the start or at a change of game, ${width} wide, even with fonts that take their time`, { width, height, mock: noteShifts }, async (page) => {
   await page.route(/\.woff2/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
   await page.reload();
   await page.locator('#page h2').first().waitFor();
   assert.deepEqual(await shifted(page, OF_ANOTHER_GAME), [], 'at the start');
-  assert.equal(await repainted(page), 1, 'the stage at the start');
+  const first = await repainted(page);
+  assert.equal(first.length, 1, `the stage at the start: ${first.join(' | ')}`);
   // What does not change from game to game stands exactly where it stood: the rail, the tabs, the button and where the account begins.
   const places = () => page.evaluate(() => [...document.querySelectorAll('header [role=tab], header .primary, .rail button')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })
     .concat(Math.round(document.querySelector('header .account').getBoundingClientRect().left)));
@@ -103,7 +108,8 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`not
     await becomes(() => heading(page).textContent(), width < 1104 ? name.replace(/^Honkai: | Impact| Zone Zero/g, '') : name);
     await page.locator('#page h2').first().waitFor();
     assert.deepEqual(await shifted(page, OF_ANOTHER_GAME), [], key);
-    assert.equal(await repainted(page), 1, `the stage, ${key}`);
+    const seen = await repainted(page);
+    assert.equal(seen.length, 1, `the stage, ${key}: ${seen.join(' | ')}`);
     assert.deepEqual(await places(), before, `everything stays at its place, ${key}`);
   }
 });
@@ -551,10 +557,48 @@ check('a switch and the buttons of a message stand at the edge of their box', { 
 });
 
 check('the arrow of a select field stands inside its box, in the middle of its height', { query: '?gallery' }, async (page) => {
-  await page.getByLabel('Theme').waitFor();
-  const [box, sign] = await page.getByLabel('Theme').evaluate((e) => [e, e.parentElement.querySelector('svg')].map((x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, height: r.height }; }));
+  await page.getByLabel('Sort by').waitFor();
+  const [box, sign] = await page.getByLabel('Sort by').evaluate((e) => [e, e.parentElement.querySelector('svg')].map((x) => { const r = x.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, right: r.right, height: r.height }; }));
   assert.ok(sign.top > box.top && sign.bottom < box.bottom && sign.right < box.right, JSON.stringify({ box, sign }));
   assert.ok(Math.abs((sign.top + sign.bottom) - (box.top + box.bottom)) <= 2, 'in the middle of its height');
+});
+
+check('a theme is chosen by seeing it: each swatch has its base and accent, and the arrows choose', { query: '?gallery' }, async (page) => {
+  const group = page.getByRole('radiogroup', { name: 'Theme' }), radios = group.getByRole('radio');
+  await radios.first().waitFor({ state: 'attached' });
+  const names = await radios.evaluateAll((all) => all.map((e) => e.closest('label').textContent.trim()));
+  assert.deepEqual([names.length, names[0]], [11, 'Follow the game']);
+  assert.equal(await radios.first().isChecked(), true);
+  // What each one shows are the colours it gives, in the brightness that is on.
+  const wrong = () => page.evaluate(async () => {
+    const [{ palette, THEMES, FOLLOW_GAME }, { theme }] = await Promise.all([import('/src/lib/domain/themes.ts'), import('/src/lib/state/index.ts')]);
+    const as = (colour) => { const e = Object.assign(document.createElement('i'), { style: `color: ${colour}` }); document.body.append(e); const rgb = getComputedStyle(e).color; e.remove(); return rgb; };
+    return [{ id: FOLLOW_GAME, games: ['genshin', 'star_rail', 'zenless'] }, ...THEMES.map((t) => ({ id: t.id, games: ['genshin'] }))].flatMap(({ id, games }) => {
+      const picture = document.querySelector(`input[value="${id}"]`).closest('label').querySelector('.picture');
+      const want = games.map((game) => palette(id, theme.dark, game)), surface = getComputedStyle(picture, '::before').backgroundImage + getComputedStyle(picture, '::before').backgroundColor;
+      const accents = [...picture.querySelectorAll('.accent')].map((e) => getComputedStyle(e).backgroundColor);
+      return want.every((c) => surface.includes(as(c.bg))) && accents.join() === want.map((c) => as(c.accent)).join() ? [] : [id];
+    });
+  });
+  for (const mode of ['Dark', 'Light']) {
+    await page.getByRole('radio', { name: mode }).check({ force: true });
+    await becomes(async () => (await wrong()).join(), '');
+  }
+  const accent = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'));
+  const before = await accent();
+  await radios.first().focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await group.getByRole('radio', { name: 'Teyvat' }).isChecked(), true);
+  await page.keyboard.press('ArrowRight');
+  await becomes(async () => (await accent()) !== before, true);
+  // In a contrast theme the pictures keep their colours, and the chosen one is still told from the others.
+  await page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' });
+  await page.evaluate(() => document.activeElement.blur());
+  const chosen = group.locator('label:has(:checked) .picture'), look = () => chosen.screenshot();
+  const on = await look();
+  await group.getByRole('radio', { name: 'Teyvat' }).check({ force: true });
+  const off = await group.locator('label', { hasText: 'Astral' }).locator('.picture').screenshot();
+  assert.ok(await differs(page, [on, off]) > 0.04, 'the chosen swatch is marked');
 });
 
 check('tabs work with the keyboard', {}, async (page) => {
@@ -1579,7 +1623,7 @@ check('theme, brightness and animations change at once and are kept', { store: {
   await becomes(() => page.evaluate(() => document.documentElement.dataset.mode), 'light');
   assert.notEqual(await background(), dark);
   const light = await background();
-  await page.getByLabel('Theme').selectOption('ocean');
+  await page.getByRole('radio', { name: 'Ocean' }).check({ force: true });
   assert.notEqual(await background(), light);
   await page.getByRole('switch', { name: 'Show animations' }).press('Space');
   await becomes(() => page.evaluate(() => document.documentElement.dataset.motion), 'off');
