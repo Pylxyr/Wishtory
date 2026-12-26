@@ -1893,6 +1893,10 @@ check('everything that opens closes again halfway with a click, and turns round 
 
 check('a list comes out of its button for the pointer, is simply there for a key, only fades with less motion, and does neither with animations off', { prefs: { motion: true } }, async (page) => {
   const button = page.getByRole('button', { name: 'Lumine' });
+  // Slowed down, or on a busy PC the movement is over before it is looked at. How long it is meant to take stays the same.
+  const speed = await page.context().newCDPSession(page);
+  await speed.send('Animation.enable');
+  await speed.send('Animation.setPlaybackRate', { playbackRate: 0.01 });
   /** What of the list is on its way, and how long that takes at most. */
   const moves = async (open) => {
     await open();
