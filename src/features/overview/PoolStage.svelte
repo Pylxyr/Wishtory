@@ -13,14 +13,18 @@
     told: boolean;
   } & ({
     /** Set for a stage next to the chosen one: its pool's name, and what choosing it does. */
-    aside: { title: string; choose: () => void }; instead?: undefined;
+    aside: { title: string; choose: () => void }; instead?: undefined; scrolls?: undefined;
   } | {
     /** Stands in the place of the dial. */
     instead?: Snippet; aside?: undefined;
+    /** The page is higher than the window. */
+    scrolls: boolean;
   });
-  let { stage, counted, told, aside, instead }: Props = $props();
+  let { stage, counted, told, aside, instead, scrolls }: Props = $props();
   const pity = $derived(counted.kind === 'known' ? counted.pity : null);
   const crowd = $derived(stage.featured.length > 2);
+  /** How far one is, or how to begin, comes before who is on. Where all of it is in sight the dial keeps the place it has in every pool. */
+  const first = $derived(instead || (crowd && scrolls && counted.kind !== 'none'));
 </script>
 
 {#snippet title()}<h2><button type="button" onclick={aside?.choose}><span>{aside?.title}</span></button></h2>{/snippet}
@@ -32,7 +36,7 @@
 
 <!-- A stage that stands aside is read from its name on. -->
 <div class={['stage', { aside, instead, alone: !instead && counted.kind === 'none' }]}>
-  <div class={['shape', { roomy: crowd || instead }]}>
+  <div class={['shape', { roomy: crowd || instead, first }]}>
     <div class="inside">
       {#if aside}{@render numbers()}{/if}
       <Figures {stage} {told} last={pity?.recent_fives[0] ?? null} level={aside ? 3 : 2} />
@@ -68,10 +72,9 @@
     .inside { grid-template: var(--rest) auto / minmax(0, 1fr); row-gap: var(--space-4); --dial: min(max(36cqh, 8.5rem), 42cqw, 28rem); }
     .instead .inside { row-gap: var(--space-6); }
   }
-  /* Where the page scrolls, how far one is or how to begin comes before who is on. */
   @container page (width < 46rem) {
-    .stage:not(.aside, .alone) .roomy .inside { grid-template-rows: auto var(--rest); }
-    .stage:not(.aside, .alone) .roomy .inside > :global(:last-child) { order: -1; }
+    .first .inside { grid-template-rows: auto var(--rest); }
+    .first .inside > :global(:last-child) { order: -1; }
   }
   .named { display: grid; place-content: center; }
   h2 { position: static; margin: 0 calc(-1 * var(--space-3)); } /* its words, not its room, stand in line with the others */

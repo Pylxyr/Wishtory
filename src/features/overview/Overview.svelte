@@ -53,6 +53,10 @@
   /** The room of the stages, in rem. Where it is much higher than wide they stand under each other. */
   let room = $state.raw(roomBefore);
   const upright = $derived(isUpright(room));
+  /** How high the stages are, in rem. In a narrow window that can be more than their room and the edge of the page under it, `--space-5`.
+   * Then the page scrolls. */
+  let high = $state.raw(0);
+  const scrolls = $derived(high > room.height + 1.5);
   const row = $derived(told && stages.length ? (upright ? below : beside)(casts, chosen, room) : []);
   /** What a stage takes of that room, next to the others. */
   const share = (i: number, aside = false) => (upright ? heightOf : roomOf)(casts[i], { ...room, aside });
@@ -87,10 +91,10 @@
     </div>
     <!-- The room there is, which the stages do not change by being higher than it. -->
     <div class="room" {@attach sized((width, height) => { room = roomBefore = { width, height }; })}>
-      <div class={['stages', { upright }]} bind:this={floor}>
+      <div class={['stages', { upright }]} bind:this={floor} {@attach sized((_, height) => { high = height; })}>
         <!-- Always the same stage, so that its pictures change into the next ones and the dial runs on from where it is. -->
         <div class="chosen" id="pool-stage" role="tabpanel" aria-labelledby="pool-stage-tab-{tabs[chosen].id}" style:--room={share(chosen)}>
-          <PoolStage stage={tabs[chosen].stage} counted={tabs[chosen].counted} {told} instead={fresh ? begin : undefined} />
+          <PoolStage stage={tabs[chosen].stage} counted={tabs[chosen].counted} {told} {scrolls} instead={fresh ? begin : undefined} />
         </div>
         {#each row.slice(1) as i (tabs[i].id)}
           <section aria-label={tabs[i].label} style:--room={share(i, true)} style:max-width={upright ? null : `${room.height * 1.15}rem`}>
