@@ -1,17 +1,25 @@
 import { tick } from 'svelte';
+import { LEAVES } from './opens';
 
 /**
  * Whether the last thing somebody did was with a key. Focus that is moved after a click shows no ring, so nobody knows where
  * it went: it must not land on something the next key would press or keep waiting.
  */
-let byKey = true, keyAt = -Infinity;
-/** The root says it too, for what the style sheets move: `:root.by-key`. */
-const said = (key: boolean) => { byKey = key; globalThis.document?.documentElement.classList.toggle('by-key', key); };
-globalThis.addEventListener?.('keydown', () => { keyAt = performance.now(); said(true); }, true);
-globalThis.addEventListener?.('pointerdown', () => said(false), true);
+let byKey = true, keyAt = -Infinity, forgets: ReturnType<typeof setTimeout>;
+/** What happens within this time is the answer to a key. What comes later is news. */
+const ANSWER_MS = 1000;
+const answered = (key: boolean) => globalThis.document?.documentElement.classList.toggle('by-key', key);
+globalThis.addEventListener?.('keydown', () => {
+  byKey = true;
+  keyAt = performance.now();
+  clearTimeout(forgets);
+  answered(true);
+  forgets = setTimeout(answered, ANSWER_MS, false);
+}, true);
+globalThis.addEventListener?.('pointerdown', () => { byKey = false; answered(false); }, true);
 export const lastByKey = (): boolean => byKey;
-/** Whether what happens now is the answer to a key. It is there at once then: nothing moves or fades. What comes a second later is news. */
-export const answersKey = (): boolean => byKey && performance.now() - keyAt < 1000;
+/** Whether what happens now is the answer to a key. It is there at once then: nothing moves or fades. The style sheets ask `:root.by-key`. */
+export const answersKey = (): boolean => byKey && performance.now() - keyAt < ANSWER_MS;
 
 /** The field somebody was in last, of each dialog that is open. */
 export const fieldOf = new WeakMap<HTMLDialogElement, HTMLElement>();
@@ -43,15 +51,23 @@ export function handOn(node: HTMLElement): () => Promise<void> {
   const left = () => queueMicrotask(() => { if (node.isConnected) inside = node.contains(document.activeElement); });
   node.addEventListener('focusin', came);
   node.addEventListener('focusout', left);
-  return async () => {
+  const on = async () => {
     if (!inside) return;
+    inside = false;
     await tick(); // the next message may only be drawn now
-    if (document.activeElement && document.activeElement !== document.body) return;
-    const next = byKey && [near, place].map((e) => e?.querySelector<HTMLElement>('[data-message]')).find((e) => e?.checkVisibility());
+    const now = document.activeElement; // still in this one, as long as it can be seen
+    if (now && now !== document.body && !node.contains(now)) return;
+    const next = byKey && [near, place].map((e) => e?.querySelector<HTMLElement>('[data-message]:not([inert])')).find((e) => e?.checkVisibility());
     if (next) return next.focus({ preventScroll: true });
     if (!dialog?.open) return focusPage();
     const field = fieldOf.get(dialog);
     field?.focus();
     if (!field?.matches(':focus-visible')) dialog.focus({ preventScroll: true });
+  };
+  const leaves = ({ target }: Event) => { if (target instanceof Node && target.contains(node)) void on(); }; // or the list it stands in
+  document.addEventListener(LEAVES, leaves, true);
+  return () => {
+    document.removeEventListener(LEAVES, leaves, true);
+    return on();
   };
 }

@@ -29,6 +29,7 @@
   import { createAttachmentKey } from 'svelte/attachments';
   import { session } from '../state/session.svelte';
   import Icon from './Icon.svelte';
+  import { opens, shut } from './opens';
   import { place } from './place';
 
   interface Props {
@@ -62,9 +63,9 @@
   async function show(first: 'chosen' | 'last') {
     open = true;
     await tick();
-    if (!menu) return;
-    menu.showPopover(); // into the top layer, so no scrolling box can cut it off
+    if (!menu || !open) return;
     place(menu, opener, 'below-end');
+    if (!menu.matches(':popover-open')) menu.showPopover(); // into the top layer, so no scrolling box can cut it off
     const list = rows();
     (first === 'last' ? list.at(-1) : list.find((r) => r.ariaChecked === 'true') ?? list[0])?.focus();
   }
@@ -72,6 +73,7 @@
   function close(returnFocus = true) {
     if (!open) return;
     open = false;
+    if (menu) shut(menu);
     if (returnFocus) opener.focus({ preventScroll: true });
   }
   // It belongs to the page it was opened on, and to the place its button had then. Another box may scroll meanwhile.
@@ -104,7 +106,7 @@
 
 {@render trigger(triggerProps)}
 {#if open}
-  <div class="menu" {id} role="menu" tabindex="-1" aria-label={label} popover="manual" bind:this={menu} {onkeydown}>
+  <div class="menu opens" {id} role="menu" tabindex="-1" aria-label={label} popover="manual" bind:this={menu} {onkeydown} transition:opens>
     {#each items as item, i (i)}
       {#if item.separate}<hr />{/if}
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
@@ -122,10 +124,8 @@
   .menu {
     position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 13.75rem; max-width: min(21.25rem, calc(100vw - 1rem)); max-height: calc(100vh - 1rem);
     overflow: auto; border: var(--stroke) solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
-    box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
+    box-shadow: var(--float);
   }
-  @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
-  .menu:has(:focus-visible) { animation: none; } /* opened by a key, it is simply there */
   button {
     display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-control) - var(--space-1)); text-align: left;

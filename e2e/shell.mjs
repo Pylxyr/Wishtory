@@ -1404,6 +1404,7 @@ check('one message stands above the page, the most urgent one, and the others wa
   const others = page.locator('#more-messages');
   assert.deepEqual(await others.getByRole('group').locator('b').allInnerTexts(), ['Genshin could not be refreshed: the sign-in has ended', '120 doubled pulls from a Paimon.moe file were removed']);
   assert.equal(await pageTop(page), before, 'the page stays where it is');
+  await others.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
   const [over, under] = [await others.boundingBox(), await first.boundingBox()];
   assert.ok(Math.abs(over.x - under.x) < 1 && Math.abs(over.width - under.width) < 1 && over.y >= under.y + under.height, 'below the first and as wide');
   const rows = await page.locator('main [data-message]').evaluateAll((all) => all.map((row) => {
@@ -1649,15 +1650,92 @@ check('theme, brightness and animations change at once and are kept', { store: {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.motion), 'off');
 });
 
-check('a list opened by a key is simply there, one opened by the pointer comes from its button', { store: {}, prefs: { motion: true } }, async (page) => {
-  const moves = (selector) => page.locator(selector).evaluate((e) => getComputedStyle(e).animationName);
+/** Everything that opens: what it is, where to click to open and to close it, and what says that it is closed. */
+const OPENERS = {
+  'a menu': { what: '[role=menu]', open: '#menu-button', close: '#menu-button', shut: '#menu-button[aria-expanded=false]' },
+  'the other messages': { what: '#more-messages', open: '.strips [popovertarget]', close: '.strips [popovertarget]', shut: '.strips [popovertarget][aria-expanded=false]' },
+  '"Why?"': { what: '.answer', open: '.ask', close: '.ask', shut: '.ask[aria-expanded=false]' },
+  'a dialog': { what: 'dialog', open: '#dialog-button', close: [20, 500], shut: 'body:not(:has(dialog[open]))' },
+  'the side panel': { what: 'aside', open: '#details-button', close: '#details-button', shut: '#details-button[aria-expanded=false]' },
+  'a tooltip': { what: '[role=tooltip]', over: '#page .icon-button', close: '#page .icon-button', shut: 'body' },
+  'a message': { what: '.toasts [data-message]', open: '#note-button', close: '.toasts [data-message] [aria-label="Close this message"]', shut: 'body' }
+};
+check('everything that opens closes again halfway with a click, and turns round from where it is', {
+  query: '?gallery&upgraded=120', width: 1280, height: 900,
+  mock: () => { window.__wishtoryMock = { refresh_from_game: ({ onEvent }) => onEvent.onmessage({ kind: 'failed', error: { code: 'auth_expired', message: 'x' } }) }; }
+}, async (page) => {
+  await page.keyboard.press('Control+r');
+  await page.getByRole('button', { name: '1 more message' }).waitFor();
+  await page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813'));
+  await page.getByRole('tab', { name: /Weapon Event Wish.*Not known yet/ }).click();
+  await page.locator('.ask').first().waitFor();
+  // So slow that a step on its way can be looked at. What counts here is where a movement is, and not when.
+  await page.addStyleTag({ content: ':root { --instant: 30s !important; --quick: 30s !important; --calm: 30s !important; }' });
+  /** Points at the middle of something, as a person does: nothing waits here until it stands still. */
+  const point = async (where) => {
+    if (Array.isArray(where)) return where;
+    await page.locator(where).first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    return page.locator(where).first().evaluate((e) => { const { x, y, width, height } = e.getBoundingClientRect(); return [x + width / 2, y + height / 2]; });
+  };
+  const click = async (where) => page.mouse.click(...await point(where));
+  /** How far it is: every number of its looks, from what is seen of it to where it is cut. */
+  const seen = (what) => page.evaluate((what) => {
+    const e = document.querySelector(what);
+    if (!e?.checkVisibility()) return null;
+    const { opacity, scale, translate, clipPath } = getComputedStyle(e), numbers = (words) => (words.match(/-?[\d.]+/g) ?? []).map(Number);
+    return { opacity: Number(opacity), scale: numbers(scale)[0] ?? 1, translate: numbers(translate), clip: numbers(clipPath) };
+  }, what);
+  const near = (a, b, what) => {
+    assert.ok(a && b, `${what}: it is not there to be seen: ${JSON.stringify([a, b])}`);
+    assert.ok(Math.abs(a.opacity - b.opacity) < 0.15 && Math.abs(a.scale - b.scale) < 0.01, `${what}: ${JSON.stringify([a, b])}`);
+    for (const key of ['translate', 'clip']) for (const [i, one] of a[key].entries()) assert.ok(Math.abs(one - (b[key][i] ?? 0)) < 0.35 * Math.max(8, ...a[key].map(Math.abs)), `${what}: ${JSON.stringify([a, b])}`);
+  };
+  for (const [name, { what, open, over, close, shut }] of Object.entries(OPENERS)) {
+    if (over) { await page.mouse.move(...await point(over)); await page.locator(what).waitFor({ state: 'attached' }); } else await click(open);
+    await page.waitForFunction((what) => { const e = document.querySelector(what); return e?.checkVisibility() && Number(getComputedStyle(e).opacity) > 0.3; }, what).catch(() => assert.fail(`${name}: it does not open`));
+    const before = await seen(what);
+    assert.ok(before.opacity < 0.97, `${name}: it is on its way: ${JSON.stringify(before)}`);
+    await click(close);
+    near(before, await seen(what), `${name}, closed halfway`);
+    // Closed for everybody long before it is out of sight.
+    await becomes(async () => (await page.locator(shut).count()) > 0, true);
+    await becomes(() => page.getByRole('menu').or(page.getByRole('alertdialog')).or(page.getByRole('complementary')).or(page.getByRole('tooltip')).or(page.locator('.toasts [data-message]:not([inert])')).count(), 0);
+    assert.equal(await page.evaluate((what) => { const { x, y, width, height } = document.querySelector(what).getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2)?.closest(what) ?? null; }, what), null, `${name}: the next click goes through it`);
+    if (open && name !== 'a message') { // and it can be opened again on its way out
+      await page.waitForTimeout(400);
+      const leaving = await seen(what);
+      assert.ok(leaving && leaving.opacity < before.opacity, `${name}: it is leaving, and still seen: ${JSON.stringify([before, leaving])}`);
+      await click(open);
+      near(leaving, await seen(what), `${name}, opened again`);
+      await click(close);
+    }
+    await page.waitForFunction((what) => { // nobody waits half a minute for it to have left
+      for (const one of document.getAnimations()) if (one.effect.target?.closest('.opens')) one.finish();
+      return !document.querySelector(what)?.checkVisibility();
+    }, what).catch(() => assert.fail(`${name}: it never leaves`));
+  }
+});
+
+check('a list comes out of its button for the pointer, is simply there for a key, only fades with less motion, and does neither with animations off', { prefs: { motion: true } }, async (page) => {
   const button = page.getByRole('button', { name: 'Lumine' });
-  await button.click();
-  assert.match(await moves('[role=menu]'), /open/);
-  await page.keyboard.press('Escape');
-  await button.focus();
-  await page.keyboard.press('ArrowDown');
-  assert.equal(await moves('[role=menu]'), 'none');
+  /** What of the list is on its way, and how long that takes at most. */
+  const moves = async (open) => {
+    await open();
+    await page.getByRole('menu').waitFor();
+    const now = await page.getByRole('menu').evaluate((e) => e.getAnimations().filter((a) => a.playState === 'running').map((a) => [a.transitionProperty, a.effect.getTiming().duration]));
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('menu').count(), 0);
+    return Object.fromEntries(now.filter(([what]) => what !== 'display' && what !== 'overlay'));
+  };
+  const click = () => button.evaluate((e) => { e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); e.click(); });
+  assert.deepEqual(await moves(click), { opacity: 150, scale: 150 });
+  assert.deepEqual(await moves(async () => { await button.focus(); await page.keyboard.press('ArrowDown'); }), {});
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.motion), 'less');
+  assert.deepEqual(await moves(click), { opacity: 150 });
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).prefs.motion = false; });
+  await becomes(() => page.evaluate(() => document.documentElement.dataset.motion), 'off');
+  assert.deepEqual(await moves(click), {});
 });
 
 check('with animations off nothing moves, not even the shade behind a dialog', { prefs: { motion: false } }, async (page) => {

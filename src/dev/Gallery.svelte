@@ -73,7 +73,7 @@
     </div>
     <div class="row">
       <Button small onclick={() => toasts.ok('Nickname saved.')}>Show a success</Button>
-      <Button small onclick={() => toasts.info('A game catalog update is waiting for your review in Settings.')}>Show a note</Button>
+      <Button small id="note-button" onclick={() => toasts.info('A game catalog update is waiting for your review in Settings.')}>Show a note</Button>
       <Button small onclick={() => toasts.error({ code: 'file', message: 'The file could not be read. Check that it is still there, then choose it again.' })}>Show an error</Button>
     </div>
   </Panel>
@@ -122,7 +122,7 @@
   </Panel>
 
   <Panel title="Names and values" class="whole">
-    {#snippet actions()}<Button small onclick={() => { side = !side; }}>Show details</Button>{/snippet}
+    {#snippet actions()}<Button small id="details-button" aria-expanded={side} onclick={() => { side = !side; }}>Show details</Button>{/snippet}
     <div style:height="17.5rem">
       <SidePanel open={side} title="Raiden Shogun" onclose={() => { side = false; }}>
         {#snippet beside()}{@render facts()}{/snippet}

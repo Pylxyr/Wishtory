@@ -3,6 +3,7 @@
   import { toasts } from '../state/toasts.svelte';
   import { fieldOf, giveBack } from './hand-on';
   import IconButton from './IconButton.svelte';
+  import { opens } from './opens';
   import ToastList from './ToastList.svelte';
 
   interface Props {
@@ -71,7 +72,16 @@
     return chosen || first;
   }
 
-  /** The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. */
+  let dialog = $state<HTMLDialogElement>();
+  $effect(() => {
+    if (!open || !dialog) return;
+    const node = dialog;
+    return untrack(() => modal(node));
+  });
+  /**
+   * The browser keeps focus inside a modal dialog and hands it back on closing; it only has to be closed properly. That is done as
+   * soon as `open` is false: the page behind can be used while the dialog is still on its way out.
+   */
   function modal(node: HTMLDialogElement) {
     const before = document.activeElement;
     typed = false;
@@ -97,10 +107,10 @@
   onDestroy(told);
   /**
    * The browser closed it by itself, as it does on a second Escape even when the first was refused. This arrives late:
-   * one from a dialog that is already gone must not close the one opened since.
+   * it can also be about a time it was closed here, and must not close it when it was opened again since.
    */
   function closedByBrowser(node: HTMLDialogElement) {
-    if (!node.isConnected) return;
+    if (!open || node.open || !node.isConnected) return;
     if (locked) node.showModal(); else close();
   }
   /** A click outside closes, but not when the press began inside (selecting text), nor when it would lose something typed. */
@@ -109,7 +119,7 @@
 
 {#if open}
   <!-- A click outside lands on the dialog itself, whose content fills it completely (WebKitGTK has no `closedby`). -->
-  <dialog class="cut" tabindex="-1" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" {@attach modal} onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
+  <dialog class="cut opens rises" tabindex="-1" role={confirm ? 'alertdialog' : undefined} aria-labelledby={id} aria-describedby={confirm ? `${id}-body` : undefined} style:width="{width}rem" bind:this={dialog} transition:opens onclose={(e) => closedByBrowser(e.currentTarget)} oninput={() => { typed = true; }}
     oncancel={(e) => { e.preventDefault(); if (!locked) close(); }}
     onpointerdown={(e) => { pressedOutside = e.target === e.currentTarget && !typed; }}
     onclick={(e) => { if (pressedOutside && e.target === e.currentTarget && !locked) close(); }}>
@@ -128,12 +138,8 @@
 <style>
   dialog {
     max-width: calc(100vw - 2 * var(--space-4)); max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius);
-    --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-panel); position: fixed; background: none; color: var(--text); box-shadow: var(--float); animation: rise var(--calm) var(--ease-out);
+    --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-panel); position: fixed; background: none; color: var(--text); box-shadow: var(--float);
   }
-  /* An older WebKitGTK hands no tokens to `::backdrop`, so the shade is written here as well. */
-  dialog::backdrop { background: var(--shade, rgb(0 0 0 / 0.6)); animation: dim var(--calm) var(--ease-out); }
-  @keyframes rise { from { opacity: 0; transform: translateY(0.5rem); } }
-  @keyframes dim { from { opacity: 0; } }
   /* Title, messages and buttons stay in view; a long text scrolls between them. */
   .content { --edge: var(--space-5); display: flex; flex-direction: column; max-height: calc(100vh - 2 * var(--space-4)); }
   h2 { font-size: var(--size-h3); padding: var(--edge) calc(var(--edge) + var(--control-height)) var(--space-3) var(--edge); }

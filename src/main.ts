@@ -4,6 +4,7 @@ import './styles/games.css';
 import './styles/base.css';
 import './styles/fields.css';
 import './styles/transitions.css';
+import './styles/opens.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { fontsReady } from './shell/fonts';

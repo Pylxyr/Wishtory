@@ -6,6 +6,7 @@
   import { handOn } from './hand-on';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
+  import { opens } from './opens';
 
   let { list }: { list: readonly Toast[] } = $props();
   const calm = $derived(list.filter((t) => t.kind !== 'error'));
@@ -26,7 +27,7 @@
   {#each [{ some: calm, live: 'polite' }, { some: errors, live: 'assertive' }] as const as box (box.live)}
     <div class="box" aria-live={box.live}>
       {#each box.some as toast (toast.id)}
-        <div class={['toast', 'cut', toast.kind]} role="group" aria-labelledby="toast-{toast.id}" tabindex="-1" data-message {@attach handOn}>
+        <div class={['toast', 'cut', 'opens', 'rises', toast.kind]} role="group" aria-labelledby="toast-{toast.id}" tabindex="-1" data-message {@attach handOn} transition:opens>
           <span class="mark"><Icon name={toast.kind === 'ok' ? 'check' : toast.kind === 'error' ? 'warning' : 'info'} /></span>
           <span class="text" id="toast-{toast.id}">{toast.text}</span>
           {#if toast.problem}<IconButton icon="copy" label="Copy error details" onclick={() => copyErrorDetails(toast.problem)} />{/if}
@@ -45,9 +46,8 @@
     --line-room: calc((var(--control-height-small) - 1lh) / 2);
     display: flex; align-items: start; gap: var(--space-3); min-height: 3rem; padding: calc((3rem - var(--control-height-small)) / 2) var(--space-2) calc((3rem - var(--control-height-small)) / 2) var(--space-4); pointer-events: auto;
     --surface: var(--panel-2); --edge: var(--line); --cut: var(--cut-control); border-radius: var(--radius-control); box-shadow: var(--shadow, none);
-    animation: arrive var(--calm) var(--ease-out);
+    --from-x: 100%; --from-y: 100%; /* the corner it comes out of */
   }
-  @keyframes arrive { from { opacity: 0; transform: translateY(0.5rem); } }
   .mark { display: inline-flex; align-items: center; height: 1lh; margin-top: var(--line-room); color: var(--accent); }
   .ok .mark { color: var(--ok); }
   .error { --edge: var(--err); }
