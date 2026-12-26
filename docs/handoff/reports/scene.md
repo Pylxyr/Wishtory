@@ -134,7 +134,7 @@ Share of the worst 341x256 px field in the busiest second. WCAG 2.3.1 fails when
 
 **Not tested:** a real graphics chip, WebView2, real displays faster than 60 Hz, hours or days of real running, a real move between two screens.
 
-## Anti-slop review of my own pictures
+## Review of my own pictures
 
 | Changed | Kept on purpose |
 | :--- | :--- |

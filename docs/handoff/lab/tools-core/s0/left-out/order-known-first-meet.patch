@@ -1,0 +1,161 @@
+--- e2e/out/s0/meet-before-order.rs	2026-12-26 12:09:52.179301100 +0800
++++ e2e/out/s0/meet-early.rs	2026-12-26 12:12:46.839429300 +0800
+@@ -572,12 +572,67 @@
+             && !(new.is_sure || saved_is_sure)
+             && has_every_pull
+             && !is_the_same_list();
++        // Marked rows that are one of the new pulls.
++        let is_new = |y: &&usize| saved_of[**y].is_none();
++        let pairs: Vec<(Placed, usize)> = takes_part
++            .iter()
++            .filter(is_new)
++            .filter_map(|y| Some((doubts.take(&new.list[*y])?, *y)))
++            .collect();
++        // Whether one of the two sides has them all, so that they are in the order it has.
++        let is_one_list = has_every_pull || !takes_part.iter().any(|y| saved_of[*y].is_none());
++        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
++        let both = |x: usize, y: usize| {
++            let (saved, new) = (&saved[x], &new.list[y]);
++            let mut both = self
++                .with_gaps_filled(saved, new)
++                .unwrap_or_else(|| saved.clone());
++            if new.origin.is_the_games() {
++                both.origin = both.origin.min(new.origin);
++            }
++            both
++        };
++        let all: Vec<Placed> = left
++            .iter()
++            .map(
++                |x| match saved_of.iter().position(|known| *known == Some(*x)) {
++                    Some(y) => both(*x, y),
++                    None => saved[*x].clone(),
++                },
++            )
++            .chain(
++                takes_part
++                    .iter()
++                    .filter(is_new)
++                    .map(|y| new.list[*y].clone()),
++            )
++            .collect();
++        let mut at_least = second::at_least(&self.side(&all, false).rows);
++        if new.is_one_list || new.is_sure {
++            at_least = at_least.max(new.list.len() - again.len());
++        }
++        if saved_is_sure {
++            at_least = at_least.max(left.len());
++        }
++        let has_more = !left.is_empty() && at_least > left.len() + pairs.len();
++        let mut is_order_known = true;
++        if has_more && second::missing(at_least) > 0 {
++            let known = saved_of.iter().enumerate();
++            let known = known.filter_map(|(y, x)| Some((&saved[(*x)?], y)));
++            for (saved, y) in known.chain(pairs.iter().map(|(row, y)| (row, *y))) {
++                if let Some(other) = Doubts::between(saved, &new.list[y]) {
++                    doubts.add(other);
++                    // What only one side has got its place by the pulls that both have.
++                    is_order_known &= is_one_list;
++                }
++            }
++        }
+         let (order, is_sure) = if is_a_better_guess {
+             let entry = |y: &usize| saved_of[*y].map_or(Entry::New(*y), Entry::Saved);
+             (takes_part.iter().map(entry).collect(), false)
+         } else if is_the_beginning {
+             let new = takes_part.iter().map(|y| Entry::New(*y));
+-            let is_sure = takes_part.is_empty() && saved_is_sure;
++            let is_sure = takes_part.is_empty() && saved_is_sure && is_order_known;
+             (
+                 new.chain(left.iter().map(|x| Entry::Saved(*x))).collect(),
+                 is_sure,
+@@ -587,11 +642,7 @@
+             // Two lists that contradict each other show no order.
+             let saved = (left.as_slice(), saved_is_sure && open.is_empty());
+             let new_rows = (takes_part.as_slice(), new.is_sure);
+-            let (mut order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+-            if !is_sure {
+-                // From now on the saved order is not sure, and the same list once more must not find another one.
+-                (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
+-            }
++            let (order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+             let item = |entry: &Entry| match entry {
+                 Entry::Saved(x) => &saved_rows[*x].row.item,
+                 Entry::New(y) => &new.list[*y].row.item,
+@@ -602,11 +653,14 @@
+                 let mut both = order.iter().map(item).zip(other.iter().map(item));
+                 is_sure && both.all(|(a, b)| is_one_item(a, b))
+             });
+-            (order, is_sure && is_the_only_one)
++            if is_sure && is_the_only_one && is_order_known {
++                (order, true)
++            } else {
++                // From now on the saved order is not sure, and the same list once more must not find another one.
++                let (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
++                (order, false)
++            }
+         };
+-        // Whether one of the two sides has them all, so that they are in the order it has.
+-        let is_one_list =
+-            has_every_pull || !order.iter().any(|entry| matches!(entry, Entry::New(_)));
+         // A file that lacks one of two equal pulls does not say which one it has. Its rounded id would be that of the wrong
+         // one half of the time, and contradict the next source. An id as the game gave it is worth more than that: it
+         // is the pull, wherever it stands, for every source that has it too.
+@@ -636,18 +690,16 @@
+             let row = takes_part.iter().position(|other| *other == y);
+             row.is_none_or(|row| is_certain[row])
+         };
+-        // Marked rows that are one of the new pulls.
+-        let mut pairs: Vec<(Placed, usize)> = Vec::new();
+         for entry in order {
+             let mut kept = match entry {
+                 Entry::New(y) => {
+-                    let marked = doubts.take(&new.list[y]);
++                    let marked = pairs.iter().find(|(_, other)| *other == y);
++                    let marked = marked.map(|(row, _)| row);
+                     let kept = if from == From::File {
+-                        self.with_what_a_file_says(marked.as_ref(), &new.list[y], true)
++                        self.with_what_a_file_says(marked, &new.list[y], true)
+                     } else {
+                         None
+                     };
+-                    pairs.extend(marked.map(|row| (row, y)));
+                     kept.unwrap_or_else(|| Kept::just(new.list[y].clone()))
+                 }
+                 Entry::Saved(x) => match saved_of.iter().position(|known| *known == Some(x)) {
+@@ -675,35 +727,6 @@
+         taken.extend(ids.filter(|id| !id.is_empty()));
+         met.put_in_order();
+         met.take_ids(self.owner, taken);
+-        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item. An id of the game
+-        // shows as much when a pull of another second has it still.
+-        let of_the_second = met.rows.iter().map(|kept| {
+-            let offered = kept.offered.as_ref().map(|offered| offered.origin);
+-            let origin = kept.placed.origin;
+-            self.row(
+-                &kept.placed,
+-                offered.map_or(origin, |offered| offered.min(origin)),
+-            )
+-        });
+-        let mut at_least = second::at_least(&of_the_second.collect::<Vec<_>>());
+-        if new.is_one_list || new.is_sure {
+-            at_least = at_least.max(new.list.len() - again.len());
+-        }
+-        if saved_is_sure {
+-            at_least = at_least.max(left.len());
+-        }
+-        let has_more = !left.is_empty() && at_least > left.len() + pairs.len();
+-        if has_more && second::missing(at_least) > 0 {
+-            let known = saved_of.iter().enumerate();
+-            let known = known.filter_map(|(y, x)| Some((&saved[(*x)?], y)));
+-            for (saved, y) in known.chain(pairs.iter().map(|(row, y)| (row, *y))) {
+-                if let Some(other) = Doubts::between(saved, &new.list[y]) {
+-                    doubts.add(other);
+-                    // What only one side has got its place by the pulls that both have.
+-                    met.is_sure &= is_one_list;
+-                }
+-            }
+-        }
+         let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
+         doubts.leave_open(open.iter().filter_map(other));
+         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.

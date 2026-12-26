@@ -1,0 +1,1 @@
+sed -E 's/, (time|wish_type|gacha_id|item_row|count|lang|kind|rank|rank_from|item_id|source): [^,]*//g; s/item: Item \{ item_id: [^,]*,//; s/Stored //; s/is_proven: /proven /; s/maybe_twice: /twice /' $1 | cut -c1-${2:-260} | head -${3:-170}

@@ -1,0 +1,11 @@
+// node forced-by.mjs [pools]   who makes the browser work out styles or layout in a script, during the first change to Star Rail (dist-names)
+import { launch } from './lib.mjs'; import { readFileSync, readdirSync } from 'node:fs';
+const b = await launch({ headless: false, args: ['--window-size=1920,1080', '--window-position=0,0'] }), c = await b.newContext({ viewport: null }), page = await c.newPage();
+await page.goto('http://127.0.0.1:1483/?pulls=50000'); await page.locator('#page[aria-busy=false]').waitFor(); await page.waitForTimeout(4000);
+if (process.argv[2] === 'pools') for (const n of [1, 2, 3, 0]) { await page.locator('#page [role=tab]').nth(n).click(); await page.waitForTimeout(1300); }
+await b.startTracing(page, { categories: ['blink.user_timing', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.stack', 'disabled-by-default-devtools.timeline.invalidationTracking'] });
+await page.evaluate(() => { performance.mark('change'); [...document.querySelectorAll('button')].find((e) => (e.ariaLabel ?? e.textContent).trim() === 'Honkai: Star Rail' || e.title === 'Honkai: Star Rail').click(); }); await page.waitForTimeout(700);
+const { traceEvents: ev } = JSON.parse((await b.stopTracing()).toString()), mark = ev.find((e) => e.name === 'change'), files = Object.fromEntries(readdirSync('e2e/out/dist-names/assets').filter((f) => f.endsWith('.js')).map((f) => [f, readFileSync('e2e/out/dist-names/assets/' + f, 'utf8').split('\n')]));
+const where = (f) => { const lines = files[f.url.split('/').at(-1)] ?? []; for (let i = f.lineNumber - 1; i > 0; i--) if (/^\/\/ (src|node_modules)/.test(lines[i] ?? '')) return `${lines[i].split('/').slice(-1)[0]}: ${(lines[f.lineNumber - 1] ?? '').trim().slice(0, 70)}`; return f.url.split('/').at(-1) + ':' + f.lineNumber; };
+for (const e of ev.filter((e) => ['UpdateLayoutTree', 'Layout'].includes(e.name) && e.ph === 'X' && e.ts >= mark.ts && e.ts < mark.ts + 120e3 && e.dur > 300).sort((x, y) => x.ts - y.ts)) { const st = e.args?.beginData?.stackTrace ?? []; console.log(`${((e.ts - mark.ts) / 1000).toFixed(1).padStart(6)} ${e.name} ${(e.dur / 1000).toFixed(1)} ${e.args.elementCount ?? e.args.beginData?.dirtyObjects + ' of ' + e.args.beginData?.totalObjects}  ${st.length ? st.slice(0, 3).map(where).join('  <  ') : 'by the frame'}`); }
+await b.close();

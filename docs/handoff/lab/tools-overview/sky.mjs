@@ -1,0 +1,8 @@
+// how much sky is over whoever stands on the stage, and how much ground under them, as shares of the place; for all windows
+import { launch, open, settle, pool } from './lib.mjs'; import { SIZES } from '../harness.mjs';
+const [game = 'zenless', which = 'weapon', sizes = 'all'] = process.argv.slice(2), b = await launch(), out = {};
+await pool((sizes === 'all' ? [...SIZES, [1440, 2560], [2160, 3840]] : sizes.split(',').map((s) => s.split('x').map(Number))).map((size) => ({ size })), 4, async ({ size: [width, height] }) => {
+  const { context, page } = await open(b, { width, height, still: true, prefs: { poolOf: { [game]: which } }, store: { 'wishtory.game': game } }); await settle(page, 900);
+  out[`${width}x${height}`] = await page.evaluate(() => { const art = document.querySelector('#pool-stage .art'), it = art.querySelector('.painting.visible, .printed.visible, .visible.small, .emblem'), a = art.getBoundingClientRect(), p = it.getBoundingClientRect(), i = (art.querySelector('.visible img') ?? it).getBoundingClientRect(), c = (it.querySelector('canvas') ?? it).getBoundingClientRect(), name = document.querySelector('#pool-stage .who').getBoundingClientRect(); return { kind: it.className.replace(/svelte-\w+|picture|visible|known/g, '').trim(), place: `${a.width.toFixed(0)}x${a.height.toFixed(0)}`, print: `${c.width.toFixed(0)}x${c.height.toFixed(0)}`, picture: `${i.width.toFixed(0)}x${i.height.toFixed(0)}`, sky: ((c.top - a.top) / a.height).toFixed(2), ground: ((a.bottom - c.bottom) / a.height).toFixed(2), 'picture over name': (name.top - i.bottom).toFixed(0) }; });
+  await context.close(); });
+await b.close(); console.table(out);

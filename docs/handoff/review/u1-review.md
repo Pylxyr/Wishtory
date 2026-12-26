@@ -92,47 +92,6 @@ Insights and Accounts only colour, typeface and corners change (`tt-history.png`
 old figures look current after a failed reload (2), quick clicks end on the wrong account (6), damaged or old choices give false update messages (11),
 and "No account yet" is false during the start (4).
 
-## The skills
-
-**anti-slop, S1 to S15.** No match in the code or the pictures; the profile's bans were searched again on the tip. S4 is the closest: the rail lets 45% of
-the backdrop through, without blur. The newer parts: sizes in `rem` hold from 640 to 5120 wide and in WebKitGTK; the darker light gold passes, but as a
-dot it is a brown speck (21); the upgrade notice has 13 and 27; the start of the window is sound. What would give it away as generated: the `panels`
-grid with its holes (24), a switch in line with nothing (13), and one layout in three colours (question 1).
-
-**ux-audit.**
-
-| Gate | Result | Why |
-| :- | :- | :- |
-| 1 Banned looks | pass | search and pictures; the nested scrolling is under 9 |
-| 2 Dialog or inline | pass | dialogs only for the link and for questions |
-| 3 Rename without a jump | not here | Accounts builder |
-| 4 Questions before a loss | pass | names account and number, focus on the safe button |
-| 5 Wording | pass with 25 to 27 | |
-| 6 Check on leaving a field | code only | not run again |
-| 7 Motion | pass | nothing runs when idle; two `clip-path` changes are in the design |
-| 8 Page pattern | not here | pages are empty |
-| 9 Widths | fail | no sideways scroll at any size, but nested scrolling with messages (8) |
-| 10 Finish | fail | 13, 24 |
-
-Domain skills. Fail: spacing (13, 28, 29), viewports (8), keyboard (10, 19), loaders (4, 37). Pass with a note: colour-palette (21), typography (39), verbs and
-labels (26), errors (5), defaults (11), icon-buttons, surfaces (7), motion, transitions, reduced-motion, anti-slop, forms. For the page builders: page-patterns, empty-states.
-Colour share, by eye: the accent is far below 10% in the shell; it can only be judged with full pages.
-
-**Heuristics.** H1 status: 2, 4. H2 real world: 17. H3 control: 6, 19. H4 consistency: 23, 28. H5 errors avoided: 5. H6 recognition: no finding; tooltips carry
-name and shortcut. H7 speed: 18. H8 restraint: 8. H9 recovery: 1, 5, 9. H10 help: no finding; a failed refresh says what to do in the game.
-
-**Accessibility.** Contrast in all ten themes, both modes: muted text at least 6.5 on panels, accent 5.4, error 6.1, control edges 3.1. One pair is under 4.5: purple text on
-the purple wash (4.35, Eridu, dark), so page builders should not write on it. On the real backdrop with strong colours, muted text reaches 5.7 or more (first
-percentile of the pixels behind it, 4 frames per look). By keyboard alone every stop in the shell and the gallery has a visible ring, menus and tabs take arrows, and dialogs
-return the focus. Failing: 10. To hear: 34.
-
-**Wording of the link dialog.** Now: "Use a history link / Use this when Wishtory cannot find the Star Rail history page by itself. The link stays … / History
-link / The whole address … / Download the whole history again / Read pulls from link". Better: "Use a history link / For when Wishtory cannot find your Star Rail
-pulls by itself. What you paste stays on this PC and goes only to the game's own servers. / Address / Starts with https:// / Download everything again / Read pulls".
-
-**The player.** In the first minute they look for pity, the guarantee and what is on now. The shell leaves the room for that and asks for one click at most, to
-change the game. In their way: the false "No account yet" (4), and strips that push the dial down after each refresh (8). Nobody asked for the arrows and dots.
-
 ## The code
 
 Tests: 102 of 102 pass in the worktree. I read those of `library` and the other stores: none that cannot fail, but one pins finding 9. With 50,000 pulls

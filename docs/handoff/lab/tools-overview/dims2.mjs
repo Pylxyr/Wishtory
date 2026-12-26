@@ -1,0 +1,1 @@
+for (const n of ['danica','anastasya','mona','hu_tao','columbina','keqing']) { const r = await fetch(`https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/characters/full/${n}.png`); const b = Buffer.from(await r.arrayBuffer()); console.log(n, r.status, b.readUInt32BE(16), b.readUInt32BE(20)); }

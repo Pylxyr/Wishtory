@@ -1,0 +1,18 @@
+import { launch } from './lib.mjs';
+const b = await launch({ headless: false, args: ['--window-size=1920,1080', '--window-position=0,0'] }), c = await b.newContext({ viewport: null }), page = await c.newPage();
+await page.goto('http://127.0.0.1:1483/?pulls=50000'); await page.locator('#page[aria-busy=false]').waitFor(); await page.waitForTimeout(4000);
+const cdp = await c.newCDPSession(page); await cdp.send('Performance.enable'); const met = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
+const run = async (name, body, n = 60) => { const a = await met(); for (let i = 0; i < n; i++) { await page.evaluate(body, i); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))); } const z = await met(); console.log(name.padEnd(44), 'layout', ((z.LayoutDuration - a.LayoutDuration) * 1000 / n).toFixed(2), 'in', ((z.LayoutCount - a.LayoutCount) / n).toFixed(1), 'style', ((z.RecalcStyleDuration - a.RecalcStyleDuration) * 1000 / n).toFixed(2), 'in', ((z.RecalcStyleCount - a.RecalcStyleCount) / n).toFixed(1), 'ms per time'); };
+await run('nothing', () => {});
+await run('aria-selected of two tabs', (i) => { const t = [...document.querySelectorAll('.strip [role=tab]')]; t.forEach((e, k) => e.setAttribute('aria-selected', String(k === i % 2))); });
+await run('font weight alone', (i) => { document.querySelectorAll('.strip [role=tab]')[0].style.fontWeight = i % 2 ? 600 : 400; });
+await page.reload(); await page.waitForTimeout(4000);
+await run('a change of pool', (i) => { document.getElementById('pool-stage-tab-' + ['weapon', 'standard', 'chronicled', 'character'][i % 4]).click(); });
+await page.waitForTimeout(800);
+await page.addStyleTag({ content: '.strip { contain: strict; height: 4.0625rem; }' });
+await run('a change of pool, strip kept out of it', (i) => { document.getElementById('pool-stage-tab-' + ['weapon', 'standard', 'chronicled', 'character'][i % 4]).click(); });
+await page.waitForTimeout(800);
+await page.addStyleTag({ content: '.strip { display: none; }' });
+await run('a change of pool without a strip', (i) => { document.getElementById('pool-stage-tab-' + ['weapon', 'standard', 'chronicled', 'character'][i % 4]).click(); });
+console.log(await page.evaluate(() => { const t = document.querySelectorAll('.strip [role=tab]'); return [...t].map((e) => getComputedStyle(e).fontWeight + ' ' + getComputedStyle(e.querySelector('*')).fontWeight); }));
+await b.close();

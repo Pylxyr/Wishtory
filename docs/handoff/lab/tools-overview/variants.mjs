@@ -1,0 +1,21 @@
+// layout and style of a change of pool from idle, with a throwaway rule each: middle of 12 changes, in ms
+import { launch } from './lib.mjs';
+const b = await launch({ headless: false, args: ['--window-size=1920,1080', '--window-position=0,0'] }), c = await b.newContext({ viewport: null }), page = await c.newPage();
+await page.goto('http://127.0.0.1:1483/?pulls=50000'); await page.locator('#page[aria-busy=false]').waitFor(); await page.waitForTimeout(4000);
+const cdp = await c.newCDPSession(page); await cdp.send('Performance.enable'); const met = async () => Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value * 1000]));
+const mid = (l) => l.sort((x, y) => x - y)[Math.floor(l.length / 2)];
+const run = async (name, css) => { const tag = css ? await page.addStyleTag({ content: css }) : null; const lay = [], sty = [], scr = []; for (let i = 0; i < 16; i++) { await page.waitForTimeout(450); const a = await met(); await page.evaluate((id) => new Promise((r) => { document.getElementById(id).click(); requestAnimationFrame(() => setTimeout(r, 0)); }), 'pool-stage-tab-' + ['weapon', 'standard', 'chronicled', 'character'][i % 4]); const z = await met(); if (i > 3) { lay.push(z.LayoutDuration - a.LayoutDuration); sty.push(z.RecalcStyleDuration - a.RecalcStyleDuration); scr.push(z.ScriptDuration - a.ScriptDuration); } } console.log(name.padEnd(46), 'layout', mid(lay).toFixed(2), 'style', mid(sty).toFixed(2), 'script', mid(scr).toFixed(2)); await tag?.evaluate((e) => e.remove()); };
+await run('as it is'); await run('as it is');
+await run('no numbers', '#pool-stage .numbers { display: none !important; }');
+await run('no figures', '#pool-stage .figures { display: none !important; }');
+await run('no words of the numbers', '#pool-stage .words { display: none !important; }');
+await run('no last five', '#pool-stage .last, #pool-stage .fours { display: none !important; }');
+await run('no field', '#pool-stage .saved { display: none !important; }');
+await run('no names and times', '#pool-stage .who, #pool-stage .banner, #pool-stage .below { display: none !important; }');
+await run('no art', '#pool-stage .place { display: none !important; }');
+await run('place strict', '#pool-stage .place { contain: strict; }');
+await run('dial strict', '#pool-stage .dial { contain: strict; }');
+await run('art not a container', '.art { container-type: normal !important; }');
+await run('icons strict', '#pool-stage .icon { contain: strict; }');
+await run('no dial', '#pool-stage .dial { display: none !important; }');
+await run('as it is'); await b.close();

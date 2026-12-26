@@ -1,0 +1,116 @@
+diff --git a/crates/wishtory-core/src/analysis/tests.rs b/crates/wishtory-core/src/analysis/tests.rs
+index 40350af..b6eacd8 100644
+--- a/crates/wishtory-core/src/analysis/tests.rs
++++ b/crates/wishtory-core/src/analysis/tests.rs
+@@ -111,6 +111,7 @@ fn outcomes(analysis: &Analysis, pool: Pool) -> Vec<Option<Outcome>> {
+ }
+ 
+ const JEAN: &str = "10000003";
++const NOELLE: &str = "10000034";
+ /// Navia, whose banner ran on the day of these pulls.
+ const LIMITED: &str = "10000091";
+ const NEVER: Option<Outcome> = None;
+@@ -188,6 +189,49 @@ fn a_history_from_the_first_day_knows_that_nothing_was_guaranteed() {
+     assert!(run.fives[0].whole, "and that the first run is all there");
+ }
+ 
++/// So many pulls of a wish without a 5★, with a 4★ in every ten.
++fn poor<'a>(wish: &'a str, count: usize) -> Vec<Row<'a>> {
++    let rank = |n| if n % 10 == 9 { 4 } else { 3 };
++    (0..count).map(|n| (wish, rank(n), "a")).collect()
++}
++
++#[test]
++fn only_all_of_the_beginners_pulls_prove_the_first_day() {
++    // Whoever made ten long ago and the rest today has only those of today in the game's list.
++    for (game, beginner, all, other) in
++        [(Game::Hk4e, "100", 20, "301"), (Game::Hkrpg, "2", 50, "11")]
++    {
++        let of = |count: usize| of_rows(game, &[poor(beginner, count), poor(other, 5)].concat());
++        for count in [1, 10, all - 1] {
++            let a = of(count);
++            let run = a.run(Pool::Character).unwrap();
++            assert_eq!((run.guaranteed, run.at_least), (None, true), "{count}");
++        }
++        let a = of(all);
++        let run = a.run(Pool::Character).unwrap();
++        assert_eq!((run.guaranteed, run.at_least), (Some(false), false));
++    }
++    // The first ten of Genshin always hold Noelle, but the second ten can give her too.
++    let mut rows = poor("100", 10);
++    rows[9].2 = NOELLE;
++    let a = of_rows(Game::Hk4e, &[rows, poor("301", 5)].concat());
++    let run = a.run(Pool::Character).unwrap();
++    assert_eq!((run.guaranteed, run.at_least), (None, true));
++}
++
++#[test]
++fn the_departure_warp_has_no_counter_once_it_is_over() {
++    // It closes after its 50 pulls, and one 5★ is all it promises.
++    let shows = |rows: &[Row<'_>]| {
++        let a = of_rows(Game::Hkrpg, rows);
++        assert!(a.run(Pool::Beginner).unwrap().total > 0);
++        shown_at(&a, quiet_day()).contains(&Pool::Beginner)
++    };
++    assert!(shows(&poor("2", 49)));
++    assert!(!shows(&poor("2", 50)));
++    assert!(!shows(&[&poor("2", 20)[..], &[("2", 5, "1003")]].concat()));
++}
++
+ #[test]
+ fn an_item_is_recognised_in_any_language_and_without_an_id() {
+     // A game that runs in Japanese, saved before ids were filled in.
+diff --git a/crates/wishtory-core/src/uigf/tests/messages.rs b/crates/wishtory-core/src/uigf/tests/messages.rs
+index d28af21..fd13d75 100644
+--- a/crates/wishtory-core/src/uigf/tests/messages.rs
++++ b/crates/wishtory-core/src/uigf/tests/messages.rs
+@@ -4,7 +4,11 @@ use super::{
+     files::{UID, file_of, row},
+     *,
+ };
+-use crate::db::{AccountPulls, Download, SyncMarks};
++use crate::{
++    analysis::{Analysis, GameData},
++    db::{AccountPulls, Download, SyncMarks},
++    models::Pool,
++};
+ 
+ /// Pulls of the character wish an hour apart, with a 4★ in every ten; `five` is the one that is a 5★.
+ fn an_hour_apart(count: usize, five: Option<usize>) -> Vec<Value> {
+@@ -82,6 +86,36 @@ fn of_zenless(app: &str, times: [&str; 2]) -> String {
+     .to_string()
+ }
+ 
++#[test]
++fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
++    // On 25 August 2026 only the Rescreening channel featured Yuzuha. As an agent of the Exclusive Channel she would be
++    // a lost one, and the next one would be certain.
++    let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
++    let shown = |db: &Db| {
++        let account = db.load(Game::Nap, "1300000009").unwrap().unwrap();
++        let data = GameData {
++            names: &names,
++            banners: &BannerSet::bundled(),
++            rules: &crate::rules::RuleSet::bundled(),
++        };
++        let analysis = Analysis::new(account, data);
++        let run = analysis.run(Pool::Character).unwrap();
++        (run.fives[0].outcome, run.guaranteed)
++    };
++    let db = temp_db("rerun-decides-nothing");
++    let file = of_zenless("other", ["2026-08-25 12:00:00", "2026-08-25 13:00:00"]);
++    import(&db, &file).unwrap();
++    assert_eq!(shown(&db), (None, None));
++    // Another agent that no lost search gave before Custom Search, and that a rerun channel does not feature: Ellen in
++    // July 2024 was the one of her channel, whoever says so.
++    let db = temp_db("rerun-is-not-open");
++    let ellen = file
++        .replace("1411", "1191")
++        .replace("2026-08-25", "2024-07-10");
++    import(&db, &ellen).unwrap();
++    assert_eq!(shown(&db).1, Some(false));
++}
++
+ #[test]
+ fn pulls_that_may_be_of_a_rerun_channel_are_said() {
+     let about = |summary: &ImportSummary| -> Vec<String> {

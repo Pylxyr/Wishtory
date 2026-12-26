@@ -1,0 +1,1516 @@
+diff --git a/crates/wishtory-core/src/db/items.rs b/crates/wishtory-core/src/db/items.rs
+index 27461c8..5b0927d 100644
+--- a/crates/wishtory-core/src/db/items.rs
++++ b/crates/wishtory-core/src/db/items.rs
+@@ -2,7 +2,7 @@
+ 
+ use super::{
+     second::{self, TEN},
+-    stored::{self, Placed, Source, Stored, Written},
++    stored::{self, Placed, Source, Written},
+ };
+ use crate::{
+     error::AppError,
+@@ -375,10 +375,11 @@ fn keep_once(
+         .enumerate()
+         .filter(|(at, _)| !gone.contains(at))
+         .map(|(_, placed)| (placed, ()));
+-    let mut after: Vec<Stored> = stored::numbered(owner, (time, pool), rows.collect(), is_sure)
++    let after = stored::numbered(owner, (time, pool), rows.collect(), is_sure)
+         .into_iter()
+         .map(|(row, ())| row)
+         .collect();
+-    let written = stored::replace(tx, *account, &before, &mut after, (table, game))?;
++    let mut change = stored::Change { before, after };
++    let written = stored::replace(tx, *account, &mut change, (table, game))?;
+     Ok((gone.len(), written != Written::Nothing))
+ }
+diff --git a/crates/wishtory-core/src/db/meet.rs b/crates/wishtory-core/src/db/meet.rs
+index 8d351b5..e56b5dd 100644
+--- a/crates/wishtory-core/src/db/meet.rs
++++ b/crates/wishtory-core/src/db/meet.rs
+@@ -42,13 +42,55 @@ pub enum From {
+     },
+ }
+ 
++/// A pull or a doubt on its way to its row.
++#[derive(Debug)]
++struct Kept {
++    placed: Placed,
++    /// Whether it was not saved before, or only as one that may be another one once more.
++    is_new: bool,
++    /// The id that the file has for it, as long as it has another one.
++    offered: Option<Offered>,
++}
++
++#[derive(Debug)]
++struct Offered {
++    id: String,
++    origin: Origin,
++    source: Source,
++}
++
++impl Kept {
++    fn just(placed: Placed) -> Self {
++        Self {
++            placed,
++            is_new: false,
++            offered: None,
++        }
++    }
++
++    fn id(&self) -> (&str, Origin) {
++        (&self.placed.row.id, self.placed.origin)
++    }
++
++    fn take(&mut self, offered: Offered) {
++        let row = &mut self.placed.row;
++        (row.id, self.placed.origin) = (offered.id, offered.origin);
++        row.source = row.source.max(offered.source);
++    }
++
++    fn let_go(&mut self) {
++        (self.placed.row.id, self.placed.origin) = (String::new(), Origin::None);
++    }
++}
++
+ /// What came out of it.
+ #[derive(Debug, Default)]
+ pub struct Met {
+-    /// The rows of the second, in their order.
+-    pub after: Vec<Stored>,
+-    /// The ids of the pulls that were not saved before, or only as one that may be another one once more.
+-    pub added: Vec<String>,
++    /// The pulls of the second in their order, and behind them the rows that may be one of these once more.
++    rows: Vec<Kept>,
++    is_sure: bool,
++    /// See [`Stored::is_proven`].
++    are_proven: bool,
+     /// Saved rows that turned out to be another one once more.
+     pub repeats: usize,
+     /// So many of the new rows may be, and nothing shows it.
+@@ -61,6 +103,136 @@ pub struct Met {
+     pub too_many: usize,
+ }
+ 
++impl Met {
++    /// Gives the pulls the ids that the file has for them. `taken` has those of all pulls. Returns whether any changed.
++    ///
++    /// A tool that rounds makes a few numbers of all ids of a ten-pull, and two tools make different ones. So a pull keeps
++    /// the rounded id it has until the file has a better one, and takes that only where it lies between the ids of the
++    /// pulls around it and no other pull has it. What it had is free then, and another pull can take it. This goes on until
++    /// nothing changes: else the same file once more would find something to do.
++    pub fn take_ids(&mut self, owner: Owner<'_>, taken: &mut HashSet<String>) -> bool {
++        let mut has_changed = false;
++        while let Some((at, offered)) = self.next_id_to_take(owner, taken) {
++            let is_of_the_game = offered.origin <= Origin::Game;
++            taken.remove(&self.rows[at].placed.row.id);
++            // Of the others of this second only one that is not in its place can have it, or one that is no pull for certain.
++            let others = self.rows.iter_mut();
++            for other in others.filter(|other| other.placed.row.id == offered.id) {
++                other.let_go();
++            }
++            taken.insert(offered.id.clone());
++            self.rows[at].take(offered);
++            if is_of_the_game {
++                self.put_in_order();
++            }
++            has_changed = true;
++        }
++        // A rounded id that is not in its place says nothing.
++        let fits = self.which_ids_fit();
++        for (at, fits) in fits.into_iter().enumerate() {
++            let (id, origin) = self.rows[at].id();
++            if origin == Origin::Unclear && !fits {
++                let has_it = |kept: &&Kept| kept.placed.row.id == id;
++                if self.rows.iter().filter(has_it).count() == 1 {
++                    taken.remove(id);
++                }
++                self.rows[at].let_go();
++                has_changed = true;
++            }
++        }
++        has_changed
++    }
++
++    fn which_ids_fit(&self) -> Vec<bool> {
++        let rows = &self.rows[..self.pulls()];
++        let ids: Vec<(&str, Origin)> = rows.iter().map(Kept::id).collect();
++        second::which_ids_fit(&ids)
++    }
++
++    /// How many are pulls. The others stand behind them.
++    fn pulls(&self) -> usize {
++        let is_pull = |kept: &&Kept| !kept.placed.row.maybe_twice;
++        self.rows.iter().filter(is_pull).count()
++    }
++
++    /// The next pull that can take the id the file has for it.
++    fn next_id_to_take(
++        &mut self,
++        owner: Owner<'_>,
++        taken: &HashSet<String>,
++    ) -> Option<(usize, Offered)> {
++        let number = |id: &str| id.parse::<i64>().unwrap_or(0);
++        if self.rows.iter().all(|kept| kept.offered.is_none()) {
++            return None;
++        }
++        let fits = self.which_ids_fit();
++        let rows = &self.rows[..fits.len()];
++        let number_of = |at: usize| number(&rows[at].placed.row.id);
++        let can_take = |at: &usize| {
++            let Some(offered) = &rows[*at].offered else {
++                return false;
++            };
++            let (id, origin) = rows[*at].id();
++            let is_better = offered.origin < origin
++                || (offered.origin == Origin::Unclear
++                    && origin == Origin::Unclear
++                    && (!fits[*at] || owner.is_nearer(&offered.id, id)));
++            let is_free = !taken.contains(&offered.id)
++                || self
++                    .rows
++                    .iter()
++                    .any(|kept| kept.placed.row.id == offered.id);
++            let is_between = || {
++                let before = (0..*at).rfind(|at| fits[*at]);
++                let behind = (*at + 1..rows.len()).find(|at| fits[*at]);
++                before.is_none_or(|at| number_of(at) < number(&offered.id))
++                    && behind.is_none_or(|at| number(&offered.id) < number_of(at))
++            };
++            is_better && is_free && (offered.origin <= Origin::Game || is_between())
++        };
++        // The ids of the game first: they say where the others belong.
++        let of_the_game = |at: &usize| {
++            let offered = rows[*at].offered.as_ref();
++            offered.is_some_and(|offered| offered.origin <= Origin::Game)
++        };
++        let at = (0..rows.len())
++            .filter(of_the_game)
++            .find(can_take)
++            .or_else(|| (0..rows.len()).find(can_take))?;
++        Some((at, self.rows[at].offered.take()?))
++    }
++
++    /// What the game gave always rises.
++    fn put_in_order(&mut self) {
++        let doubts = self.rows.split_off(self.pulls());
++        let ids: Vec<(&str, Origin)> = self.rows.iter().map(Kept::id).collect();
++        if let Some(order) = second::as_the_games_ids_rise(&ids) {
++            let mut rows: Vec<Option<Kept>> = std::mem::take(&mut self.rows)
++                .into_iter()
++                .map(Some)
++                .collect();
++            self.rows = order.into_iter().filter_map(|at| rows[at].take()).collect();
++            self.is_sure = self.rows.iter().all(|kept| kept.id().1 <= Origin::Game);
++        }
++        self.rows.extend(doubts);
++    }
++
++    /// The rows of the second as they are saved, in their order, and the ids of the pulls that are new.
++    pub fn numbered(self, owner: Owner<'_>, second: (&str, &str)) -> (Vec<Stored>, Vec<String>) {
++        let rows = self.rows.into_iter();
++        let rows = rows.map(|kept| (kept.placed, kept.is_new)).collect();
++        let (mut after, mut added) = (Vec::new(), Vec::new());
++        for (mut row, is_new) in stored::numbered(owner, second, rows, self.is_sure) {
++            row.is_proven = self.are_proven;
++            if is_new && !row.maybe_twice {
++                added.push(row.id.clone());
++            }
++            after.push(row);
++        }
++        (after, added)
++    }
++}
++
+ /// A second of one pool: its time, and the wish type all records of the pool share.
+ pub type Second = (String, String);
+ 
+@@ -86,29 +258,6 @@ pub fn by_second(
+     seconds
+ }
+ 
+-/// Two tools can have rounded the id of one pull in two ways, and only one of the two may be in line with the others of
+-/// its second.
+-fn take_the_ids_that_fit(rows: &mut [(Placed, bool)], other_ids: Vec<Option<String>>) {
+-    let number = |id: &str| id.parse::<i64>().unwrap_or(0);
+-    let mut last = 0;
+-    for (at, other) in other_ids.into_iter().enumerate() {
+-        let mut behind = rows[at + 1..].iter().map(|(placed, _)| placed);
+-        let next = behind.find(|placed| placed.origin <= Origin::Game);
+-        let next = next.map_or(i64::MAX, |placed| number(&placed.row.id));
+-        let fits = |id: &str| last < number(id) && number(id) < next;
+-        let placed = &mut rows[at].0;
+-        if let Some(other) = other
+-            && !fits(&placed.row.id)
+-            && fits(&other)
+-        {
+-            placed.row.id = other;
+-        }
+-        if placed.origin.is_the_games() && fits(&placed.row.id) {
+-            last = number(&placed.row.id);
+-        }
+-    }
+-}
+-
+ fn count_of(rows: &[Placed], item: &Item) -> usize {
+     let same = rows
+         .iter()
+@@ -267,31 +416,30 @@ impl Meeting<'_> {
+         self.names.get(self.owner.game, &item.item_id).is_some()
+     }
+ 
+-    fn side<'b>(&self, rows: &'b [Placed], is_sure: bool) -> Side<'b> {
+-        self.side_of(rows.iter(), is_sure)
+-    }
+-
+-    fn side_of<'b>(&self, rows: impl Iterator<Item = &'b Placed>, is_sure: bool) -> Side<'b> {
+-        let row = |placed: &'b Placed| second::Row {
++    fn row<'b>(&self, placed: &'b Placed, origin: Origin) -> second::Row<'b> {
++        second::Row {
+             id: &placed.row.id,
+-            origin: placed.origin,
++            origin,
+             item: &placed.row.item,
+             is_known: self.is_known(&placed.row.item),
+-        };
++        }
++    }
++
++    fn side<'b>(&self, rows: &'b [Placed], is_sure: bool) -> Side<'b> {
++        let rows = rows.iter().map(|placed| self.row(placed, placed.origin));
+         Side {
+-            rows: rows.map(row).collect(),
++            rows: rows.collect(),
+             is_sure,
+         }
+     }
+ 
+-    /// `is_taken` says whether a pull of another second has an id.
++    /// `taken` has the ids of all pulls of other seconds, and after it those of this one too.
+     pub fn meet(
+         &self,
+-        second: (&str, &str),
+         mut saved: Vec<Placed>,
+         mut new: Rows,
+         from: From,
+-        is_taken: impl Fn(&str) -> bool,
++        taken: &mut HashSet<String>,
+     ) -> Met {
+         let mut doubts = Doubts::of(&mut saved, &mut new);
+         let (order, saved_is_sure) = stored::order_of(&saved);
+@@ -424,12 +572,67 @@ impl Meeting<'_> {
+             && !(new.is_sure || saved_is_sure)
+             && has_every_pull
+             && !is_the_same_list();
+-        let (order, mut is_sure) = if is_a_better_guess {
++        // Marked rows that are one of the new pulls.
++        let is_new = |y: &&usize| saved_of[**y].is_none();
++        let pairs: Vec<(Placed, usize)> = takes_part
++            .iter()
++            .filter(is_new)
++            .filter_map(|y| Some((doubts.take(&new.list[*y])?, *y)))
++            .collect();
++        // Whether one of the two sides has them all, so that they are in the order it has.
++        let is_one_list = has_every_pull || !takes_part.iter().any(|y| saved_of[*y].is_none());
++        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
++        let both = |x: usize, y: usize| {
++            let (saved, new) = (&saved[x], &new.list[y]);
++            let mut both = self
++                .with_gaps_filled(saved, new)
++                .unwrap_or_else(|| saved.clone());
++            if new.origin.is_the_games() {
++                both.origin = both.origin.min(new.origin);
++            }
++            both
++        };
++        let all: Vec<Placed> = left
++            .iter()
++            .map(
++                |x| match saved_of.iter().position(|known| *known == Some(*x)) {
++                    Some(y) => both(*x, y),
++                    None => saved[*x].clone(),
++                },
++            )
++            .chain(
++                takes_part
++                    .iter()
++                    .filter(is_new)
++                    .map(|y| new.list[*y].clone()),
++            )
++            .collect();
++        let mut at_least = second::at_least(&self.side(&all, false).rows);
++        if new.is_one_list || new.is_sure {
++            at_least = at_least.max(new.list.len() - again.len());
++        }
++        if saved_is_sure {
++            at_least = at_least.max(left.len());
++        }
++        let has_more = !left.is_empty() && at_least > left.len() + pairs.len();
++        let mut is_order_known = true;
++        if has_more && second::missing(at_least) > 0 {
++            let known = saved_of.iter().enumerate();
++            let known = known.filter_map(|(y, x)| Some((&saved[(*x)?], y)));
++            for (saved, y) in known.chain(pairs.iter().map(|(row, y)| (row, *y))) {
++                if let Some(other) = Doubts::between(saved, &new.list[y]) {
++                    doubts.add(other);
++                    // What only one side has got its place by the pulls that both have.
++                    is_order_known &= is_one_list;
++                }
++            }
++        }
++        let (order, is_sure) = if is_a_better_guess {
+             let entry = |y: &usize| saved_of[*y].map_or(Entry::New(*y), Entry::Saved);
+             (takes_part.iter().map(entry).collect(), false)
+         } else if is_the_beginning {
+             let new = takes_part.iter().map(|y| Entry::New(*y));
+-            let is_sure = takes_part.is_empty() && saved_is_sure;
++            let is_sure = takes_part.is_empty() && saved_is_sure && is_order_known;
+             (
+                 new.chain(left.iter().map(|x| Entry::Saved(*x))).collect(),
+                 is_sure,
+@@ -439,11 +642,7 @@ impl Meeting<'_> {
+             // Two lists that contradict each other show no order.
+             let saved = (left.as_slice(), saved_is_sure && open.is_empty());
+             let new_rows = (takes_part.as_slice(), new.is_sure);
+-            let (mut order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+-            if !is_sure {
+-                // From now on the saved order is not sure, and the same list once more must not find another one.
+-                (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
+-            }
++            let (order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+             let item = |entry: &Entry| match entry {
+                 Entry::Saved(x) => &saved_rows[*x].row.item,
+                 Entry::New(y) => &new.list[*y].row.item,
+@@ -454,11 +653,38 @@ impl Meeting<'_> {
+                 let mut both = order.iter().map(item).zip(other.iter().map(item));
+                 is_sure && both.all(|(a, b)| is_one_item(a, b))
+             });
+-            (order, is_sure && is_the_only_one)
++            if is_sure && is_the_only_one && is_order_known {
++                (order, true)
++            } else {
++                // From now on the saved order is not sure, and the same list once more must not find another one.
++                let (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
++                (order, false)
++            }
+         };
+-        // Whether one of the two sides has them all, so that they are in the order it has.
+-        let is_one_list =
+-            has_every_pull || !order.iter().any(|entry| matches!(entry, Entry::New(_)));
++        if std::env::var("DBG").is_ok() {
++            let names = |rows: &[Placed]| {
++                rows.iter()
++                    .map(|p| {
++                        format!(
++                            "{}{}:{:?}",
++                            p.row.item.name.chars().take(2).collect::<String>(),
++                            &p.row.id[p.row.id.len().saturating_sub(5)..],
++                            p.origin
++                        )
++                    })
++                    .collect::<Vec<_>>()
++                    .join(" ")
++            };
++            eprintln!(
++                "MEET saved({saved_is_sure}) [{}]\n     new({}, one list {}) [{}]\n     saved_of {saved_of:?} open {open:?} again {again:?} order {order:?} sure {is_sure} known {is_order_known} better {is_a_better_guess} beginning {is_the_beginning} doubts {} {}",
++                names(&saved),
++                new.is_sure,
++                new.is_one_list,
++                names(&new.list),
++                doubts.saved.len(),
++                doubts.new.len()
++            );
++        }
+         // A file that lacks one of two equal pulls does not say which one it has. Its rounded id would be that of the wrong
+         // one half of the time, and contradict the next source. An id as the game gave it is worth more than that: it
+         // is the pull, wherever it stands, for every source that has it too.
+@@ -484,98 +710,54 @@ impl Meeting<'_> {
+             let row_of: Vec<Option<usize>> = order.iter().map(row_of).collect();
+             second::list_has_all_it_can_be(takes_part.len(), &row_of, can_be)
+         };
+-        // A rounded id that a pull has already stays with that one, or it would go from one to another with every file.
+-        let has_another_it = |y: usize| {
+-            let is_it = |(x, other): (usize, &Placed)| {
+-                stays[x] && other.row.id == new.list[y].row.id && saved_of[y] != Some(x)
+-            };
+-            saved.iter().enumerate().any(is_it)
+-        };
+-        let has_its_id = |y: usize| {
++        let is_certain = |y: usize| {
+             let row = takes_part.iter().position(|other| *other == y);
+-            new.list[y].origin != Origin::Unclear
+-                || (row.is_none_or(|row| is_certain[row]) && !has_another_it(y))
++            row.is_none_or(|row| is_certain[row])
+         };
+-        let mut rows = Vec::with_capacity(order.len());
+-        // Marked rows that are one of the new pulls.
+-        let mut pairs: Vec<(Placed, usize)> = Vec::new();
+-        // For each row the rounded id that it does not have, when the two sources have rounded it in two ways.
+-        let mut other_ids = Vec::with_capacity(order.len());
+         for entry in order {
+-            let mut other = None;
+-            let mut placed = match entry {
++            let mut kept = match entry {
+                 Entry::New(y) => {
+-                    let marked = doubts.take(&new.list[y]);
+-                    let filled = marked
+-                        .as_ref()
+-                        .filter(|_| from == From::File)
+-                        .and_then(|row| self.with_gaps_filled(row, &new.list[y]));
+-                    pairs.extend(marked.map(|row| (row, y)));
+-                    filled.unwrap_or_else(|| new.list[y].clone())
++                    let marked = pairs.iter().find(|(_, other)| *other == y);
++                    let marked = marked.map(|(row, _)| row);
++                    let kept = if from == From::File {
++                        self.with_what_a_file_says(marked, &new.list[y], true)
++                    } else {
++                        None
++                    };
++                    kept.unwrap_or_else(|| Kept::just(new.list[y].clone()))
+                 }
+                 Entry::Saved(x) => match saved_of.iter().position(|known| *known == Some(x)) {
+-                    None => saved[x].clone(),
+-                    Some(y) if !has_its_id(y) => {
+-                        let mut row = new.list[y].clone();
+-                        (row.row.id, row.origin) = (String::new(), Origin::None);
+-                        let filled = self.with_gaps_filled(&saved[x], &row);
+-                        filled.unwrap_or_else(|| saved[x].clone())
+-                    }
++                    None => Kept::just(saved[x].clone()),
+                     Some(y) if from == From::File => {
+-                        let filled = self.with_gaps_filled(&saved[x], &new.list[y]);
+-                        met.contradicting += usize::from(filled.is_none());
+-                        let filled = filled.unwrap_or_else(|| saved[x].clone());
+-                        let both = [&saved[x], &new.list[y]];
+-                        if both.iter().all(|placed| placed.origin == Origin::Unclear) {
+-                            other = both
+-                                .into_iter()
+-                                .map(|placed| &placed.row.id)
+-                                .find(|id| **id != filled.row.id && !is_taken(id))
+-                                .cloned();
+-                        }
+-                        filled
++                        let row = &new.list[y];
++                        let kept = self.with_what_a_file_says(Some(&saved[x]), row, is_certain(y));
++                        met.contradicting += usize::from(kept.is_none());
++                        kept.unwrap_or_else(|| Kept::just(saved[x].clone()))
+                     }
+-                    Some(y) => self.as_the_game_says(&saved[x].row, &new.list[y].row),
++                    Some(y) => Kept::just(self.as_the_game_says(&saved[x].row, &new.list[y].row)),
+                 },
+             };
+-            if placed.origin != Origin::Record && is_taken(&placed.row.id) {
+-                (placed.row.id, placed.origin) = (String::new(), Origin::None);
++            if kept.placed.origin != Origin::Record && taken.contains(&kept.placed.row.id) {
++                kept.let_go();
+             }
+-            other_ids.push(other);
+-            let is_new = match entry {
++            kept.is_new = match entry {
+                 Entry::New(_) => true,
+                 Entry::Saved(x) => doubts.shown.contains(&saved[x].row.id),
+             };
+-            rows.push((placed, is_new));
+-        }
+-        take_the_ids_that_fit(&mut rows, other_ids);
+-        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
+-        let mut at_least =
+-            second::at_least(&self.side_of(rows.iter().map(|(row, _)| row), false).rows);
+-        if new.is_one_list || new.is_sure {
+-            at_least = at_least.max(new.list.len() - again.len());
+-        }
+-        if saved_is_sure {
+-            at_least = at_least.max(left.len());
+-        }
+-        let has_more = !left.is_empty() && at_least > left.len() + pairs.len();
+-        if has_more && second::missing(at_least) > 0 {
+-            let known = saved_of.iter().enumerate();
+-            let known = known.filter_map(|(y, x)| Some((&saved[(*x)?], y)));
+-            for (saved, y) in known.chain(pairs.iter().map(|(row, y)| (row, *y))) {
+-                if let Some(other) = Doubts::between(saved, &new.list[y]) {
+-                    doubts.add(other);
+-                    // What only one side has got its place by the pulls that both have.
+-                    is_sure &= is_one_list;
+-                }
+-            }
++            met.rows.push(kept);
+         }
++        met.is_sure = is_sure;
++        let ids = met.rows.iter().map(|kept| kept.placed.row.id.clone());
++        taken.extend(ids.filter(|id| !id.is_empty()));
++        met.put_in_order();
++        met.take_ids(self.owner, taken);
+         let other = |y: &usize| Doubts::between(&saved[saved_of[*y]?], &new.list[*y]);
+         doubts.leave_open(open.iter().filter_map(other));
+         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
+         // That is saved with them, or a file that has one twice would mark it again, and two names that turn out to be one
+         // item would. Five pulls listed twice look like ten.
+-        let is_whole = match rows.len() {
++        let pulls = met.rows.len();
++        let is_whole = match pulls {
+             1 => new.is_alone,
+             TEN => {
+                 new.is_one_list
+@@ -588,9 +770,9 @@ impl Meeting<'_> {
+         let are_flagged = |rows: &[Placed]| {
+             [1, TEN].contains(&rows.len()) && rows.iter().all(|placed| placed.row.is_proven)
+         };
+-        let has_as_many = |list: &[Placed]| list.len() == rows.len() && are_flagged(list);
+-        let are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
+-        let is_settled = is_complete || is_ruled_out || are_proven;
++        let has_as_many = |list: &[Placed]| list.len() == pulls && are_flagged(list);
++        met.are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
++        let is_settled = is_complete || is_ruled_out || met.are_proven;
+         let room = if is_settled {
+             0
+         } else {
+@@ -600,21 +782,50 @@ impl Meeting<'_> {
+         met.repeats += doubts.keep(room);
+         met.doubts = doubts.new.len();
+         met.refused += if is_ruled_out { listed } else { 0 };
+-        rows.extend(doubts.saved.into_iter().map(|placed| (placed, false)));
+-        rows.extend(doubts.new.into_iter().map(|placed| (placed, true)));
+-        for (mut row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
+-            row.is_proven = are_proven;
+-            if is_new && !row.maybe_twice {
+-                met.added.push(row.id.clone());
++        let saved = doubts.saved.into_iter().map(|placed| (placed, false));
++        for (placed, is_new) in saved.chain(doubts.new.into_iter().map(|placed| (placed, true))) {
++            let mut kept = Kept {
++                is_new,
++                ..Kept::just(placed)
++            };
++            // It may be no pull of its own, so another one with this id keeps it.
++            let id = &kept.placed.row.id;
++            if !id.is_empty() && !taken.insert(id.clone()) {
++                kept.let_go();
+             }
+-            met.after.push(row);
++            met.rows.push(kept);
+         }
+         met
+     }
+ 
++    /// The pull that a file has as `new`: with what is saved of it, and what the file adds. `None` when the file has another
++    /// item under the id the game gave. It does not get the id yet; that is offered, unless the file cannot say whether it
++    /// is this one of several equal pulls. A rounded id would be that of another one then.
++    fn with_what_a_file_says(
++        &self,
++        saved: Option<&Placed>,
++        new: &Placed,
++        is_certain: bool,
++    ) -> Option<Kept> {
++        let offered = (new.origin.is_the_games() && (is_certain || new.origin <= Origin::Game))
++            .then(|| Offered {
++                id: new.row.id.clone(),
++                origin: new.origin,
++                source: new.row.source,
++            });
++        let mut kept = match saved {
++            Some(saved) => Kept::just(self.with_gaps_filled(saved, new)?),
++            None => Kept::just(new.clone()),
++        };
++        if saved.is_none() && offered.is_some() {
++            kept.let_go();
++        }
++        kept.offered = offered;
++        Some(kept)
++    }
++
+     /// A saved pull with what a file adds to it: an item nobody could name, a rarity in place of one that was only
+-    /// worked out, a banner id, a rerun channel, and an id in place of one that says less. `None` when the file has
+-    /// another item under the id the game gave.
++    /// worked out, a banner id and a rerun channel. `None` when the file has another item under the id the game gave.
+     fn with_gaps_filled(&self, saved: &Placed, new: &Placed) -> Option<Placed> {
+         let game = self.owner.game;
+         let (here, there) = (&saved.row.item, &new.row.item);
+@@ -653,17 +864,6 @@ impl Meeting<'_> {
+         if saved.row.gacha_id.is_empty() {
+             after.row.gacha_id.clone_from(&new.row.gacha_id);
+         }
+-        let is_better = new.origin < saved.origin
+-            || (new.origin == Origin::Unclear
+-                && saved.origin == Origin::Unclear
+-                && self.owner.is_nearer(&new.row.id, &saved.row.id));
+-        if is_better && new.origin.is_the_games() {
+-            after.row.id.clone_from(&new.row.id);
+-            after.origin = new.origin;
+-        }
+-        if after.row.id == new.row.id {
+-            after.row.source = saved.row.source.max(new.row.source);
+-        }
+         Some(after)
+     }
+ 
+diff --git a/crates/wishtory-core/src/db/merge.rs b/crates/wishtory-core/src/db/merge.rs
+index 8718bbc..f03a8c5 100644
+--- a/crates/wishtory-core/src/db/merge.rs
++++ b/crates/wishtory-core/src/db/merge.rs
+@@ -19,7 +19,7 @@ use super::{
+     items::ItemTable,
+     meet::{self, From, Meeting, Rows, Second},
+     second::TEN,
+-    stored::{self, Placed, Source, Stored, Written},
++    stored::{self, Change, Placed, Source, Stored, Written},
+ };
+ use crate::{
+     clock,
+@@ -314,16 +314,14 @@ impl Merge<'_> {
+         };
+         let from = From::Game { is_complete };
+         // An id of the game that another second has was brought here.
+-        let mut met = meeting.meet((&second.0, &second.1), saved, new, from, |_| false);
+-        self.done.added.append(&mut met.added);
++        let taken = &mut HashSet::new();
++        let second = (second.0.as_str(), second.1.as_str());
++        let met = meeting.meet(saved, new, from, taken);
+         self.done.repeats_removed += met.repeats;
+-        stored::replace(
+-            self.tx,
+-            self.account,
+-            &before,
+-            &mut met.after,
+-            (&mut self.items, game),
+-        )
++        let (after, mut added) = met.numbered(self.owner, second);
++        self.done.added.append(&mut added);
++        let change = &mut Change { before, after };
++        stored::replace(self.tx, self.account, change, (&mut self.items, game))
+     }
+ }
+ 
+@@ -404,9 +402,11 @@ pub fn move_to_the_servers_clock(
+         let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
+         let together = before.len() + new.list.len();
+         let second = (second.0.as_str(), second.1.as_str());
+-        let mut met = meeting.meet(second, saved, new, From::File, |_| false);
+-        repeats += together - met.after.len();
+-        stored::replace(tx, account, &before, &mut met.after, (items, owner.game))?;
++        let met = meeting.meet(saved, new, From::File, &mut HashSet::new());
++        let (after, _) = met.numbered(owner, second);
++        repeats += together - after.len();
++        let change = &mut Change { before, after };
++        stored::replace(tx, account, change, (items, owner.game))?;
+     }
+     for (second, rows) in stay {
+         renumber(tx, (account, owner), &second, &rows, items)?;
+@@ -489,7 +489,8 @@ fn renumber(
+     let before: Vec<Stored> = rows.iter().map(|placed| placed.row.clone()).collect();
+     let rows = rows.iter().map(|placed| (placed.clone(), ())).collect();
+     let numbered = stored::numbered(owner, (&second.0, &second.1), rows, is_sure);
+-    let mut after: Vec<Stored> = numbered.into_iter().map(|(row, ())| row).collect();
+-    stored::replace(tx, account, &before, &mut after, (items, owner.game))?;
+-    Ok(after)
++    let after = numbered.into_iter().map(|(row, ())| row).collect();
++    let mut change = Change { before, after };
++    stored::replace(tx, account, &mut change, (items, owner.game))?;
++    Ok(change.after)
+ }
+diff --git a/crates/wishtory-core/src/db/merge_file.rs b/crates/wishtory-core/src/db/merge_file.rs
+index a325cae..7960cb8 100644
+--- a/crates/wishtory-core/src/db/merge_file.rs
++++ b/crates/wishtory-core/src/db/merge_file.rs
+@@ -6,7 +6,7 @@ use super::{
+     meet::{self, From, Meeting, Rows, Second},
+     merge::{Saved, move_to_the_servers_clock},
+     second::{TEN, is_one_item},
+-    stored::{self, Placed, Stored, Written},
++    stored::{self, Change, Placed, Stored, Written},
+ };
+ use crate::{
+     error::AppError,
+@@ -128,7 +128,7 @@ struct FileMerge<'a> {
+     account: i64,
+     meeting: Meeting<'a>,
+     saved: BTreeMap<Second, Vec<Placed>>,
+-    /// The ids of all pulls that are saved.
++    /// The ids of all pulls.
+     taken: HashSet<String>,
+     done: Saved,
+ }
+@@ -240,35 +240,42 @@ impl FileMerge<'_> {
+     /// Brings every second of the file together with the saved one, and writes what changed. Returns whether that was
+     /// anything.
+     fn save(&mut self, seconds: BTreeMap<Second, Rows>) -> Result<bool, AppError> {
+-        let mut items = ItemTable::load(self.tx)?;
+-        let mut changed = false;
++        let owner = self.meeting.owner;
++        let mut all = Vec::with_capacity(seconds.len());
+         for (second, new) in seconds {
+             let saved = self.saved.remove(&second).unwrap_or_default();
+             let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
+             for row in &before {
+                 self.taken.remove(&row.id);
+             }
+-            let mut met = self
+-                .meeting
+-                .meet((&second.0, &second.1), saved, new, From::File, |id| {
+-                    self.taken.contains(id)
+-                });
+-            self.taken
+-                .extend(met.after.iter().map(|row| row.id.clone()));
+-            let game = self.meeting.owner.game;
+-            let items = (&mut items, game);
+-            let written = stored::replace(self.tx, self.account, &before, &mut met.after, items)?;
+-            changed |= written != Written::Nothing;
+-            // Beyond ten there are copies for certain, only not which rows.
+-            let doubts = met.after.iter().filter(|row| row.maybe_twice).count();
+-            self.done.maybe_twice += (met.after.len() - doubts).saturating_sub(TEN);
++            let met = self.meeting.meet(saved, new, From::File, &mut self.taken);
++            all.push((second, before, met));
++        }
++        // A pull that got a better id leaves its own to one of another second.
++        let mut goes_on = true;
++        while goes_on {
++            goes_on = false;
++            for (.., met) in &mut all {
++                goes_on |= met.take_ids(owner, &mut self.taken);
++            }
++        }
++        let mut changes = Vec::with_capacity(all.len());
++        for (second, before, met) in all {
+             self.done.doubts += met.doubts;
+-            self.done.added.append(&mut met.added);
+             self.done.repeats_removed += met.repeats;
+             self.done.not_in_the_games_list += met.refused;
+             self.done.contradicting += met.contradicting;
+             self.done.too_many_in_a_second += met.too_many;
++            let (after, mut added) = met.numbered(owner, (&second.0, &second.1));
++            // Beyond ten there are copies for certain, only not which rows.
++            let pulls = after.iter().filter(|row| !row.maybe_twice).count();
++            self.done.maybe_twice += pulls.saturating_sub(TEN);
++            self.done.added.append(&mut added);
++            changes.push(Change { before, after });
+         }
+-        Ok(changed)
++        let items = &mut ItemTable::load(self.tx)?;
++        let written =
++            stored::replace_all(self.tx, self.account, &mut changes, (items, owner.game))?;
++        Ok(written != Written::Nothing)
+     }
+ }
+diff --git a/crates/wishtory-core/src/db/second.rs b/crates/wishtory-core/src/db/second.rs
+index f2129f0..8669987 100644
+--- a/crates/wishtory-core/src/db/second.rs
++++ b/crates/wishtory-core/src/db/second.rs
+@@ -203,7 +203,9 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
+     };
+     let in_order = saved.is_sure && new.is_sure;
+     let mut found = in_common((a.len(), b.len()), in_order, most, worth, |_| 0);
+-    if new.is_sure
++    if !in_order && let Some(same) = as_they_are_saved((a.len(), b.len()), &found, worth) {
++        found = same;
++    } else if new.is_sure
+         && !saved.is_sure
+         && let Some(better) = with_the_games_in_order(a, &found, worth)
+     {
+@@ -276,6 +278,24 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
+     }
+ }
+ 
++/// A list whose rows are all saved, in the order they are saved in, says nothing new, also when nobody knows whether that
++/// order is right. With any other of several equal pulls it would change the order, and the same list read twice would do
++/// so. `None` when one of its rows has no place there, or an id of the game shows another one.
++fn as_they_are_saved(
++    (a, b): (usize, usize),
++    found: &[Option<usize>],
++    worth: impl Fn(usize, usize) -> Option<u32>,
++) -> Option<Vec<Option<usize>>> {
++    let same = in_one_order(a, b, &worth);
++    let certain = |found: &[Option<usize>]| {
++        let pairs = found.iter().enumerate();
++        pairs
++            .filter(|(y, x)| x.is_some_and(|x| worth(x, *y) == Some(CERTAIN)))
++            .count()
++    };
++    (same.iter().all(Option::is_some) && certain(&same) == certain(found)).then_some(same)
++}
++
+ /// Of several equal pulls the ids of the game show which one it is, also when nobody knows the order of all: they rise.
+ /// `found` with these in their order, if all of them have a place in it.
+ fn with_the_games_in_order(
+@@ -799,6 +819,51 @@ pub fn list_has_all_it_can_be(
+     has_all
+ }
+ 
++/// The order in which the ids the game gave rise, as they always do, when the pulls of a second are not in it. All others
++/// stay where they are.
++pub fn as_the_games_ids_rise(rows: &[(&str, Origin)]) -> Option<Vec<usize>> {
++    let number = |at: &usize| rows[*at].0.parse::<i64>().unwrap_or(0);
++    let places: Vec<usize> = (0..rows.len())
++        .filter(|at| rows[*at].1 <= Origin::Game)
++        .collect();
++    if places.is_sorted_by_key(number) {
++        return None;
++    }
++    let mut sorted = places.clone();
++    sorted.sort_by_key(number);
++    let mut order: Vec<usize> = (0..rows.len()).collect();
++    for (place, at) in places.into_iter().zip(sorted) {
++        order[place] = at;
++    }
++    Some(order)
++}
++
++/// For each pull of a second, in their order, whether it has an id of the game, or a rounded one that rises with these.
++/// One that was rounded need not.
++pub fn which_ids_fit(rows: &[(&str, Origin)]) -> Vec<bool> {
++    let number = |id: &str| id.parse::<i64>().unwrap_or(0);
++    let mut last = 0;
++    let mut fits = Vec::with_capacity(rows.len());
++    for (at, (id, origin)) in rows.iter().enumerate() {
++        let mut behind = rows[at..].iter();
++        let next = behind.find(|(_, origin)| *origin <= Origin::Game);
++        let next = next.map_or(i64::MAX, |(id, _)| number(id));
++        let is_between = last < number(id) && number(id) < next;
++        let is_it = *origin <= Origin::Game || (*origin == Origin::Unclear && is_between);
++        if is_it {
++            last = number(id);
++        }
++        fits.push(is_it);
++    }
++    fits
++}
++
++fn ids_and_origins<T>(rows: &[(T, String, Origin)]) -> Vec<(&str, Origin)> {
++    rows.iter()
++        .map(|(_, id, origin)| (id.as_str(), *origin))
++        .collect()
++}
++
+ /// Puts the pulls of a second in an order that their ids allow, and gives them the ids that keep it: those of the game
+ /// stay, those of a tool stay when all pulls have one and they rise, and every other pull gets one of Wishtory by its
+ /// place. Returns the rows in their order with these ids.
+@@ -810,32 +875,15 @@ pub fn with_ids<T>(
+ ) -> Vec<(T, String)> {
+     let number = |id: &str| id.parse::<i64>().unwrap_or(0);
+     let mut rows = rows;
+-    // What the game gave always rises.
+-    let certain: Vec<usize> = (0..rows.len())
+-        .filter(|at| rows[*at].2 <= Origin::Game)
+-        .collect();
+-    if !certain.is_sorted_by_key(|at| number(&rows[*at].1)) {
+-        let mut in_order = certain.clone();
+-        in_order.sort_by_key(|at| number(&rows[*at].1));
+-        let mut order: Vec<usize> = (0..rows.len()).collect();
+-        for (place, at) in certain.iter().zip(in_order) {
+-            order[*place] = at;
+-        }
++    if let Some(order) = as_the_games_ids_rise(&ids_and_origins(&rows)) {
+         let mut all: Vec<Option<_>> = rows.into_iter().map(Some).collect();
+         rows = order.into_iter().filter_map(|at| all[at].take()).collect();
+         is_sure = rows.iter().all(|row| row.2 <= Origin::Game);
+     }
+-    // One that was rounded need not.
+-    let mut last = 0;
+-    for at in 0..rows.len() {
+-        let next = rows[at..].iter().find(|row| row.2 <= Origin::Game);
+-        let next = next.map_or(i64::MAX, |row| number(&row.1));
+-        let id = number(&rows[at].1);
+-        if rows[at].2 == Origin::Unclear && !(last < id && id < next) {
+-            rows[at].2 = Origin::Tool;
+-        }
+-        if rows[at].2.is_the_games() {
+-            last = id;
++    let fits = which_ids_fit(&ids_and_origins(&rows));
++    for (row, fits) in rows.iter_mut().zip(fits) {
++        if row.2 == Origin::Unclear && !fits {
++            row.2 = Origin::Tool;
+         }
+     }
+     // An old history can have more than places can be counted for. Then their numbers are only different ones.
+diff --git a/crates/wishtory-core/src/db/stored.rs b/crates/wishtory-core/src/db/stored.rs
+index b15d3bd..c67d398 100644
+--- a/crates/wishtory-core/src/db/stored.rs
++++ b/crates/wishtory-core/src/db/stored.rs
+@@ -203,35 +203,54 @@ pub enum Written {
+     Overwritten,
+ }
+ 
++/// The rows of a second as they are saved, and as they will be.
++pub struct Change {
++    pub before: Vec<Stored>,
++    pub after: Vec<Stored>,
++}
++
+ /// Puts the rows of one second in the place of those that are there, and touches no row that stays as it is.
+ pub fn replace(
+     tx: &Transaction<'_>,
+     account: i64,
+-    before: &[Stored],
+-    after: &mut [Stored],
++    change: &mut Change,
++    items: (&mut ItemTable, Game),
++) -> Result<Written, AppError> {
++    replace_all(tx, account, std::slice::from_mut(change), items)
++}
++
++/// The same for several seconds at once. A pull of one can take the id that one of another had.
++pub fn replace_all(
++    tx: &Transaction<'_>,
++    account: i64,
++    changes: &mut [Change],
+     (items, game): (&mut ItemTable, Game),
+ ) -> Result<Written, AppError> {
+-    for row in after.iter_mut() {
+-        row.item_row = items.save(tx, game.as_str(), &row.item)?;
+-    }
+-    let stays: HashSet<&str> = before
+-        .iter()
+-        .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
+-        .map(|old| old.id.as_str())
+-        .collect();
+     let mut written = Written::Nothing;
++    let mut new = Vec::new();
+     // All that change are out of the way before anything takes one of their ids.
+-    for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
+-        delete(tx, account, &old.id)?;
+-        let is_there = after.iter().any(|new| new.says_all_of(old));
+-        written = written.max(if is_there {
+-            Written::Added
+-        } else {
+-            Written::Overwritten
+-        });
++    for Change { before, after } in changes {
++        for row in after.iter_mut() {
++            row.item_row = items.save(tx, game.as_str(), &row.item)?;
++        }
++        let stays: HashSet<&str> = before
++            .iter()
++            .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
++            .map(|old| old.id.as_str())
++            .collect();
++        for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
++            delete(tx, account, &old.id)?;
++            let is_there = after.iter().any(|new| new.says_all_of(old));
++            written = written.max(if is_there {
++                Written::Added
++            } else {
++                Written::Overwritten
++            });
++        }
++        new.extend(after.iter().filter(|new| !stays.contains(new.id.as_str())));
+     }
+-    for new in after.iter().filter(|new| !stays.contains(new.id.as_str())) {
+-        insert(tx, account, new)?;
++    for row in new {
++        insert(tx, account, row)?;
+         written = written.max(Written::Added);
+     }
+     Ok(written)
+diff --git a/crates/wishtory-core/src/db/tests.rs b/crates/wishtory-core/src/db/tests.rs
+index 7f64885..08735fc 100644
+--- a/crates/wishtory-core/src/db/tests.rs
++++ b/crates/wishtory-core/src/db/tests.rs
+@@ -86,15 +86,23 @@ fn what_differs(before: &str, now: &str) -> String {
+ /// Everything that is saved of an account: also the marks, the source and the place of each pull, the stretches without a
+ /// gap, and how often it was written.
+ fn saved_of(db: &Db, game: Game, uid: &str) -> Result<String, AppError> {
+-    let mut text = format!("{:?}\n", db.stamp(game, uid)?);
+-    let mut conn = db.conn();
+-    let tx = conn.transaction()?;
+-    if let Some((account, zone)) = stored::account_of(&tx, game, uid)? {
+-        for row in stored::since(&tx, account, "")? {
+-            writeln!(text, "{row:?}").unwrap();
+-        }
+-        let stretches = coverage::load(&tx, account)?;
+-        writeln!(text, "UTC{zone:+}, complete: {stretches:?}").unwrap();
++    what_is_saved(&db.conn().transaction()?, game, uid)
++}
++
++fn what_is_saved(
++    tx: &rusqlite::Transaction<'_>,
++    game: Game,
++    uid: &str,
++) -> Result<String, AppError> {
++    let Some((account, zone)) = stored::account_of(tx, game, uid)? else {
++        return Ok(String::new());
++    };
++    let written = "SELECT revision FROM accounts WHERE id = ?1";
++    let written: i64 = tx.query_row(written, [account], |row| row.get(0))?;
++    let stretches = coverage::load(tx, account)?;
++    let mut text = format!("written {written} times, UTC{zone:+}, complete: {stretches:?}\n");
++    for row in stored::since(tx, account, "")? {
++        writeln!(text, "{row:?}").unwrap();
+     }
+     Ok(text)
+ }
+diff --git a/crates/wishtory-core/src/db/tests/random.rs b/crates/wishtory-core/src/db/tests/random.rs
+index 75cd3be..5ed6871 100644
+--- a/crates/wishtory-core/src/db/tests/random.rs
++++ b/crates/wishtory-core/src/db/tests/random.rs
+@@ -36,7 +36,8 @@ use std::{
+         atomic::{AtomicU64, AtomicUsize},
+     },
+ };
+-use world::{Counter, DAY, LEARNED, Made, Random, TODAY, WORLDS, World, bundled};
++pub(super) use world::Random;
++use world::{Counter, DAY, LEARNED, Made, TODAY, WORLDS, World, bundled};
+ 
+ /// Star Rail's post about how long it keeps warps.
+ static SAID_SO: LazyLock<i64> = LazyLock::new(|| clock::parse("2026-08-26 00:00:00").unwrap());
+diff --git a/crates/wishtory-core/src/db/tests/read_again.rs b/crates/wishtory-core/src/db/tests/read_again.rs
+index 260cac6..d30e213 100644
+--- a/crates/wishtory-core/src/db/tests/read_again.rs
++++ b/crates/wishtory-core/src/db/tests/read_again.rs
+@@ -1,6 +1,8 @@
+ //! The same file once more changes nothing: no pull, no id, no mark and no place. What a second reading could find out,
+ //! the first one finds out already, or nobody can.
+ 
++mod any_files;
++
+ use super::*;
+ use crate::uigf;
+ use serde_json::{Value, json};
+@@ -21,6 +23,21 @@ fn js(end: i64) -> String {
+     (real(end) as f64).to_string()
+ }
+ 
++/// The same with all its digits.
++#[expect(
++    clippy::cast_precision_loss,
++    clippy::cast_possible_truncation,
++    reason = "that is what those tools do"
++)]
++fn all_digits(end: i64) -> String {
++    (real(end) as f64 as i64).to_string()
++}
++
++/// As a spreadsheet does, which only knows 15 digits.
++fn digits15(end: i64) -> String {
++    (real(end) / 10_000 * 10_000).to_string()
++}
++
+ fn without(_: i64) -> String {
+     String::new()
+ }
+@@ -145,3 +162,37 @@ fn an_id_that_was_filled_in_by_counting_back_is_not_taken_for_one_of_the_game_la
+     let after = read_each_twice("filled-in", &files);
+     assert_eq!(after, [["", "", "70111"], ["50333", "60777", "70111"]]);
+ }
++
++#[test]
++fn a_rounded_id_that_a_pull_gives_up_for_a_better_one_goes_to_its_neighbour_at_once() {
++    // Two tools have rounded the ids of a whole ten-pull in two ways. The first one made the same of the first two, so
++    // only the first pull has it. The second tool has another one for that pull, and the same for the next.
++    let ten = [
++        ("04:05", 59_900, "Raven Bow"),
++        ("04:05", 60_000, "Cool Steel"),
++        ("04:05", 60_100, "Slingshot"),
++        ("04:05", 60_200, "Diona"),
++        ("04:05", 60_300, "Raven Bow"),
++        ("04:05", 60_400, "Magic Guide"),
++        ("04:05", 60_500, "Debate Club"),
++        ("04:05", 60_600, "Slingshot"),
++        ("04:05", 60_700, "Cool Steel"),
++        ("04:05", 60_800, "Magic Guide"),
++    ];
++    let after = read_each_twice("given-up", &[file(&ten, js), file(&ten, digits15)]);
++    assert_eq!(after[0][..3], ["60000", "", "60200"]);
++    assert_eq!(after[1][..3], ["50000", "60000", "60200"]);
++}
++
++#[test]
++fn a_rounded_id_that_a_pull_of_another_second_gives_up_goes_to_the_other_pull_at_once() {
++    // Two pulls of one hour. A spreadsheet cut the id of the later one, and a better tool has that number for the earlier
++    // one and another for the later.
++    let both = [
++        ("04:05", 60_000, "Raven Bow"),
++        ("14:25", 60_900, "Cool Steel"),
++    ];
++    let files = [file(&both[1..], digits15), file(&both, js)];
++    let after = read_each_twice("another-second", &files);
++    assert_eq!(after, [vec!["60000"], vec!["60000", "61000"]]);
++}
+diff --git a/crates/wishtory-core/src/db/tests/read_again/any_files.rs b/crates/wishtory-core/src/db/tests/read_again/any_files.rs
+new file mode 100644
+index 0000000..c54c993
+--- /dev/null
++++ b/crates/wishtory-core/src/db/tests/read_again/any_files.rs
+@@ -0,0 +1,385 @@
++//! Ten-pulls and single pulls of one hour, listed by several tools that lost some, rounded the ids or left them out, in
++//! any order. Read straight into a database, many thousands a minute, where `random.rs` plays whole histories.
++//!
++//! * A list read twice changes nothing the second time, not even the order or a mark.
++//! * Every item is there as often as in the list that has it most, a row that may be another one once more counted too,
++//!   and no pull counts twice. Every id that the game gave stays.
++//! * Read in turn, over and over, the lists come to an end.
++
++use super::{super::random::Random, *};
++use std::collections::BTreeMap;
++
++const GAME: Game = Game::Hk4e;
++/// Few of them, so that a ten-pull has some more than once. The last two are one that nobody knows yet, in two languages.
++const NAMES: [&str; 7] = [
++    "Raven Bow",
++    "Cool Steel",
++    "Slingshot",
++    "Diona",
++    "Jean",
++    "Brand New Hero",
++    "新しい英雄",
++];
++const NEW: usize = 5;
++
++#[derive(Debug, Clone, Copy)]
++struct Made {
++    at: i64,
++    end: i64,
++    item: usize,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Ids {
++    Real,
++    Missing,
++    Counted,
++    AllDigits,
++    Fewest,
++    Digits15,
++}
++
++#[derive(Debug, Clone)]
++struct List {
++    ids: Ids,
++    /// The places of the pulls it has, oldest first.
++    has: Vec<usize>,
++    is_newest_first: bool,
++    speaks_another_language: bool,
++}
++
++/// One row of a ten-pull is the same as a single pull to everybody, so no list keeps only one.
++fn without_lone_ones(made: &[Made], mut has: Vec<usize>) -> Vec<usize> {
++    let count = |list: &[usize], at: i64| list.iter().filter(|has| made[**has].at == at).count();
++    let all: Vec<usize> = (0..made.len()).collect();
++    let before = has.clone();
++    has.retain(|has| count(&before, made[*has].at) > 1 || count(&all, made[*has].at) == 1);
++    has
++}
++
++#[derive(Debug, Clone)]
++struct Case {
++    made: Vec<Made>,
++    lists: Vec<List>,
++}
++
++impl Case {
++    fn new(seed: u64) -> Self {
++        let random = &mut Random::new(seed);
++        let kinds = 2 + random.below(4);
++        let step = *random.pick(&[9, 9, 100, 400]);
++        let mut end = 50_000 + random.upto(20_000);
++        let mut made = Vec::new();
++        for second in 0..1 + random.below(3) {
++            let at =
++                clock::parse("2024-01-05 03:04:05").unwrap() + 60 * i64::try_from(second).unwrap();
++            for _ in 0..if random.chance(70) { 10 } else { 1 } {
++                end += 1 + random.upto(step);
++                let item = if random.chance(8) {
++                    NEW
++                } else {
++                    random.below(kinds)
++                };
++                made.push(Made { at, end, item });
++            }
++            end += random.upto(4_000);
++        }
++        let lists = (0..2 + random.below(3)).map(|_| {
++            let lost = *random.pick(&[0, 10, 30, 60]);
++            let ids = *random.pick(&[
++                Ids::Real,
++                Ids::Missing,
++                Ids::Counted,
++                Ids::AllDigits,
++                Ids::Fewest,
++                Ids::Digits15,
++            ]);
++            let has = (0..made.len()).filter(|_| !random.chance(lost)).collect();
++            List {
++                ids,
++                has: without_lone_ones(&made, has),
++                is_newest_first: random.chance(50),
++                speaks_another_language: random.chance(30),
++            }
++        });
++        Self {
++            lists: lists.collect(),
++            made,
++        }
++    }
++
++    fn file(&self, list: &List) -> FileAccount {
++        let pull = |(number, at): (usize, &usize)| {
++            let Made { at, end, item } = self.made[*at];
++            let is_other = item == NEW && list.speaks_another_language;
++            Pull {
++                id: match list.ids {
++                    Ids::Real => real(end).to_string(),
++                    Ids::Missing => String::new(),
++                    Ids::Counted => (number + 1).to_string(),
++                    Ids::AllDigits => all_digits(end),
++                    Ids::Fewest => js(end),
++                    Ids::Digits15 => digits15(end),
++                },
++                uid: UID.into(),
++                item_type: "Weapon".into(),
++                rank_type: match item {
++                    0..3 => 3,
++                    3 => 4,
++                    _ => 5,
++                },
++                ..stamped("", NAMES[item + usize::from(is_other)], &clock::format(at))
++            }
++        };
++        let mut pulls: Vec<Pull> = list.has.iter().enumerate().map(pull).collect();
++        // Only the times show which way a list goes. The reader of a file sorts by them.
++        let is_in_order = pulls.iter().any(|pull| pull.time != pulls[0].time);
++        if list.is_newest_first && !is_in_order {
++            pulls.reverse();
++        }
++        FileAccount {
++            is_in_order,
++            ..FileAccount::of(AccountPulls {
++                game: GAME,
++                uid: UID.into(),
++                tz: 8,
++                pulls,
++            })
++        }
++    }
++
++    /// What is wrong with it, if anything is. Nothing stays in the database.
++    fn play(&self, db: &Db) -> Option<String> {
++        let names = db.names();
++        let mut conn = db.conn();
++        let tx = conn.transaction().unwrap();
++        let read = |list: &List| {
++            merge_file::save_file(&tx, &names, &self.file(list))?;
++            what_is_saved(&tx, GAME, UID)
++        };
++        for (at, list) in self.lists.iter().enumerate() {
++            let both = read(list).and_then(|first| Ok((first, read(list)?)));
++            let (first, second) = match both {
++                Ok(both) => both,
++                Err(why) => return Some(format!("{CANNOT_BE_READ}: list {at}, {why:?}")),
++            };
++            if first != second {
++                return Some(format!(
++                    "{ONCE_MORE}: list {at}, {}",
++                    what_differs(&first, &second)
++                ));
++            }
++            if let Some(wrong) = self.wrong_after(&tx, &self.lists[..=at]) {
++                return Some(format!("{wrong}, after list {at}. Saved:{}", rows_of(&tx)));
++            }
++        }
++        // Without an id nothing shows which of two lists has the right order. Everything else comes to an end.
++        let round = || {
++            self.lists.iter().for_each(|list| drop(read(list).unwrap()));
++            let mut rows: Vec<String> = rows_of(&tx).lines().map(String::from).collect();
++            for row in &mut rows {
++                if !row.contains(" 1704394800") {
++                    *row = row.replace(|c: char| c.is_ascii_digit(), "");
++                }
++            }
++            rows.sort_unstable();
++            rows
++        };
++        let mut before = round();
++        for _ in 0..6 {
++            let now = round();
++            if before == now {
++                return None;
++            }
++            before = now;
++        }
++        Some(format!("{NO_END}: {before:#?}\n{:#?}", round()))
++    }
++
++    fn wrong_after(&self, tx: &rusqlite::Transaction<'_>, lists: &[List]) -> Option<String> {
++        let (account, _) = stored::account_of(tx, GAME, UID).unwrap()?;
++        let rows = stored::since(tx, account, "").unwrap();
++        let mut groups: BTreeMap<(i64, usize), Vec<usize>> = BTreeMap::new();
++        for (at, made) in self.made.iter().enumerate() {
++            groups.entry((made.at, made.item)).or_default().push(at);
++        }
++        for ((moment, item), made) in groups {
++            let time = clock::format(moment);
++            let is_it = |row: &&stored::Stored| {
++                let its = NAMES.iter().position(|name| *name == row.item.name);
++                row.time == time && its.map(|its| its.min(NEW)) == Some(item)
++            };
++            let has = |list: &List| made.iter().filter(|at| list.has.contains(at)).count();
++            let most = lists.iter().map(has).max().unwrap_or(0);
++            let seen = made
++                .iter()
++                .filter(|at| lists.iter().any(|list| list.has.contains(at)));
++            let saved: Vec<_> = rows.iter().filter(is_it).collect();
++            let counted = saved.iter().filter(|row| !row.maybe_twice).count();
++            // An id as the game gave it is that of one pull, whoever has it.
++            let whole = lists.iter().filter(|list| list.ids == Ids::Real);
++            let mut whole = whole
++                .flat_map(|list| &list.has)
++                .filter(|at| made.contains(at));
++            if saved.len() < most {
++                return Some(format!("{LOST}: {time} {}", NAMES[item]));
++            }
++            if item != NEW && counted > seen.count() {
++                return Some(format!("{TWICE}: {time} {}", NAMES[item]));
++            }
++            let is_there = |at: &usize| {
++                let id = real(self.made[*at].end).to_string();
++                saved.iter().any(|row| row.id == id)
++            };
++            if !whole.all(is_there) {
++                return Some(format!("{NO_ID}: {time} {}", NAMES[item]));
++            }
++        }
++        None
++    }
++
++    fn describe(&self) -> String {
++        let mut text = String::new();
++        for list in &self.lists {
++            let file = self.file(list);
++            let shows = if file.is_in_order {
++                ""
++            } else {
++                ", nothing shows the order"
++            };
++            writeln!(text, "{:?}{shows}", list.ids).unwrap();
++            for pull in file.account.pulls {
++                let at = pull.id.strip_prefix("17043948000000").unwrap_or(&pull.id);
++                writeln!(text, "  {} {at:5} {}", &pull.time[11..], pull.name).unwrap();
++            }
++        }
++        text
++    }
++
++    /// The smallest part of it that is still wrong in this way.
++    fn shrink(mut self, db: &Db, kind: &str) -> (Self, String) {
++        let mut why = self.play(db).unwrap_or_default();
++        loop {
++            let mut smaller = Vec::new();
++            for list in 0..self.lists.len() {
++                let mut next = self.clone();
++                next.lists.remove(list);
++                smaller.push(next);
++                for at in 0..self.lists[list].has.len() {
++                    let mut next = self.clone();
++                    next.lists[list].has.remove(at);
++                    let has = std::mem::take(&mut next.lists[list].has);
++                    next.lists[list].has = without_lone_ones(&next.made, has);
++                    smaller.push(next);
++                }
++            }
++            for at in 0..self.made.len() {
++                let mut next = self.clone();
++                for list in &mut next.lists {
++                    let mut has = std::mem::take(&mut list.has);
++                    has.retain(|has| *has != at);
++                    list.has = without_lone_ones(&self.made, has);
++                }
++                if self.lists.iter().any(|list| list.has.contains(&at)) {
++                    smaller.push(next);
++                }
++            }
++            let found = smaller.into_iter().find_map(|next| {
++                let why = next.play(db).filter(|why| why.contains(kind))?;
++                Some((next, why))
++            });
++            match found {
++                Some((next, its)) => (self, why) = (next, its),
++                None => return (self, why),
++            }
++        }
++    }
++}
++
++fn rows_of(tx: &rusqlite::Transaction<'_>) -> String {
++    let mut text = String::new();
++    let Some((account, _)) = stored::account_of(tx, GAME, UID).unwrap() else {
++        return text; // every list was empty
++    };
++    for row in stored::since(tx, account, "").unwrap() {
++        let mark = if row.maybe_twice { " (marked)" } else { "" };
++        write!(
++            text,
++            "\n  {} {} {}{mark}",
++            &row.time[11..],
++            row.id,
++            row.item.name
++        )
++        .unwrap();
++    }
++    text
++}
++
++const CANNOT_BE_READ: &str = "a list cannot be read";
++const ONCE_MORE: &str = "a list once more changes something";
++const LOST: &str = "a pull is lost";
++const TWICE: &str = "a pull is there twice";
++const NO_ID: &str = "an id of the game is gone";
++const NO_END: &str = "the lists come to no end";
++const KINDS: [&str; 6] = [CANNOT_BE_READ, ONCE_MORE, LOST, TWICE, NO_ID, NO_END];
++
++/// `WISHTORY_LISTS=100000` plays more of them, and `WISHTORY_FIRST_LIST=77` begins at another one.
++#[test]
++fn whatever_the_files_are_reading_one_twice_changes_nothing() {
++    let number = |name: &str, usual: u64| std::env::var(name).map_or(usual, |n| n.parse().unwrap());
++    let first = number("WISHTORY_FIRST_LIST", 1);
++    let count = number("WISHTORY_LISTS", 2_000);
++    let workers = 4;
++    let failures: Vec<(u64, String)> = std::thread::scope(|scope| {
++        let play = |worker: u64| {
++            let folder = Folder::new(&format!("any-files-{worker}"));
++            let db = folder.open();
++            let seeds = (first..first + count).filter(|seed| seed % workers == worker);
++            let wrong = seeds.filter_map(|seed| Some((seed, Case::new(seed).play(&db)?)));
++            wrong.collect::<Vec<_>>()
++        };
++        let workers: Vec<_> = (0..workers).map(|n| scope.spawn(move || play(n))).collect();
++        let found = workers
++            .into_iter()
++            .flat_map(|worker| worker.join().unwrap());
++        found.collect()
++    });
++    if let Ok(file) = std::env::var("WISHTORY_LISTS_TO") {
++        let all: Vec<String> = failures
++            .iter()
++            .map(|(seed, why)| format!("## {seed} {why}"))
++            .collect();
++        std::fs::write(file, all.join("\n")).unwrap();
++    }
++    if failures.is_empty() {
++        return;
++    }
++    // One example of each kind.
++    let mut kinds: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
++    for (seed, why) in &failures {
++        let kind = KINDS.iter().find(|kind| why.contains(**kind));
++        kinds.entry(kind.unwrap_or(&"")).or_default().push(*seed);
++    }
++    let folder = Folder::new("any-files-smaller");
++    let db = folder.open();
++    let mut text = format!("{} of {count} failed.\n", failures.len());
++    for (kind, mut seeds) in kinds {
++        seeds.sort_unstable();
++        let (case, why) = Case::new(seeds[0]).shrink(&db, kind);
++        if std::env::var("DBG").is_ok() {
++            eprintln!("FINAL");
++            case.play(&db);
++            eprintln!("END");
++        }
++        writeln!(
++            text,
++            "\n{kind}: {} times, {:?}\nNumber {} made smaller: {}{why}",
++            seeds.len(),
++            &seeds[..seeds.len().min(12)],
++            seeds[0],
++            case.describe()
++        )
++        .unwrap();
++    }
++    panic!("{text}");
++}

@@ -1,8 +1,19 @@
 # Node
 node_modules/
 dist/
+*.log
+
+# What a test or debug run makes. The source files of tests are committed; test data belongs in a folder named testdata.
 e2e/out/
-npm-debug.log*
+e2e/before/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+trace.zip
+trace*.json
+*.profraw
+
 .agents/
 .env
 .env.*
@@ -21,7 +32,7 @@ Thumbs.db
 __pycache__/
 
 # Rust and Tauri
-/target/
+target/
 /src-tauri/gen/
 **/*.rs.bk
 

@@ -1,0 +1,2 @@
+# waits until nothing of the other agent builds or tests, up to 9 minutes
+for i in $(seq 1 54); do n=$(powershell -NoProfile -Command "(Get-Process | Where-Object { \$_.ProcessName -match '^(cargo|rustc|link|lld|wishtory)' } | Measure-Object).Count; (Get-CimInstance Win32_Processor).LoadPercentage" | tr -d '\r' | paste -sd' '); set -- $n; if [ "$1" = 0 ] && [ "${2:-0}" -lt 15 ]; then echo "quiet ($n)"; exit 0; fi; sleep 10; done; echo "not quiet ($n)"; exit 1

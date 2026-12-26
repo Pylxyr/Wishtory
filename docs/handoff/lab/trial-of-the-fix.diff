@@ -1,0 +1,169 @@
+diff --git a/crates/wishtory-core/src/db/merge.rs b/crates/wishtory-core/src/db/merge.rs
+index 97af62e..2122288 100644
+--- a/crates/wishtory-core/src/db/merge.rs
++++ b/crates/wishtory-core/src/db/merge.rs
+@@ -582,6 +582,43 @@ impl<'a> Said<'a> {
+ /// Of rows from two sources, the ones Wishtory once read from a Paimon.moe file that the other source has too:
+ /// `true` for each of them. Takes the rows of one second, with their item; every row stands for one copy at most, so
+ /// as many stay as the source with more of them has.
++/// TRIAL of the reviewer. What versions from 0.2.1 to 0.8.1 took for the same: rows alike in this were joined when they
++/// were saved, so two of them are two pulls. Rows of one item that differ in it are one pull that was saved twice.
++fn as_0_8_1_compared(pull: &Pull) -> (&str, u8, String) {
++    let name = if pull.name.trim().is_empty() { &pull.item_id } else { &pull.name };
++    let name = name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
++    (pull.gacha_type.trim(), pull.rank_type, name)
++}
++
++/// TRIAL. Takes the rows of one second with the item each one is now and what its id is worth. As many rows of an item
++/// stay as the spelling with the most of them has.
++pub fn copies_an_older_version_made(game: Game, rows: &[(&Pull, &Item, super::items::Trust)]) -> Vec<bool> {
++    use super::items::Trust;
++    let wish = |pull: &Pull| shared_wish_type(game.as_str(), &pull.gacha_type).to_owned();
++    let mut order: Vec<usize> = (0..rows.len()).collect();
++    order.sort_by_key(|at| rows[*at].2);
++    let mut copies = vec![false; rows.len()];
++    let mut kept: Vec<(usize, Vec<(&str, u8, String)>)> = Vec::new();
++    for at in order {
++        let (pull, item, trust) = rows[at];
++        let spelled = as_0_8_1_compared(pull);
++        let same = kept.iter_mut().find(|(other, spellings)| {
++            let (p, i, t) = rows[*other];
++            (t > Trust::OfTheGame || trust > Trust::OfTheGame)
++                && wish(p) == wish(pull)
++                && same_item(i, item)
++                && !spellings.contains(&spelled)
++        });
++        if let Some((_, spellings)) = same {
++            spellings.push(spelled);
++            copies[at] = true;
++        } else {
++            kept.push((at, vec![spelled]));
++        }
++    }
++    copies
++}
++
+ pub fn second_copies(game: Game, rows: &[(&Pull, &Item, bool)]) -> Vec<bool> {
+     let wish = |pull: &Pull| shared_wish_type(game.as_str(), &pull.gacha_type).to_owned();
+     let mut used = vec![false; rows.len()];
+diff --git a/crates/wishtory-core/src/db/mod.rs b/crates/wishtory-core/src/db/mod.rs
+index cdcc40e..2224982 100644
+--- a/crates/wishtory-core/src/db/mod.rs
++++ b/crates/wishtory-core/src/db/mod.rs
+@@ -14,7 +14,7 @@ mod tests;
+ 
+ pub use coverage::Stretch;
+ pub use items::{Trust, copies_under_another_name};
+-pub use merge::{Download, Said, Saved, SyncMarks, Ticket, second_copies};
++pub use merge::{Download, Said, Saved, SyncMarks, Ticket, copies_an_older_version_made};
+ pub use safety::{SafetyCopy, SafetyReason, UpgradeNotice};
+ 
+ use crate::{
+diff --git a/crates/wishtory-core/src/db/schema.rs b/crates/wishtory-core/src/db/schema.rs
+index 5d54b64..54f41b7 100644
+--- a/crates/wishtory-core/src/db/schema.rs
++++ b/crates/wishtory-core/src/db/schema.rs
+@@ -283,7 +283,7 @@ fn carry_pulls(
+     )?;
+     let mut items = ItemTable::load(tx)?;
+     let mut rows = query.query([])?;
+-    let mut second = Second::default();
++    let mut second = Second { joined_by_name: version(tx)? >= 2, ..Second::default() };
+     let mut copies = 0usize;
+     while let Some(row) = rows.next()? {
+         let mut pull = Pull {
+@@ -306,6 +306,7 @@ fn carry_pulls(
+         if second.account != account || second.time != pull.time {
+             copies += second.save(&mut insert)?;
+             (second.account, second.time) = (account, pull.time.clone());
++            second.zone = tx.query_row("SELECT timezone FROM accounts WHERE id = ?1", [account], |r| r.get(0))?;
+         }
+         let (item, row) = if let Some(game) = Game::parse(&pull.game) {
+             pull.rank_type = old_rank(game, pull.rank_type);
+@@ -334,6 +335,9 @@ struct Second {
+     account: i64,
+     time: String,
+     rows: Vec<OldRow>,
++    /// TRIAL: data version 2 and later.
++    joined_by_name: bool,
++    zone: i32,
+ }
+ 
+ impl Second {
+@@ -358,7 +362,16 @@ impl Second {
+             .iter()
+             .map(|row| (&row.pull, &row.item, is_own(&row.pull)))
+             .collect();
+-        let copies = merge::second_copies(game, &rows);
++        let copies = if self.joined_by_name {
++            let zone = self.zone;
++            let rows: Vec<(&Pull, &Item, super::items::Trust)> = self.rows.iter().map(|row| {
++                let owner = pull_id::Owner { game, uid: &row.pull.uid, zone };
++                (&row.pull, &row.item, super::items::Trust::of(&row.pull.id, &row.pull.gacha_type, &row.pull.time, owner))
++            }).collect();
++            merge::copies_an_older_version_made(game, &rows)
++        } else {
++            merge::second_copies(game, &rows)
++        };
+         let mut next: HashMap<String, usize> = HashMap::new();
+         let mut left_out = 0;
+         for (row, is_copy) in self.rows.drain(..).zip(copies) {
+diff --git a/crates/wishtory-core/src/uigf/import.rs b/crates/wishtory-core/src/uigf/import.rs
+index 4b45028..94df6f3 100644
+--- a/crates/wishtory-core/src/uigf/import.rs
++++ b/crates/wishtory-core/src/uigf/import.rs
+@@ -6,7 +6,7 @@ use super::{
+ };
+ use crate::{
+     clock,
+-    db::{AccountPulls, Db, FileAccount, Said, Trust, copies_under_another_name, second_copies},
++    db::{AccountPulls, Db, FileAccount, Said, Trust, copies_an_older_version_made, copies_under_another_name},
+     error::AppError,
+     identity::{Item, Names},
+     models::{Game, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
+@@ -230,7 +230,7 @@ impl FileReader<'_> {
+         // A file of an older version can hold a pull twice, as its history did: once from a Paimon.moe file and once
+         // from the game. One that says for which times it is complete comes from a version that keeps each once.
+         let coverage = coverage::read(meta, game, &reader);
+-        if coverage.is_none() {
++        if coverage.is_none() && (self.ours || read.list.iter().any(|row| row.own_id)) {
+             let copies = read.drop_second_copies(&reader);
+             summary.leave_out(
+                 copies,
+@@ -238,7 +238,7 @@ impl FileReader<'_> {
+                 "the file has them twice, from Paimon.moe and from the game. Each was saved once.",
+             );
+         }
+-        if self.ours {
++        if self.ours && coverage.is_some() {
+             let copies = read.drop_copies_under_another_name(&reader);
+             summary.leave_out(
+                 copies,
+@@ -276,10 +276,8 @@ struct Row {
+ impl Rows {
+     /// Leaves out the second copies an older version wrote. Returns how many there were.
+     fn drop_second_copies(&mut self, reader: &RowReader<'_>) -> usize {
+-        if !self.list.iter().any(|row| row.own_id) {
+-            return 0;
+-        }
+         let items: Vec<Item> = self.list.iter().map(|row| reader.item_of(row)).collect();
++        let owner = Owner { game: reader.game, uid: reader.uid, zone: reader.zone };
+         let copies: Vec<bool> = self
+             .list
+             .iter()
+@@ -289,9 +287,13 @@ impl Rows {
+             .flat_map(|second| {
+                 let second: Vec<_> = second
+                     .iter()
+-                    .map(|(row, item)| (&row.pull, *item, row.own_id))
++                    .map(|(row, item)| {
++                        let pull = &row.pull;
++                        let trust = if row.own_id { Trust::Own } else { Trust::of(&pull.id, &pull.gacha_type, &pull.time, owner) };
++                        (pull, *item, trust)
++                    })
+                     .collect();
+-                second_copies(reader.game, &second)
++                copies_an_older_version_made(reader.game, &second)
+             })
+             .collect();
+         self.drop_all(&copies)

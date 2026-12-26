@@ -138,7 +138,7 @@ running, and the time left. It is a row of tabs with a fixed order, permanent po
 | :--- | :--- | :--- | :--- |
 | Display face | Philosopher | Josefin Sans | Dela Gothic One |
 | Dark base / accent | `#0C1020` / `#E3CF9C` | `#0A0918` / `#8AD7FF` | `#121310` / `#D6F633` |
-| Light base / accent | `#DFE8F4` / `#38568C` | `#E4E5F3` / `#4048C4` | `#E9EBE0` / `#4D6A00` |
+| Light base / accent | `#DFE8F4` / `#38568C` | `#E4E5F3` / `#4A4FD1` | `#E9EBE0` / `#4D6A00` |
 | Corners | 18 px, soft | 4 px, one cut corner | 0 |
 | Backdrop | night sky, aurora in the art's hues, twinkling stars, a rare meteor | slow galaxy, orbits, warp streaks, a planet's edge | halftone dots over drifting colour, scanlines |
 | Dial ticks | round needles | bevelled bars | thick blocks |

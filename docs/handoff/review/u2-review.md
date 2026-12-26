@@ -14,7 +14,6 @@ Reviewed: `wt/scene` at `841fef5`, against the profile and the design **as they 
 - Everything ran on a **software renderer**. No real graphics chip, no WebView2 and no second screen were available, so times are for comparing only.
 - Pictures are in `u2-check/shots/`. Names starting `L-`/`LS-` are sizes at full quality, `S-` are sheets, `C-` are enlarged crops.
 - Timing marks were added to a copy in `u2-check/app/src/lib/sceneI`. The worktree's source is unchanged. My unit test run did write 23 cache files and one results file into its git-ignored `node_modules`, through a link.
-- Skills used: anti-slop, ux-audit, `ui-ux-behaves:review`, motion, reduced-motion, colour-palette, accessibility-review, design-critique. **Skipped**, because the scene has no text, controls or layout: copy-check, and the skills for forms, tables, tabs, dialogs, dates, labels, verbs, errors, empty states, keyboard, icon buttons, surfaces, viewports, spacing and typography. States such as 0 or 50,000 pulls do not reach this component.
 
 ## Important
 

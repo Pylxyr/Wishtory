@@ -1,0 +1,38 @@
+--- e2e/out/s0/second-before-fit.rs	2026-12-26 12:14:28.381962800 +0800
++++ e2e/out/s0/second-fit.rs	2026-12-26 12:16:16.660946000 +0800
+@@ -203,7 +203,9 @@
+     };
+     let in_order = saved.is_sure && new.is_sure;
+     let mut found = in_common((a.len(), b.len()), in_order, most, worth, |_| 0);
+-    if new.is_sure
++    if !in_order && let Some(same) = as_they_are_saved((a.len(), b.len()), &found, worth) {
++        found = same;
++    } else if new.is_sure
+         && !saved.is_sure
+         && let Some(better) = with_the_games_in_order(a, &found, worth)
+     {
+@@ -276,6 +278,24 @@
+     }
+ }
+ 
++/// A list whose rows are all saved, in the order they are saved in, says nothing new, also when nobody knows whether that
++/// order is right. With any other of several equal pulls it would change the order, and the same list read twice would do
++/// so. `None` when one of its rows has no place there, or an id of the game shows another one.
++fn as_they_are_saved(
++    (a, b): (usize, usize),
++    found: &[Option<usize>],
++    worth: impl Fn(usize, usize) -> Option<u32>,
++) -> Option<Vec<Option<usize>>> {
++    let same = in_one_order(a, b, &worth);
++    let certain = |found: &[Option<usize>]| {
++        let pairs = found.iter().enumerate();
++        pairs
++            .filter(|(y, x)| x.is_some_and(|x| worth(x, *y) == Some(CERTAIN)))
++            .count()
++    };
++    (same.iter().all(Option::is_some) && certain(&same) == certain(found)).then_some(same)
++}
++
+ /// Of several equal pulls the ids of the game show which one it is, also when nobody knows the order of all: they rise.
+ /// `found` with these in their order, if all of them have a place in it.
+ fn with_the_games_in_order(

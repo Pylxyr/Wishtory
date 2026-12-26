@@ -1,7 +1,5 @@
 # Wishtory Rework Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task.
-
 **Goal:** Correct numbers for every account and language, a rebuilt fast interface with a live backdrop, and new Insights,
 Collection and planning pages.
 
@@ -34,22 +32,7 @@ at the contract `src/lib/backend/types.gen.ts`.
 
 ## UI skills
 
-Every task that builds or changes something a person sees uses the UI skills, and every one is followed by a review with the anti-slop skill.
-`.ux-profile.md` in the project root settles where a skill's default does not fit this app; it is read first.
-
-| Step | Skills |
-| :--- | :--- |
-| Every UI task | `frontend-design`, `adaptive-ui-ux`, `ui-ux-behaves:ui-ux`; from `vectorlab-ux-skills`: `anti-slop`, `spacing`, `typography`, `colour-palette`, `viewports`, `page-patterns`, `motion`, `reduced-motion`, `keyboard`, `verbs`, `loaders`, `empty-states`, `errors`; `design:ux-copy` |
-| U1 foundation, also | `ui-ux-tabs`, `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive`, `surfaces`, `transitions`, `icon-buttons`, `labels`, `defaults`, `design:design-system` |
-| U3 Overview, also | `ui-ux-passive`, `ui-ux-date`, `dataviz` for the dial |
-| U4 History and Collection, also | `ui-ux-table`, `ui-ux-date`, `ui-ux-active`, `surfaces`, `labels` |
-| U5 Insights, also | `ui-ux-chart`, `dataviz`, `ui-ux-date`, `forms`, `labels`, `defaults` |
-| U6 Import, Accounts, Settings, About, also | `ui-ux-form`, `ui-ux-active`, `ui-ux-dialog`, `ui-ux-passive`, `ui-ux-table`, `ui-ux-date`, `ui-ux-tabs`, `forms`, `surfaces`, `labels`, `defaults`, `icon-buttons` |
-| U7 Refresh and reveal, also | `ui-ux-dialog`, `ui-ux-passive`, `ui-ux-active`, `forms`, `surfaces`, `transitions` |
-| **Review after each UI task** (a fresh reviewer, on screenshots and code) | `anti-slop` with its whole checklist first, then `ux-audit`, `ui-ux-behaves:review`, `ui-ux-behaves:copy-check`, `design:accessibility-review`, `design:design-critique` |
-| Before the branch is finished | `ui-ux-behaves:walkthrough` for the main tasks, `ui-ux-behaves:audit`, and one last `anti-slop` review of the whole app |
-
-A task is not done while an anti-slop finding is open, unless `.ux-profile.md` allows it.
+The owner's 13 skills and when each is used: `docs/handoff/briefs/skills.md`.
 
 ## What goes where
 
@@ -60,6 +43,8 @@ A task is not done while an anti-slop finding is open, unless `.ux-profile.md` a
 - Code and comments do not point at the plans and design papers, because on `main` they are not there.
 
 ## Closing the review
+
+(This is about the audit of the old app. How new work is reviewed since 26 December: `docs/handoff/briefs/step.md` and `review.md`.)
 
 Every finding, low ones included, ends in one of three states, written in the Status column of the review: fixed, with the test or check that proves it;
 not fixed, with the reason; or waiting on the owner, with what they need to do. The branch is not finished while a Status cell is empty.

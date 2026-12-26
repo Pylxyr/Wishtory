@@ -1,0 +1,9 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+const edit = (f, pairs) => { let c = readFileSync(f, 'utf8'); for (const [a, b] of pairs) { if (!c.includes(a)) throw new Error(f + ': ' + a); c = c.replace(a, () => b); } writeFileSync(f, c); };
+edit('src/features/overview/PoolTab.svelte', [["height: max(var(--size, 3rem), 2.625rem);", "height: max(var(--size, 3rem), 2.5rem);"]]);
+edit('e2e/harness.mjs', [
+[" * `oneScreen` also reports a page that has to be scrolled.\n", " * `oneScreen` also reports a page that has to be scrolled. `spare` is a selector of what a page leaves out where it has no room:\n * that is no fault as long as nothing of it is seen, and one when a part is.\n"],
+["export const misfits = (page, { oneScreen = false } = {}) => page.evaluate((oneScreen) => {", "export const misfits = (page, { oneScreen = false, spare = ':not(*)' } = {}) => page.evaluate(([oneScreen, spare]) => {"],
+["  return [...new Set(found)];\n}, oneScreen);", "  return [...new Set(found)];\n}, [oneScreen, spare]);"],
+["  for (const e of document.querySelectorAll('body *')) {\n", "  /** Whether a box around `e` hides all of it. */\n  const leftOut = (e) => {\n    const { top, bottom, left, right } = e.getBoundingClientRect();\n    for (let up = e.parentElement; up && up !== document.body; up = up.parentElement) {\n      const edge = up.getBoundingClientRect(), { overflowX, overflowY } = getComputedStyle(up);\n      if ((/hidden|clip/.test(overflowY) && (top >= edge.bottom || bottom <= edge.top)) || (/hidden|clip/.test(overflowX) && (left >= edge.right || right <= edge.left))) return true;\n    }\n    return false;\n  };\n  for (const e of document.querySelectorAll('body *')) {\n    if (e.closest(spare) && leftOut(e)) continue;\n"]]);
+edit('e2e/overview.mjs', [["...await misfits(page, { oneScreen }),", "...await misfits(page, { oneScreen, spare: '.strip :is(.when, .faces)' }),"]]);
