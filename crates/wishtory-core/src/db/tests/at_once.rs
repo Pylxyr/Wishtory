@@ -189,6 +189,7 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
             from: clock::parse("2024-01-01 13:00:00").unwrap(),
             to: clock::parse("2024-01-01 15:00:00").unwrap(),
         }],
+        answers: Vec::new(),
         shows_the_servers_clock: false,
         maybe_twice: HashSet::new(),
         proven: HashSet::new(),

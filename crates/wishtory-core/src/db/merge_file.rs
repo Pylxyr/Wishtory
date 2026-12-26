@@ -1,7 +1,7 @@
 //! Saving the pulls of a file; the rules are at the top of `merge.rs`.
 
 use super::{
-    FileAccount, coverage, file_rows,
+    FileAccount, answers, coverage, file_rows,
     items::ItemTable,
     meet::{self, From, Meeting, Rows, Second},
     merge::{Saved, move_to_the_servers_clock},
@@ -87,9 +87,12 @@ pub fn save_file(
             (placed.row.id, placed.origin) = (String::new(), Origin::None);
         }
     }
-    let changed = merge.save(seconds)?;
+    let mut changed = merge.save(seconds)?;
     let done = merge.done;
-    if coverage::add_file(tx, account, from)? || changed {
+    changed |= answers::drop_the_wrong(tx, account, &done.added)?;
+    changed |= coverage::add_file(tx, account, from)?;
+    changed |= answers::add_file(tx, account, &from.answers)?;
+    if changed {
         stored::raise_revision(tx, account)?;
     }
     Ok(done)

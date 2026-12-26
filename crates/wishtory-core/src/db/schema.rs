@@ -41,7 +41,8 @@ pub const VERSION: u32 = 6;
 // another id.
 //
 // `rank_from` says who knew the rarity of an item, see `RankFrom`; the catalog replaces the word of any other than the
-// game. `coverage` holds the stretches of time in which no pull is missing, in seconds on the server's clock.
+// game. `coverage` holds the stretches of time in which no pull is missing, in seconds on the server's clock. `answers`
+// holds what the person says about the times between them, see `Missing`; no `from_at` means everything before.
 //
 // Nothing that can be worked out from the pulls is stored: pity, results and banners are computed when read.
 //
@@ -79,6 +80,9 @@ const TABLES: &str = "
         account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
         wish_type TEXT NOT NULL, from_at INTEGER NOT NULL, to_at INTEGER NOT NULL,
         PRIMARY KEY (account_id, wish_type, from_at)) STRICT, WITHOUT ROWID;
+    CREATE TABLE answers (
+        account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+        from_at INTEGER, to_at INTEGER NOT NULL, missing INTEGER NOT NULL, moments INTEGER NOT NULL) STRICT;
     CREATE TABLE upgrade_notice (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         pulls_saved_twice INTEGER NOT NULL, pulls_maybe_twice INTEGER NOT NULL,

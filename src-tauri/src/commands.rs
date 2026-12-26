@@ -11,7 +11,7 @@ use wishtory_core::{
         self, BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog, GameMeta,
         LogEntry,
     },
-    db::{LastImport, SafetyCopy, UpgradeNotice},
+    db::{LastImport, Missing, SafetyCopy, UpgradeNotice},
     error::{ApiError, AppError},
     impact::AffectedPull,
     insights::{HistoryTable, Insights, PoolPity, PoolStars, PullPlan},
@@ -112,6 +112,20 @@ pub async fn dismiss_upgrade_notice(shell: State<'_, Shell>) -> Reply<()> {
 #[tauri::command]
 pub async fn get_pity(shell: State<'_, Shell>, game: Game, uid: String) -> Reply<Vec<PoolPity>> {
     Ok(shell.app()?.pity(game, uid).await?)
+}
+
+/// `from` and `to` are those of the gap. `missing` null takes the answer back.
+#[tauri::command]
+pub async fn answer_gap(
+    shell: State<'_, Shell>,
+    game: Game,
+    uid: String,
+    from: Option<String>,
+    to: String,
+    missing: Option<Missing>,
+) -> Reply<()> {
+    let gap = (from, to);
+    Ok(shell.app()?.answer_gap(game, uid, gap, missing).await?)
 }
 
 #[tauri::command]

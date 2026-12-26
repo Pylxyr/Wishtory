@@ -73,10 +73,9 @@ fn say_what_nothing_shows(
     let analysis = Analysis::new(account, data);
     for run in &analysis.pools {
         for too_long in &run.too_long {
-            let of_the_pool = analysis.pulls[..=too_long.pull].iter().rev();
-            let of_the_pool = of_the_pool.filter(|pull| pull.pool == Some(run.pool));
-            let mut among_them = of_the_pool.take(too_long.count as usize);
-            if among_them.any(|pull| added.contains(pull.id.as_str())) {
+            let row = &analysis.pulls[too_long.from..=too_long.pull];
+            let mut of_the_pool = row.iter().filter(|pull| pull.pool == Some(run.pool));
+            if of_the_pool.any(|pull| added.contains(pull.id.as_str())) {
                 let last = &analysis.pulls[too_long.pull];
                 summary.too_long(uid, &run.label, too_long, &last.time);
             }
@@ -402,6 +401,11 @@ impl FileReader<'_> {
             maybe_twice,
             proven,
             coverage: coverage.unwrap_or_default(),
+            answers: if self.ours {
+                coverage::read_answers(meta, &reader)
+            } else {
+                Vec::new()
+            },
             shows_the_servers_clock,
         });
         Ok(true)

@@ -61,10 +61,12 @@ fn rows_of(
 ) -> Result<(Value, Value), AppError> {
     // Read before the pulls: when a refresh finishes in between, the file promises too little and not too much.
     let coverage = db.coverage(account.game, &account.uid)?;
+    let answers = db.answers(account.game, &account.uid)?;
     let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
     let lang = lang_of(&pulls);
     let mut fields = json!({ "uid": account.uid, "lang": lang });
     coverage::write(&mut fields, &coverage, &pulls);
+    coverage::write_answers(&mut fields, &answers);
     summary.pulls += pulls.len();
     let notes = db.notes_for(account.game, &account.uid)?;
     let note_of = |pull: &Pull| notes.get(&pull.id).copied().unwrap_or_default();

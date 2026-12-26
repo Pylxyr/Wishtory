@@ -60,6 +60,19 @@ export type FourStar = {
   is_character: boolean,
 };
 
+/** What is missing in a time. */
+export type Missing = "nothing" | "something";
+
+/** A time that no source of the history covers. The app asks the person once whether pulls are missing in it, and `answer_gap` takes the answer, which holds for every pool of the account. */
+export type Gap = {
+  /** First second, server time. null: everything before `to`, from the first day of the account on. */
+  from: string | null,
+  /** Last second, server time. */
+  to: string,
+  /** What the person has said. null: nothing yet. With `nothing` the counters run across this time; when a pull from it turns up later, or the saved pulls show that some are missing, it is not believed any more. */
+  missing: Missing | null,
+};
+
 /** The counter of one pool. A Departure Warp that is over has none. Its times are on the clock of the account's server, like those of the pulls. The banners of `get_banners` are in UTC, so whoever compares the two needs the time zone of the account. */
 export type PoolPity = {
   pool: PoolKey,
@@ -94,6 +107,8 @@ export type PoolPity = {
   incomplete: boolean,
   /** Up to this moment (server time) every pull of this pool is known, except for the gaps that `incomplete` names. Older than that of another pool when this one could not be read, so its counters say how things stood then. null when no source has ever had a whole list of it. */
   complete_to: string | null,
+  /** The times in which pulls of this pool may be missing and nobody but the person knows it, and those they have already spoken about. Oldest first, so the last one is what `pity` depends on when `at_least` is true. Times are left out in which the saved pulls themselves show that some are missing. */
+  gaps: Array<Gap>,
   /** Newest first: at most 50 and 20. `get_pool_stars` returns the rest. */
   recent_fives: Array<FiveStar>,
   recent_fours: Array<FourStar>,

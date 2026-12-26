@@ -81,7 +81,7 @@ fn contract() -> String {
         "Names": models::Game, models::Pool, analysis::Outcome, models::Kind;
         "Accounts and pity":
             models::Account, contract::PoolInfo, contract::GameMeta, insights::FiveStar, insights::FourStar,
-            insights::PoolPity, insights::PoolStars;
+            db::Missing, insights::Gap, insights::PoolPity, insights::PoolStars;
         "History": insights::HistoryItem, insights::HistoryBanner, insights::HistoryTable;
         "Insights":
             odds::Luck, insights::FeaturedRecord, insights::PoolInsight, insights::MonthCount, insights::OwnedItem,

@@ -2,8 +2,9 @@
 //! `src/lib/backend/types.gen.ts`.
 
 use crate::{
-    analysis::{Analysis, Outcome, PoolRun, ShownItem, Star},
+    analysis::{self, Analysis, Outcome, PoolRun, ShownItem, Star},
     clock,
+    db::Missing,
     error::AppError,
     models::{Kind, Pool},
     odds::{self, Luck, PoolOdds},
@@ -45,6 +46,30 @@ pub struct FourStar {
     pub at_least: bool,
     pub time: String,
     pub is_character: bool,
+}
+
+/// A time that no source of the history covers. The app asks the person once whether pulls are missing in it, and
+/// `answer_gap` takes the answer, which holds for every pool of the account.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Gap {
+    /// First second, server time. null: everything before `to`, from the first day of the account on.
+    pub from: Option<String>,
+    /// Last second, server time.
+    pub to: String,
+    /// What the person has said. null: nothing yet. With `nothing` the counters run across this time; when a pull from it
+    /// turns up later, or the saved pulls show that some are missing, it is not believed any more.
+    pub missing: Option<Missing>,
+}
+
+impl From<&analysis::Gap> for Gap {
+    fn from(gap: &analysis::Gap) -> Self {
+        Self {
+            from: gap.between.from.map(clock::format),
+            to: clock::format(gap.between.to),
+            missing: gap.missing,
+        }
+    }
 }
 
 /// The counter of one pool. A Departure Warp that is over has none.
@@ -99,6 +124,10 @@ pub struct PoolPity {
     /// Older than that of another pool when this one could not be read, so its counters say how things stood then. null
     /// when no source has ever had a whole list of it.
     pub complete_to: Option<String>,
+    /// The times in which pulls of this pool may be missing and nobody but the person knows it, and those they have already
+    /// spoken about. Oldest first, so the last one is what `pity` depends on when `at_least` is true. Times are left out in
+    /// which the saved pulls themselves show that some are missing.
+    pub gaps: Vec<Gap>,
     /// Newest first: at most 50 and 20. `get_pool_stars` returns the rest.
     pub recent_fives: Vec<FiveStar>,
     pub recent_fours: Vec<FourStar>,
@@ -363,6 +392,7 @@ impl Analysis {
                 avg_four_pity: run.average_four(),
                 incomplete: run.incomplete,
                 complete_to: run.complete_to().map(clock::format),
+                gaps: run.gaps.iter().map(Gap::from).collect(),
                 recent_fives: newest(&run.fives, RECENT_FIVES)
                     .map(|s| self.five(s))
                     .collect(),

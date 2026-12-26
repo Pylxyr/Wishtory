@@ -3,6 +3,7 @@
 //! What is stored is only what cannot be worked out: accounts, items, pulls and how far each download got. Every
 //! write that changes an account raises its revision, which is how the analysis in memory knows it is out of date.
 
+mod answers;
 mod clocks;
 mod coverage;
 mod file_rows;
@@ -18,6 +19,7 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
+pub use answers::{Answer, BEGINNING, Between, Missing, OUT_OF_DATE};
 pub use clocks::Said;
 pub use coverage::Stretch;
 pub use items::{Twice, copies_under_another_name};
@@ -82,6 +84,8 @@ pub struct FileAccount {
     pub proven: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
+    /// What the person has said about the times between; only in Wishtory's own files too.
+    pub answers: Vec<Answer>,
     /// Whether the file is on the clock of the server and has the times of the saved pulls as they are, although these
     /// are said to be on another clock. That one was stated by a file that was wrong about it.
     pub shows_the_servers_clock: bool,
@@ -99,6 +103,7 @@ impl FileAccount {
             maybe_twice: HashSet::new(),
             proven: HashSet::new(),
             coverage: Vec::new(),
+            answers: Vec::new(),
             shows_the_servers_clock: false,
         }
     }
@@ -122,6 +127,10 @@ impl FileAccount {
         for stretch in &mut moved.coverage {
             stretch.from += by;
             stretch.to += by;
+        }
+        for Answer { between, .. } in &mut moved.answers {
+            between.from = between.from.map(|from| from + by);
+            between.to += by;
         }
         moved
     }
@@ -239,6 +248,8 @@ pub struct SavedAccount {
     pub pulls: Vec<SavedPull>,
     /// The stretches of time in which no pull of a pool is missing, oldest first in each pool.
     pub coverage: Vec<Stretch>,
+    /// What the person says about the times between them, for every pool.
+    pub answers: Vec<Answer>,
 }
 
 #[cfg(test)]
@@ -287,6 +298,7 @@ impl SavedAccount {
             items,
             pulls,
             coverage,
+            answers: Vec::new(),
         }
     }
 }
@@ -830,6 +842,7 @@ impl Db {
             items: known,
             pulls,
             coverage: coverage::load(&tx, account)?,
+            answers: answers::load(&tx, account)?,
         }))
     }
 
@@ -844,6 +857,57 @@ impl Db {
             )
             .optional()?;
         account.map_or(Ok(Vec::new()), |account| coverage::load(&conn, account))
+    }
+
+    /// What the person has said about the times between those stretches.
+    pub fn answers(&self, game: Game, uid: &str) -> Result<Vec<Answer>, AppError> {
+        let conn = self.reader();
+        let account = stored::account_of(&conn, game, uid)?;
+        account.map_or(Ok(Vec::new()), |(account, _)| answers::load(&conn, account))
+    }
+
+    /// Takes the word of the person about what is missing in a time, for every wish. `seen` is the state of the account they
+    /// were asked about. No pull changes.
+    ///
+    /// # Errors
+    /// When something was saved since.
+    pub fn answer(&self, seen: Stamp, between: Between, missing: Missing) -> Result<(), AppError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut query = tx.prepare("SELECT revision FROM accounts WHERE id = ?1")?;
+        let revision: Option<i64> = query.query_row([seen.account], |r| r.get(0)).optional()?;
+        drop(query);
+        if revision != Some(seen.revision) || self.generation() != seen.generation {
+            return Err(AppError::Message(OUT_OF_DATE.into()));
+        }
+        let before = safety::state(&tx)?;
+        if answers::give(&tx, seen.account, between, missing)? {
+            stored::raise_revision(&tx, seen.account)?;
+            safety::keep_the_last_import(&tx, &before)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes such a word back. Nothing happens when there is none.
+    pub fn take_back_answer(
+        &self,
+        game: Game,
+        uid: &str,
+        between: Between,
+    ) -> Result<(), AppError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let Some((account, _)) = stored::account_of(&tx, game, uid)? else {
+            return Ok(());
+        };
+        let before = safety::state(&tx)?;
+        if answers::take_back(&tx, account, between)? {
+            stored::raise_revision(&tx, account)?;
+            safety::keep_the_last_import(&tx, &before)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The pulls of an account as whole records, oldest first, for files and backups.

@@ -622,6 +622,16 @@ pub fn note_import(conn: &Connection, id: &str, added: usize) -> rusqlite::Resul
     note(conn, IMPORTED, id, added)
 }
 
+/// To be called after a change that takes no pull away and brings none, with the state from before it: the last import can
+/// still be undone.
+pub fn keep_the_last_import(conn: &Connection, before: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE last_steps SET state = ?1 WHERE step = ?2 AND state = ?3",
+        params![state(conn)?, IMPORTED, before],
+    )?;
+    Ok(())
+}
+
 pub fn last_import(conn: &Connection, folder: &Path) -> Option<LastImport> {
     let (copy, added) = unchanged_since(conn, folder, IMPORTED)?;
     Some(LastImport {

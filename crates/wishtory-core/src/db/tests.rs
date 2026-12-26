@@ -94,7 +94,12 @@ fn saved_of(db: &Db, game: Game, uid: &str) -> Result<String, AppError> {
             writeln!(text, "{row:?}").unwrap();
         }
         let stretches = coverage::load(&tx, account)?;
-        writeln!(text, "UTC{zone:+}, complete: {stretches:?}").unwrap();
+        let answers = answers::load(&tx, account)?;
+        writeln!(
+            text,
+            "UTC{zone:+}, complete: {stretches:?}, said: {answers:?}"
+        )
+        .unwrap();
     }
     Ok(text)
 }
@@ -1498,6 +1503,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
 }
 
 mod at_once;
+mod gap_answers;
 mod gaps;
 mod random;
 mod read_again;

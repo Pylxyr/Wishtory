@@ -393,3 +393,63 @@ async fn newer_game_data_is_used_at_once() {
     let of_catalog = get(&newer, &banners, &rules);
     assert_eq!(of_catalog.items[0].name, "Jean Gunnhildr");
 }
+
+#[tokio::test]
+async fn the_person_explains_a_gap_of_a_counter() {
+    let folder = Folder::new("answer");
+    let app = App::open(&folder.0).unwrap();
+    // Two standard pulls half a year and more apart, as one tool has them.
+    let row = |id: &str, time: &str| {
+        serde_json::json!({ "gacha_type": "200", "item_id": "", "name": "Cool Steel", "rank_type": "3",
+            "item_type": "Weapon", "id": id, "time": time, "count": "1" })
+    };
+    let file = serde_json::json!({
+        "info": { "version": "v4.0", "export_app": "Another", "export_timestamp": 1 },
+        "hk4e": [{ "uid": UID, "timezone": 8, "lang": "en-us", "list": [
+            row("1704700000000000001", "2024-01-08 12:00:00"),
+            row("1733800000000000001", "2024-12-10 12:00:00"),
+        ] }]
+    });
+    let path = folder.0.join("file.json");
+    std::fs::write(&path, file.to_string()).unwrap();
+    app.import_file(path.display().to_string()).await.unwrap();
+    let standard = async || {
+        let pools = app.pity(Game::Hk4e, UID.into()).await.unwrap();
+        pools
+            .into_iter()
+            .find(|p| p.pool == Pool::Standard)
+            .unwrap()
+    };
+    let before = standard().await;
+    assert_eq!((before.pity, before.at_least), (1, true));
+    let gaps: Vec<_> = (before.gaps.iter())
+        .map(|gap| (gap.from.as_deref(), gap.to.as_str(), gap.missing))
+        .collect();
+    let between = ("2024-01-08 12:00:01", "2024-12-10 11:59:59");
+    assert_eq!(
+        gaps,
+        [
+            (None, "2024-01-08 11:59:59", None),
+            (Some(between.0), between.1, None)
+        ]
+    );
+    let say = async |from: Option<&str>, to: &str, missing| {
+        let gap = (from.map(str::to_owned), to.to_owned());
+        app.answer_gap(Game::Hk4e, UID.into(), gap, missing).await
+    };
+    let nothing = Some(Missing::Nothing);
+    say(Some(between.0), between.1, nothing).await.unwrap();
+    say(Some(between.0), between.1, nothing).await.unwrap();
+    let after = standard().await;
+    assert_eq!((after.pity, after.at_least), (2, true));
+    assert_eq!(after.gaps[1].missing, nothing);
+    say(None, "2024-01-08 11:59:59", nothing).await.unwrap();
+    assert!(!standard().await.at_least);
+    say(Some(between.0), between.1, None).await.unwrap();
+    assert_eq!(standard().await.pity, 1);
+    // A time nobody is asked about.
+    for to in ["2024-02-01 00:00:00", "soon"] {
+        let error = say(None, to, nothing).await.unwrap_err().to_string();
+        assert!(error.contains("saved meanwhile"), "{error}");
+    }
+}

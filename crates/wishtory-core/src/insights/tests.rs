@@ -369,6 +369,8 @@ fn accounts_with_next_to_nothing_get_true_numbers_and_no_nan() {
         "avg_five_pity",
         "avg_four_pity",
         "complete_to",
+        "from",
+        "missing",
         "outcome",
         "first",
         "last",

@@ -13,7 +13,7 @@ use crate::{
     clock,
     cloud::Cloud,
     contract::{BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog},
-    db::{Db, LastImport, SafetyCopy, UpgradeNotice},
+    db::{Between, Db, LastImport, Missing, OUT_OF_DATE, SafetyCopy, UpgradeNotice},
     discover,
     error::{ApiError, AppError},
     fetch::RefreshProgress,
@@ -402,6 +402,37 @@ impl App {
     pub async fn pity(&self, game: Game, uid: String) -> Result<Vec<PoolPity>, AppError> {
         self.analysed(game, uid, |a| Ok(a.pity(clock::utc_now())))
             .await
+    }
+
+    /// Takes what the person says about one of the gaps in [`PoolPity`], named by its ends, for every pool of the account.
+    /// `None` takes an earlier answer back.
+    pub async fn answer_gap(
+        &self,
+        game: Game,
+        uid: String,
+        (from, to): (Option<String>, String),
+        missing: Option<Missing>,
+    ) -> Result<(), AppError> {
+        let read = |time: &str| {
+            clock::parse(time).ok_or_else(|| AppError::Message(OUT_OF_DATE.to_owned()))
+        };
+        let between = Between {
+            from: from.as_deref().map(read).transpose()?,
+            to: read(&to)?,
+        };
+        let Some(missing) = missing else {
+            let work = move |db: &Db| db.take_back_answer(game, &uid, between);
+            return self.db.run(work).await;
+        };
+        // Only what is asked can be answered: somebody may still look at counters from before the last refresh.
+        let look = move |a: &crate::analysis::Analysis| Ok((a.stamp, a.gap(between)));
+        let (seen, gap) = self.analysed(game, uid, look).await?;
+        let gap = gap.ok_or_else(|| AppError::Message(OUT_OF_DATE.into()))?;
+        if gap.missing == Some(missing) {
+            return Ok(());
+        }
+        let work = move |db: &Db| db.answer(seen, between, missing);
+        self.db.run(work).await
     }
 
     /// Every 5★ (`rank` 5) or 4★ (`rank` 4) of one pool, oldest first. [`App::pity`] only carries the newest ones.

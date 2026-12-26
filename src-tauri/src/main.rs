@@ -47,6 +47,7 @@ fn main() {
             commands::get_upgrade_notice,
             commands::dismiss_upgrade_notice,
             commands::get_pity,
+            commands::answer_gap,
             commands::get_pool_stars,
             commands::get_history,
             commands::get_insights,

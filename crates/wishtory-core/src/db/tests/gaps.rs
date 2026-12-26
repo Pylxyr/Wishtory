@@ -9,15 +9,15 @@ use crate::{
     rules::RuleSet,
 };
 
-const UID: &str = "800000009";
+pub const UID: &str = "800000009";
 
-fn day(day: &str) -> i64 {
+pub fn day(day: &str) -> i64 {
     clock::parse(&format!("{day} 12:00:00")).unwrap()
 }
 
 /// `count` pulls on one wish from a moment on, one a minute: 3★ with a 4★ on every tenth, and a 5★ for each number in
 /// `fives`, lost to Jean.
-fn pulls(wish: &str, from: i64, count: usize, fives: &[usize]) -> Vec<Pull> {
+pub fn pulls(wish: &str, from: i64, count: usize, fives: &[usize]) -> Vec<Pull> {
     let mut four = 0;
     (1..=count)
         .map(|n| {
@@ -39,12 +39,12 @@ fn pulls(wish: &str, from: i64, count: usize, fives: &[usize]) -> Vec<Pull> {
         .collect()
 }
 
-fn save_file(db: &Db, pulls: Vec<Pull>) {
+pub fn save_file(db: &Db, pulls: Vec<Pull>) {
     db.merge_many(&file(UID, 8, pulls)).unwrap();
 }
 
 /// A refresh that read every wish named in `lists` to its end: those with pulls, and those without.
-fn refresh(db: &Db, now: i64, pulls: Vec<Pull>, lists: &[&str]) {
+pub fn refresh(db: &Db, now: i64, pulls: Vec<Pull>, lists: &[&str]) {
     let mut marks = SyncMarks::new();
     for pull in &pulls {
         marks.insert(pull.gacha_type.clone(), pull.id.clone());
@@ -60,13 +60,13 @@ fn refresh(db: &Db, now: i64, pulls: Vec<Pull>, lists: &[&str]) {
     db.save_download(&download).unwrap();
 }
 
-const ALL: [&str; 5] = ["301", "302", "200", "500", "100"];
+pub const ALL: [&str; 5] = ["301", "302", "200", "500", "100"];
 
-fn run(db: &Db, pool: Pool) -> PoolRun {
+pub fn run(db: &Db, pool: Pool) -> PoolRun {
     run_of(db, Game::Hk4e, pool)
 }
 
-fn run_of(db: &Db, game: Game, pool: Pool) -> PoolRun {
+pub fn run_of(db: &Db, game: Game, pool: Pool) -> PoolRun {
     let data = GameData {
         names: &db.names(),
         banners: &BannerSet::bundled(),
@@ -77,7 +77,7 @@ fn run_of(db: &Db, game: Game, pool: Pool) -> PoolRun {
 }
 
 /// The counter, whether it may be higher, and whether the next 5★ is the featured one.
-fn state(db: &Db, pool: Pool) -> (u32, bool, Option<bool>) {
+pub fn state(db: &Db, pool: Pool) -> (u32, bool, Option<bool>) {
     let run = run(db, pool);
     (run.pity, run.at_least, run.guaranteed)
 }

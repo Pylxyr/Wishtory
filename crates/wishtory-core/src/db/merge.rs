@@ -13,7 +13,7 @@
 //! `second.rs` has the rules for that.
 
 use super::{
-    AccountPulls,
+    AccountPulls, answers,
     clocks::{self, Said},
     coverage,
     items::ItemTable,
@@ -145,7 +145,8 @@ pub fn save_download(
     };
     written = written.max(merge.save(&block.pulls, known.is_some())?);
     let done = merge.done;
-    let says_more = coverage::add_download(tx, account, download)?;
+    let mut says_more = coverage::add_download(tx, account, download)?;
+    says_more |= answers::drop_the_wrong(tx, account, &done.added)?;
     for (wish_type, id) in &download.marks {
         tx.execute(
             "INSERT INTO sync_marks (account_id, wish_type, complete_to) VALUES (?1, ?2, ?3)
@@ -412,6 +413,7 @@ pub fn move_to_the_servers_clock(
         renumber(tx, (account, owner), &second, &rows, items)?;
     }
     coverage::shift(tx, account, by, count == all)?;
+    answers::shift(tx, account, by, count == all)?;
     wlog!(
         Level::Info,
         "{}: {count} of {all} pulls saved from files were moved from UTC{zone:+} to the server's clock, UTC{:+}",
