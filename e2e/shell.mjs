@@ -382,6 +382,7 @@ check('title, tabs, account and button of the bar stand on one line in every gam
     await page.setViewportSize({ width, height });
     await page.keyboard.press(`Control+${i + 1}`);
     await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel.includes(document.querySelector('h1').textContent) && !document.documentElement.dataset.move), true); // a busy PC takes seconds to draw another game in a large window
+    await page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => setTimeout(done)); })); // the short names of the games come with the first frame of the new size
     const { tab, ...at } = await feet();
     if (width >= 900) at.tab = tab; // below that the tabs have a row of their own
     const all = Object.values(at);
