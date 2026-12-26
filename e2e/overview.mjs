@@ -589,6 +589,26 @@ check('an account with missing pulls says that they are missing', { width: 1360,
   await becomes(() => page.locator('#page h2').first().textContent(), 'Import and export');
 });
 
+check('a rank is never broken over two lines', { ...at('zenless'), width: 1280, height: 720 }, async (page) => {
+  await openAccount(page, 'Wise');
+  await stage(page).getByRole('spinbutton', { name: 'Pulls saved' }).fill('40');
+  await says(page, /% chance/);
+  const broken = () => stage(page).evaluate((all) => {
+    const text = document.createTreeWalker(all, NodeFilter.SHOW_TEXT), range = document.createRange(), found = [];
+    while (text.nextNode()) for (const { index, 0: rank } of text.currentNode.data.matchAll(/[SAB]-Rank/g)) {
+      range.setStart(text.currentNode, index);
+      range.setEnd(text.currentNode, index + rank.length);
+      if (new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1) found.push(text.currentNode.data);
+    }
+    return found;
+  });
+  for (const [width, height] of [[960, 1008], [1100, 700], [1280, 720]]) {
+    await page.setViewportSize({ width, height });
+    await settled(page);
+    assert.deepEqual(await broken(), [], `${width} by ${height}`);
+  }
+});
+
 check('somebody without an account sees who is on and how to begin', { width: 1360, query: '?accounts=0' }, async (page) => {
   await says(page, 'See how close your next 5★ is');
   assert.deepEqual((await who(page)).slice(0, 2), ['Anastasya', 'Danica']);

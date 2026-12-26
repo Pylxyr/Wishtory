@@ -7,7 +7,7 @@
   import { inSoftPity } from '../../lib/domain/pity';
   import { planNotes } from '../../lib/domain/plan';
   import { accountKey, library, prefs, session } from '../../lib/state';
-  import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved, Skeleton } from '../../lib/ui';
+  import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved, Ranked, Skeleton } from '../../lib/ui';
   import { nameOf } from './names';
   import { chanceWords, fourWords, markWords, missingWords, softPityWords, sureWords } from './words';
 
@@ -56,8 +56,8 @@
         <!-- The field says "Pulls saved" by itself to who hears it. -->
         <p><span aria-hidden="true">With</span> <PullsSaved hideLabel /> <span aria-hidden="true">pulls saved</span></p>
         <div aria-live="polite"><p class="chance">
-          {#if chance}<b>{chance.chance}</b> <span class="of small">{chance.of}</span>{#if notes.length}{' '}<Explain ask="How sure?">
-            {#each notes as note (note)}<span class="reason">{note}</span>{/each}
+          {#if chance}<b>{chance.chance}</b> <span class="of small"><Ranked text={chance.of} /></span>{#if notes.length}{' '}<Explain ask="How sure?">
+            {#each notes as note (note)}<span class="reason"><Ranked text={note} /></span>{/each}
           </Explain>{/if}
           {:else if saved === null}<span class="muted">Enter yours to see your chance</span>{:else}&nbsp;{/if}
         </p><p class="sure muted small">{plan ? sureWords(plan, saved) : '\u00a0'}</p></div>
@@ -74,9 +74,9 @@
             </p>{/if}
           </div>
         </div>
-      {:else}<p class="last muted small">{pool && !pool.five_stars ? `No ${star} from here is saved yet.` : ''}</p>{/if}
+      {:else}<p class="last muted small"><Ranked text={pool && !pool.five_stars ? `No ${star} from here is saved yet.` : ''} /></p>{/if}
       <div class="fours">
-        {#if four}<span class="small">{four}</span>{/if}
+        {#if four}<span class="small"><Ranked text={four} /></span>{/if}
         {#if fours.length}<span class="row">{#each fours as id (id)}<ItemIcon {id} name={nameOf(id, 4)} rank={4} size={2} alone />{/each}</span>{/if}
       </div>
     {/if}

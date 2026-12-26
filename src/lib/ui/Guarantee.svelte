@@ -5,16 +5,14 @@
   import { guaranteeWords } from '../domain/outcome';
   import { session } from '../state/session.svelte';
   import Explain from './Explain.svelte';
+  import Ranked from './Ranked.svelte';
 
   let { pool }: { pool: PoolPity } = $props();
   const words = $derived(guaranteeWords(session.game, pool));
-  const star = $derived(session.info.r5), parts = $derived(words?.sentence.split(star) ?? []);
 </script>
 
-<!-- "S-Rank" stays on one line. -->
-{#if words}<span class="guarantee">{#each parts as part, i (i)}{#if i}<span class="rank">{star}</span>{/if}{part}{/each}</span>{#if words.why}{' '}<Explain>{words.why}</Explain>{/if}{/if}
+{#if words}<span class="guarantee"><Ranked text={words.sentence} /></span>{#if words.why}{' '}<Explain><Ranked text={words.why} /></Explain>{/if}{/if}
 
 <style>
   .guarantee { font-weight: 600; }
-  .rank { white-space: nowrap; }
 </style>

@@ -21,6 +21,7 @@ export { default as NumberField } from './NumberField.svelte';
 export { default as Outcome } from './Outcome.svelte';
 export { default as Panel } from './Panel.svelte';
 export { default as PullsSaved } from './PullsSaved.svelte';
+export { default as Ranked } from './Ranked.svelte';
 export { default as SelectField } from './SelectField.svelte';
 export { default as SidePanel } from './SidePanel.svelte';
 export { default as Skeleton } from './Skeleton.svelte';

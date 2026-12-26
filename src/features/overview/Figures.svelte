@@ -13,7 +13,7 @@
   import { alwaysOpen, castOf, groupsOf, inLines, isThing, type Stage } from '../../lib/domain/stage';
   import { leans } from '../../lib/motion';
   import { catalog, clock, session } from '../../lib/state';
-  import { Art } from '../../lib/ui';
+  import { Art, Ranked } from '../../lib/ui';
   import { setNames } from './fit';
   import { nameOf } from './names';
   import { sized } from './sized';
@@ -69,7 +69,7 @@
     </p>
   {/each}
   {#if told && !groups.length && last}
-    <p class="banner"><span class="name">Your last {session.info.r5} here, after {pullsTaken(last.pity, last.at_least)}</span></p>
+    <p class="banner"><span class="name"><Ranked text={`Your last ${session.info.r5} here, after ${pullsTaken(last.pity, last.at_least)}`} /></span></p>
   {/if}
   <p class="below">
     {#if stage.ends !== null}{#if stage.sameEnd}<span class="end">{@render time(stage.ends)}</span>{/if}

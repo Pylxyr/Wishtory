@@ -1,14 +1,14 @@
 <script lang="ts">
   // Stands where the dial will be, for somebody without a saved pull: what this page will show, and every way to begin.
   import { refresh, session } from '../../lib/state';
-  import { Button } from '../../lib/ui';
+  import { Button, Ranked } from '../../lib/ui';
 
   const { short, wish, r5, howTo } = $derived(session.info);
   const inGame = $derived(`In ${short}, ${howTo[0].toLowerCase()}${howTo.slice(1)}`);
 </script>
 
 <div class="begin">
-  <h2>{session.account ? `${session.accountName} has no saved pulls yet` : `See how close your next ${r5} is`}</h2>
+  <h2><Ranked text={session.account ? `${session.accountName} has no saved pulls yet` : `See how close your next ${r5} is`} /></h2>
   <p>Wishtory reads your {wish} history from {short} on this PC, keeps it, and shows how far you are on every banner.</p>
   <ol>
     <li>{inGame}</li>
