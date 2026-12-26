@@ -51,6 +51,43 @@ fn a_second_copy_on_the_same_data_is_refused() {
     App::open(&folder.0).unwrap();
 }
 
+#[test]
+fn a_damaged_history_is_replaced_before_the_app_can_open() {
+    let folder = Folder::new("way-back");
+    assert!(
+        App::copy_for_a_damaged_history(&folder.0)
+            .unwrap()
+            .is_none()
+    );
+    let app = App::open(&folder.0).unwrap();
+    let block = AccountPulls {
+        game: Game::Hk4e,
+        uid: UID.into(),
+        tz: 8,
+        pulls: vec![pull("1762743600000000001", 3, "Cool Steel")],
+    };
+    let download = Download::of(&app.db, block, &SyncMarks::new());
+    app.db.save_download(&download).unwrap();
+    app.db.clear_all_history().unwrap();
+    // Not while the app has the history open.
+    let text = App::copy_for_a_damaged_history(&folder.0)
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("already open"), "{text}");
+    drop(app);
+    std::fs::write(
+        folder.0.join("wishtory.db"),
+        "a history until the disk failed",
+    )
+    .unwrap();
+    assert!(App::open(&folder.0).is_err());
+    let copy = App::copy_for_a_damaged_history(&folder.0).unwrap().unwrap();
+    assert_eq!(copy.pulls, Some(1));
+    App::replace_the_damaged_history(&folder.0, &copy.id).unwrap();
+    let app = App::open(&folder.0).unwrap();
+    assert_eq!(app.db.list_accounts().unwrap()[0].uid, UID);
+}
+
 #[tokio::test]
 async fn the_folder_of_the_safety_copies_is_only_opened_when_there_is_one() {
     let folder = Folder::new("no-copies");

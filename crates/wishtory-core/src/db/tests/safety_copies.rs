@@ -16,7 +16,7 @@ fn pulls(from: usize, count: usize) -> Vec<Pull> {
         .collect()
 }
 
-fn save(db: &Db, from: usize, count: usize) {
+pub fn save(db: &Db, from: usize, count: usize) {
     db.merge("hk4e", "1", 8, &pulls(from, count)).unwrap();
 }
 
@@ -25,7 +25,7 @@ fn held(db: &Db) -> Vec<Option<u32>> {
 }
 
 /// The copies get their order from the second they were made in.
-fn next_second() {
+pub fn next_second() {
     let now = clock::utc_now();
     while clock::utc_now() == now {
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -315,7 +315,7 @@ fn a_copy_stays_while_it_holds_more_than_every_newer_one() {
 }
 
 /// Writes over the middle of a file, where the pulls are.
-fn damage(path: &Path) {
+pub fn damage(path: &Path) {
     let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     let size = file.metadata().unwrap().len();
     assert!(size > 100_000, "{size}");
@@ -323,7 +323,7 @@ fn damage(path: &Path) {
     file.write_all(&[0x5A; 8192]).unwrap();
 }
 
-fn copy_file(folder: &Folder, copy: &SafetyCopy) -> PathBuf {
+pub fn copy_file(folder: &Folder, copy: &SafetyCopy) -> PathBuf {
     folder.0.join(format!("backups/{}.db", copy.id))
 }
 
@@ -451,6 +451,8 @@ fn the_advice_for_a_file_that_does_not_open_names_a_copy_that_does() {
     assert!(error.contains("is damaged"), "{error}");
     assert!(error.contains(&copies[1].id), "{error}");
     assert!(!error.contains(&copies[0].id), "{error}");
+    // Done by hand, a log that stays would be written into the copy.
+    assert!(error.contains("wishtory.db-wal"), "{error}");
 }
 
 #[test]

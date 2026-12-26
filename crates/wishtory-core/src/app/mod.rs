@@ -108,6 +108,9 @@ pub struct App {
     _instance_lock: std::fs::File,
 }
 
+/// The file of the saved history in the data folder.
+const HISTORY: &str = "wishtory.db";
+
 /// Takes the exclusive lock on the data folder, or says that another copy of Wishtory has it. A file
 /// system that cannot lock (some network shares) is not a reason to refuse to start.
 fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
@@ -126,12 +129,35 @@ fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
 }
 
 impl App {
+    /// For the window that says why the app did not open: the safety copy that can take the place of the saved history when
+    /// its file is damaged. `None` when something else is wrong, and when no copy helps.
+    ///
+    /// # Errors
+    /// When another copy of Wishtory has the data.
+    pub fn copy_for_a_damaged_history(dir: &Path) -> Result<Option<SafetyCopy>, AppError> {
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        let _instance_lock = lock_data_dir(dir)?;
+        Ok(Db::newest_copy_for(&dir.join(HISTORY)))
+    }
+
+    /// Puts that copy in the place of the damaged history, in one step, and keeps the damaged file in the folder of the
+    /// copies. The app can be opened then.
+    ///
+    /// # Errors
+    /// When nothing was changed, or when another program holds the damaged file: the next start finishes it then.
+    pub fn replace_the_damaged_history(dir: &Path, id: &str) -> Result<(), AppError> {
+        let _instance_lock = lock_data_dir(dir)?;
+        Db::go_back(&dir.join(HISTORY), id)
+    }
+
     /// Opens Wishtory's data in `dir`, creating it when there is none.
     pub fn open(dir: &Path) -> Result<Self, AppError> {
         std::fs::create_dir_all(dir)?;
         let instance_lock = lock_data_dir(dir)?;
         let feeds = ReleaseStore::open(dir);
-        let db = Db::open_with(&dir.join("wishtory.db"), feeds.catalog.current())?;
+        let db = Db::open_with(&dir.join(HISTORY), feeds.catalog.current())?;
         Ok(Self {
             db,
             release: Arc::new(feeds.release),

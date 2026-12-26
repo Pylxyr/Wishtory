@@ -18,6 +18,7 @@ mod second;
 mod stored;
 #[cfg(test)]
 mod tests;
+mod way_back;
 
 pub use answers::{Answer, BEGINNING, Between, Missing, OUT_OF_DATE};
 pub use clocks::Said;
@@ -333,12 +334,12 @@ type Removed = Option<(Game, String)>;
 /// What a person can do about a file `SQLite` cannot read.
 fn damaged(path: &Path) -> AppError {
     let folder = safety::folder(path);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     let advice = match safety::newest_sound(&folder) {
         Some(copy) => format!(
-            "To go back to the newest safety copy that is in order, move that file somewhere else, copy \"{}.db\" from {} to its place and give it the name \"{}\".",
+            "To go back to the newest safety copy that is in order, close Wishtory and move that file somewhere else, together with \"{name}-wal\" and \"{name}-shm\" if they are beside it. Then copy \"{}.db\" from {} to its place and give it the name \"{name}\".",
             copy.id,
             folder.display(),
-            path.file_name().unwrap_or_default().to_string_lossy()
         ),
         None => "Move the file somewhere else to start with an empty history, and keep it: a repair tool may still read it. A file you exported or a cloud backup brings your pulls back.".into(),
     };
@@ -358,14 +359,8 @@ impl Db {
     /// copying it. `catalog` tells which item each record means.
     pub fn open_with(path: &Path, catalog: Arc<Catalog>) -> Result<Db, AppError> {
         Self::prepare(path, catalog).map_err(|e| {
-            // Whatever failed: when the file is damaged, that is what the person has to know. The app does not open
-            // then, so the way back is described for doing it by hand.
-            let is_history = path.metadata().is_ok_and(|file| file.len() > 0);
-            let is_damaged = || {
-                Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .is_ok_and(|conn| safety::is_sound(&conn) == Some(false))
-            };
-            if matches!(e, AppError::Db(_)) && is_history && is_damaged() {
+            // Whatever failed: when the file is damaged, that is what the person has to know.
+            if matches!(e, AppError::Db(_)) && way_back::is_damaged(path) {
                 damaged(path)
             } else {
                 e
@@ -373,7 +368,20 @@ impl Db {
         })
     }
 
+    /// For a history that does not open because its file is damaged: the newest safety copy that can take its place.
+    /// `None` when there is none, and for a history that can be read.
+    pub fn newest_copy_for(path: &Path) -> Option<SafetyCopy> {
+        way_back::newest_copy(path)
+    }
+
+    /// Puts this safety copy in the place of a damaged history, in one step, and keeps the damaged file beside the copies.
+    /// To be called while the history is not open.
+    pub fn go_back(path: &Path, id: &str) -> Result<(), AppError> {
+        way_back::go_back(path, id)
+    }
+
     fn prepare(path: &Path, catalog: Arc<Catalog>) -> Result<Db, AppError> {
+        way_back::finish(path)?;
         let names = Arc::new(Names::new(catalog));
         safety::clean_up(&safety::folder(path));
         let mut conn = Connection::open(path)?;

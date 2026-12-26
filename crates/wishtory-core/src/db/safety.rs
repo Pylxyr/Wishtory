@@ -29,6 +29,8 @@ const PREFIX: &str = "wishtory-";
 const EXTENSION: &str = "db";
 /// The working copy of a restore.
 const RESTORING: &str = "restoring.part";
+/// What the name of a damaged history that is kept begins with.
+const DAMAGED: &str = "damaged-";
 
 /// What was about to happen when a copy was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -266,19 +268,40 @@ fn stamp() -> String {
     digits + "Z"
 }
 
-fn file(folder: &Path, id: &str) -> PathBuf {
+pub fn file(folder: &Path, id: &str) -> PathBuf {
     folder.join(format!("{id}.{EXTENSION}"))
 }
 
 /// Removes a working file and whatever SQLite put beside it. One of these left over from a run that was cut short
 /// would be taken for part of the next file of that name.
-fn remove_unfinished(file: &Path) {
-    let name = file.file_name().unwrap_or_default();
-    for beside in ["", "-journal", "-wal", "-shm"] {
-        let mut name = name.to_os_string();
-        name.push(beside);
-        let _ = std::fs::remove_file(file.with_file_name(name));
+pub fn remove_unfinished(file: &Path) {
+    for more in ["", "-journal", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(beside(file, more));
     }
+}
+
+/// The path of a file with more at the end of its name.
+pub fn beside(file: &Path, more: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(more);
+    PathBuf::from(name)
+}
+
+/// Copies a file and waits until the disk has it, so that a power cut leaves either all of it or a file that nobody has
+/// given its name yet.
+pub fn copy_to_the_disk(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
+}
+
+/// Waits until the disk has the new name of a file. NTFS writes names down in their order by itself.
+pub fn sync_folder(file: &Path) {
+    #[cfg(unix)]
+    if let Some(Ok(folder)) = file.parent().map(std::fs::File::open) {
+        let _ = folder.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// Removes what a run that was cut short left half-written. Only to be called while no copy is being made.
@@ -286,7 +309,10 @@ pub fn clean_up(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if (name.starts_with(PREFIX) || name.starts_with(RESTORING)) && name.contains(".part") {
+        let is_ours = [PREFIX, RESTORING, DAMAGED]
+            .iter()
+            .any(|word| name.starts_with(word));
+        if is_ours && name.contains(".part") {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -301,12 +327,17 @@ pub fn is_sound(conn: &Connection) -> Option<bool> {
     }
 }
 
-/// The newest copy that can be brought back.
+/// The newest copy that can be brought back and holds pulls. The one from before the very first import has none.
 pub fn newest_sound(folder: &Path) -> Option<SafetyCopy> {
-    list(folder).into_iter().find(|copy| {
+    let can_be_brought_back = |copy: &SafetyCopy| {
         Connection::open_with_flags(file(folder, &copy.id), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .is_ok_and(|conn| is_sound(&conn) == Some(true))
-    })
+            .is_ok_and(|conn| {
+                is_sound(&conn) == Some(true) && schema::check_not_newer(&conn).is_ok()
+            })
+    };
+    list(folder)
+        .into_iter()
+        .find(|copy| copy.pulls.is_some_and(|pulls| pulls > 0) && can_be_brought_back(copy))
 }
 
 /// A copy made before an upgrade that holds this very history. An upgrade that was cut short starts again from the
@@ -548,27 +579,26 @@ fn keep_present(conn: &Connection, folder: &Path, spare: &str) -> Result<(), App
         return Ok(());
     }
     match create(conn, folder, SafetyReason::Restore, Some(spare)) {
-        Err(_) if is_sound(conn) == Some(false) => keep_damaged(conn, folder),
+        Err(_) if is_sound(conn) == Some(false) => match conn.path() {
+            Some(path) => keep_damaged(Path::new(path), folder),
+            None => Ok(()),
+        },
         made => made.map(|_| ()),
     }
 }
 
 /// A history that cannot be read any more is kept as the plain files it consists of, for a repair tool. It is no
-/// safety copy and not listed as one.
-fn keep_damaged(conn: &Connection, folder: &Path) -> Result<(), AppError> {
-    let Some(path) = conn.path().map(Path::new) else {
-        return Ok(());
-    };
-    let kept = folder.join(format!("damaged-{}.{EXTENSION}", stamp()));
-    std::fs::copy(path, &kept)?;
-    let beside = |file: &Path| {
-        let mut name = file.as_os_str().to_owned();
-        name.push("-wal");
-        PathBuf::from(name)
-    };
-    if beside(path).exists() {
-        std::fs::copy(beside(path), beside(&kept))?;
+/// safety copy and not listed as one. Its log comes first, so where the file is, everything is.
+pub fn keep_damaged(history: &Path, folder: &Path) -> Result<(), AppError> {
+    let kept = folder.join(format!("{DAMAGED}{}.{EXTENSION}", stamp()));
+    let logs = ["-journal", "-wal"].map(|log| (beside(history, log), beside(&kept, log)));
+    let files = logs.into_iter().chain([(history.to_owned(), kept.clone())]);
+    for (from, to) in files.filter(|(from, _)| from.exists()) {
+        let unfinished = beside(&to, ".part");
+        copy_to_the_disk(&from, &unfinished)?;
+        std::fs::rename(&unfinished, &to)?;
     }
+    sync_folder(&kept);
     wlog!(
         Level::Warn,
         "the damaged history was kept as {}",
