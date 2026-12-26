@@ -1,6 +1,6 @@
 use super::*;
 use crate::pull_id;
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Write as _};
 
 /// A folder of its own for one test, removed when the test is over.
 struct Folder(PathBuf);
@@ -70,6 +70,33 @@ fn ids(db: &Db, game: &str, uid: &str) -> Vec<String> {
 
 fn zone(db: &Db, uid: &str) -> i32 {
     db.timezone_of(Game::Hk4e, uid).unwrap().unwrap()
+}
+
+/// The lines that only one of two texts has.
+fn what_differs(before: &str, now: &str) -> String {
+    let only_in = |a: &str, b: &str| -> Vec<String> {
+        let is_there = |line: &&str| b.lines().any(|other| other == *line);
+        let lines = a.lines().filter(|line| !is_there(line));
+        lines.map(str::to_owned).collect()
+    };
+    let (before, now) = (only_in(before, now), only_in(now, before));
+    format!("was {before:#?}\nis {now:#?}")
+}
+
+/// Everything that is saved of an account: also the marks, the source and the place of each pull, the stretches without a
+/// gap, and how often it was written.
+fn saved_of(db: &Db, game: Game, uid: &str) -> Result<String, AppError> {
+    let mut text = format!("{:?}\n", db.stamp(game, uid)?);
+    let mut conn = db.conn();
+    let tx = conn.transaction()?;
+    if let Some((account, zone)) = stored::account_of(&tx, game, uid)? {
+        for row in stored::since(&tx, account, "")? {
+            writeln!(text, "{row:?}").unwrap();
+        }
+        let stretches = coverage::load(&tx, account)?;
+        writeln!(text, "UTC{zone:+}, complete: {stretches:?}").unwrap();
+    }
+    Ok(text)
 }
 
 #[test]
@@ -1473,6 +1500,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
 mod at_once;
 mod gaps;
 mod random;
+mod read_again;
 mod safety_copies;
 mod speed;
 mod upgrade;

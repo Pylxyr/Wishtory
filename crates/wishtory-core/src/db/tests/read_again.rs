@@ -1,0 +1,105 @@
+//! The same file once more changes nothing: no pull, no id, no mark and no place. What a second reading could find out,
+//! the first one finds out already, or nobody can.
+
+use super::*;
+use crate::uigf;
+use serde_json::{Value, json};
+
+const UID: &str = "800000009";
+
+/// A moment on the clock of the server, a minute or more after 03:00 on 5 January 2024.
+type Row = (&'static str, i64, &'static str);
+
+/// The id the game gave, by what it adds to those of that hour.
+fn real(end: i64) -> i64 {
+    1_704_394_800_000_000_000 + end
+}
+
+/// As a program with JavaScript numbers writes an id.
+#[expect(clippy::cast_precision_loss, reason = "that is what those tools do")]
+fn js(end: i64) -> String {
+    (real(end) as f64).to_string()
+}
+
+fn without(_: i64) -> String {
+    String::new()
+}
+
+/// A file with these pulls, oldest first, and one of another day, which shows that they are. `id` says what the tool
+/// did to the ids of the game.
+fn file(rows: &[Row], id: fn(i64) -> String) -> String {
+    let row = |time: &str, id: String, name: &str| {
+        let rank = match name {
+            "Jean" => "5",
+            "Diona" => "4",
+            _ => "3",
+        };
+        json!({
+            "id": id, "gacha_type": "301", "uigf_gacha_type": "301", "name": name, "item_type": "Weapon",
+            "rank_type": rank, "time": time, "item_id": "", "count": "1"
+        })
+    };
+    let pulls = rows.iter().map(|(time, end, name)| {
+        let time = format!("2024-01-05 03:{time}");
+        row(&time, id(*end), name)
+    });
+    let later = row("2024-01-06 03:04:05", String::new(), "Jean");
+    let list: Vec<Value> = pulls.chain([later]).collect();
+    json!({
+        "info": {"export_timestamp": 1, "export_app": "another", "export_app_version": "1", "version": "v4.2"},
+        "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": list}]
+    })
+    .to_string()
+}
+
+/// Reads each file and at once again, and in the end all of them once more. Returns the ends of the ids after each file:
+/// what follows 17043948000000, or nothing for one the game did not give. The pull of another day is left out, and so
+/// are rows that may be another one once more.
+fn read_each_twice(tag: &str, files: &[String]) -> Vec<Vec<String>> {
+    let folder = Folder::new(tag);
+    let db = folder.open();
+    let saved = || saved_of(&db, Game::Hk4e, UID).unwrap();
+    let read = |file: &str, which: &str| {
+        let before = saved();
+        uigf::tests::import(&db, file).unwrap();
+        let now = saved();
+        assert!(before == now, "{which}: {}", what_differs(&before, &now));
+    };
+    let mut after = Vec::new();
+    for (at, file) in files.iter().enumerate() {
+        uigf::tests::import(&db, file).unwrap();
+        read(file, &format!("file {at} once more"));
+        let end = |id: String| id.strip_prefix("17043948000000").unwrap_or("").to_owned();
+        let notes = db.notes_for(Game::Hk4e, UID).unwrap();
+        let mut ids = ids(&db, "hk4e", UID);
+        ids.pop();
+        ids.retain(|id| !notes.get(id).is_some_and(|note| note.maybe_twice));
+        let ends = ids.into_iter().map(end).collect();
+        after.push(ends);
+    }
+    for (at, file) in files.iter().enumerate() {
+        read(file, &format!("file {at} in the end"));
+    }
+    after
+}
+
+#[test]
+fn a_rounded_id_of_one_of_two_equal_pulls_goes_to_neither_however_often_it_is_read() {
+    // Two lists that lack different pulls of one ten-pull. The second one has the first of three equal swords and one of
+    // the other two. That it has two rows of the sword does not mean that it has those two.
+    let sword = "Bloodtainted Greatsword";
+    let first = [
+        ("04:05", 60_100, sword),
+        ("04:05", 60_300, "Slingshot"),
+        ("04:05", 60_600, sword),
+        ("04:05", 60_700, sword),
+        ("04:05", 60_800, "Raven Bow"),
+    ];
+    let second = [
+        ("04:05", 60_100, sword),
+        ("04:05", 60_200, "Diona"),
+        ("04:05", 60_700, sword),
+    ];
+    let after = read_each_twice("one-of-two", &[file(&first, without), file(&second, js)]);
+    assert_eq!(after[1], ["60200", "", "", "", "", ""]);
+}

@@ -771,6 +771,34 @@ pub fn only_one_can_be_it(
     only
 }
 
+/// The same when nobody knows the order: for each row whether the list has every pull that the row can be. Then it does
+/// not matter which of these it is. `row_of` says which row each pull is, as far as the list has it. A pull without one
+/// can be any row that fits it, and then the pull of that row is the one without.
+pub fn list_has_all_it_can_be(
+    list: usize,
+    row_of: &[Option<usize>],
+    can_be: impl Fn(usize, usize) -> bool,
+) -> Vec<bool> {
+    let mut pull_of = vec![None; list];
+    let mut lacks = Vec::new();
+    for (at, row) in row_of.iter().enumerate() {
+        match row {
+            Some(row) => pull_of[*row] = Some(at),
+            None => lacks.push(at),
+        }
+    }
+    let mut has_all = vec![true; list];
+    while let Some(at) = lacks.pop() {
+        for row in 0..list {
+            if has_all[row] && can_be(at, row) {
+                has_all[row] = false;
+                lacks.extend(pull_of[row]);
+            }
+        }
+    }
+    has_all
+}
+
 /// Puts the pulls of a second in an order that their ids allow, and gives them the ids that keep it: those of the game
 /// stay, those of a tool stay when all pulls have one and they rise, and every other pull gets one of Wishtory by its
 /// place. Returns the rows in their order with these ids.

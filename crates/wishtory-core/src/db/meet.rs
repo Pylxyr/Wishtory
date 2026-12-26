@@ -462,38 +462,27 @@ impl Meeting<'_> {
         // A file that lacks one of two equal pulls does not say which one it has. Its rounded id would be that of the wrong
         // one half of the time, and contradict the next source. An id as the game gave it is worth more than that: it
         // is the pull, wherever it stands, for every source that has it too.
+        let can_be = |at: usize, row: usize| {
+            let y = takes_part[row];
+            let (pull, is_known) = match order[at] {
+                Entry::New(other) => (&new.list[other], other == y),
+                Entry::Saved(x) => (&saved[x], saved_of[y] == Some(x)),
+            };
+            let [a, b] = [pull, &new.list[y]].map(|placed| (placed.origin, placed.row.id.as_str()));
+            (is_known || is_one_item(&pull.row.item, &new.list[y].row.item))
+                && pull_id::can_be_one_pull(a, b)
+        };
         let is_certain = if from == From::File && saved_is_sure && new.is_sure {
-            let is_it = |at: usize, row: usize| {
-                let y = takes_part[row];
-                let (row, is_known) = match order[at] {
-                    Entry::New(other) => (&new.list[other], other == y),
-                    Entry::Saved(x) => (&saved[x], saved_of[y] == Some(x)),
-                };
-                let [a, b] =
-                    [row, &new.list[y]].map(|placed| (placed.origin, placed.row.id.as_str()));
-                (is_known || is_one_item(&row.row.item, &new.list[y].row.item))
-                    && pull_id::can_be_one_pull(a, b)
-            };
-            second::only_one_can_be_it(order.len(), takes_part.len(), is_it)
+            second::only_one_can_be_it(order.len(), takes_part.len(), can_be)
         } else {
-            // Where the order does not say it, a row can be any pull of its item. There have to be as many rows as pulls
-            // then.
-            let is_certain = |y: &usize| {
-                let row = &new.list[*y];
-                let is_it = |other: &Placed| {
-                    let [a, b] = [other, row].map(|one| (one.origin, one.row.id.as_str()));
-                    is_one_item(&other.row.item, &row.row.item) && pull_id::can_be_one_pull(a, b)
-                };
-                let pulls = order.iter().filter(|entry| match entry {
-                    Entry::New(other) => is_it(&new.list[*other]),
-                    Entry::Saved(x) => is_it(&saved[*x]),
-                });
-                let rows = takes_part
-                    .iter()
-                    .filter(|other| is_one_item(&new.list[**other].row.item, &row.row.item));
-                pulls.count() <= rows.count()
+            let row_of = |entry: &Entry| {
+                takes_part.iter().position(|y| match entry {
+                    Entry::New(other) => other == y,
+                    Entry::Saved(x) => saved_of[*y] == Some(*x),
+                })
             };
-            takes_part.iter().map(is_certain).collect()
+            let row_of: Vec<Option<usize>> = order.iter().map(row_of).collect();
+            second::list_has_all_it_can_be(takes_part.len(), &row_of, can_be)
         };
         // A rounded id that a pull has already stays with that one, or it would go from one to another with every file.
         let has_another_it = |y: usize| {

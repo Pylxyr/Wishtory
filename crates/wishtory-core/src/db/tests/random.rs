@@ -31,7 +31,6 @@ use crate::{
 use sources::{Clock, Format, Ids, Tool, Whose};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fmt::Write as _,
     sync::{
         LazyLock,
         atomic::{AtomicU64, AtomicUsize},
@@ -773,13 +772,13 @@ impl<'a> Play<'a> {
                 format!("{added}, {before} before and {now} now"),
             );
         }
-        let first = self.text_of(self.case.uid);
+        let first = saved_of(self.db(), self.game(), self.case.uid)?;
         let again = uigf::tests::import(self.db(), &text)?;
-        let second = self.text_of(self.case.uid);
+        let second = saved_of(self.db(), self.game(), self.case.uid)?;
         if again.added > 0 || first != second {
             return broken(
                 "the same file once more changes nothing",
-                format!("{} added\n{first}\n{second}", again.added),
+                format!("{} added\n{}", again.added, what_differs(&first, &second)),
             );
         }
         self.files.push((text, held));
@@ -1149,25 +1148,18 @@ impl<'a> Play<'a> {
             self.known.join(held);
         }
         self.check(now)?;
-        let after = self.text_of(self.case.uid);
+        let before = saved_of(self.db(), self.game(), self.case.uid)?;
         for (file, _) in files {
             uigf::tests::import(self.db(), &file)?;
-            let now = self.text_of(self.case.uid);
-            if now != after {
-                let only_in = |a: &str, b: &str| -> Vec<String> {
-                    let of_both = |line: &&str| !b.lines().any(|other| other == *line);
-                    a.lines().filter(of_both).map(str::to_owned).collect()
-                };
+            let now = saved_of(self.db(), self.game(), self.case.uid)?;
+            if now != before {
                 return broken(
                     "in the end no source has anything to add",
-                    format!(
-                        "was {:#?}\nis {:#?}\n{file:.300}",
-                        only_in(&after, &now),
-                        only_in(&now, &after)
-                    ),
+                    format!("{}\n{file:.300}", what_differs(&before, &now)),
                 );
             }
         }
+        let after = self.text_of(self.case.uid);
         for full in [false, true] {
             self.step(
                 now,
