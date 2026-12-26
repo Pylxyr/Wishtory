@@ -1004,6 +1004,36 @@ check('what moves on the page fades, comes quickly and leaves evenly, and no slo
   for (const move of ['opacity comes quickly in 200', 'opacity leaves evenly in 200', 'opacity comes quickly in 150']) assert.ok(moves.includes(move), `${move}: ${moves}`);
 });
 
+check('pictures that scripts move keep to the length and the curve of the styles', {
+  width: 1360, prefs: { poolOf: { genshin: 'standard' } }, pictures: async (url) => { await sleep(/AvatarImg_[AD]/.test(url) ? 900 : 0); return true; }, mock: `(${NOTE_MOVES})(); (${() => {
+    new MutationObserver((_, watching) => {
+      watching.disconnect();
+      document.documentElement.style.cssText = '--calm: 500ms; --ease-out: linear';
+    }).observe(document, { childList: true });
+  }})();`
+}, async (page) => {
+  await settled(page);
+  await sleep(600); // the first one fades in as long
+  // In the same place: the last one is there until nothing of it can be seen.
+  const left = await page.evaluate(() => new Promise((done) => {
+    const one = document.querySelector('#pool-stage .picture.visible');
+    let last = 1;
+    const look = () => { if (!one.isConnected) { done(last); return; } last = Number(getComputedStyle(one).opacity); requestAnimationFrame(look); };
+    document.getElementById('pool-stage-tab-chronicled').click();
+    look();
+  }));
+  assert.ok(left < 0.05, `it was taken away at ${left}`);
+  // In other places, and with the letters between them.
+  await pool(page, 'Weapon').click();
+  await sleep(700);
+  await pool(page, 'Character').click();
+  await sleep(700);
+  await settled(page);
+  const moves = [...await page.evaluate(() => [...window.moves])].filter((move) => /^opacity/.test(move));
+  assert.deepEqual(moves.filter((move) => / in (200|250)$|quickly/.test(move)), []);
+  for (const way of ['comes', 'leaves']) assert.ok(moves.includes(`opacity ${way} evenly in 500`), `${way}: ${moves}`);
+});
+
 check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
   assert.deepEqual(await firstFrame(page, 'weapon', 'click'), { moving: [], pictures: 2 });

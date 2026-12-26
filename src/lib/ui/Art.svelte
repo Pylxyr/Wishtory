@@ -31,7 +31,7 @@
   import ArtPrint from './ArtPrint.svelte';
   import { sample } from './halftone';
   import { answersKey } from './hand-on';
-  import { beginnings, COMES, melt, melts } from './leave';
+  import { beginnings, comeIn, melt, melts } from './leave';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -59,15 +59,17 @@
   let late = $state(false);
 
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
-  /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
-  const LEAVING = 250;
+  /** The pictures that are on their way out stay as long as that takes, and this much longer: the clock of the styles starts later than the
+      one here. One that is wanted again meanwhile turns round where it is. */
+  const SPARE = 50;
   let leaving = $state.raw<string[]>([]);
   const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
   $effect(() => {
     const stay = [current, wanted].filter((url) => url !== null);
-    if (!melts()) { leaving = stay; return; }
+    const length = melts();
+    if (!length) { leaving = stay; return; }
     leaving = [...new Set([...untrack(() => leaving), ...stay])];
-    const timer = setTimeout(() => { leaving = stay; }, LEAVING);
+    const timer = setTimeout(() => { leaving = stay; }, length + SPARE);
     return () => clearTimeout(timer);
   });
   const bare = $derived(!current && (!wanted || late));
@@ -109,7 +111,7 @@
         known = null;
         leaving = [];
         if (shown && shown.url !== wanted) shown = null;
-        for (const one of node.querySelectorAll('.visible, .emblem')) one.animate({ opacity: [0, 1] }, { duration: melts(), easing: COMES });
+        for (const one of node.querySelectorAll('.visible, .emblem')) comeIn(one);
       }
     });
   };

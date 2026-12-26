@@ -1,5 +1,5 @@
 import { tick } from 'svelte';
-import { expoOut, linear } from 'svelte/easing';
+import { linear } from 'svelte/easing';
 import type { TransitionConfig } from 'svelte/transition';
 import { motionOn } from '../motion/preference';
 import { answersKey } from './hand-on';
@@ -13,15 +13,27 @@ interface Place {
 /** Each large picture on the page, by its element. `Art` enters itself. */
 export const beginnings = new WeakMap<Element, Place>();
 
-/** As long as the pictures that come take, `--calm`. */
-const MELT = 200;
-/** Nothing that melts now: not when nothing may move, and not for a key. */
-export const melts = (): number => (motionOn() && !answersKey() ? MELT : 0);
-/** What comes is there quickly, along `--ease-out`, and what leaves goes evenly: together they cover their place all the time. */
-export const COMES = 'cubic-bezier(0.16, 1, 0.3, 1)';
+/**
+ * How long pictures melt, in ms, and the curve along which they come: `--calm` and `--ease-out`, by which the styles move them too.
+ * `tokens.css` is the only place that says it, and is asked once, when the first one moves.
+ */
+let said: { length: number; comes: string; along: (x: number) => number } | undefined;
+function pace() {
+  if (said) return said;
+  const tokens = getComputedStyle(document.documentElement), calm = tokens.getPropertyValue('--calm'), comes = tokens.getPropertyValue('--ease-out');
+  const length = parseFloat(calm) * (calm.endsWith('ms') ? 1 : 1000); // a build can write "200ms" as ".2s"
+  // Svelte wants the curve as a function. The browser knows how far along it is.
+  const effect = new KeyframeEffect(null, null, { duration: 1, fill: 'both', easing: comes }), clock = new Animation(effect);
+  return (said = { length, comes, along: (x) => { clock.currentTime = x; return effect.getComputedTiming().progress ?? x; } });
+}
+
+/** How long something melts now. Nothing does when nothing may move, and for a key. */
+export const melts = (): number => (motionOn() && !answersKey() ? pace().length : 0);
+/** For what is there again in another place. What comes is there quickly and what leaves goes evenly: together they always cover it. */
+export const comeIn = (one: Element): void => { one.animate({ opacity: [0, 1] }, { duration: melts(), easing: pace().comes }); };
 /** The same for what Svelte puts there and takes away. It turns round where it is. */
 export const melt = (_: Element) => (now?: { direction: 'in' | 'out' }): TransitionConfig =>
-  ({ duration: melts(), easing: now?.direction === 'out' ? linear : expoOut, css: (t) => `opacity: ${t}` });
+  ({ duration: melts(), easing: now?.direction === 'out' ? linear : pace().along, css: (t) => `opacity: ${t}` });
 
 interface Left { art: HTMLElement; box: DOMRect; copy: HTMLElement; parts: { part: HTMLElement; strength: number }[] }
 
