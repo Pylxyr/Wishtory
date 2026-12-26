@@ -52,8 +52,9 @@
 <style>
   .number { justify-items: start; }
   .inline { display: inline-grid; vertical-align: middle; margin: 0 0.25em; }
-  /* As wide as its largest number, so that it stands in a sentence without moving the words when a digit is added. */
-  .control { width: calc(var(--digits) * 1ch + 2 * var(--space-3) + 2 * var(--stroke)); min-width: var(--control-height); text-align: center; font-weight: 600; }
+  /* As wide as its largest number, so that it stands in a sentence without moving the words when a digit is added. It outweighs the
+     width of every field in `fields.css`, whichever of the two files comes last. */
+  .number .control { width: calc(var(--digits) * 1ch + 2 * var(--space-3) + 2 * var(--stroke)); min-width: var(--control-height); text-align: center; font-weight: 600; }
   .sliding { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4); align-items: center; }
   .sliding > :global(.name), .sliding > .hint { grid-column: 1 / -1; }
 
