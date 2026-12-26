@@ -294,6 +294,14 @@ impl<'a> BannerIndex<'a> {
     }
 }
 
+/// Whether a warp for another 5★ is open at the same time. In Star Rail each featured one has a warp of its own, and the
+/// list has those of one phase together. The banners of the other games never feature what another one can give as lost.
+fn has_a_warp_beside_it(item_id: &str, live: &[&BannerEntry]) -> bool {
+    let warps = live.iter().filter(|banner| banner.game == "hkrpg");
+    let mut featured = warps.flat_map(|banner| &banner.featured_5);
+    featured.any(|other| other != item_id)
+}
+
 fn features(banner: &BannerEntry, item_id: &str) -> bool {
     !item_id.is_empty() && banner.featured_5.iter().any(|id| id == item_id)
 }
@@ -348,6 +356,19 @@ const MAY_HAVE_JOINED: [(&str, [&str; 3]); 2] = [
     ("2026-04-22", ["23030", "23018", "23007"]),
 ];
 
+/// What the data says of a 5★ of a pool with a featured item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Featured,
+    /// One that a lost 50/50 gives.
+    Lost,
+    /// The featured one of its own warp, or a lost one of a warp that was open beside it. After a lost one it can only be
+    /// the first.
+    Either,
+    /// One of the lists is behind.
+    Unknown,
+}
+
 /// Tells a lost 5★ from a featured one, for one game and server.
 pub struct Judge<'a> {
     zone: i32,
@@ -399,26 +420,41 @@ impl<'a> Judge<'a> {
         }
     }
 
-    /// Whether this 5★ of a pool with a featured item was not the featured one. `banner` is where the pull was placed.
+    /// What this 5★ of a pool with a featured item was. `banner` is where the pull was placed, and `whose_warp` the 5★ that
+    /// shows it by the `gacha_id`; see [`Self::whose_warps`].
     ///
-    /// `None` when the data does not say: the catalog does not know the item, or the item is neither on the banner
-    /// nor among those a lost 5★ gives, so one of the lists is behind.
-    pub fn lost(&self, pull: Moment<'_>, name: &str, banner: Option<&BannerEntry>) -> Option<bool> {
+    /// Unknown when the catalog does not know the item, or it is neither on the banner nor among those a lost 5★ gives.
+    pub fn verdict(
+        &self,
+        pull: Moment<'_>,
+        name: &str,
+        banner: Option<&BannerEntry>,
+        whose_warp: Option<&str>,
+    ) -> Verdict {
         let live = self.index.live(pull.pool, pull.at);
         let is_featured = |b: &BannerEntry| features(b, pull.item_id);
-        if banner.map_or_else(|| live.iter().any(|b| is_featured(b)), is_featured) {
-            return Some(false);
-        }
         let loss_pool = if pull.pool.gives_weapons() {
             &self.weapons
         } else {
             &self.characters
         };
-        if loss_pool.holds(pull.item_id, name) && !self.was_out_of_the_pool(pull, name) {
-            return Some(true);
+        let is_in_the_pool =
+            loss_pool.holds(pull.item_id, name) && !self.was_out_of_the_pool(pull, name);
+        if banner.map_or_else(|| live.iter().any(|b| is_featured(b)), is_featured) {
+            let can_be_lost = is_in_the_pool || self.may_have_joined(pull);
+            return if !can_be_lost || !has_a_warp_beside_it(pull.item_id, &live) {
+                Verdict::Featured
+            } else if whose_warp.is_some_and(|item| item != pull.item_id) {
+                Verdict::Lost
+            } else {
+                Verdict::Either
+            };
+        }
+        if is_in_the_pool {
+            return Verdict::Lost;
         }
         if pull.item_id.is_empty() {
-            return None;
+            return Verdict::Unknown;
         }
         // Zenless Custom Search lets players keep limited agents, and their W-Engines, among the results of a lost
         // search. An engine counts as featured while its agent has a live banner.
@@ -431,12 +467,34 @@ impl<'a> Judge<'a> {
             }
         {
             let live = self.index.live(Pool::Character, pull.at);
-            return (!live.is_empty()).then(|| !live.iter().any(|b| features(b, agent)));
+            return if live.is_empty() {
+                Verdict::Unknown
+            } else if live.iter().any(|b| features(b, agent)) {
+                Verdict::Featured
+            } else {
+                Verdict::Lost
+            };
         }
         // No lost 5★ gives this item, so it was the featured one, unless the banner is known and says otherwise.
-        let is_the_featured_one =
-            banner.is_none() && live.is_empty() && !self.may_have_joined(pull);
-        is_the_featured_one.then_some(false)
+        if banner.is_none() && live.is_empty() && !self.may_have_joined(pull) {
+            Verdict::Featured
+        } else {
+            Verdict::Unknown
+        }
+    }
+
+    /// For every `gacha_id` that a limited 5★ was pulled with, this 5★. In Star Rail each of them has a warp of its own.
+    pub fn whose_warps<'p>(
+        &self,
+        pulls: impl Iterator<Item = (Moment<'p>, &'p str)>,
+    ) -> HashMap<&'p str, &'p str> {
+        let mut shown: HashMap<&str, &str> = HashMap::new();
+        for (pull, name) in pulls {
+            if pull.has_gacha_id() && self.is_limited(pull, name) {
+                shown.entry(pull.gacha_id).or_insert(pull.item_id);
+            }
+        }
+        shown
     }
 
     /// Whether a lost 5★ may give this Light Cone of Star Rail.
@@ -465,12 +523,7 @@ impl<'a> Judge<'a> {
         &self,
         pulls: impl Iterator<Item = (Moment<'p>, &'p str)> + Clone,
     ) -> usize {
-        let mut shown: HashMap<&str, &str> = HashMap::new();
-        for (pull, name) in pulls.clone() {
-            if pull.has_gacha_id() && self.is_limited(pull, name) {
-                shown.entry(pull.gacha_id).or_insert(pull.item_id);
-            }
-        }
+        let shown = self.whose_warps(pulls.clone());
         let is_right = |(pull, name): &(Moment<'p>, &'p str)| {
             let has_its_id = |banner: &BannerEntry| {
                 pull.has_gacha_id() && banner.gacha_ids.iter().any(|id| id == pull.gacha_id)
@@ -487,7 +540,7 @@ impl<'a> Judge<'a> {
         pulls.filter(is_right).count()
     }
 
-    /// Whether a 5★ is one that only the banner gives that features it.
+    /// Whether a 5★ is one that only the banner gives that features it, whenever it was pulled.
     fn is_limited(&self, pull: Moment<'_>, name: &str) -> bool {
         // Clocks are compared with this, so the day must not depend on them.
         let is_near_custom_search =
@@ -496,6 +549,9 @@ impl<'a> Judge<'a> {
         rows.is_some_and(|rows| rows.featured.contains(pull.item_id))
             && !self.characters.holds(pull.item_id, name)
             && !self.weapons.holds(pull.item_id, name)
+            && !MAY_HAVE_JOINED
+                .iter()
+                .any(|(_, cones)| cones.contains(&pull.item_id))
             && !self
                 .custom_search
                 .as_ref()

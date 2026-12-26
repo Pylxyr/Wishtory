@@ -179,6 +179,46 @@ fn a_loss_makes_the_next_one_certain_and_the_one_after_that_open() {
 }
 
 #[test]
+fn blade_beside_two_other_warps_was_won_lost_or_guaranteed_as_far_as_the_history_shows() {
+    // His own warp was open beside those of Firefly and Jingliu, which could give him as a lost one.
+    let of = |rows: &[(&str, &str, &str)]| {
+        let row = |(n, (time, item, gacha_id)): (usize, &(&str, &str, &str))| Pull {
+            time: format!("2025-{time} 12:00:00"),
+            gacha_id: (*gacha_id).into(),
+            ..pull(Game::Hkrpg, "11", n, 5, item)
+        };
+        let pulls: Vec<Pull> = rows.iter().enumerate().map(row).collect();
+        let a = read(Game::Hkrpg, &pulls);
+        let guaranteed = a.run(Pool::Character).unwrap().guaranteed;
+        (outcomes(&a, Pool::Character), guaranteed)
+    };
+    let (himeko, hysilens) = (("06-10", "1003", ""), ("08-14", "1410", ""));
+    // After a lost one nothing but the featured one comes.
+    let blade = ("07-25", "1205", "");
+    assert_eq!(of(&[himeko, blade]), (vec![LOSS, SURE], Some(false)));
+    assert_eq!(
+        of(&[himeko, blade, hysilens]),
+        (vec![LOSS, SURE, WIN], Some(false))
+    );
+    // Else he can be either, and nobody knows what the next one is.
+    let jingliu = ("07-24", "1212", "");
+    assert_eq!(
+        of(&[himeko, jingliu, blade]),
+        (vec![LOSS, SURE, NEVER], None)
+    );
+    // Firefly from the same warp shows that it was hers.
+    let of_firefly = [
+        ("07-24", "1310", "2085"),
+        ("07-25", "1205", "2085"),
+        ("07-26", "1310", "2085"),
+    ];
+    assert_eq!(
+        of(&[&[himeko][..], &of_firefly].concat()),
+        (vec![LOSS, SURE, LOSS, SURE], Some(false))
+    );
+}
+
+#[test]
 fn a_history_from_the_first_day_knows_that_nothing_was_guaranteed() {
     let since = [("301", 3, "a"), ("301", 5, LIMITED)];
     let a = of_rows(Game::Hk4e, &[&poor("100", 20)[..], &since].concat());

@@ -169,13 +169,17 @@ fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
         // Himeko is in the permanent pool, but she is what this banner is about.
         let himeko = moment(Pool::Character, opens, "1003");
         assert_eq!(
-            judge.lost(himeko, "Himeko", index.place(himeko)),
+            judge
+                .verdict(himeko, "Himeko", index.place(himeko), None)
+                .is_lost(),
             Some(false),
             "{zone}"
         );
         let earlier = moment(Pool::Character, before, "1003");
         assert_eq!(
-            judge.lost(earlier, "Himeko", index.place(earlier)),
+            judge
+                .verdict(earlier, "Himeko", index.place(earlier), None)
+                .is_lost(),
             Some(true),
             "{zone}"
         );
@@ -461,13 +465,28 @@ fn placing_twenty_thousand_pulls_is_fast() {
 
 // ---- Lost or not ----
 
-/// Whether the bundled rules and banner list call this 5★ a loss.
-fn verdict(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> Option<bool> {
+impl Verdict {
+    fn is_lost(self) -> Option<bool> {
+        match self {
+            Self::Lost => Some(true),
+            Self::Featured => Some(false),
+            Self::Either | Self::Unknown => None,
+        }
+    }
+}
+
+/// What the bundled rules and banner list say of this 5★.
+fn judged(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> Verdict {
     let list = BannerSet::bundled().banners;
     let rules = RuleSet::bundled();
     let index = BannerIndex::new(&list, game, zone);
     let pull = moment(pool, time, item_id);
-    Judge::new(rules.game(game), &index, zone).lost(pull, "", index.place(pull))
+    Judge::new(rules.game(game), &index, zone).verdict(pull, "", index.place(pull), None)
+}
+
+/// Whether they call it a loss.
+fn verdict(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> Option<bool> {
+    judged(game, zone, pool, item_id, time).is_lost()
 }
 
 fn lost(game: Game, zone: i32, pool: Pool, item_id: &str, time: &str) -> bool {
@@ -510,7 +529,7 @@ fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
 #[test]
 fn a_light_cone_that_may_have_joined_the_permanent_pool_is_left_open() {
     // Seele and two others joined in version 3.2, Yunli and two others in 4.2. Nobody says whether their Light Cones
-    // did too, so one of them can be a loss. The list knows no Light Cone banner before version 4.7.
+    // did too, so one of them can be a loss. The list knows one Light Cone phase before version 4.7, that of July 2025.
     let of = |zone, item, time| verdict(Game::Hkrpg, zone, Pool::Weapon, item, time);
     for item in ["23001", "23009", "23011"] {
         assert_eq!(of(8, item, "2025-04-08 12:00:00"), Some(false), "{item}");
@@ -531,7 +550,33 @@ fn a_light_cone_that_may_have_joined_the_permanent_pool_is_left_open() {
     let pull = moment(Pool::Weapon, "2026-05-02 12:00:00", "23001");
     let rules = RuleSet::bundled();
     let judge = Judge::new(rules.game(Game::Hkrpg), &index, 8);
-    assert_eq!(judge.lost(pull, "", index.place(pull)), Some(false));
+    assert_eq!(
+        judge.verdict(pull, "", index.place(pull), None).is_lost(),
+        Some(false)
+    );
+}
+
+#[test]
+fn blade_can_be_won_or_lost_while_his_warp_is_open_beside_two_others() {
+    // From 23 July to 12 August 2025 the server had a warp for each of Firefly, Jingliu and Blade, and one for each of
+    // their Light Cones. Blade was in the permanent pool since April, so theirs could give him too.
+    let of = |pool, item, time: &str| judged(Game::Hkrpg, 8, pool, item, &format!("2025-{time}"));
+    let character = |item, time| of(Pool::Character, item, time);
+    let cone = |item, time| of(Pool::Weapon, item, time);
+    for item in ["1310", "1212"] {
+        assert_eq!(character(item, "07-25 12:00:00"), Verdict::Featured);
+    }
+    assert_eq!(character("1003", "07-25 12:00:00"), Verdict::Lost);
+    assert_eq!(character("1205", "07-23 11:59:59"), Verdict::Lost);
+    assert_eq!(character("1205", "07-23 12:00:00"), Verdict::Either);
+    assert_eq!(character("1205", "08-12 15:00:00"), Verdict::Either);
+    assert_eq!(character("1205", "08-12 15:00:01"), Verdict::Lost);
+    // Nobody says whether his Light Cone joined as well.
+    for item in ["23014", "23025"] {
+        assert_eq!(cone(item, "07-25 12:00:00"), Verdict::Featured);
+    }
+    assert_eq!(cone("23009", "07-23 11:59:59"), Verdict::Unknown);
+    assert_eq!(cone("23009", "07-25 12:00:00"), Verdict::Either);
 }
 
 #[test]
@@ -576,11 +621,9 @@ fn a_banner_that_opens_with_a_version_is_open_the_evening_before_in_america() {
     let rules = RuleSet::bundled();
     let tighnari = |zone, time: &str| {
         let index = BannerIndex::new(&[], Game::Hk4e, zone);
-        Judge::new(rules.game(Game::Hk4e), &index, zone).lost(
-            moment(Pool::Character, time, "10000069"),
-            "",
-            None,
-        )
+        Judge::new(rules.game(Game::Hk4e), &index, zone)
+            .verdict(moment(Pool::Character, time, "10000069"), "", None, None)
+            .is_lost()
     };
     assert_eq!(tighnari(-5, "2022-08-23 22:30:00"), Some(false));
     assert_eq!(tighnari(-5, "2022-08-23 21:30:00"), Some(true));
@@ -624,7 +667,7 @@ fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
     let judge = Judge::new(rules.game(Game::Nap), &index, 8);
     let is_lost = |item: &str| {
         let pull = moment(Pool::Character, "2026-08-20 12:00:00", item);
-        judge.lost(pull, "", index.place(pull))
+        judge.verdict(pull, "", index.place(pull), None).is_lost()
     };
     assert_eq!(is_lost("1481"), Some(true));
     assert_eq!(is_lost("1591"), Some(false));
@@ -641,7 +684,9 @@ fn a_five_star_that_fits_neither_its_banner_nor_the_loss_pool_is_left_open() {
     let found = |game: Game, pool, item: &str, name: &str, time: &str| {
         let index = BannerIndex::new(&list, game, 8);
         let pull = moment(pool, time, item);
-        Judge::new(rules.game(game), &index, 8).lost(pull, name, index.place(pull))
+        Judge::new(rules.game(game), &index, 8)
+            .verdict(pull, name, index.place(pull), None)
+            .is_lost()
     };
     let (during, before) = ("2026-08-20 12:00:00", "2026-08-01 12:00:00");
     let of_genshin = |item, name, time| found(Game::Hk4e, Pool::Character, item, name, time);

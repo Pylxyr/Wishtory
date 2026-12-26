@@ -31,7 +31,7 @@
 //!   because only the game's own list tells the two apart.
 
 use crate::{
-    banners::{BannerIndex, Judge, Moment, Window},
+    banners::{BannerIndex, Judge, Moment, Verdict, Window},
     catalog::{BannerEntry, BannerSet},
     clock,
     db::{BEGINNING, Between, SavedAccount, SavedPull, Source, Stamp, Stretch, TEN},
@@ -259,8 +259,8 @@ struct Step {
     /// `None` when nobody knows how rare it is.
     rank: Option<u8>,
     second: Second,
-    /// For a 5★ whether it is one that cannot be owed or won, where that is known.
-    lost: Option<bool>,
+    /// Only says something of a 5★.
+    verdict: Verdict,
 }
 
 /// Whether the counters go on behind a pull.
@@ -493,7 +493,7 @@ impl PoolRun {
         for step in steps {
             self.count(step, start);
             match step.rank {
-                Some(5) => self.five(step.pull, step.lost),
+                Some(5) => self.five(step.pull, step.verdict),
                 Some(4) => self.four(step.pull),
                 _ => {}
             }
@@ -681,9 +681,9 @@ impl PoolRun {
         }
     }
 
-    /// The last pull was a 5★. `lost`: whether it is one that cannot be owed or won, where that is known.
-    fn five(&mut self, pull: usize, lost: Option<bool>) {
-        let (outcome, was_open) = self.decide(lost);
+    /// The last pull was a 5★.
+    fn five(&mut self, pull: usize, verdict: Verdict) {
+        let (outcome, was_open) = self.decide(verdict);
         let is_in_place = !matches!(self.second, Second::Shuffled(_));
         let (pity, whole) = match self.second {
             // The first of the ten, or a later one. Of two, one can come right after the other.
@@ -735,7 +735,13 @@ impl PoolRun {
     }
 
     /// What a 5★ of a pool with a featured item was, whether that was open before, and what it makes the next one.
-    fn decide(&mut self, lost: Option<bool>) -> (Option<Outcome>, bool) {
+    fn decide(&mut self, verdict: Verdict) -> (Option<Outcome>, bool) {
+        let lost = match verdict {
+            Verdict::Lost => Some(true),
+            Verdict::Featured => Some(false),
+            Verdict::Either => (self.guaranteed == Some(true)).then_some(false),
+            Verdict::Unknown => None,
+        };
         let before = std::mem::replace(&mut self.guaranteed, lost);
         let outcome = lost.and_then(|lost| match (lost, before) {
             (true, _) => Some(Outcome::Loss),
@@ -775,6 +781,11 @@ impl Analysis {
             })
         };
         let placed = index.place_all((0..saved.len()).map(moment));
+        let fives = (0..saved.len()).filter(|at| items[saved[*at].item].known_rank() == Some(5));
+        let whose_warps = judge.whose_warps(fives.filter_map(|at| {
+            let name = items[saved[at].item].name.as_str();
+            Some((moment(at)?, name))
+        }));
 
         let mut stretches: HashMap<Pool, Vec<Stretch>> = HashMap::new();
         for stretch in coverage {
@@ -803,7 +814,7 @@ impl Analysis {
                 continue;
             };
             let item = &items[pull.item];
-            let lost = || {
+            let verdict = || {
                 // A weapon on a character banner is a mistake in the data and proves nothing.
                 let fits = (item.kind == Kind::Weapon) == empty.pool.gives_weapons();
                 let is_open = |moment: &Moment<'_>| {
@@ -811,15 +822,17 @@ impl Analysis {
                 };
                 let moment = moment(at).filter(|_| fits && empty.has_featured());
                 let moment = moment.filter(|pull| !is_open(pull))?;
-                judge.lost(moment, &item.name, placed[at])
+                let whose_warp = whose_warps.get(moment.gacha_id).copied();
+                Some(judge.verdict(moment, &item.name, placed[at], whose_warp))
             };
             let rank = item.known_rank();
+            let verdict = (rank == Some(5)).then(verdict).flatten();
             steps.push(Step {
                 pull: at,
                 at: times[at],
                 rank,
                 second: seconds[at],
-                lost: if rank == Some(5) { lost() } else { None },
+                verdict: verdict.unwrap_or(Verdict::Unknown),
             });
         }
         let runs = gaps::count(&counted, &answers, start);

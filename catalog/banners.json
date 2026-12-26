@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "banners_version": 6,
+  "banners_version": 7,
   "generated_at": "2026-12-26T00:00:00Z",
   "banners": [
     {"id": "hk4e-character-2020-09-28", "game": "hk4e", "pool": "character", "name": "Ballad in Goblets", "start": "2020-09-28 18:00:00", "end": "2020-10-20 17:59:59", "featured_5": ["10000022"]},
@@ -274,6 +274,8 @@
     {"id": "nap-character-2027-01-01-alice", "game": "nap", "pool": "character", "name": "Sworn to Noble Courage", "start": "2027-01-01 12:00:00", "end": "2027-01-12 14:59:59", "featured_5": ["1401"]},
     {"id": "nap-weapon-2027-01-01", "game": "nap", "pool": "weapon", "name": "W-Engine Channel", "start": "2027-01-01 12:00:00", "end": "2027-01-21 14:59:59", "featured_5": ["14165"]},
     {"id": "nap-weapon-2027-01-01-practiced-perfection", "game": "nap", "pool": "weapon", "name": "W-Engine Channel", "start": "2027-01-01 12:00:00", "end": "2027-01-12 14:59:59", "featured_5": ["14140"]},
+    {"id": "hkrpg-character-version-3-4-phase-ii", "game": "hkrpg", "pool": "character", "name": "Version 3.4 Phase II", "start": "2025-07-23 12:00:00", "end": "2025-08-12 15:00:00", "featured_5": ["1310", "1212", "1205"], "featured_4": ["1215", "1110", "1111"]},
+    {"id": "hkrpg-weapon-version-3-4-phase-ii", "game": "hkrpg", "pool": "weapon", "name": "Version 3.4 Phase II", "start": "2025-07-23 12:00:00", "end": "2025-08-12 15:00:00", "featured_5": ["23025", "23014", "23009"], "featured_4": ["21012", "21017", "21015"]},
     {"id": "hkrpg-character-version-3-5-phase-i", "game": "hkrpg", "pool": "character", "name": "Version 3.5 Phase I", "start": "2025-08-13 11:00:00", "end": "2025-09-02 11:59:59", "featured_5": ["1410", "1005"]},
     {"id": "hkrpg-character-version-3-5-phase-ii", "game": "hkrpg", "pool": "character", "name": "Version 3.5 Phase II", "start": "2025-09-02 12:00:00", "end": "2025-09-24 10:59:59", "featured_5": ["1412", "1006"]},
     {"id": "hkrpg-character-version-3-6-phase-i", "game": "hkrpg", "pool": "character", "name": "Version 3.6 Phase I", "start": "2025-09-24 11:00:00", "end": "2025-10-15 11:59:59", "featured_5": ["1413", "1401"]},
