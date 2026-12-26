@@ -249,7 +249,7 @@ fn luck_is_measured_where_the_counter_is_known() {
         c.unwrap().luck
     };
     let used = |luck: Option<Luck>| luck.map(|l| (l.pulls, l.fives));
-    let start = || ("100", vec![3]);
+    let start = || ("100", ranks(20, &[]));
     // From the account's first day every pull counts.
     assert!(luck(&[start(), ("301", ranks(49, &[]))]).is_none());
     let unlucky = luck(&[start(), ("301", ranks(85, &[]))]).unwrap();

@@ -250,6 +250,15 @@ impl Game {
         }
     }
 
+    /// How many pulls the Beginners' Wish or the Departure Warp has in all. It is gone after them.
+    pub fn pulls_for_beginners(self) -> Option<usize> {
+        match self {
+            Game::Hk4e => Some(20),
+            Game::Hkrpg => Some(50),
+            Game::Nap => None,
+        }
+    }
+
     pub fn spec(self, pool: Pool) -> Option<&'static PoolSpec> {
         self.pools().iter().find(|p| p.pool == pool)
     }

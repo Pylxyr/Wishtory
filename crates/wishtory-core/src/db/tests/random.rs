@@ -989,20 +989,18 @@ impl<'a> Play<'a> {
         let made = &self.case.made;
         let world = self.whose.world;
         let known = &self.known;
-        let Some(&first) = seen.first() else {
+        if seen.is_empty() {
             return Ok(());
-        };
+        }
         // What makes the app believe something else, and cannot be seen in the pulls: another clock, a rerun channel
-        // that was called by the ordinary one, a pull an older version did not mention, and the second half of the
-        // Beginners' Wish, which looks like the first.
+        // that was called by the ordinary one, and a pull an older version did not mention.
         let is_misled = zone != self.whose.zone
             || seen.iter().any(|at| {
                 let m = &made[*at];
                 is_rerun_gacha_type(world.game.as_str(), m.wish)
                     && !known.channelled.contains(&m.id)
             })
-            || known.left_out.iter().any(|id| !known.seen.contains(id))
-            || (first > 0 && world.game.pool(made[first].wish) == Some(Pool::Beginner));
+            || known.left_out.iter().any(|id| !known.seen.contains(id));
         if is_misled {
             self.compared.1 += 1;
             return Ok(());

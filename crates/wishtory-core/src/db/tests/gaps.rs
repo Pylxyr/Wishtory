@@ -306,7 +306,7 @@ fn a_gap_counts_when_the_game_has_nothing_after_it() {
 #[test]
 fn a_wish_that_was_not_read_is_not_called_empty() {
     // A new account: its first pulls are here, so whatever was read completely is known from the start.
-    let first = pulls("100", day("2026-05-01"), 10, &[]);
+    let first = pulls("100", day("2026-05-01"), 20, &[]);
     let folder = Folder::new("unread");
     let db = folder.open();
     refresh(&db, day("2026-06-20"), first.clone(), &ALL);
@@ -366,7 +366,7 @@ fn a_wish_without_a_pull_is_only_empty_while_no_time_is_missing() {
     let folder = Folder::new("between-wishes");
     let db = folder.open();
     // A file with two wishes has them all, so there was nothing on the weapon wish.
-    let mut early = pulls("100", day("2026-01-10"), 10, &[]);
+    let mut early = pulls("100", day("2026-01-10"), 20, &[]);
     early.extend(pulls("301", day("2026-01-11"), 10, &[]));
     save_file(&db, early);
     assert_eq!(state(&db, Pool::Weapon), (0, false, Some(false)));
@@ -379,6 +379,6 @@ fn a_wish_without_a_pull_is_only_empty_while_no_time_is_missing() {
     // A file with a single wish says nothing about the others.
     let folder = Folder::new("single-wish");
     let db = folder.open();
-    save_file(&db, pulls("100", day("2026-01-10"), 10, &[]));
+    save_file(&db, pulls("100", day("2026-01-10"), 20, &[]));
     assert_eq!(state(&db, Pool::Weapon), (0, true, None));
 }

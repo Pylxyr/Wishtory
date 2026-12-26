@@ -3,8 +3,10 @@
 //! What a history can and cannot tell:
 //!
 //! * The first run of a pool may have begun before the first saved pull (the games only keep a year), so its length is
-//!   "at least this many", unless the history reaches back to the account's first days and has everything since. The Beginners' Wish and the Departure Warp say so when their pulls
-//!   are the oldest there are: they are cheaper than any other and gone after a few ten-pulls, so they are made first.
+//!   "at least this many", unless the history reaches back to the account's first days and has everything since. The
+//!   Beginners' Wish and the Departure Warp say so when their pulls are the oldest there are and none of them is
+//!   missing: they are cheaper than any other and gone after a few ten-pulls, so they are made first. With one missing,
+//!   it can have been made years before the others.
 //! * Pulls are missing where one download or file ends before the next begins, and where a run is longer than the
 //!   guarantee allows. The counters start again at such a place, because a 5★ may be among the missing pulls: from
 //!   there they count what is proven, and the run that crosses it is "at least this many" too. The pool is marked
@@ -248,13 +250,26 @@ enum LastPull {
     CanBeAStar,
 }
 
-/// The beginning of the account, when its oldest saved pull is one of its first.
+/// The beginning of the account, when its oldest saved pull is its first.
 #[derive(Clone, Copy)]
 struct Start(Option<i64>);
 
 impl Start {
-    fn new(oldest: Option<(Pool, Option<i64>)>) -> Self {
-        Self(oldest.and_then(|(pool, at)| at.filter(|_| pool == Pool::Beginner)))
+    /// `pulls` are oldest first, with the pool and the time of each. Copies in a second prove nothing, so ten count.
+    fn new(game: Game, pulls: &[SavedPull], pools: &[Option<Pool>], times: &[Option<i64>]) -> Self {
+        let of_beginners = |pool: &Option<Pool>| *pool == Some(Pool::Beginner);
+        if !pools.first().is_some_and(of_beginners) {
+            return Self(None);
+        }
+        let mut seconds: HashMap<&str, usize> = HashMap::new();
+        for (pull, pool) in pulls.iter().zip(pools) {
+            if of_beginners(pool) && !pull.maybe_twice {
+                *seconds.entry(&pull.time).or_default() += 1;
+            }
+        }
+        let saved: usize = seconds.into_values().map(|count| count.min(TEN)).sum();
+        let has_all = game.pulls_for_beginners().is_some_and(|all| saved >= all);
+        Self(times[0].filter(|_| has_all))
     }
 
     /// Whether nothing of a pool can be missing from the beginning up to a moment, or up to the last look at it.
@@ -715,8 +730,7 @@ impl Analysis {
         for of_pool in stretches.values_mut() {
             of_pool.sort_by_key(|stretch| stretch.from);
         }
-        let oldest = pools.first().and_then(|pool| Some(((*pool)?, times[0])));
-        let start = Start::new(oldest);
+        let start = Start::new(game, &saved, &pools, &times);
         let mut runs: Vec<PoolRun> = game
             .pools()
             .iter()

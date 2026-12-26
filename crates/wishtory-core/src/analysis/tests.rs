@@ -111,6 +111,7 @@ fn outcomes(analysis: &Analysis, pool: Pool) -> Vec<Option<Outcome>> {
 }
 
 const JEAN: &str = "10000003";
+const NOELLE: &str = "10000034";
 /// Navia, whose banner ran on the day of these pulls.
 const LIMITED: &str = "10000091";
 const NEVER: Option<Outcome> = None;
@@ -179,13 +180,51 @@ fn a_loss_makes_the_next_one_certain_and_the_one_after_that_open() {
 
 #[test]
 fn a_history_from_the_first_day_knows_that_nothing_was_guaranteed() {
-    let a = of_rows(
-        Game::Hk4e,
-        &[("100", 3, "a"), ("301", 3, "a"), ("301", 5, LIMITED)],
-    );
+    let since = [("301", 3, "a"), ("301", 5, LIMITED)];
+    let a = of_rows(Game::Hk4e, &[&poor("100", 20)[..], &since].concat());
     assert_eq!(outcomes(&a, Pool::Character), [WIN]);
     let run = a.run(Pool::Character).unwrap();
     assert!(run.fives[0].whole, "and that the first run is all there");
+}
+
+/// So many pulls of a wish without a 5★, with a 4★ in every ten.
+fn poor(wish: &str, count: usize) -> Vec<Row<'_>> {
+    let rank = |n| if n % 10 == 9 { 4 } else { 3 };
+    (0..count).map(|n| (wish, rank(n), "a")).collect()
+}
+
+#[test]
+fn only_all_of_the_beginners_pulls_prove_the_first_day() {
+    // Whoever made ten long ago and the rest today has only those of today in the game's list.
+    for (game, beginner, all, other) in
+        [(Game::Hk4e, "100", 20, "301"), (Game::Hkrpg, "2", 50, "11")]
+    {
+        let of = |count: usize| of_rows(game, &[poor(beginner, count), poor(other, 5)].concat());
+        for count in [1, 10, all - 1] {
+            let a = of(count);
+            let run = a.run(Pool::Character).unwrap();
+            assert_eq!((run.guaranteed, run.at_least), (None, true), "{count}");
+        }
+        let a = of(all);
+        let run = a.run(Pool::Character).unwrap();
+        assert_eq!((run.guaranteed, run.at_least), (Some(false), false));
+    }
+    // The first ten of Genshin always hold Noelle, but the second ten can give her too.
+    let mut rows = poor("100", 10);
+    rows[9].2 = NOELLE;
+    let a = of_rows(Game::Hk4e, &[rows, poor("301", 5)].concat());
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.guaranteed, run.at_least), (None, true));
+    // Ten of them that two sources spelled differently are still ten.
+    let mut pulls: Vec<Pull> = (0..21)
+        .map(|n| pull(Game::Hk4e, "100", n, 3, "a"))
+        .collect();
+    for n in 1..20 {
+        pulls[n].time = pulls[0].time.clone();
+    }
+    pulls[20].gacha_type = "301".into();
+    let a = read(Game::Hk4e, &pulls);
+    assert!(a.run(Pool::Character).unwrap().at_least);
 }
 
 #[test]
@@ -372,15 +411,13 @@ fn a_pool_without_pulls_is_known_to_be_empty_only_when_the_history_is_complete()
     let middle = of_rows(Game::Hk4e, &[("301", 3, "a")]);
     assert_eq!(weapon(&middle), (None, true));
     // The account's first pulls are the oldest ones here.
-    let start = of_rows(Game::Hk4e, &[("100", 3, "a"), ("301", 3, "a")]);
+    let start = of_rows(Game::Hk4e, &[poor("100", 20), poor("301", 1)].concat());
     assert_eq!(weapon(&start), (Some(false), false));
     // The same, but nobody looked for half a year, and weapon pulls of that time would be missing here too.
-    let mut pulls = vec![
-        pull(Game::Hk4e, "100", 0, 3, "a"),
-        pull(Game::Hk4e, "301", 1, 3, "a"),
-        pull(Game::Hk4e, "301", 2, 3, "a"),
-    ];
-    pulls[2].time = "2025-06-01 00:00:00".into();
+    let mut pulls: Vec<Pull> = (0..22)
+        .map(|n| pull(Game::Hk4e, if n < 20 { "100" } else { "301" }, n, 3, "a"))
+        .collect();
+    pulls[21].time = "2025-06-01 00:00:00".into();
     let gap = [
         ("301", "2024-01-01 00:00:00", "2024-02-01 00:00:00"),
         ("301", "2025-01-01 00:00:00", "2025-06-02 00:00:00"),
