@@ -1370,7 +1370,7 @@ check('the link a person pastes does not stay in the window', { query: '?slow=1'
 
 check('scroll comes back where it was left', { query: '?gallery', height: 700 }, async (page) => {
   await page.locator('#page').evaluate((e) => { e.scrollTop = 400; });
-  await page.waitForTimeout(50);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))); // the browser says that it scrolled with the next frame
   await page.keyboard.press('Control+2');
   await becomes(() => page.locator('#page').evaluate((e) => e.scrollTop), 0);
   await page.keyboard.press('Control+1');
