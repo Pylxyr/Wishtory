@@ -153,6 +153,8 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 
 ```svelte
 <Button kind="primary" onclick={save}>Save nickname</Button>       <!-- also plain, quiet, danger; small, icon, busy; icon="down" stands after the words -->
+<GameMark game="zenless" />                                              <!-- each game's own mark, in the colour of the words beside it -->
+<Swatches label="Theme" options={themes} bind:value={prefs.themeId} />  <!-- looks chosen by seeing them: `features/settings/Look` -->
 <IconButton icon="copy" label="Copy the link" keys="Ctrl+C" onclick={copy} />   <!-- the label is also its tooltip -->
 <button {@attach tip('Honkai: Star Rail', { keys: 'Ctrl+2' })}>SR</button>      <!-- a tooltip for anything else; never `title` -->
 <TextField label="Nickname" hint="Up to 40 characters." check={wrong} bind:error bind:value={name} />

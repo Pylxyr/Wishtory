@@ -261,16 +261,19 @@ const alike = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 12);
 
 check('each game keeps its own hand: tiles, corners, marks and lines', { prefs: { mode: 'dark' } }, async (page) => {
   const tiles = () => page.evaluate(() => [...document.querySelectorAll('.rail .game')].map((t) => {
-    const { fontFamily, borderRadius, color } = getComputedStyle(t);
-    return { face: fontFamily.split(',')[0], borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
+    const { borderRadius, color } = getComputedStyle(t), drawn = t.querySelector('svg'), { width, height } = drawn?.getBoundingClientRect() ?? {};
+    return { mark: drawn?.innerHTML, size: `${width} by ${height}`, borderRadius, cut: getComputedStyle(t).getPropertyValue('--cut-control'), on: t.ariaCurrent === 'page', color };
   }));
-  const seen = [], marks = [], faces = ['Philosopher', '"Josefin Sans Variable"', '"Dela Gothic One"'];
+  const seen = [], marks = [];
   for (const [i, cut] of [false, true, false].entries()) {
     await page.keyboard.press(`Control+${i + 1}`);
     await becomes(() => page.evaluate(() => document.querySelector('.rail .game[aria-current]').ariaLabel === document.querySelector('h1').textContent && !document.documentElement.dataset.move), true);
     await page.mouse.move(640, 500);
     const rail = await tiles();
-    assert.deepEqual(rail.map((t) => t.face), faces);
+    // A mark of its own for each game, drawn and large enough to be told apart, and no letters anybody would write.
+    assert.equal(new Set(rail.map((t) => t.mark).filter(Boolean)).size, 3);
+    assert.deepEqual(rail.map((t) => t.size), Array(3).fill('28 by 28'));
+    assert.equal(await page.locator('.rail .game').allTextContents().then((words) => words.join('').trim()), '');
     assert.equal(new Set(rail.map((t) => t.borderRadius)).size, 3);
     seen.push(rail.map((t) => (t.on ? null : t.color)));
     marks.push(await page.evaluate(() => { const m = getComputedStyle(document.querySelector('[role=tab][aria-selected=true]'), '::after'); return `${m.width.slice(0, 2)} ${m.height} ${m.clipPath.slice(0, 7)}`; }));

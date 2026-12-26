@@ -3,7 +3,7 @@
   import { isGamePage } from '../lib/domain/pages';
   import { palette } from '../lib/domain/themes';
   import { session, theme } from '../lib/state';
-  import { Icon, tip } from '../lib/ui';
+  import { GameMark, Icon, tip } from '../lib/ui';
   import { messages } from './messages.svelte';
   import { appNotes } from './notes.svelte';
 
@@ -20,7 +20,7 @@
     {const own = $derived(palette(INFO[game].themeId, theme.dark, game))}
     <button type="button" class={['tile', 'cut', 'game']} data-game={game} style:--surface={on ? own.accent : own.panel2} style:--edge={on ? own.accent : own.line}
       style:color={on ? own.accentInk : own.accent} aria-label={INFO[game].name} aria-current={on ? 'page' : undefined}
-      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><span>{INFO[game].abbr}</span></button>
+      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><GameMark {game} /></button>
   {/each}
   <span class="space"></span>
   <button type="button" class={['tile', 'cut', { on: !inGame }]} aria-label={settings} aria-current={inGame ? undefined : 'page'}
@@ -36,8 +36,6 @@
     --surface: transparent; --edge: transparent; --cut: var(--cut-control);
     display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: var(--radius-control); color: var(--muted); transition: transform var(--quick) var(--ease-out);
   }
-  .game { font: var(--display-weight) var(--size-body) / 1 var(--font-display); }
-  .game span { position: relative; top: var(--display-shift); }
   .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: var(--shape); background: currentColor; opacity: 0; transition: opacity var(--quick); }
   @media (hover: hover) and (pointer: fine) {
     .tile:hover::after { opacity: 0.1; }
