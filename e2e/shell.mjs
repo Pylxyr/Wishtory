@@ -566,6 +566,19 @@ check('the arrow of a select field stands inside its box, in the middle of its h
   assert.ok(Math.abs((sign.top + sign.bottom) - (box.top + box.bottom)) <= 2, 'in the middle of its height');
 });
 
+check('on a light look the soft pity to come is seen in the small dials too, and is not taken for what is spent', { scheme: 'light', prefs: { mode: 'light' } }, async (page) => {
+  const strokes = await page.locator('.mini.genshin').first().evaluate((dial) => [...dial.querySelectorAll('path')].map((path) => {
+    const { stroke, strokeWidth } = getComputedStyle(path);
+    return { kind: path.getAttribute('class').split(' ').filter((c) => !c.startsWith('svelte')).join(' '), stroke, width: parseFloat(strokeWidth) };
+  }));
+  // 3:1 on #e4e5f3, the darkest surface of a light look, for a solid colour.
+  const light = (rgb) => rgb.slice(0, 3).reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0);
+  const seen = strokes.filter((p) => p.kind.startsWith('soft') && /^rgb\(/.test(p.stroke) && (light([228, 229, 243]) + 0.05) / (light(p.stroke.match(/\d+/g).map(Number)) + 0.05) >= 3);
+  assert.equal(seen.length, 1, JSON.stringify(strokes));
+  const reached = strokes.find((p) => p.kind === 'lit');
+  assert.ok(seen[0].width < reached.width / 2, `to come ${seen[0].width}, spent ${reached.width}`);
+});
+
 check('a theme is chosen by seeing it: each swatch has its base and accent, and the arrows choose', { query: '?gallery' }, async (page) => {
   const group = page.getByRole('radiogroup', { name: 'Theme' }), radios = group.getByRole('radio');
   await radios.first().waitFor({ state: 'attached' });

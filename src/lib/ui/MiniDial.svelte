@@ -29,7 +29,7 @@
     const end = (i + 1) * look.step, from = i * look.step + (i ? look.gap / 2 : 0), to = end < hard ? end - look.gap / 2 : hard;
     const cut = (kind: string, a: number, b: number) => (b > a ? [{ kind, d: arc(23.5 - look.width / 2, a / hard, b / hard) }] : []);
     return [
-      ...cut('rest', from, to), ...cut('soft', Math.max(from, rises), to),
+      ...cut('rest', from, to), ...cut('soft', Math.max(from, rises), to), ...cut('soft-line', Math.max(from, rises), to),
       ...cut('lit', from, Math.min(to, spent)), ...cut('lit soft', Math.max(from, rises), Math.min(to, spent))
     ];
   }).flat());
@@ -51,6 +51,8 @@
   .genshin svg { stroke-linecap: round; }
   path { stroke: var(--track); }
   .soft { stroke: color-mix(in srgb, var(--gold-bright) 46%, transparent); }
+  /* On a light look that is too faint to be seen coming: a thin line runs in it, which the spent part covers. */
+  .soft-line { stroke: var(--gold-line); stroke-width: 1.25; }
   .lit { stroke: var(--accent); }
   .lit.soft { stroke: var(--gold-bright); }
   .count {
