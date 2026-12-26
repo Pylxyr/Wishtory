@@ -74,12 +74,12 @@ fn say_what_nothing_shows(
     };
     let analysis = Analysis::new(account, data);
     for run in &analysis.pools {
-        for too_long in &run.too_long {
-            let row = &analysis.pulls[too_long.from..=too_long.pull];
+        for hole in &run.holes {
+            let row = &analysis.pulls[hole.from..=hole.pull];
             let mut of_the_pool = row.iter().filter(|pull| pull.pool == Some(run.pool));
             if of_the_pool.any(|pull| added.contains(pull.id.as_str())) {
-                let last = &analysis.pulls[too_long.pull];
-                summary.too_long(uid, &run.label, too_long, &last.time);
+                let last = &analysis.pulls[hole.pull];
+                summary.has_a_hole(uid, &run.label, hole.proof, &last.time);
             }
         }
     }

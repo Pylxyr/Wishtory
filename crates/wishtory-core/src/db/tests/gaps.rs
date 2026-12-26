@@ -95,13 +95,15 @@ fn a_counter_does_not_run_across_the_time_between_two_sources() {
     refresh(&db, day("2026-04-01"), late.clone(), &ALL);
     assert_eq!(state(&db, Pool::Character), (20, true, None));
     assert!(run(&db, Pool::Character).incomplete);
-    // Another tool has the time between, and a 5★ in it.
+    // Another tool has the time between, and a 5★ in it, which was the featured one after the lost one.
     let mut between = early[35..].to_vec();
-    between.extend(pulls("301", day("2025-06-10"), 60, &[45]));
+    let mut june = pulls("301", day("2025-06-10"), 60, &[45]);
+    june[44].name = "Raiden Shogun".into();
+    between.extend(june);
     between.extend(pulls("200", day("2025-10-10"), 1, &[]));
     between.extend(late[..5].to_vec());
     save_file(&db, between);
-    assert_eq!(state(&db, Pool::Character), (35, false, Some(true)));
+    assert_eq!(state(&db, Pool::Character), (35, false, Some(false)));
     assert!(!run(&db, Pool::Character).incomplete);
     assert_eq!(run(&db, Pool::Character).fives[1].pity, 80);
 }
@@ -332,6 +334,7 @@ fn a_record_nobody_can_read_leaves_a_gap_in_its_own_place_only() {
     let folder = Folder::new("unreadable");
     let db = folder.open();
     let mut listed = pulls("301", day("2026-05-01"), 60, &[5, 45]);
+    listed[4].name = "Nefer".into(); // the featured one
     let whole = listed.clone();
     let unread = listed.remove(19);
     let download = |pulls: Vec<Pull>, gaps: Vec<(String, i64)>| {

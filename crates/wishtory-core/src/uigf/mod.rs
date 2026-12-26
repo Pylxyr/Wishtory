@@ -12,7 +12,7 @@ pub use export::{export, export_backup};
 pub use import::import;
 
 use crate::{
-    analysis::TooLong,
+    analysis::Proof,
     clock,
     db::{Db, Saved},
     error::AppError,
@@ -166,11 +166,15 @@ impl ImportSummary {
     }
 
     /// Says that pulls are missing where the saved ones show it.
-    fn too_long(&mut self, uid: &str, wish: &str, found: &TooLong, last: &str) {
-        let TooLong { count, rank, .. } = found;
-        self.warnings.push(format!(
-            "UID {uid} has {count} pulls of the {wish} in a row without a {rank}★, up to {last}. The game never gives that many, so pulls are missing there, and the counters begin again. A file that has them fills the gap."
-        ));
+    fn has_a_hole(&mut self, uid: &str, wish: &str, proof: Proof, last: &str) {
+        self.warnings.push(match proof {
+            Proof::TooLong { count, rank } => format!(
+                "UID {uid} has {count} pulls of the {wish} in a row without a {rank}★, up to {last}. The game never gives that many, so pulls are missing there, and the counters begin again. A file that has them fills the gap."
+            ),
+            Proof::LostTwice => format!(
+                "UID {uid} lost two 5★ of the {wish} in a row, the second one at {last}. After a lost one the game always gives the featured one, so pulls are missing between them, and the counters begin again. A file that has them fills the gap."
+            ),
+        });
     }
 
     /// Says that pulls may be of a channel that other apps have no number for.

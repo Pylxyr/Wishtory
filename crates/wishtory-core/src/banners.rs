@@ -360,8 +360,10 @@ const MAY_HAVE_JOINED: [(&str, [&str; 3]); 2] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Featured,
-    /// One that a lost 50/50 gives.
+    /// One that a lost 50/50 gives. The next one is the featured one for certain.
     Lost,
+    /// The same as far as anybody knows: the list does not have the banner, or a rerun channel was open beside it.
+    LooksLost,
     /// The featured one of its own warp, or a lost one of a warp that was open beside it. After a lost one it can only be
     /// the first.
     Either,
@@ -451,7 +453,11 @@ impl<'a> Judge<'a> {
             };
         }
         if is_in_the_pool {
-            return Verdict::Lost;
+            return if banner.is_none() && live.is_empty() {
+                Verdict::LooksLost
+            } else {
+                Verdict::Lost
+            };
         }
         if pull.item_id.is_empty() {
             return Verdict::Unknown;
@@ -508,13 +514,19 @@ impl<'a> Judge<'a> {
         })
     }
 
-    /// Whether a 5★ can be from the rerun channel beside its own: that one featured it at the time. Only the game tells
-    /// the two apart. UIGF has no numbers for the rerun channels, so other tools write their pulls as ordinary ones.
-    pub fn can_be_of_a_rerun(&self, pull: Moment<'_>) -> bool {
-        pull.pool.rerun().is_some_and(|rerun| {
-            let live = self.index.live(rerun, pull.at);
-            live.iter().any(|banner| features(banner, pull.item_id))
-        })
+    /// What is left of a verdict when the 5★ can be from the rerun channel beside its own. Only the game tells the two
+    /// apart. UIGF has no numbers for the rerun channels, so other tools write their pulls as ordinary ones.
+    pub fn without_a_channel(&self, pull: Moment<'_>, verdict: Verdict) -> Verdict {
+        let live = pull
+            .pool
+            .rerun()
+            .map(|rerun| self.index.live(rerun, pull.at));
+        match live.unwrap_or_default().as_slice() {
+            [] => verdict,
+            live if live.iter().any(|banner| features(banner, pull.item_id)) => Verdict::Unknown,
+            _ if verdict == Verdict::Lost => Verdict::LooksLost,
+            _ => verdict,
+        }
     }
 
     /// How many pulls of a list were made while their banner was open. On a wrong clock there are fewer. A limited 5★

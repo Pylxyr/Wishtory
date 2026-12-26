@@ -729,7 +729,7 @@ fn a_run_that_began_before_the_history_does_not_count_in_the_average() {
             ("301", 3, "a"),
             ("301", 3, "a"),
             ("301", 3, "a"),
-            ("301", 5, JEAN),
+            ("301", 5, LIMITED),
         ],
     );
     assert_eq!(five_average(a.run(Pool::Character).unwrap()), Some(4.0));
@@ -920,6 +920,12 @@ fn a_ten_pull_in_an_unknown_order_says_only_what_holds_for_every_order() {
     assert_eq!(two, [(1, false), (1, false)]);
     assert_eq!(outcomes(&a, Pool::Character), [LOSS, NEVER, LOSS]);
     assert_eq!((run.guaranteed, run.incomplete), (None, false));
+    // One that cannot follow the lost one shows a hole, and that is before the ten, whatever its place in them.
+    let b = with(&[(3, "b"), (5, JEAN), (4, "c")]);
+    let run = b.run(Pool::Character).unwrap();
+    assert!(run.incomplete);
+    assert_eq!((run.fives[1].pity, run.fours[0].pity), (1, 1));
+    let run = a.run(Pool::Character).unwrap();
     // How many 5★ there were among how many pulls does not depend on the order.
     let whole = run.longest_whole();
     assert_eq!((whole.pulls, whole.fives), (15, 2));
@@ -947,6 +953,55 @@ fn ten_three_stars_in_a_row_show_that_pulls_are_missing() {
     let run = a.run(Pool::Character).unwrap();
     assert_eq!((run.fours[1].pity, run.fours[1].whole), (11, true));
     assert!(!run.incomplete);
+}
+
+#[test]
+fn two_lost_ones_in_a_row_show_that_pulls_are_missing_between_them() {
+    // After a lost one the next one is the featured one for certain, so there was one between these two.
+    let mut rows = vec![("301", 5, JEAN)];
+    rows.extend([("301", 3, "a"); 4]);
+    rows.extend([("301", 5, JEAN), ("301", 3, "a")]);
+    let a = of_rows(Game::Hk4e, &rows);
+    let run = a.run(Pool::Character).unwrap();
+    assert!(run.incomplete);
+    assert_eq!((run.fives[1].pity, run.fives[1].whole), (1, false));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, LOSS]);
+    // What the second one makes the next is certain all the same.
+    assert_eq!((run.pity, run.guaranteed), (1, Some(true)));
+}
+
+#[test]
+fn only_what_was_lost_for_certain_shows_that_pulls_are_missing() {
+    let is_missing = |game: Game, wish: &str, item: &str, days: [&str; 2], is_known: bool| {
+        let pulls = days.iter().enumerate().map(|(n, day)| {
+            let pulls = vec![pull(game, wish, n, 5, item)];
+            on_day(day, pulls).remove(0)
+        });
+        let names = Names::new(Arc::new(Catalog::bundled()));
+        let mut account = SavedAccount::of(&names, game, 8, &pulls.collect::<Vec<_>>());
+        for pull in &mut account.pulls {
+            pull.channel_is_known = is_known;
+        }
+        let data = GameData {
+            names: &names,
+            banners: &BannerSet::bundled(),
+            rules: &RuleSet::bundled(),
+        };
+        let a = Analysis::new(account, data);
+        assert_eq!(a.pulls[1].outcome, LOSS);
+        a.pools.iter().any(|run| run.incomplete)
+    };
+    // Himeko, twice while the list has the warps, and once before.
+    let himeko = |days| is_missing(Game::Hkrpg, "11", "1003", days, true);
+    assert!(himeko(["2025-09-01", "2025-09-10"]));
+    assert!(!himeko(["2024-01-01", "2025-09-10"]));
+    // Nekomata, once while the Rescreening channel was open. Only the game tells which of the two gave her.
+    let nekomata = |is_known| {
+        let days = ["2026-08-10", "2026-08-25"];
+        is_missing(Game::Nap, "2", "1021", days, is_known)
+    };
+    assert!(nekomata(true));
+    assert!(!nekomata(false));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! Between two sources, and before the oldest one, nobody but the person knows whether there were pulls. So the app asks,
 //! and "nothing is missing" closes that time for every wish, as if a source had it. Nobody is asked, and an answer counts for nothing,
 //! where the saved pulls show that some are missing: with none there, a wish would have more in a row without a star than
-//! the games allow.
+//! the games allow, or two lost 5★ in a row.
 
 use super::{PoolRun, Second, Start, Step};
 use crate::db::{Answer, BEGINNING, Between, Missing, Stretch};
@@ -116,9 +116,9 @@ impl Counted {
         let steps: Vec<Step> = self.steps.iter().filter(is_in).copied().collect();
         let run = self.empty.clone().over(vec![stretch], &steps, start);
         let at = |pull: usize| steps.iter().find(|step| step.pull == pull)?.at;
-        run.too_long.iter().any(|row| {
-            at(row.from).is_none_or(|from| from <= this.to)
-                && at(row.pull).is_none_or(|to| this.begin() <= to)
+        run.holes.iter().any(|hole| {
+            at(hole.from).is_none_or(|from| from <= this.to)
+                && at(hole.pull).is_none_or(|to| this.begin() <= to)
         })
     }
 }

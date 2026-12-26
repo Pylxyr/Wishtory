@@ -20,8 +20,9 @@
 //! * Two sources can have a ten-pull in different orders. Then the place of a 5★ or a 4★ in it is unknown, but not that
 //!   there were ten: a run that goes on through all of them is ten longer, and one that ends in it is at least one.
 //! * A pull that may be another one of its second once more is in no number.
-//! * A hole can show long after it: at the ninetieth pull without a 5★, or at the thirteenth without a 4★. It may then be
-//!   anywhere since the last of these, so what came in between is no longer certain either.
+//! * A hole can show long after it: at the ninetieth pull without a 5★, at the thirteenth without a 4★, or at a lost 5★
+//!   when the one before it was lost as well. It may then be anywhere since the last of these, so what came in between is
+//!   no longer certain either.
 //! * A pull of which nobody knows the rarity can have been a 5★ or a 4★, so the counters start again behind it. Nothing is
 //!   missing there.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is. One
@@ -145,15 +146,23 @@ pub struct Whole {
     pub fives: u32,
 }
 
-/// More pulls in a row without a star than the games allow. So some are missing among them.
+/// Saved pulls that the games never give like this one after the other. So some are missing among them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooLong {
+pub struct Hole {
     /// Positions of the first and the last of them in [`Analysis::pulls`].
     pub from: usize,
     pub pull: usize,
-    pub count: u32,
-    /// How many stars none of them has.
-    pub rank: u8,
+    pub proof: Proof,
+}
+
+/// What shows that pulls are missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proof {
+    /// So many in a row, and none of them has so many stars.
+    TooLong { count: u32, rank: u8 },
+    /// The first and the last are 5★ that were lost, and there is none between them. After a lost one the next one is the
+    /// featured one.
+    LostTwice,
 }
 
 /// What the saved pulls of a second say about how many were made in it.
@@ -179,6 +188,8 @@ struct Shuffled {
     /// How many of them there are among the ten.
     fives: usize,
     fours: usize,
+    /// All of its 5★ were lost for certain, so the first one was, whichever that is.
+    is_lost: bool,
 }
 
 impl Second {
@@ -186,7 +197,8 @@ impl Second {
     fn of_each(
         pulls: &[SavedPull],
         pools: &[Option<Pool>],
-        rank: impl Fn(&SavedPull) -> Option<u8>,
+        ranks: &[Option<u8>],
+        verdicts: &[Verdict],
     ) -> Vec<Self> {
         #[derive(Default)]
         struct Rows {
@@ -194,14 +206,15 @@ impl Second {
             seen: usize,
             fives: usize,
             fours: usize,
+            lost: usize,
             is_complete: bool,
             is_shuffled: bool,
             of_unknown_rarity: usize,
             has_doubts: bool,
         }
         let mut seconds: HashMap<(&str, Pool), Rows> = HashMap::new();
-        for (pull, pool) in pulls.iter().zip(pools) {
-            let Some(pool) = *pool else {
+        for (at, pull) in pulls.iter().enumerate() {
+            let Some(pool) = pools[at] else {
                 continue;
             };
             let rows = seconds.entry((&pull.time, pool)).or_default();
@@ -212,9 +225,10 @@ impl Second {
             rows.count += 1;
             rows.is_complete |= pull.source == Source::CompleteList;
             rows.is_shuffled |= !pull.is_in_place;
-            rows.of_unknown_rarity += usize::from(rank(pull).is_none());
-            rows.fives += usize::from(rank(pull) == Some(5));
-            rows.fours += usize::from(rank(pull) == Some(4));
+            rows.of_unknown_rarity += usize::from(ranks[at].is_none());
+            rows.fives += usize::from(ranks[at] == Some(5));
+            rows.fours += usize::from(ranks[at] == Some(4));
+            rows.lost += usize::from(verdicts[at] == Verdict::Lost);
         }
         let mut of_each = Vec::with_capacity(pulls.len());
         for (pull, pool) in pulls.iter().zip(pools) {
@@ -241,6 +255,7 @@ impl Second {
                         counts: rows.seen <= TEN,
                         fives: rows.fives,
                         fours: rows.fours,
+                        is_lost: rows.fives > 0 && rows.lost == rows.fives,
                     })
                 }
                 _ => Self::Whole,
@@ -361,13 +376,15 @@ pub struct PoolRun {
     pub current_fours: Vec<u32>,
     /// `None` when it is not proven either way, and for a pool without a featured item.
     pub guaranteed: Option<bool>,
+    /// What the last 5★ was.
+    last_five: Verdict,
     /// Pulls are missing between saved ones, or after the last.
     pub incomplete: bool,
     /// The counters may be higher: the run began before the first saved pull, or pulls of it are missing.
     pub at_least: bool,
     pub four_at_least: bool,
     /// Where the saved pulls themselves show that others are missing, oldest first.
-    pub too_long: Vec<TooLong>,
+    pub holes: Vec<Hole>,
     /// Where nobody but the person knows whether some are missing, and where they have said that none is. Oldest first.
     pub gaps: Vec<Gap>,
     /// What averages and luck are measured on.
@@ -422,10 +439,11 @@ impl PoolRun {
             four_pity: 0,
             current_fours: Vec::new(),
             guaranteed: None,
+            last_five: Verdict::Unknown,
             incomplete: false,
             at_least: true,
             four_at_least: true,
-            too_long: Vec::new(),
+            holes: Vec::new(),
             gaps: Vec::new(),
             five_parts: Parts::default(),
             four_parts: Parts::default(),
@@ -534,37 +552,48 @@ impl PoolRun {
         self.four_at_least = true;
     }
 
-    /// Looks whether the saved pulls can be all there were when one more comes, which can end a run or not. If they
-    /// cannot, the hole is somewhere since the last star of the counter that shows it. The one that shows the nearest
-    /// comes first: it explains what the others show as well.
-    fn find_a_hole(&mut self, pull: usize, any_star: bool, ends_a_run: bool) {
+    /// Looks whether the saved pulls can be all there were when one more comes, which can end a run or not, and with a 5★
+    /// that was lost for certain or not. If they cannot, the hole is somewhere since the last star of the counter that
+    /// shows it. The one that shows the nearest comes first: it explains what the others show as well.
+    fn find_a_hole(&mut self, pull: usize, any_star: bool, ends_a_run: bool, is_lost: bool) {
         let hard = self.odds.as_ref().map(|odds| odds.hard);
+        let run = self.pity + u32::from(!ends_a_run);
+        let was_lost = self.guaranteed == Some(true) && self.last_five == Verdict::Lost;
+        let is_lost_again = is_lost && was_lost;
         let [since_five, since_four, since_any] = self.since;
-        let (from, count, rank) = if !any_star && self.threes_in_a_row >= MOST_THREES {
+        let (from, proof) = if !any_star && self.threes_in_a_row >= MOST_THREES {
+            let count = self.threes_in_a_row + 1;
             self.five_parts.end_before_the_last(MOST_THREES);
             self.four_parts.end_before_the_last(MOST_THREES);
-            (since_any, self.threes_in_a_row + 1, 4)
-        } else if self.four_pity >= LONGEST_FOUR_RUN {
+            (since_any, Proof::TooLong { count, rank: 4 })
+        } else if self.four_pity >= LONGEST_FOUR_RUN
+            && !(is_lost_again && self.pity < self.four_pity)
+        {
+            let count = self.four_pity;
             let since = &mut self.fives[self.fives_in_doubt..];
             since.iter_mut().for_each(Star::doubt);
             self.five_parts.end_at_the_other();
             self.four_parts.end_at_the_last_star();
-            (since_four, self.four_pity, 4)
-        } else if hard.is_some_and(|hard| self.pity + u32::from(!ends_a_run) >= hard) {
+            (since_four, Proof::TooLong { count, rank: 4 })
+        } else if is_lost_again || hard.is_some_and(|hard| run >= hard) {
             let since = &mut self.fours[self.fours_in_doubt..];
             since.iter_mut().for_each(Star::doubt);
             self.five_parts.end_at_the_last_star();
             self.four_parts.end_at_the_other();
-            (since_five, self.pity + u32::from(!ends_a_run), 5)
+            match self.fives.last() {
+                Some(first) if is_lost_again => (first.pull, Proof::LostTwice),
+                _ => (
+                    since_five,
+                    Proof::TooLong {
+                        count: run,
+                        rank: 5,
+                    },
+                ),
+            }
         } else {
             return;
         };
-        self.too_long.push(TooLong {
-            from,
-            pull,
-            count,
-            rank,
-        });
+        self.holes.push(Hole { from, pull, proof });
         self.break_off();
     }
 
@@ -608,7 +637,7 @@ impl PoolRun {
             at,
             rank,
             second,
-            ..
+            verdict,
         } = *step;
         if self.total == 0 {
             self.begin(at, start);
@@ -627,12 +656,14 @@ impl PoolRun {
         if before == LastPull::CanBeAStar || second == Second::Unclear {
             self.start_again();
         }
-        // Whether the run ends here, or can have.
-        let (ends_five, any_star) = match second {
-            Second::Shuffled(ten) => (ten.fives > 0, ten.fives + ten.fours > 0),
-            _ => rank.map_or((true, true), |rank| (rank == 5, rank > 3)),
+        // Whether the run ends here, or can have, and whether it ends with a lost one.
+        let (ends_five, any_star, is_lost) = if let Second::Shuffled(ten) = second {
+            (ten.fives > 0, ten.fives + ten.fours > 0, ten.is_lost)
+        } else {
+            let can_be = |stars| rank.is_none_or(|rank| rank >= stars);
+            (can_be(5), can_be(4), verdict == Verdict::Lost)
         };
-        self.find_a_hole(pull, any_star, ends_five);
+        self.find_a_hole(pull, any_star, ends_five, is_lost);
         self.total += 1;
         let (mut ends_five, mut ends_four) = (false, false);
         if let Second::Shuffled(ten) = second {
@@ -737,11 +768,12 @@ impl PoolRun {
     /// What a 5★ of a pool with a featured item was, whether that was open before, and what it makes the next one.
     fn decide(&mut self, verdict: Verdict) -> (Option<Outcome>, bool) {
         let lost = match verdict {
-            Verdict::Lost => Some(true),
+            Verdict::Lost | Verdict::LooksLost => Some(true),
             Verdict::Featured => Some(false),
             Verdict::Either => (self.guaranteed == Some(true)).then_some(false),
             Verdict::Unknown => None,
         };
+        self.last_five = verdict;
         let before = std::mem::replace(&mut self.guaranteed, lost);
         let outcome = lost.and_then(|lost| match (lost, before) {
             (true, _) => Some(Outcome::Loss),
@@ -781,7 +813,8 @@ impl Analysis {
             })
         };
         let placed = index.place_all((0..saved.len()).map(moment));
-        let fives = (0..saved.len()).filter(|at| items[saved[*at].item].known_rank() == Some(5));
+        let ranks: Vec<Option<u8>> = saved.iter().map(|p| items[p.item].known_rank()).collect();
+        let fives = (0..saved.len()).filter(|at| ranks[*at] == Some(5));
         let whose_warps = judge.whose_warps(fives.filter_map(|at| {
             let name = items[saved[at].item].name.as_str();
             Some((moment(at)?, name))
@@ -806,34 +839,42 @@ impl Analysis {
                 steps: Vec::new(),
             })
             .collect();
-        let seconds = Second::of_each(&saved, &pools, |pull| items[pull.item].known_rank());
+        let verdict = |at: usize| {
+            if ranks[at] != Some(5) {
+                return None;
+            }
+            let (pull, moment) = (&saved[at], moment(at)?);
+            let item = &items[pull.item];
+            let mut runs = counted.iter().map(|counted| &counted.empty);
+            let run = runs.find(|run| run.pool == moment.pool)?;
+            // A weapon on a character banner is a mistake in the data and proves nothing.
+            let fits = (item.kind == Kind::Weapon) == moment.pool.gives_weapons();
+            if !fits || !run.has_featured() {
+                return None;
+            }
+            let whose_warp = whose_warps.get(moment.gacha_id).copied();
+            let verdict = judge.verdict(moment, &item.name, placed[at], whose_warp);
+            Some(if pull.channel_is_known {
+                verdict
+            } else {
+                judge.without_a_channel(moment, verdict)
+            })
+        };
+        let verdicts = (0..saved.len()).map(|at| verdict(at).unwrap_or(Verdict::Unknown));
+        let verdicts: Vec<Verdict> = verdicts.collect();
+        let seconds = Second::of_each(&saved, &pools, &ranks, &verdicts);
         for (at, pull) in saved.iter().enumerate() {
             let pool = pools[at].filter(|_| !pull.maybe_twice);
             let of_it = pool.and_then(|pool| counted.iter_mut().find(|c| c.empty.pool == pool));
-            let Some(Counted { empty, steps, .. }) = of_it else {
-                continue;
-            };
-            let item = &items[pull.item];
-            let verdict = || {
-                // A weapon on a character banner is a mistake in the data and proves nothing.
-                let fits = (item.kind == Kind::Weapon) == empty.pool.gives_weapons();
-                let is_open = |moment: &Moment<'_>| {
-                    !pull.channel_is_known && judge.can_be_of_a_rerun(*moment)
-                };
-                let moment = moment(at).filter(|_| fits && empty.has_featured());
-                let moment = moment.filter(|pull| !is_open(pull))?;
-                let whose_warp = whose_warps.get(moment.gacha_id).copied();
-                Some(judge.verdict(moment, &item.name, placed[at], whose_warp))
-            };
-            let rank = item.known_rank();
-            let verdict = (rank == Some(5)).then(verdict).flatten();
-            steps.push(Step {
-                pull: at,
-                at: times[at],
-                rank,
-                second: seconds[at],
-                verdict: verdict.unwrap_or(Verdict::Unknown),
-            });
+            if let Some(of_it) = of_it {
+                of_it.steps.push(Step {
+                    pull: at,
+                    at: times[at],
+                    rank: ranks[at],
+                    second: seconds[at],
+                    verdict: verdicts[at],
+                });
+            }
         }
         let runs = gaps::count(&counted, &answers, start);
 

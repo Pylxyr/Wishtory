@@ -68,6 +68,21 @@ fn a_file_without_a_five_star_in_ninety_pulls_lacks_some_and_that_is_said() {
     assert!(said[0].contains("without a 4★"));
 }
 
+#[test]
+fn a_file_with_two_lost_ones_in_a_row_lacks_some_and_that_is_said() {
+    let mut rows = an_hour_apart(30, Some(5));
+    (rows[20]["name"], rows[20]["rank_type"]) = (json!("Qiqi"), json!("5"));
+    let file = file_of("other", UID, &json!(rows));
+    let summary = import(&temp_db("lost-twice"), &file).unwrap();
+    let said = missing(&summary);
+    assert!(
+        said.len() == 1
+            && said[0].contains(&format!("UID {UID} lost two 5★"))
+            && said[0].contains("2024-01-10 23:00:00"),
+        "{said:?}"
+    );
+}
+
 /// Yuzuha on the channel 2 of a Zenless file. In August 2026 she was only on the Rescreening channel. And an engine of the
 /// Stable Channel, which is new in every file.
 fn of_zenless(app: &str, times: [&str; 2]) -> String {

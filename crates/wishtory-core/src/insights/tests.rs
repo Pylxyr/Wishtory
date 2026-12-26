@@ -4,13 +4,15 @@ use crate::{
     models::{Game, Pull},
 };
 
+/// The 5★ are Jean and Navia in turn: a lost one, and the featured one that follows.
 fn history(game: Game, wish: &str, ranks: impl IntoIterator<Item = u8>) -> Vec<Pull> {
+    let mut fives = ["10000003", "10000091"].into_iter().cycle();
     ranks
         .into_iter()
         .enumerate()
         .map(|(n, rank)| {
             let item = match rank {
-                5 => "10000003",
+                5 => fives.next().unwrap(),
                 4 => "10000021",
                 _ => "11301",
             };
@@ -84,7 +86,7 @@ fn a_counter_says_what_the_interface_needs_to_draw_it() {
         (c.hard_pity, c.soft_pity, c.featured_odds),
         (90, Some(74), Some(55.0))
     );
-    assert_eq!((c.guaranteed, c.incomplete), (Some(true), false));
+    assert_eq!((c.guaranteed, c.incomplete), (Some(false), false));
     assert_eq!((c.avg_five_pity, c.avg_five_runs), (Some(4.0), 1));
     assert_eq!(c.avg_four_pity, None, "seven pulls since the first 4★");
     assert_eq!(c.rates.len(), 90);
@@ -176,8 +178,8 @@ fn insights_add_up() {
         .iter()
         .map(|o| (o.name.as_str(), o.rank, o.count))
         .collect();
-    assert_eq!(owned, [("Jean", 5, 3), ("Amber", 4, 2)]);
-    assert_eq!(i.collection[1].last, "2024-03-05 12:00:00");
+    assert_eq!(owned, [("Jean", 5, 2), ("Navia", 5, 1), ("Amber", 4, 2)]);
+    assert_eq!(i.collection[2].last, "2024-03-05 12:00:00");
 
     let c = i.pools.iter().find(|p| p.pool == Pool::Character).unwrap();
     // The first run may have begun before the history, so two runs count: 3 pulls and 1.
@@ -197,20 +199,20 @@ fn insights_add_up() {
     let f = c.featured.as_ref().unwrap();
     // The first was lost for certain, but it could only have been that or nothing: a won one would not be known. So it
     // is no toss to measure luck on.
-    assert_eq!((f.wins, f.losses, f.guaranteed, f.left_out), (0, 2, 0, 1));
-    assert_eq!(f.record, [Outcome::Loss; 2]);
+    assert_eq!((f.wins, f.losses, f.guaranteed, f.left_out), (0, 1, 1, 1));
+    assert_eq!(f.record, [Outcome::Guaranteed, Outcome::Loss]);
     assert_eq!(
         f.streak.as_ref().map(|s| (s.kind, s.length)),
-        Some((StreakKind::Loss, 3))
+        Some((StreakKind::Loss, 2))
     );
     assert!((f.odds - 50.0).abs() < 1e-9, "the odds of January 2024");
 }
 
 #[test]
 fn a_record_is_measured_against_the_odds_of_its_own_time() {
-    // The first is no toss, and half of the others were made before Capturing Radiance.
+    // Neither the first nor a guaranteed one is a toss. Of the other two one was made before Capturing Radiance.
     let mut pulls = history(Game::Hk4e, "301", [5, 5, 5, 5, 5]);
-    for p in &mut pulls[3..] {
+    for p in &mut pulls[4..] {
         p.time.replace_range(..10, "2025-06-01");
     }
     let record = |pulls: &[Pull]| {
@@ -308,8 +310,9 @@ impl Players {
         let ranks = with_fours(fives.into_iter()).split_off(500);
         let mut pulls = history(Game::Hk4e, "301", ranks);
         for (pull, lost) in pulls.iter_mut().zip(&lost[500..]) {
-            if pull.rank_type == 5 && !lost {
-                pull.item_id = "10000091".into(); // Navia, whose banner ran then
+            if pull.rank_type == 5 {
+                // Jean, or Navia, whose banner ran then.
+                pull.item_id = if *lost { "10000003" } else { "10000091" }.into();
             }
         }
         let insights = read(Game::Hk4e, &pulls).insights(quiet_day());
@@ -547,7 +550,7 @@ fn highlights_are_the_new_five_stars_with_their_result() {
     assert_eq!(found.len(), 1);
     assert_eq!(
         (found[0].name.as_str(), found[0].pity, found[0].outcome),
-        ("Jean", Some(3), Some(Outcome::Loss))
+        ("Navia", Some(3), Some(Outcome::Guaranteed))
     );
 }
 

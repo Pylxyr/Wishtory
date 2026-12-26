@@ -244,6 +244,33 @@ fn an_answer_counts_for_nothing_once_the_numbers_speak_against_it() {
 }
 
 #[test]
+fn an_answer_counts_for_nothing_once_the_next_five_star_was_lost_as_well() {
+    let folder = Folder::new("answer-lost-twice");
+    let db = folder.open();
+    // Both wishes lost a 5★ in January 2025.
+    let mut early = pulls("301", day("2025-01-10"), 40, &[5]);
+    let mut weapons = pulls("302", day("2025-01-11"), 30, &[5]);
+    weapons[4].name = "Skyward Harp".into();
+    early.extend(weapons.clone());
+    save_file(&db, early);
+    let late = |count: usize, fives: &[usize]| {
+        let mut list = pulls("301", day("2026-06-10"), count, fives);
+        list.extend(pulls("302", day("2026-06-11"), 30, &[]));
+        list
+    };
+    refresh(&db, day("2026-06-20"), late(11, &[]), &ALL);
+    say(&db, between(&db));
+    assert_eq!(state(&db, Pool::Weapon), (55, false, Some(true)));
+    // Another one that was lost: there was a featured one in between, whatever they said.
+    refresh(&db, day("2026-06-21"), late(20, &[12]), &ALL);
+    let second = run(&db, Pool::Character).fives[1];
+    assert_eq!((second.pity, second.whole), (12, false));
+    assert_eq!(state(&db, Pool::Weapon), (30, true, None));
+    assert_eq!(answered(&db, Pool::Weapon), []);
+    assert_eq!(asked(&db, Pool::Weapon).len(), 1);
+}
+
+#[test]
 fn nobody_is_asked_about_a_record_that_could_not_be_read() {
     let folder = Folder::new("answer-record");
     let db = folder.open();

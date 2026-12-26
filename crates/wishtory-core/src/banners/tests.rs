@@ -468,7 +468,7 @@ fn placing_twenty_thousand_pulls_is_fast() {
 impl Verdict {
     fn is_lost(self) -> Option<bool> {
         match self {
-            Self::Lost => Some(true),
+            Self::Lost | Self::LooksLost => Some(true),
             Self::Featured => Some(false),
             Self::Either | Self::Unknown => None,
         }
@@ -559,7 +559,8 @@ fn a_light_cone_that_may_have_joined_the_permanent_pool_is_left_open() {
 #[test]
 fn blade_can_be_won_or_lost_while_his_warp_is_open_beside_two_others() {
     // From 23 July to 12 August 2025 the server had a warp for each of Firefly, Jingliu and Blade, and one for each of
-    // their Light Cones. Blade was in the permanent pool since April, so theirs could give him too.
+    // their Light Cones. Blade was in the permanent pool since April, so theirs could give him too. Right before and after
+    // it the list has no warp.
     let of = |pool, item, time: &str| judged(Game::Hkrpg, 8, pool, item, &format!("2025-{time}"));
     let character = |item, time| of(Pool::Character, item, time);
     let cone = |item, time| of(Pool::Weapon, item, time);
@@ -567,10 +568,10 @@ fn blade_can_be_won_or_lost_while_his_warp_is_open_beside_two_others() {
         assert_eq!(character(item, "07-25 12:00:00"), Verdict::Featured);
     }
     assert_eq!(character("1003", "07-25 12:00:00"), Verdict::Lost);
-    assert_eq!(character("1205", "07-23 11:59:59"), Verdict::Lost);
+    assert_eq!(character("1205", "07-23 11:59:59"), Verdict::LooksLost);
     assert_eq!(character("1205", "07-23 12:00:00"), Verdict::Either);
     assert_eq!(character("1205", "08-12 15:00:00"), Verdict::Either);
-    assert_eq!(character("1205", "08-12 15:00:01"), Verdict::Lost);
+    assert_eq!(character("1205", "08-12 15:00:01"), Verdict::LooksLost);
     // Nobody says whether his Light Cone joined as well.
     for item in ["23014", "23025"] {
         assert_eq!(cone(item, "07-25 12:00:00"), Verdict::Featured);
