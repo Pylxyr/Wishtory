@@ -1900,6 +1900,35 @@ check('banners that cannot be loaded are said whenever that comes out, and on ev
   await becomes(() => said.count(), 0);
 });
 
+for (const late of [100, 400]) check(`a load of banners that failed unseen is not told while the next one is on its way, and that one works after ${late} ms`, {
+  mock: `window.__wishtoryMock = { get_banners: async ({ game, timezone }, real) => {
+    const again = (window.__asked ??= new Set()).has(game + timezone);
+    window.__asked.add(game + timezone);
+    if (game === 'star_rail' && !again) { await new Promise((done) => { setTimeout(done, 50); }); window.__failed = true; throw { code: 'other', message: 'The banner list is busy.' }; } // the last one of the start
+    if (window.__failed) await new Promise((done) => { setTimeout(done, ${late}); });
+    return real();
+  } };`
+}, async (page) => {
+  await becomes(() => page.evaluate(() => window.__failed), true);
+  await page.waitForTimeout(100);
+  await page.evaluate(async () => {
+    const { catalog } = await import('/src/lib/state/index.ts');
+    const look = () => { (window.__told ??= []).push([document.querySelector('[data-messages]').textContent.trim(), catalog.error?.message ?? ''].join('')); requestAnimationFrame(look); };
+    look();
+  });
+  const quiet = async (what, act) => {
+    const asked = await calls(page, 'get_banners');
+    await page.evaluate(() => { window.__told = []; });
+    await act();
+    await becomes(async () => (await calls(page, 'get_banners')) > asked, true);
+    await becomes(() => page.evaluate(async () => (await import('/src/lib/state/index.ts')).catalog.running !== null), true);
+    await page.waitForTimeout(100);
+    assert.deepEqual([...new Set(await page.evaluate(() => window.__told))], [''], what);
+  };
+  await quiet('an account on another server, where nothing has failed', () => page.evaluate(async () => (await import('/src/lib/state/index.ts')).session.pickAccount('700246813')));
+  await quiet('the game whose load ahead has failed', () => page.keyboard.press('Control+2'));
+});
+
 check('a history that cannot be read says so, and can be tried again', {
   query: '?gallery', mock: () => { window.__wishtoryMock = { get_pity: () => { throw { code: 'database', message: 'The history file is damaged.' }; } }; }
 }, async (page) => {

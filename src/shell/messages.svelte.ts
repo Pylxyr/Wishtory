@@ -6,6 +6,7 @@ import { plural } from '../lib/domain/format';
 import { isGamePage } from '../lib/domain/pages';
 import { refreshFailure, refreshWarning } from '../lib/domain/refresh-help';
 import { catalog, isUnexpected, library, refresh, session, startup, toasts } from '../lib/state';
+import type { CatalogTrouble } from '../lib/state/catalog.svelte';
 import type { IconName } from '../lib/ui';
 
 /** One message that stands above the page until it is settled or put away. */
@@ -42,6 +43,8 @@ class Messages {
   #trying = new SvelteSet<Strip['id']>();
   /** The news that stands already. */
   #placed = new SvelteSet<Strip['id']>();
+  /** The error about banners that stands above the page. */
+  #standing = $state.raw<CatalogTrouble | null>(null);
 
   /** A refresh that runs is not among them: it says so in the place of its button, and nothing is pushed down for it. */
   list = $derived([this.#figures(), this.#failed(), this.#catalog(), this.#refreshed(), this.#upgrade()].filter((s) => s !== null));
@@ -53,6 +56,10 @@ class Messages {
 
   /** Places the news with each page that comes: the first one, and every change of page or game. Called by what shows it. */
   arrive(): void {
+    $effect(() => {
+      const missing = this.#missing();
+      this.#standing = missing?.what === 'banners' ? missing : null;
+    });
     let coming = $state(false);
     $effect(() => {
       void session.visit;
@@ -87,9 +94,17 @@ class Messages {
       problem: isUnexpected(now.error) || now.error.code === 'network' ? now.error : undefined, close: () => refresh.dismiss()
     };
   }
+  /**
+   * What of the catalog is missing on this page. Every page, game and account asks for its banners. An error that stands already
+   * stays until that answer has come, so that it does not go and come back each time. One that nobody has seen is not told before.
+   */
+  #missing(): CatalogTrouble | null {
+    const now = catalog.trouble ?? (catalog.asking ? this.#standing : null);
+    return now?.what === 'banners' && !isGamePage(session.page) ? null : now;
+  }
   #catalog(): Strip | null {
-    const { trouble } = catalog;
-    if (!trouble || (trouble.what === 'banners' && !isGamePage(session.page))) return null;
+    const trouble = this.#missing();
+    if (!trouble) return null;
     return {
       id: 'catalog', kind: 'error', title: trouble.what === 'banners' ? 'The banners could not be loaded' : 'New names and pictures could not be loaded', text: `Your pulls are safe. ${trouble.error.message}`,
       action: this.#tryAgain('catalog', () => catalog.reload()), problem: trouble.error

@@ -38,7 +38,9 @@ class Catalog {
     return { byId, byName };
   });
 
-  #banners = $derived(this.#answers.read(`${session.game}|${session.timezone}`, () => backend.getBanners(session.game, session.timezone)));
+  /** The banners of the open game, for the server of its account. */
+  #open = $derived(`${session.game}|${session.timezone}`);
+  #banners = $derived(this.#answers.read(this.#open, () => backend.getBanners(session.game, session.timezone)));
   #schedule = $derived(this.#banners && schedule(this.#banners.banners));
   /**
    * The open game's banners that run now, characters first; it changes by itself when one opens or closes. null until they
@@ -68,12 +70,14 @@ class Catalog {
     try { await this.#loadStatus(); } catch (e) { this.statusError = asError(e); throw e; }
   }
 
-  /** Which part could not be read, and why, or null. It stands until a load has worked. The shell says so; `reload()` tries again. */
+  /** Which part could not be read, and why, or null. The shell says so; `reload()` tries again. */
   trouble = $derived.by((): CatalogTrouble | null => {
     if (this.#itemsError) return { what: 'items', error: this.#itemsError };
-    const banners = this.#answers.missing(`${session.game}|${session.timezone}`);
-    return banners && { what: 'banners', error: banners };
+    const banners = this.#answers.trouble((key) => key === this.#open); // not those asked for ahead
+    return banners && { what: 'banners', error: banners.error };
   });
+  /** Whether the banners of the open game are still on their way to this page: neither there nor known to be missing. */
+  asking = $derived(!this.#answers.settled(this.#open));
   /** Why the banners or the newest items are missing, or null. */
   error = $derived(this.trouble?.error ?? null);
 
