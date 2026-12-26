@@ -508,6 +508,33 @@ fn items_that_joined_the_permanent_pool_later_are_losses_from_then_on() {
 }
 
 #[test]
+fn a_light_cone_that_may_have_joined_the_permanent_pool_is_left_open() {
+    // Seele and two others joined in version 3.2, Yunli and two others in 4.2. Nobody says whether their Light Cones
+    // did too, so one of them can be a loss. The list knows no Light Cone banner before version 4.7.
+    let of = |zone, item, time| verdict(Game::Hkrpg, zone, Pool::Weapon, item, time);
+    for item in ["23001", "23009", "23011"] {
+        assert_eq!(of(8, item, "2025-04-08 12:00:00"), Some(false), "{item}");
+        assert_eq!(of(8, item, "2025-04-09 12:00:00"), None, "{item}");
+    }
+    for item in ["23030", "23018", "23007"] {
+        assert_eq!(of(8, item, "2026-04-21 12:00:00"), Some(false), "{item}");
+        assert_eq!(of(8, item, "2026-04-22 12:00:00"), None, "{item}");
+    }
+    // The version opened at 22:00 the evening before in America.
+    assert_eq!(of(-5, "23001", "2025-04-08 21:59:59"), Some(false));
+    assert_eq!(of(-5, "23001", "2025-04-08 22:00:00"), None);
+    // Every other limited one was the featured one, and a banner that features one of these says so.
+    assert_eq!(of(8, "23024", "2026-05-01 12:00:00"), Some(false));
+    let window = ("2026-05-01 12:00:00", "2026-05-20 11:59:59");
+    let list = [event("w", "hkrpg", "weapon", window, &["23001"])];
+    let index = BannerIndex::new(&list, Game::Hkrpg, 8);
+    let pull = moment(Pool::Weapon, "2026-05-02 12:00:00", "23001");
+    let rules = RuleSet::bundled();
+    let judge = Judge::new(rules.game(Game::Hkrpg), &index, 8);
+    assert_eq!(judge.lost(pull, "", index.place(pull)), Some(false));
+}
+
+#[test]
 fn permanent_items_pulled_while_featured_are_not_losses() {
     // Skyward Atlas (14501) was a rate-up weapon in version 1.2 (2020-12-23 to 2021-01-12).
     assert!(featured(

@@ -110,15 +110,18 @@ fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
     })
 }
 
-/// The whole days of a featured window, stretched to when a version really opened on this server: 11:00 in UTC+8,
-/// which is the evening before in America.
+/// The beginning of the day of a version, or the moment it really opened on this server if that was earlier: 11:00 in
+/// UTC+8 is the evening before in America.
+fn start_of(day: &str, zone: i32) -> Option<i64> {
+    let start = clock::parse(&format!("{day} 00:00:00"))?;
+    Some(start.min(start + 11 * HOUR + from_utc8(zone)))
+}
+
+/// The whole days of a featured window. It begins and ends with a version.
 fn days_of(window: &FeaturedWindow, zone: i32) -> Option<Window> {
-    let from = clock::parse(&format!("{} 00:00:00", window.from))?;
-    let to = clock::parse(&format!("{} 00:00:00", window.to))?;
-    let opens = 11 * HOUR + from_utc8(zone);
     Some(Window {
-        start: from.min(from + opens),
-        end: Some((to + DAY - 1).min(to + DAY + opens - 1)),
+        start: start_of(&window.from, zone)?,
+        end: Some(start_of(&window.to, zone)? + DAY - 1),
     })
 }
 
@@ -337,8 +340,17 @@ pub fn in_their_time<'p>(
     judge.in_their_time(moments)
 }
 
+/// Light Cones of characters that a version of Star Rail put into its permanent pool, and the day it opened. Nobody says
+/// whether the Light Cones joined as well, so from then on one of them can be lost or won. They are not in `rules.json`,
+/// because apps that are installed refuse a file with a field they do not know.
+const MAY_HAVE_JOINED: [(&str, [&str; 3]); 2] = [
+    ("2025-04-09", ["23001", "23009", "23011"]),
+    ("2026-04-22", ["23030", "23018", "23007"]),
+];
+
 /// Tells a lost 5★ from a featured one, for one game and server.
 pub struct Judge<'a> {
+    zone: i32,
     index: &'a BannerIndex<'a>,
     characters: LossPool,
     weapons: LossPool,
@@ -371,6 +383,7 @@ impl<'a> Judge<'a> {
             .map(|(w, window)| (w.id.clone(), fold(&w.name), window))
             .collect();
         Self {
+            zone,
             index,
             characters: LossPool::new(&rules.standard.character),
             weapons: LossPool::new(&rules.standard.weapon),
@@ -421,7 +434,20 @@ impl<'a> Judge<'a> {
             return (!live.is_empty()).then(|| !live.iter().any(|b| features(b, agent)));
         }
         // No lost 5★ gives this item, so it was the featured one, unless the banner is known and says otherwise.
-        (banner.is_none() && live.is_empty()).then_some(false)
+        let is_the_featured_one =
+            banner.is_none() && live.is_empty() && !self.may_have_joined(pull);
+        is_the_featured_one.then_some(false)
+    }
+
+    /// Whether a lost 5★ may give this Light Cone of Star Rail.
+    fn may_have_joined(&self, pull: Moment<'_>) -> bool {
+        let cones = MAY_HAVE_JOINED
+            .iter()
+            .find(|(_, cones)| cones.contains(&pull.item_id));
+        cones.is_some_and(|(day, _)| {
+            let since = start_of(day, self.zone);
+            pull.at.zip(since).is_none_or(|(at, since)| at >= since)
+        })
     }
 
     /// Whether a 5★ can be from the rerun channel beside its own: that one featured it at the time. Only the game tells

@@ -87,6 +87,7 @@ Exclusive Rescreening and W-Engine Reverberation are separate Signal Search chan
 - Soft pity values are community estimates; hard pity values are the in-game guarantees. The Chronicled Wish numbers follow secondary sources and are the least certain.
 - A featured window (`from` / `to`, server-local dates, inclusive) makes a pull of that item inside the window count as featured, never as a lost 50/50.
 - `custom_search.from` is the server-local time from which Custom Search applies; its `engines` map each W-Engine to its agent.
+- Seele, Blade and Fu Xuan (version 3.2) and Yunli, Argenti and Silver Wolf (4.2) joined Star Rail's permanent pool. Whether their Light Cones did is not known, so the app leaves the result of one open where no banner is listed (`MAY_HAVE_JOINED` in `banners.rs`). With a source that they joined, add them to the permanent pool here.
 - Changing a banner's `key` is an app change: keys must match what `pity.rs` derives from the game's gacha types (a test checks this).
 
 ## Catalog releases, the manifest and the change log
