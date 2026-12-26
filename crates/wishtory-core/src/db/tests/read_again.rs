@@ -21,6 +21,11 @@ fn js(end: i64) -> String {
     (real(end) as f64).to_string()
 }
 
+/// As a spreadsheet does, which only knows 15 digits.
+fn digits15(end: i64) -> String {
+    (real(end) / 10_000 * 10_000).to_string()
+}
+
 fn without(_: i64) -> String {
     String::new()
 }
@@ -144,4 +149,52 @@ fn an_id_that_was_filled_in_by_counting_back_is_not_taken_for_one_of_the_game_la
     let files = [file(&filled_in, as_the_game), file(&real_ones, as_the_game)];
     let after = read_each_twice("filled-in", &files);
     assert_eq!(after, [["", "", "70111"], ["50333", "60777", "70111"]]);
+}
+
+#[test]
+fn a_rounded_id_that_a_pull_gives_up_for_a_better_one_goes_to_its_neighbour_at_once() {
+    // Two tools have rounded the ids of a whole ten-pull in two ways. The first one made the same of the first two, so
+    // only the first pull has it. The second tool has another one for that pull, and the same for the next.
+    let ten = [
+        ("04:05", 59_900, "Raven Bow"),
+        ("04:05", 60_000, "Cool Steel"),
+        ("04:05", 60_100, "Slingshot"),
+        ("04:05", 60_200, "Diona"),
+        ("04:05", 60_300, "Raven Bow"),
+        ("04:05", 60_400, "Magic Guide"),
+        ("04:05", 60_500, "Debate Club"),
+        ("04:05", 60_600, "Slingshot"),
+        ("04:05", 60_700, "Cool Steel"),
+        ("04:05", 60_800, "Magic Guide"),
+    ];
+    let after = read_each_twice("given-up", &[file(&ten, js), file(&ten, digits15)]);
+    assert_eq!(after[0][..3], ["60000", "", "60200"]);
+    assert_eq!(after[1][..3], ["50000", "60000", "60200"]);
+}
+
+#[test]
+fn a_rounded_id_that_a_pull_of_another_second_gives_up_goes_to_the_other_pull_at_once() {
+    // Two pulls of one hour. A spreadsheet cut the id of the later one, and a better tool has that number for the earlier
+    // one and another for the later.
+    let both = [
+        ("04:05", 60_000, "Raven Bow"),
+        ("14:25", 60_900, "Cool Steel"),
+    ];
+    let files = [file(&both[1..], digits15), file(&both, js)];
+    let after = read_each_twice("another-second", &files);
+    assert_eq!(after, [vec!["60000"], vec!["60000", "61000"]]);
+}
+
+#[test]
+fn a_file_with_one_rounded_id_for_two_ten_pulls_can_be_read() {
+    // What is left of two ten-pulls of one hour. Each has a pull that is listed twice or is two, and the 15 digits of a
+    // spreadsheet are the same for all four. An id is there once in the database, whether a row counts or not.
+    let four = [
+        ("05:05", 60_100, "Cool Steel"),
+        ("05:05", 60_200, "Cool Steel"),
+        ("06:05", 60_300, "Slingshot"),
+        ("06:05", 60_400, "Slingshot"),
+    ];
+    let after = read_each_twice("one-rounded-id", &[file(&four, digits15)]);
+    assert_eq!(after, [["60000", ""]]);
 }

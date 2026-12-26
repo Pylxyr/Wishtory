@@ -799,6 +799,51 @@ pub fn list_has_all_it_can_be(
     has_all
 }
 
+/// The order in which the ids the game gave rise, as they always do, when the pulls of a second are not in it. All others
+/// stay where they are.
+pub fn as_the_games_ids_rise(rows: &[(&str, Origin)]) -> Option<Vec<usize>> {
+    let number = |at: &usize| rows[*at].0.parse::<i64>().unwrap_or(0);
+    let places: Vec<usize> = (0..rows.len())
+        .filter(|at| rows[*at].1 <= Origin::Game)
+        .collect();
+    if places.is_sorted_by_key(number) {
+        return None;
+    }
+    let mut sorted = places.clone();
+    sorted.sort_by_key(number);
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    for (place, at) in places.into_iter().zip(sorted) {
+        order[place] = at;
+    }
+    Some(order)
+}
+
+/// For each pull of a second, in their order, whether it has an id of the game, or a rounded one that rises with these.
+/// One that was rounded need not.
+pub fn which_ids_fit(rows: &[(&str, Origin)]) -> Vec<bool> {
+    let number = |id: &str| id.parse::<i64>().unwrap_or(0);
+    let mut last = 0;
+    let mut fits = Vec::with_capacity(rows.len());
+    for (at, (id, origin)) in rows.iter().enumerate() {
+        let mut behind = rows[at..].iter();
+        let next = behind.find(|(_, origin)| *origin <= Origin::Game);
+        let next = next.map_or(i64::MAX, |(id, _)| number(id));
+        let is_between = last < number(id) && number(id) < next;
+        let is_it = *origin <= Origin::Game || (*origin == Origin::Unclear && is_between);
+        if is_it {
+            last = number(id);
+        }
+        fits.push(is_it);
+    }
+    fits
+}
+
+fn ids_and_origins<T>(rows: &[(T, String, Origin)]) -> Vec<(&str, Origin)> {
+    rows.iter()
+        .map(|(_, id, origin)| (id.as_str(), *origin))
+        .collect()
+}
+
 /// Puts the pulls of a second in an order that their ids allow, and gives them the ids that keep it: those of the game
 /// stay, those of a tool stay when all pulls have one and they rise, and every other pull gets one of Wishtory by its
 /// place. Returns the rows in their order with these ids.
@@ -810,32 +855,15 @@ pub fn with_ids<T>(
 ) -> Vec<(T, String)> {
     let number = |id: &str| id.parse::<i64>().unwrap_or(0);
     let mut rows = rows;
-    // What the game gave always rises.
-    let certain: Vec<usize> = (0..rows.len())
-        .filter(|at| rows[*at].2 <= Origin::Game)
-        .collect();
-    if !certain.is_sorted_by_key(|at| number(&rows[*at].1)) {
-        let mut in_order = certain.clone();
-        in_order.sort_by_key(|at| number(&rows[*at].1));
-        let mut order: Vec<usize> = (0..rows.len()).collect();
-        for (place, at) in certain.iter().zip(in_order) {
-            order[*place] = at;
-        }
+    if let Some(order) = as_the_games_ids_rise(&ids_and_origins(&rows)) {
         let mut all: Vec<Option<_>> = rows.into_iter().map(Some).collect();
         rows = order.into_iter().filter_map(|at| all[at].take()).collect();
         is_sure = rows.iter().all(|row| row.2 <= Origin::Game);
     }
-    // One that was rounded need not.
-    let mut last = 0;
-    for at in 0..rows.len() {
-        let next = rows[at..].iter().find(|row| row.2 <= Origin::Game);
-        let next = next.map_or(i64::MAX, |row| number(&row.1));
-        let id = number(&rows[at].1);
-        if rows[at].2 == Origin::Unclear && !(last < id && id < next) {
-            rows[at].2 = Origin::Tool;
-        }
-        if rows[at].2.is_the_games() {
-            last = id;
+    let fits = which_ids_fit(&ids_and_origins(&rows));
+    for (row, fits) in rows.iter_mut().zip(fits) {
+        if row.2 == Origin::Unclear && !fits {
+            row.2 = Origin::Tool;
         }
     }
     // An old history can have more than places can be counted for. Then their numbers are only different ones.

@@ -6,7 +6,7 @@ use super::{
     meet::{self, From, Meeting, Rows, Second},
     merge::{Saved, move_to_the_servers_clock},
     second::{TEN, is_one_item},
-    stored::{self, Placed, Stored, Written},
+    stored::{self, Change, Placed, Stored, Written},
 };
 use crate::{
     error::AppError,
@@ -128,7 +128,7 @@ struct FileMerge<'a> {
     account: i64,
     meeting: Meeting<'a>,
     saved: BTreeMap<Second, Vec<Placed>>,
-    /// The ids of all pulls that are saved.
+    /// The ids of all pulls.
     taken: HashSet<String>,
     done: Saved,
 }
@@ -240,35 +240,42 @@ impl FileMerge<'_> {
     /// Brings every second of the file together with the saved one, and writes what changed. Returns whether that was
     /// anything.
     fn save(&mut self, seconds: BTreeMap<Second, Rows>) -> Result<bool, AppError> {
-        let mut items = ItemTable::load(self.tx)?;
-        let mut changed = false;
+        let owner = self.meeting.owner;
+        let mut all = Vec::with_capacity(seconds.len());
         for (second, new) in seconds {
             let saved = self.saved.remove(&second).unwrap_or_default();
             let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
             for row in &before {
                 self.taken.remove(&row.id);
             }
-            let mut met = self
-                .meeting
-                .meet((&second.0, &second.1), saved, new, From::File, |id| {
-                    self.taken.contains(id)
-                });
-            self.taken
-                .extend(met.after.iter().map(|row| row.id.clone()));
-            let game = self.meeting.owner.game;
-            let items = (&mut items, game);
-            let written = stored::replace(self.tx, self.account, &before, &mut met.after, items)?;
-            changed |= written != Written::Nothing;
-            // Beyond ten there are copies for certain, only not which rows.
-            let doubts = met.after.iter().filter(|row| row.maybe_twice).count();
-            self.done.maybe_twice += (met.after.len() - doubts).saturating_sub(TEN);
+            let met = self.meeting.meet(saved, new, From::File, &mut self.taken);
+            all.push((second, before, met));
+        }
+        // A pull that got a better id leaves its own to one of another second.
+        let mut goes_on = true;
+        while goes_on {
+            goes_on = false;
+            for (.., met) in &mut all {
+                goes_on |= met.take_ids(owner, &mut self.taken);
+            }
+        }
+        let mut changes = Vec::with_capacity(all.len());
+        for (second, before, met) in all {
             self.done.doubts += met.doubts;
-            self.done.added.append(&mut met.added);
             self.done.repeats_removed += met.repeats;
             self.done.not_in_the_games_list += met.refused;
             self.done.contradicting += met.contradicting;
             self.done.too_many_in_a_second += met.too_many;
+            let (after, mut added) = met.numbered(owner, (&second.0, &second.1));
+            // Beyond ten there are copies for certain, only not which rows.
+            let pulls = after.iter().filter(|row| !row.maybe_twice).count();
+            self.done.maybe_twice += pulls.saturating_sub(TEN);
+            self.done.added.append(&mut added);
+            changes.push(Change { before, after });
         }
-        Ok(changed)
+        let items = &mut ItemTable::load(self.tx)?;
+        let written =
+            stored::replace_all(self.tx, self.account, &mut changes, (items, owner.game))?;
+        Ok(written != Written::Nothing)
     }
 }

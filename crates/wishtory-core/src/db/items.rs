@@ -2,7 +2,7 @@
 
 use super::{
     second::{self, TEN},
-    stored::{self, Placed, Source, Stored, Written},
+    stored::{self, Placed, Source, Written},
 };
 use crate::{
     error::AppError,
@@ -375,10 +375,11 @@ fn keep_once(
         .enumerate()
         .filter(|(at, _)| !gone.contains(at))
         .map(|(_, placed)| (placed, ()));
-    let mut after: Vec<Stored> = stored::numbered(owner, (time, pool), rows.collect(), is_sure)
+    let after = stored::numbered(owner, (time, pool), rows.collect(), is_sure)
         .into_iter()
         .map(|(row, ())| row)
         .collect();
-    let written = stored::replace(tx, *account, &before, &mut after, (table, game))?;
+    let mut change = stored::Change { before, after };
+    let written = stored::replace(tx, *account, &mut change, (table, game))?;
     Ok((gone.len(), written != Written::Nothing))
 }

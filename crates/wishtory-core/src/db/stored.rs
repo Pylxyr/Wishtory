@@ -203,35 +203,54 @@ pub enum Written {
     Overwritten,
 }
 
+/// The rows of a second as they are saved, and as they will be.
+pub struct Change {
+    pub before: Vec<Stored>,
+    pub after: Vec<Stored>,
+}
+
 /// Puts the rows of one second in the place of those that are there, and touches no row that stays as it is.
 pub fn replace(
     tx: &Transaction<'_>,
     account: i64,
-    before: &[Stored],
-    after: &mut [Stored],
+    change: &mut Change,
+    items: (&mut ItemTable, Game),
+) -> Result<Written, AppError> {
+    replace_all(tx, account, std::slice::from_mut(change), items)
+}
+
+/// The same for several seconds at once. A pull of one can take the id that one of another had.
+pub fn replace_all(
+    tx: &Transaction<'_>,
+    account: i64,
+    changes: &mut [Change],
     (items, game): (&mut ItemTable, Game),
 ) -> Result<Written, AppError> {
-    for row in after.iter_mut() {
-        row.item_row = items.save(tx, game.as_str(), &row.item)?;
-    }
-    let stays: HashSet<&str> = before
-        .iter()
-        .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
-        .map(|old| old.id.as_str())
-        .collect();
     let mut written = Written::Nothing;
+    let mut new = Vec::new();
     // All that change are out of the way before anything takes one of their ids.
-    for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
-        delete(tx, account, &old.id)?;
-        let is_there = after.iter().any(|new| new.says_all_of(old));
-        written = written.max(if is_there {
-            Written::Added
-        } else {
-            Written::Overwritten
-        });
+    for Change { before, after } in changes {
+        for row in after.iter_mut() {
+            row.item_row = items.save(tx, game.as_str(), &row.item)?;
+        }
+        let stays: HashSet<&str> = before
+            .iter()
+            .filter(|old| after.iter().any(|new| new.is_the_same_as(old)))
+            .map(|old| old.id.as_str())
+            .collect();
+        for old in before.iter().filter(|old| !stays.contains(old.id.as_str())) {
+            delete(tx, account, &old.id)?;
+            let is_there = after.iter().any(|new| new.says_all_of(old));
+            written = written.max(if is_there {
+                Written::Added
+            } else {
+                Written::Overwritten
+            });
+        }
+        new.extend(after.iter().filter(|new| !stays.contains(new.id.as_str())));
     }
-    for new in after.iter().filter(|new| !stays.contains(new.id.as_str())) {
-        insert(tx, account, new)?;
+    for row in new {
+        insert(tx, account, row)?;
         written = written.max(Written::Added);
     }
     Ok(written)

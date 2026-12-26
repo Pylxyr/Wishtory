@@ -19,7 +19,7 @@ use super::{
     items::ItemTable,
     meet::{self, From, Meeting, Rows, Second},
     second::TEN,
-    stored::{self, Placed, Source, Stored, Written},
+    stored::{self, Change, Placed, Source, Stored, Written},
 };
 use crate::{
     clock,
@@ -314,16 +314,14 @@ impl Merge<'_> {
         };
         let from = From::Game { is_complete };
         // An id of the game that another second has was brought here.
-        let mut met = meeting.meet((&second.0, &second.1), saved, new, from, |_| false);
-        self.done.added.append(&mut met.added);
+        let taken = &mut HashSet::new();
+        let second = (second.0.as_str(), second.1.as_str());
+        let met = meeting.meet(saved, new, from, taken);
         self.done.repeats_removed += met.repeats;
-        stored::replace(
-            self.tx,
-            self.account,
-            &before,
-            &mut met.after,
-            (&mut self.items, game),
-        )
+        let (after, mut added) = met.numbered(self.owner, second);
+        self.done.added.append(&mut added);
+        let change = &mut Change { before, after };
+        stored::replace(self.tx, self.account, change, (&mut self.items, game))
     }
 }
 
@@ -404,9 +402,11 @@ pub fn move_to_the_servers_clock(
         let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
         let together = before.len() + new.list.len();
         let second = (second.0.as_str(), second.1.as_str());
-        let mut met = meeting.meet(second, saved, new, From::File, |_| false);
-        repeats += together - met.after.len();
-        stored::replace(tx, account, &before, &mut met.after, (items, owner.game))?;
+        let met = meeting.meet(saved, new, From::File, &mut HashSet::new());
+        let (after, _) = met.numbered(owner, second);
+        repeats += together - after.len();
+        let change = &mut Change { before, after };
+        stored::replace(tx, account, change, (items, owner.game))?;
     }
     for (second, rows) in stay {
         renumber(tx, (account, owner), &second, &rows, items)?;
@@ -489,7 +489,8 @@ fn renumber(
     let before: Vec<Stored> = rows.iter().map(|placed| placed.row.clone()).collect();
     let rows = rows.iter().map(|placed| (placed.clone(), ())).collect();
     let numbered = stored::numbered(owner, (&second.0, &second.1), rows, is_sure);
-    let mut after: Vec<Stored> = numbered.into_iter().map(|(row, ())| row).collect();
-    stored::replace(tx, account, &before, &mut after, (items, owner.game))?;
-    Ok(after)
+    let after = numbered.into_iter().map(|(row, ())| row).collect();
+    let mut change = Change { before, after };
+    stored::replace(tx, account, &mut change, (items, owner.game))?;
+    Ok(change.after)
 }

@@ -42,13 +42,55 @@ pub enum From {
     },
 }
 
+/// A pull or a doubt on its way to its row.
+#[derive(Debug)]
+struct Kept {
+    placed: Placed,
+    /// Whether it was not saved before, or only as one that may be another one once more.
+    is_new: bool,
+    /// The id that the file has for it, as long as it has another one.
+    offered: Option<Offered>,
+}
+
+#[derive(Debug)]
+struct Offered {
+    id: String,
+    origin: Origin,
+    source: Source,
+}
+
+impl Kept {
+    fn just(placed: Placed) -> Self {
+        Self {
+            placed,
+            is_new: false,
+            offered: None,
+        }
+    }
+
+    fn id(&self) -> (&str, Origin) {
+        (&self.placed.row.id, self.placed.origin)
+    }
+
+    fn take(&mut self, offered: Offered) {
+        let row = &mut self.placed.row;
+        (row.id, self.placed.origin) = (offered.id, offered.origin);
+        row.source = row.source.max(offered.source);
+    }
+
+    fn let_go(&mut self) {
+        (self.placed.row.id, self.placed.origin) = (String::new(), Origin::None);
+    }
+}
+
 /// What came out of it.
 #[derive(Debug, Default)]
 pub struct Met {
-    /// The rows of the second, in their order.
-    pub after: Vec<Stored>,
-    /// The ids of the pulls that were not saved before, or only as one that may be another one once more.
-    pub added: Vec<String>,
+    /// The pulls of the second in their order, and behind them the rows that may be one of these once more.
+    rows: Vec<Kept>,
+    is_sure: bool,
+    /// See [`Stored::is_proven`].
+    are_proven: bool,
     /// Saved rows that turned out to be another one once more.
     pub repeats: usize,
     /// So many of the new rows may be, and nothing shows it.
@@ -59,6 +101,136 @@ pub struct Met {
     pub contradicting: usize,
     /// Rows beyond any number of pulls that can be sorted.
     pub too_many: usize,
+}
+
+impl Met {
+    /// Gives the pulls the ids that the file has for them. `taken` has those of all pulls. Returns whether any changed.
+    ///
+    /// A tool that rounds makes a few numbers of all ids of a ten-pull, and two tools make different ones. So a pull keeps
+    /// the rounded id it has until the file has a better one, and takes that only where it lies between the ids of the
+    /// pulls around it and no other pull has it. What it had is free then, and another pull can take it. This goes on until
+    /// nothing changes: else the same file once more would find something to do.
+    pub fn take_ids(&mut self, owner: Owner<'_>, taken: &mut HashSet<String>) -> bool {
+        let mut has_changed = false;
+        while let Some((at, offered)) = self.next_id_to_take(owner, taken) {
+            let is_of_the_game = offered.origin <= Origin::Game;
+            taken.remove(&self.rows[at].placed.row.id);
+            // Of the others of this second only one that is not in its place can have it, or one that is no pull for certain.
+            let others = self.rows.iter_mut();
+            for other in others.filter(|other| other.placed.row.id == offered.id) {
+                other.let_go();
+            }
+            taken.insert(offered.id.clone());
+            self.rows[at].take(offered);
+            if is_of_the_game {
+                self.put_in_order();
+            }
+            has_changed = true;
+        }
+        // A rounded id that is not in its place says nothing.
+        let fits = self.which_ids_fit();
+        for (at, fits) in fits.into_iter().enumerate() {
+            let (id, origin) = self.rows[at].id();
+            if origin == Origin::Unclear && !fits {
+                let has_it = |kept: &&Kept| kept.placed.row.id == id;
+                if self.rows.iter().filter(has_it).count() == 1 {
+                    taken.remove(id);
+                }
+                self.rows[at].let_go();
+                has_changed = true;
+            }
+        }
+        has_changed
+    }
+
+    fn which_ids_fit(&self) -> Vec<bool> {
+        let rows = &self.rows[..self.pulls()];
+        let ids: Vec<(&str, Origin)> = rows.iter().map(Kept::id).collect();
+        second::which_ids_fit(&ids)
+    }
+
+    /// How many are pulls. The others stand behind them.
+    fn pulls(&self) -> usize {
+        let is_pull = |kept: &&Kept| !kept.placed.row.maybe_twice;
+        self.rows.iter().filter(is_pull).count()
+    }
+
+    /// The next pull that can take the id the file has for it.
+    fn next_id_to_take(
+        &mut self,
+        owner: Owner<'_>,
+        taken: &HashSet<String>,
+    ) -> Option<(usize, Offered)> {
+        let number = |id: &str| id.parse::<i64>().unwrap_or(0);
+        if self.rows.iter().all(|kept| kept.offered.is_none()) {
+            return None;
+        }
+        let fits = self.which_ids_fit();
+        let rows = &self.rows[..fits.len()];
+        let number_of = |at: usize| number(&rows[at].placed.row.id);
+        let can_take = |at: &usize| {
+            let Some(offered) = &rows[*at].offered else {
+                return false;
+            };
+            let (id, origin) = rows[*at].id();
+            let is_better = offered.origin < origin
+                || (offered.origin == Origin::Unclear
+                    && origin == Origin::Unclear
+                    && (!fits[*at] || owner.is_nearer(&offered.id, id)));
+            let is_free = !taken.contains(&offered.id)
+                || self
+                    .rows
+                    .iter()
+                    .any(|kept| kept.placed.row.id == offered.id);
+            let is_between = || {
+                let before = (0..*at).rfind(|at| fits[*at]);
+                let behind = (*at + 1..rows.len()).find(|at| fits[*at]);
+                before.is_none_or(|at| number_of(at) < number(&offered.id))
+                    && behind.is_none_or(|at| number(&offered.id) < number_of(at))
+            };
+            is_better && is_free && (offered.origin <= Origin::Game || is_between())
+        };
+        // The ids of the game first: they say where the others belong.
+        let of_the_game = |at: &usize| {
+            let offered = rows[*at].offered.as_ref();
+            offered.is_some_and(|offered| offered.origin <= Origin::Game)
+        };
+        let at = (0..rows.len())
+            .filter(of_the_game)
+            .find(can_take)
+            .or_else(|| (0..rows.len()).find(can_take))?;
+        Some((at, self.rows[at].offered.take()?))
+    }
+
+    /// What the game gave always rises.
+    fn put_in_order(&mut self) {
+        let doubts = self.rows.split_off(self.pulls());
+        let ids: Vec<(&str, Origin)> = self.rows.iter().map(Kept::id).collect();
+        if let Some(order) = second::as_the_games_ids_rise(&ids) {
+            let mut rows: Vec<Option<Kept>> = std::mem::take(&mut self.rows)
+                .into_iter()
+                .map(Some)
+                .collect();
+            self.rows = order.into_iter().filter_map(|at| rows[at].take()).collect();
+            self.is_sure = self.rows.iter().all(|kept| kept.id().1 <= Origin::Game);
+        }
+        self.rows.extend(doubts);
+    }
+
+    /// The rows of the second as they are saved, in their order, and the ids of the pulls that are new.
+    pub fn numbered(self, owner: Owner<'_>, second: (&str, &str)) -> (Vec<Stored>, Vec<String>) {
+        let rows = self.rows.into_iter();
+        let rows = rows.map(|kept| (kept.placed, kept.is_new)).collect();
+        let (mut after, mut added) = (Vec::new(), Vec::new());
+        for (mut row, is_new) in stored::numbered(owner, second, rows, self.is_sure) {
+            row.is_proven = self.are_proven;
+            if is_new && !row.maybe_twice {
+                added.push(row.id.clone());
+            }
+            after.push(row);
+        }
+        (after, added)
+    }
 }
 
 /// A second of one pool: its time, and the wish type all records of the pool share.
@@ -84,29 +256,6 @@ pub fn by_second(
             .push(Placed { row, origin });
     }
     seconds
-}
-
-/// Two tools can have rounded the id of one pull in two ways, and only one of the two may be in line with the others of
-/// its second.
-fn take_the_ids_that_fit(rows: &mut [(Placed, bool)], other_ids: Vec<Option<String>>) {
-    let number = |id: &str| id.parse::<i64>().unwrap_or(0);
-    let mut last = 0;
-    for (at, other) in other_ids.into_iter().enumerate() {
-        let mut behind = rows[at + 1..].iter().map(|(placed, _)| placed);
-        let next = behind.find(|placed| placed.origin <= Origin::Game);
-        let next = next.map_or(i64::MAX, |placed| number(&placed.row.id));
-        let fits = |id: &str| last < number(id) && number(id) < next;
-        let placed = &mut rows[at].0;
-        if let Some(other) = other
-            && !fits(&placed.row.id)
-            && fits(&other)
-        {
-            placed.row.id = other;
-        }
-        if placed.origin.is_the_games() && fits(&placed.row.id) {
-            last = number(&placed.row.id);
-        }
-    }
 }
 
 fn count_of(rows: &[Placed], item: &Item) -> usize {
@@ -267,31 +416,30 @@ impl Meeting<'_> {
         self.names.get(self.owner.game, &item.item_id).is_some()
     }
 
-    fn side<'b>(&self, rows: &'b [Placed], is_sure: bool) -> Side<'b> {
-        self.side_of(rows.iter(), is_sure)
-    }
-
-    fn side_of<'b>(&self, rows: impl Iterator<Item = &'b Placed>, is_sure: bool) -> Side<'b> {
-        let row = |placed: &'b Placed| second::Row {
+    fn row<'b>(&self, placed: &'b Placed, origin: Origin) -> second::Row<'b> {
+        second::Row {
             id: &placed.row.id,
-            origin: placed.origin,
+            origin,
             item: &placed.row.item,
             is_known: self.is_known(&placed.row.item),
-        };
+        }
+    }
+
+    fn side<'b>(&self, rows: &'b [Placed], is_sure: bool) -> Side<'b> {
+        let rows = rows.iter().map(|placed| self.row(placed, placed.origin));
         Side {
-            rows: rows.map(row).collect(),
+            rows: rows.collect(),
             is_sure,
         }
     }
 
-    /// `is_taken` says whether a pull of another second has an id.
+    /// `taken` has the ids of all pulls of other seconds, and after it those of this one too.
     pub fn meet(
         &self,
-        second: (&str, &str),
         mut saved: Vec<Placed>,
         mut new: Rows,
         from: From,
-        is_taken: impl Fn(&str) -> bool,
+        taken: &mut HashSet<String>,
     ) -> Met {
         let mut doubts = Doubts::of(&mut saved, &mut new);
         let (order, saved_is_sure) = stored::order_of(&saved);
@@ -424,7 +572,7 @@ impl Meeting<'_> {
             && !(new.is_sure || saved_is_sure)
             && has_every_pull
             && !is_the_same_list();
-        let (order, mut is_sure) = if is_a_better_guess {
+        let (order, is_sure) = if is_a_better_guess {
             let entry = |y: &usize| saved_of[*y].map_or(Entry::New(*y), Entry::Saved);
             (takes_part.iter().map(entry).collect(), false)
         } else if is_the_beginning {
@@ -484,74 +632,60 @@ impl Meeting<'_> {
             let row_of: Vec<Option<usize>> = order.iter().map(row_of).collect();
             second::list_has_all_it_can_be(takes_part.len(), &row_of, can_be)
         };
-        // A rounded id that a pull has already stays with that one, or it would go from one to another with every file.
-        let has_another_it = |y: usize| {
-            let is_it = |(x, other): (usize, &Placed)| {
-                stays[x] && other.row.id == new.list[y].row.id && saved_of[y] != Some(x)
-            };
-            saved.iter().enumerate().any(is_it)
-        };
-        let has_its_id = |y: usize| {
+        let is_certain = |y: usize| {
             let row = takes_part.iter().position(|other| *other == y);
-            new.list[y].origin != Origin::Unclear
-                || (row.is_none_or(|row| is_certain[row]) && !has_another_it(y))
+            row.is_none_or(|row| is_certain[row])
         };
-        let mut rows = Vec::with_capacity(order.len());
         // Marked rows that are one of the new pulls.
         let mut pairs: Vec<(Placed, usize)> = Vec::new();
-        // For each row the rounded id that it does not have, when the two sources have rounded it in two ways.
-        let mut other_ids = Vec::with_capacity(order.len());
         for entry in order {
-            let mut other = None;
-            let mut placed = match entry {
+            let mut kept = match entry {
                 Entry::New(y) => {
                     let marked = doubts.take(&new.list[y]);
-                    let filled = marked
-                        .as_ref()
-                        .filter(|_| from == From::File)
-                        .and_then(|row| self.with_gaps_filled(row, &new.list[y]));
+                    let kept = if from == From::File {
+                        self.with_what_a_file_says(marked.as_ref(), &new.list[y], true)
+                    } else {
+                        None
+                    };
                     pairs.extend(marked.map(|row| (row, y)));
-                    filled.unwrap_or_else(|| new.list[y].clone())
+                    kept.unwrap_or_else(|| Kept::just(new.list[y].clone()))
                 }
                 Entry::Saved(x) => match saved_of.iter().position(|known| *known == Some(x)) {
-                    None => saved[x].clone(),
-                    Some(y) if !has_its_id(y) => {
-                        let mut row = new.list[y].clone();
-                        (row.row.id, row.origin) = (String::new(), Origin::None);
-                        let filled = self.with_gaps_filled(&saved[x], &row);
-                        filled.unwrap_or_else(|| saved[x].clone())
-                    }
+                    None => Kept::just(saved[x].clone()),
                     Some(y) if from == From::File => {
-                        let filled = self.with_gaps_filled(&saved[x], &new.list[y]);
-                        met.contradicting += usize::from(filled.is_none());
-                        let filled = filled.unwrap_or_else(|| saved[x].clone());
-                        let both = [&saved[x], &new.list[y]];
-                        if both.iter().all(|placed| placed.origin == Origin::Unclear) {
-                            other = both
-                                .into_iter()
-                                .map(|placed| &placed.row.id)
-                                .find(|id| **id != filled.row.id && !is_taken(id))
-                                .cloned();
-                        }
-                        filled
+                        let row = &new.list[y];
+                        let kept = self.with_what_a_file_says(Some(&saved[x]), row, is_certain(y));
+                        met.contradicting += usize::from(kept.is_none());
+                        kept.unwrap_or_else(|| Kept::just(saved[x].clone()))
                     }
-                    Some(y) => self.as_the_game_says(&saved[x].row, &new.list[y].row),
+                    Some(y) => Kept::just(self.as_the_game_says(&saved[x].row, &new.list[y].row)),
                 },
             };
-            if placed.origin != Origin::Record && is_taken(&placed.row.id) {
-                (placed.row.id, placed.origin) = (String::new(), Origin::None);
+            if kept.placed.origin != Origin::Record && taken.contains(&kept.placed.row.id) {
+                kept.let_go();
             }
-            other_ids.push(other);
-            let is_new = match entry {
+            kept.is_new = match entry {
                 Entry::New(_) => true,
                 Entry::Saved(x) => doubts.shown.contains(&saved[x].row.id),
             };
-            rows.push((placed, is_new));
+            met.rows.push(kept);
         }
-        take_the_ids_that_fit(&mut rows, other_ids);
-        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item.
-        let mut at_least =
-            second::at_least(&self.side_of(rows.iter().map(|(row, _)| row), false).rows);
+        met.is_sure = is_sure;
+        let ids = met.rows.iter().map(|kept| kept.placed.row.id.clone());
+        taken.extend(ids.filter(|id| !id.is_empty()));
+        met.put_in_order();
+        met.take_ids(self.owner, taken);
+        // Of a ten-pull that nobody has whole yet, the two sources can each have another pull of one item. An id of the game
+        // shows as much when a pull of another second has it still.
+        let of_the_second = met.rows.iter().map(|kept| {
+            let offered = kept.offered.as_ref().map(|offered| offered.origin);
+            let origin = kept.placed.origin;
+            self.row(
+                &kept.placed,
+                offered.map_or(origin, |offered| offered.min(origin)),
+            )
+        });
+        let mut at_least = second::at_least(&of_the_second.collect::<Vec<_>>());
         if new.is_one_list || new.is_sure {
             at_least = at_least.max(new.list.len() - again.len());
         }
@@ -566,7 +700,7 @@ impl Meeting<'_> {
                 if let Some(other) = Doubts::between(saved, &new.list[y]) {
                     doubts.add(other);
                     // What only one side has got its place by the pulls that both have.
-                    is_sure &= is_one_list;
+                    met.is_sure &= is_one_list;
                 }
             }
         }
@@ -575,7 +709,8 @@ impl Meeting<'_> {
         // One pull that is listed twice can be two of a ten-pull. A list with every pull of the second says that it is not.
         // That is saved with them, or a file that has one twice would mark it again, and two names that turn out to be one
         // item would. Five pulls listed twice look like ten.
-        let is_whole = match rows.len() {
+        let pulls = met.rows.len();
+        let is_whole = match pulls {
             1 => new.is_alone,
             TEN => {
                 new.is_one_list
@@ -588,9 +723,9 @@ impl Meeting<'_> {
         let are_flagged = |rows: &[Placed]| {
             [1, TEN].contains(&rows.len()) && rows.iter().all(|placed| placed.row.is_proven)
         };
-        let has_as_many = |list: &[Placed]| list.len() == rows.len() && are_flagged(list);
-        let are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
-        let is_settled = is_complete || is_ruled_out || are_proven;
+        let has_as_many = |list: &[Placed]| list.len() == pulls && are_flagged(list);
+        met.are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
+        let is_settled = is_complete || is_ruled_out || met.are_proven;
         let room = if is_settled {
             0
         } else {
@@ -600,21 +735,50 @@ impl Meeting<'_> {
         met.repeats += doubts.keep(room);
         met.doubts = doubts.new.len();
         met.refused += if is_ruled_out { listed } else { 0 };
-        rows.extend(doubts.saved.into_iter().map(|placed| (placed, false)));
-        rows.extend(doubts.new.into_iter().map(|placed| (placed, true)));
-        for (mut row, is_new) in stored::numbered(self.owner, second, rows, is_sure) {
-            row.is_proven = are_proven;
-            if is_new && !row.maybe_twice {
-                met.added.push(row.id.clone());
+        let saved = doubts.saved.into_iter().map(|placed| (placed, false));
+        for (placed, is_new) in saved.chain(doubts.new.into_iter().map(|placed| (placed, true))) {
+            let mut kept = Kept {
+                is_new,
+                ..Kept::just(placed)
+            };
+            // It may be no pull of its own, so another one with this id keeps it.
+            let id = &kept.placed.row.id;
+            if !id.is_empty() && !taken.insert(id.clone()) {
+                kept.let_go();
             }
-            met.after.push(row);
+            met.rows.push(kept);
         }
         met
     }
 
+    /// The pull that a file has as `new`: with what is saved of it, and what the file adds. `None` when the file has another
+    /// item under the id the game gave. It does not get the id yet; that is offered, unless the file cannot say whether it
+    /// is this one of several equal pulls. A rounded id would be that of another one then.
+    fn with_what_a_file_says(
+        &self,
+        saved: Option<&Placed>,
+        new: &Placed,
+        is_certain: bool,
+    ) -> Option<Kept> {
+        let offered = (new.origin.is_the_games() && (is_certain || new.origin <= Origin::Game))
+            .then(|| Offered {
+                id: new.row.id.clone(),
+                origin: new.origin,
+                source: new.row.source,
+            });
+        let mut kept = match saved {
+            Some(saved) => Kept::just(self.with_gaps_filled(saved, new)?),
+            None => Kept::just(new.clone()),
+        };
+        if saved.is_none() && offered.is_some() {
+            kept.let_go();
+        }
+        kept.offered = offered;
+        Some(kept)
+    }
+
     /// A saved pull with what a file adds to it: an item nobody could name, a rarity in place of one that was only
-    /// worked out, a banner id, a rerun channel, and an id in place of one that says less. `None` when the file has
-    /// another item under the id the game gave.
+    /// worked out, a banner id and a rerun channel. `None` when the file has another item under the id the game gave.
     fn with_gaps_filled(&self, saved: &Placed, new: &Placed) -> Option<Placed> {
         let game = self.owner.game;
         let (here, there) = (&saved.row.item, &new.row.item);
@@ -652,17 +816,6 @@ impl Meeting<'_> {
         }
         if saved.row.gacha_id.is_empty() {
             after.row.gacha_id.clone_from(&new.row.gacha_id);
-        }
-        let is_better = new.origin < saved.origin
-            || (new.origin == Origin::Unclear
-                && saved.origin == Origin::Unclear
-                && self.owner.is_nearer(&new.row.id, &saved.row.id));
-        if is_better && new.origin.is_the_games() {
-            after.row.id.clone_from(&new.row.id);
-            after.origin = new.origin;
-        }
-        if after.row.id == new.row.id {
-            after.row.source = saved.row.source.max(new.row.source);
         }
         Some(after)
     }
