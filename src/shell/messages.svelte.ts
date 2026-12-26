@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { backend } from '../lib/backend/client';
 import type { ApiError } from '../lib/backend/types.gen';
@@ -29,13 +30,44 @@ const CHANGED = 'Totals and pity may have changed.';
 
 const failing = (what: () => Promise<void>) => () => what().catch((e) => toasts.error(e));
 
+/** News that nobody asked for. It never pushes a page that is already there: it comes with a page. */
+const UNASKED: readonly Strip['id'][] = ['catalog', 'upgrade'];
+/** How long after a page came its news still counts as part of it. */
+const WITH_THE_PAGE_MS = 100;
+
 /** The messages of the whole app, the most urgent first. A page shows only its own, which belong to something on it. */
 class Messages {
   /** Which of them are being tried again. */
   #trying = new SvelteSet<Strip['id']>();
+  /** The news that stands already. */
+  #placed = new SvelteSet<Strip['id']>();
 
   /** A refresh that runs is not among them: it says so in the place of its button, and nothing is pushed down for it. */
   list = $derived([this.#figures(), this.#failed(), this.#catalog(), this.#refreshed(), this.#upgrade()].filter((s) => s !== null));
+
+  /** The news that waits for the next page. A dot in the rail says that there is some. */
+  held = $derived(this.list.filter((s) => UNASKED.includes(s.id) && !this.#placed.has(s.id)));
+  /** What stands above the page. */
+  shown = $derived(this.list.filter((s) => !this.held.includes(s)));
+
+  /** Places the news with each page that comes: the first one, and every change of page or game. Called by what shows it. */
+  arrive(): void {
+    let coming = $state(false);
+    $effect(() => {
+      void session.visit;
+      if (startup.phase !== 'ready') return;
+      coming = true;
+      const there = setTimeout(() => (coming = false), WITH_THE_PAGE_MS);
+      return () => clearTimeout(there);
+    });
+    $effect(() => {
+      const news = this.list.map((s) => s.id), now = coming;
+      untrack(() => {
+        for (const id of this.#placed) if (!news.includes(id)) this.#placed.delete(id); // gone, and news again if it comes back
+        if (now) for (const id of news) this.#placed.add(id);
+      });
+    });
+  }
 
   /** What the page shows is not there, or is not true any more. Only the pages of a game show it. */
   #figures(): Strip | null {

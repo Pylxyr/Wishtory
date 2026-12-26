@@ -37,6 +37,27 @@ describe('the strips above the page', () => {
     expect(ids()).toEqual(['figures', 'failed', 'catalog', 'upgrade']);
   });
 
+  it('do not push the page with news nobody asked for: it comes with the next change of page or game', async () => {
+    const stop = $effect.root(() => messages.arrive());
+    const shown = () => { flushSync(); return messages.shown.map((s) => s.id); };
+    const after = () => new Promise((done) => setTimeout(done, 150)); // the page that came is there
+    await after();
+    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    refresh.state = { phase: 'failed', game: 'genshin', error: broken };
+    expect([shown(), messages.held.map((s) => s.id)], 'what was asked for comes at once').toEqual([['failed'], ['upgrade']]);
+    await session.openPage('history');
+    expect([shown(), messages.held]).toEqual([['failed', 'upgrade'], []]);
+    await after();
+    expect(shown(), 'once it stands it stays').toEqual(['failed', 'upgrade']);
+    startup.upgrade = null;
+    shown();
+    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    expect(shown(), 'news that comes back is news').toEqual(['failed']);
+    await session.openGame('zenless');
+    expect(shown()).toEqual(['failed', 'upgrade']);
+    stop();
+  });
+
   it('speak of figures and banners only on the pages that show them', async () => {
     vi.spyOn(library, 'error', 'get').mockReturnValue(broken);
     const trouble = vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });

@@ -51,7 +51,7 @@ check('every page can be reached and shows itself', {}, async (page) => {
 /**
  * Collects every layout shift, also those the browser forgives as the answer to a click: what moved, from where to where.
  * Left out is what is another game's or account's and only stands where its own words need it: the account's name, which keeps
- * its right edge, the game's name, which keeps its baseline, and the mark under a tab, which every game draws its own way.
+ * its left edge, the game's name, which keeps its baseline, and the mark under a tab, which every game draws its own way.
  *
  * The Overview's stage is measured and set in the frame that builds it, which the browser counts as a shift although nothing
  * of it was painted before. So the stage is looked at after every frame instead: `__painted` holds each way it was seen.
@@ -72,6 +72,7 @@ const noteShifts = () => {
   new PerformanceObserver((list) => {
     for (const { sources } of list.getEntries()) for (const { node, previousRect: a, currentRect: b } of sources) {
       const e = node?.nodeType === 3 ? node.parentElement : node;
+      if (e?.matches('.place')) continue; // a box that only holds: its button and its words are looked at themselves
       const own = e?.closest('.stages, .strip') ? 'stage' : e?.closest('.reading') ? 'reading' : e?.closest('.account, h1') ? 'words' : !node && a.height <= 16 ? 'mark' : '';
       window.__shifts.push({ own, moved: `${name(node)} ${Math.round(a.x)},${Math.round(a.y)} to ${Math.round(b.x)},${Math.round(b.y)}` });
     }
@@ -93,9 +94,9 @@ for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`not
   await page.locator('#page h2').first().waitFor();
   assert.deepEqual(await shifted(page, OF_ANOTHER_GAME), [], 'at the start');
   assert.equal(await repainted(page), 1, 'the stage at the start');
-  // What does not change from game to game stands exactly where it stood: the tabs, the button and the account's edge.
+  // What does not change from game to game stands exactly where it stood: the rail, the tabs, the button and where the account begins.
   const places = () => page.evaluate(() => [...document.querySelectorAll('header [role=tab], header .primary, .rail button')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })
-    .concat(Math.round(document.querySelector('header .account').getBoundingClientRect().right)));
+    .concat(Math.round(document.querySelector('header .account').getBoundingClientRect().left)));
   const before = await places();
   for (const [key, name] of [['Control+2', 'Honkai: Star Rail'], ['Control+3', 'Zenless Zone Zero'], ['Control+1', 'Genshin Impact']]) {
     await page.keyboard.press(key);
@@ -311,6 +312,19 @@ check('title, tabs, account and button of the bar stand on one line in every gam
   const { button, ...rest } = before, during = await feet();
   assert.deepEqual({ ...during, button: undefined }, { ...rest, button: undefined }, 'nothing moves when a refresh begins');
   assert.ok(Math.abs(during.button - button) <= 1, `the button stays on the line: ${during.button} and ${button}`);
+});
+
+check('news nobody asked for does not push the page: the rail says it until the next change of page', {}, async (page) => {
+  await page.locator('#page h2').first().waitFor();
+  await page.waitForTimeout(300);
+  const top = await pageTop(page), last = page.locator('.rail .tile:not(.game)');
+  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' }; });
+  await becomes(async () => (await last.getAttribute('aria-label')).includes('doubled pulls'), true);
+  assert.equal(await last.locator('.dot').count(), 1);
+  assert.deepEqual([await pageTop(page), await message(page, 'doubled pulls').count()], [top, 0]);
+  await page.keyboard.press('Control+f');
+  await message(page, 'doubled pulls').waitFor();
+  assert.doesNotMatch(await last.getAttribute('aria-label'), /doubled pulls/);
 });
 
 check('a row of tabs stays clear of the mark of the row above it', { query: '?gallery', width: 640, height: 720 }, async (page) => {
@@ -1358,7 +1372,7 @@ check('the button for the other messages says open only while they are', trouble
     refresh.dismiss(); startup.upgrade = null;
   });
   await becomes(() => more.count(), 0);
-  await page.evaluate(async () => { (await import('/src/lib/state/index.ts')).startup.upgrade = { pulls_saved_twice: 3, safety_copy_id: 'x' }; });
+  await page.keyboard.press('Control+r'); // another one comes, one that somebody asked for
   await becomes(() => more.getAttribute('aria-expanded'), 'false');
 });
 

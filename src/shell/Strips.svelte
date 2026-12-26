@@ -5,8 +5,9 @@
   import { Button, IconButton, Notice } from '../lib/ui';
   import { messages, type Strip } from './messages.svelte';
 
-  const first = $derived(messages.list.at(0));
-  const others = $derived(messages.list.slice(1));
+  messages.arrive();
+  const first = $derived(messages.shown.at(0));
+  const others = $derived(messages.shown.slice(1));
   const id = 'more-messages';
   let now: HTMLElement;
   let open = $state(false);

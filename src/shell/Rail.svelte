@@ -4,10 +4,12 @@
   import { palette } from '../lib/domain/themes';
   import { session, theme } from '../lib/state';
   import { Icon, tip } from '../lib/ui';
+  import { messages } from './messages.svelte';
   import { appNotes } from './notes.svelte';
 
   const inGame = $derived(isGamePage(session.page));
-  const notes = $derived(Object.values(appNotes()).filter((n) => n !== null));
+  /** What the app's own pages have to tell, and the news that waits for the next page. */
+  const notes = $derived([...Object.values(appNotes()).filter((n) => n !== null), ...messages.held.map((s) => s.title)]);
   const settings = $derived(['Open settings', ...notes].join('. '));
 </script>
 
