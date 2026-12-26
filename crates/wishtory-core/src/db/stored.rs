@@ -68,6 +68,10 @@ pub struct Stored {
     /// Whether one list has shown every pull of its second, this one among them: ten, or one with others around it. Then no
     /// row there is another one once more, and whatever else a source has of these items is not a pull more.
     pub is_proven: bool,
+    /// For a pull from one of our own files: whether the game had named its channel in the history the file is from. Other
+    /// tools write a pull of a Zenless rerun channel under the number of the ordinary one. It proves nothing else about the
+    /// pull, because a file can be edited.
+    pub channel_is_known: bool,
     pub item_row: i64,
     pub item: Item,
 }
@@ -90,6 +94,7 @@ impl Stored {
             && self.source == other.source
             && self.maybe_twice == other.maybe_twice
             && self.is_proven == other.is_proven
+            && self.channel_is_known == other.channel_is_known
             && self.item_row == other.item_row
     }
 
@@ -116,7 +121,7 @@ pub struct Placed {
 
 const STORED: &str =
     "SELECT p.id, p.time, p.seq, p.wish_type, p.gacha_id, p.source, p.count, p.maybe_twice,
-        p.is_proven, p.item, i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
+        p.is_proven, p.channel_is_known, p.item, i.item_id, i.name, i.kind, i.rank, i.rank_from, i.lang
      FROM pulls p JOIN items i ON i.id = p.item";
 
 fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
@@ -130,8 +135,9 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
         count: row.get(6)?,
         maybe_twice: row.get(7)?,
         is_proven: row.get(8)?,
-        item_row: row.get(9)?,
-        item: items::read(row, 10)?,
+        channel_is_known: row.get(9)?,
+        item_row: row.get(10)?,
+        item: items::read(row, 11)?,
     })
 }
 
@@ -173,8 +179,9 @@ pub fn delete(tx: &Transaction<'_>, account: i64, id: &str) -> Result<(), AppErr
 
 pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), AppError> {
     tx.prepare_cached(
-        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice, is_proven)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO pulls (account_id, time, seq, id, wish_type, gacha_id, item, source, count, maybe_twice, is_proven,
+            channel_is_known)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute(params![
         account,
@@ -187,7 +194,8 @@ pub fn insert(tx: &Transaction<'_>, account: i64, row: &Stored) -> Result<(), Ap
         row.source as u8,
         row.count,
         row.maybe_twice,
-        row.is_proven
+        row.is_proven,
+        row.channel_is_known
     ])?;
     Ok(())
 }

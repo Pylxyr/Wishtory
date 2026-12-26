@@ -802,12 +802,13 @@ impl Analysis {
             let Some(Counted { empty, steps, .. }) = of_it else {
                 continue;
             };
-            let (item, source) = (&items[pull.item], pull.source);
+            let item = &items[pull.item];
             let lost = || {
                 // A weapon on a character banner is a mistake in the data and proves nothing.
                 let fits = (item.kind == Kind::Weapon) == empty.pool.gives_weapons();
-                let is_open =
-                    |pull: &Moment<'_>| !source.is_official() && judge.can_be_of_a_rerun(*pull);
+                let is_open = |moment: &Moment<'_>| {
+                    !pull.channel_is_known && judge.can_be_of_a_rerun(*moment)
+                };
                 let moment = moment(at).filter(|_| fits && empty.has_featured());
                 let moment = moment.filter(|pull| !is_open(pull))?;
                 judge.lost(moment, &item.name, placed[at])

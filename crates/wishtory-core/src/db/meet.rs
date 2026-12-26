@@ -820,6 +820,9 @@ impl Meeting<'_> {
         {
             after.row.wish_type.clone_from(&new.row.wish_type);
         }
+        if after.row.wish_type == new.row.wish_type {
+            after.row.channel_is_known |= new.row.channel_is_known;
+        }
         if saved.row.gacha_id.is_empty() {
             after.row.gacha_id.clone_from(&new.row.gacha_id);
         }

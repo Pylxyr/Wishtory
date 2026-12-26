@@ -391,6 +391,11 @@ pub struct Pull {
     pub count: u32,
 }
 
+/// Whether a wish type is one of the two ordinary Zenless channels whose number the files use for a rerun channel too.
+pub fn has_a_rerun_channel(game: Game, gacha_type: &str) -> bool {
+    game.pool(gacha_type).and_then(Pool::rerun).is_some() && game == Game::Nap
+}
+
 /// Zenless' selectable rerun channels (Exclusive Rescreening 102, W-Engine Reverberation 103).
 /// Their records are stored under these numbers even though the history API reports them as the
 /// ordinary Exclusive / W-Engine channel (2 / 3).

@@ -16,7 +16,9 @@ use crate::{
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
-    models::{Game, Pool, Pull, is_rerun_gacha_type, is_uid, shared_wish_type},
+    models::{
+        Game, Pool, Pull, has_a_rerun_channel, is_rerun_gacha_type, is_uid, shared_wish_type,
+    },
     pull_id::{self, Form, OF_MANY_TOOLS, Origin, Owner},
     rules,
 };
@@ -387,6 +389,7 @@ impl FileReader<'_> {
         let whole_ids = places(|row| row.note.id_is_whole);
         let maybe_twice = places(|row| row.note.maybe_twice);
         let proven = places(|row| row.note.is_proven);
+        let known_channels = places(|row| row.note.channel_is_known);
         self.file.keep(FileAccount {
             account: AccountPulls {
                 game,
@@ -400,6 +403,7 @@ impl FileReader<'_> {
             whole_ids,
             maybe_twice,
             proven,
+            known_channels,
             coverage: coverage.unwrap_or_default(),
             answers: if self.ours {
                 coverage::read_answers(meta, &reader)
@@ -459,6 +463,7 @@ impl Rows {
                     id_is_whole: row.has_its_id,
                     maybe_twice: row.maybe_twice,
                     is_proven: false,
+                    channel_is_known: false,
                 },
             })
             .collect();
@@ -618,7 +623,7 @@ impl RowReader<'_> {
     fn read(&self, row: &Value) -> Result<Row, Unusable> {
         let written = text_of(row, "time");
         let time = self.time_of_a_pull(&written)?;
-        let wish_type = self.wish_type(row);
+        let (wish_type, channel_is_known) = self.wish_type(row);
         if wish_type.is_empty() {
             return Err(Unusable::NoTimeOrType); // without a wish type no counter can count it
         }
@@ -684,11 +689,13 @@ impl RowReader<'_> {
                 id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
                 maybe_twice: self.is_ours && text_of(row, "wishtory_pull") == MAYBE_TWICE,
                 is_proven: self.is_ours && text_of(row, "wishtory_pull") == IS_PROVEN,
+                channel_is_known,
             },
         })
     }
 
-    fn wish_type(&self, row: &Value) -> String {
+    /// Also whether the game has named it, where a file can only say that for one of ours.
+    fn wish_type(&self, row: &Value) -> (String, bool) {
         let stated = text_of(row, "gacha_type");
         let stated = if stated.is_empty() {
             text_of(row, "uigf_gacha_type")
@@ -696,16 +703,17 @@ impl RowReader<'_> {
             stated
         };
         // UIGF lists only the ordinary Zenless channels, so Wishtory's own export reports a Rescreening or
-        // Reverberation pull as 2 or 3 and keeps the real channel in a field of its own. It is only believed when it
-        // agrees with the type next to it.
+        // Reverberation pull as 2 or 3 and keeps the real channel in a field of its own. The field also names the ordinary
+        // channel where the game has. It is only believed when it agrees with the type next to it.
         let own = text_of(row, "wishtory_gacha_type");
         let game = self.game.as_str();
         if is_rerun_gacha_type(game, &own)
             && shared_wish_type(game, &own) == shared_wish_type(game, &stated)
         {
-            own
+            (own, false)
         } else {
-            stated
+            let is_named = own == stated && has_a_rerun_channel(self.game, &own);
+            (stated, self.is_ours && is_named)
         }
     }
 }

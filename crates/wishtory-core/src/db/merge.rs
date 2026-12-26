@@ -296,6 +296,7 @@ impl Merge<'_> {
                 count: pull.count,
                 maybe_twice: false,
                 is_proven: false,
+                channel_is_known: false, // its source says so
                 item_row: 0,
                 item: self.names.describe(game, pull, RankFrom::Game),
             },

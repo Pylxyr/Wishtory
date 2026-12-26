@@ -33,7 +33,7 @@ use crate::{
     clock,
     error::AppError,
     identity::{Item, Names, RankFrom},
-    models::{Account, Game, Kind, Pull, shared_wish_type},
+    models::{Account, Game, Kind, Pull, has_a_rerun_channel, shared_wish_type},
     nickname::clean_nickname,
     pull_id::{self, Form, Origin, Owner},
 };
@@ -82,6 +82,8 @@ pub struct FileAccount {
     pub maybe_twice: HashSet<usize>,
     /// The places of the pulls that a list with every pull of their second has; see [`stored::Stored::is_proven`].
     pub proven: HashSet<usize>,
+    /// The places of the pulls whose channel the game had named; see [`stored::Stored::channel_is_known`].
+    pub known_channels: HashSet<usize>,
     /// What the file itself says about where no pull is missing; only Wishtory's own files do.
     pub coverage: Vec<Stretch>,
     /// What the person has said about the times between; only in Wishtory's own files too.
@@ -102,6 +104,7 @@ impl FileAccount {
             whole_ids: HashSet::new(),
             maybe_twice: HashSet::new(),
             proven: HashSet::new(),
+            known_channels: HashSet::new(),
             coverage: Vec::new(),
             answers: Vec::new(),
             shows_the_servers_clock: false,
@@ -168,6 +171,9 @@ pub struct Note {
     pub maybe_twice: bool,
     /// A list with every pull of its second has it; see [`stored::Stored::is_proven`].
     pub is_proven: bool,
+    /// The game has named its channel, and that one shares its number in the files with a rerun channel; see
+    /// [`stored::Stored::channel_is_known`].
+    pub channel_is_known: bool,
 }
 
 /// Which state of an account something was worked out from. It changes with every write to the account.
@@ -189,6 +195,8 @@ pub struct SavedPull {
     /// Position in [`SavedAccount::items`].
     pub item: usize,
     pub source: Source,
+    /// The game itself has said that it is of this channel, and not of the rerun channel beside it.
+    pub channel_is_known: bool,
     /// The ids of its second show in which order the pulls of it were made.
     pub is_in_place: bool,
     /// It may be another pull of the same item in its second once more; see [`stored::Stored::maybe_twice`].
@@ -282,6 +290,7 @@ impl SavedAccount {
                     gacha_id: pull.gacha_id.clone(),
                     item: at,
                     source: Source::CompleteList,
+                    channel_is_known: true,
                     is_in_place: true,
                     maybe_twice: false,
                 }
@@ -805,7 +814,7 @@ impl Db {
         let mut pulls = Vec::new();
         {
             let mut query = tx.prepare_cached(
-                "SELECT id, time, wish_type, gacha_id, item, source, maybe_twice FROM pulls
+                "SELECT id, time, wish_type, gacha_id, item, source, maybe_twice, channel_is_known FROM pulls
                  WHERE account_id = ?1 ORDER BY time, seq, id",
             )?;
             let mut rows = query.query([account])?;
@@ -813,13 +822,15 @@ impl Db {
                 let Some(item) = places.get(&row.get(4)?) else {
                     continue; // cannot happen: the item is a foreign key
                 };
+                let source = Source::read(row.get(5)?);
                 pulls.push(SavedPull {
                     id: row.get(0)?,
                     time: row.get(1)?,
                     wish_type: row.get(2)?,
                     gacha_id: row.get(3)?,
                     item: *item,
-                    source: Source::read(row.get(5)?),
+                    source,
+                    channel_is_known: source.is_official() || row.get(7)?,
                     is_in_place: true,
                     maybe_twice: row.get(6)?,
                 });
@@ -962,18 +973,23 @@ impl Db {
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
         let conn = self.reader();
         let mut query = conn.prepare_cached(
-            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.is_proven
+            "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.is_proven, p.wish_type,
+                    p.source, p.channel_is_known
              FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
-             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice OR p.is_proven)",
+             WHERE a.game = ?1 AND a.uid = ?2 AND (i.rank_from = ?3 OR p.source >= ?4 OR p.maybe_twice OR p.is_proven
+                 OR p.channel_is_known)",
         )?;
         let (counters, whole) = (RankFrom::Counters as i64, Source::WholeId as i64);
         let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
             let id: String = r.get(0)?;
+            let wish_type: String = r.get(5)?;
+            let is_named = Source::read(r.get(6)?).is_official() || r.get(7)?;
             let note = Note {
                 rank_is_worked_out: r.get(1)?,
                 id_is_whole: r.get::<_, bool>(2)? && pull_id::looks_rounded(&id),
                 maybe_twice: r.get(3)?,
                 is_proven: r.get(4)?,
+                channel_is_known: is_named && has_a_rerun_channel(game, &wish_type),
             };
             Ok((id, note))
         })?;

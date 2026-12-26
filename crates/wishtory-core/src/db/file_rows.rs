@@ -670,6 +670,7 @@ impl<'a> Reader<'a> {
                 count: pull.count,
                 maybe_twice,
                 is_proven: self.from.proven.contains(&row.at),
+                channel_is_known: self.from.known_channels.contains(&row.at),
                 item_row: 0,
                 item: row.item.clone(),
             },

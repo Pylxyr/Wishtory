@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::{
-    analysis::{Analysis, GameData},
+    analysis::{Analysis, GameData, Outcome},
     db::{AccountPulls, Download, SavedAccount, Source, SyncMarks},
     models::Pool,
 };
@@ -86,22 +86,48 @@ fn of_zenless(app: &str, times: [&str; 2]) -> String {
     .to_string()
 }
 
+/// What the first agent on the Exclusive Channel was, and whether the next one is certain.
+fn shown(db: &Db) -> (Option<Outcome>, Option<bool>) {
+    let account = db.load(Game::Nap, "1300000009").unwrap().unwrap();
+    let data = GameData {
+        names: &db.names(),
+        banners: &BannerSet::bundled(),
+        rules: &crate::rules::RuleSet::bundled(),
+    };
+    let analysis = Analysis::new(account, data);
+    let run = analysis.run(Pool::Character).unwrap();
+    (run.fives[0].outcome, run.guaranteed)
+}
+
+/// The same pull of Yuzuha as the game lists it, on this channel.
+fn from_the_game(db: &Db, channel: &str) {
+    let pull = Pull {
+        id: "1787630400000000109".into(),
+        game: "nap".into(),
+        uid: "1300000009".into(),
+        gacha_type: channel.into(),
+        item_id: "1411".into(),
+        name: "Yuzuha".into(),
+        item_type: "Agents".into(),
+        rank_type: 5,
+        time: "2026-08-25 12:00:00".into(),
+        ..pull("", channel, 5)
+    };
+    let marks = SyncMarks::from([(pull.gacha_type.clone(), pull.id.clone())]);
+    let account = AccountPulls {
+        game: Game::Nap,
+        uid: pull.uid.clone(),
+        tz: 8,
+        pulls: vec![pull],
+    };
+    db.save_download(&Download::of(db, account, &marks))
+        .unwrap();
+}
+
 #[test]
 fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
     // On 25 August 2026 only the Rescreening channel featured Yuzuha. As an agent of the Exclusive Channel she would be
     // a lost one, and the next one would be certain.
-    let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
-    let shown = |db: &Db| {
-        let account = db.load(Game::Nap, "1300000009").unwrap().unwrap();
-        let data = GameData {
-            names: &names,
-            banners: &BannerSet::bundled(),
-            rules: &crate::rules::RuleSet::bundled(),
-        };
-        let analysis = Analysis::new(account, data);
-        let run = analysis.run(Pool::Character).unwrap();
-        (run.fives[0].outcome, run.guaranteed)
-    };
     let db = temp_db("rerun-decides-nothing");
     let file = of_zenless("other", ["2026-08-25 12:00:00", "2026-08-25 13:00:00"]);
     import(&db, &file).unwrap();
@@ -119,12 +145,12 @@ fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
 #[test]
 fn only_the_games_own_list_tells_a_channel_from_its_rerun() {
     // Yuzuha and the engine Metanukimorphosis were on the two rerun channels that day.
-    let guaranteed = |channel: &str, pool: Pool, item: &str, source: Source| {
+    let guaranteed = |channel: &str, pool: Pool, item: &str, is_known: bool| {
         let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
         let mut pull = crate::analysis::tests::pull(Game::Nap, channel, 0, 5, item);
         pull.time = "2026-08-25 12:00:00".into();
         let mut account = SavedAccount::of(&names, Game::Nap, 8, &[pull]);
-        account.pulls[0].source = source;
+        account.pulls[0].channel_is_known = is_known;
         let data = GameData {
             names: &names,
             banners: &BannerSet::bundled(),
@@ -136,8 +162,8 @@ fn only_the_games_own_list_tells_a_channel_from_its_rerun() {
         ("2", Pool::Character, "1411", Some(true)),
         ("3", Pool::Weapon, "14141", Some(false)),
     ] {
-        assert_eq!(guaranteed(channel, pool, item, Source::Game), known);
-        assert_eq!(guaranteed(channel, pool, item, Source::WholeId), None);
+        assert_eq!(guaranteed(channel, pool, item, true), known);
+        assert_eq!(guaranteed(channel, pool, item, false), None);
     }
 }
 
@@ -160,38 +186,58 @@ fn pulls_that_may_be_of_a_rerun_channel_are_said() {
     let again = import(&db, &of_zenless("other", [then, "2026-08-25 13:30:00"])).unwrap();
     assert_eq!((again.added, about(&again)), (1, Vec::new()));
     // The game says which channel it was, and the file is about the same pull.
-    let pull = Pull {
-        id: "1787630400000000109".into(),
-        game: "nap".into(),
-        uid: "1300000009".into(),
-        gacha_type: "102".into(),
-        item_id: "1411".into(),
-        name: "Yuzuha".into(),
-        item_type: "Agents".into(),
-        rank_type: 5,
-        time: then.into(),
-        ..pull("", "102", 5)
-    };
-    let download = |db: &Db, pull: Pull| {
-        let account = AccountPulls {
-            game: Game::Nap,
-            uid: pull.uid.clone(),
-            tz: 8,
-            pulls: vec![pull.clone()],
-        };
-        let marks = SyncMarks::from([(pull.gacha_type, pull.id)]);
-        db.save_download(&Download::of(db, account, &marks))
-            .unwrap();
-    };
-    download(&db, pull.clone());
+    from_the_game(&db, "102");
     let summary = import(&db, &of_zenless("other", [then, "2026-08-25 14:00:00"])).unwrap();
     assert_eq!((summary.added, about(&summary)), (1, Vec::new()));
     // A pull that the game has put on the ordinary channel, in our own file.
-    let mut ordinary = pull;
-    ordinary.gacha_type = "2".into();
     let db = temp_db("rerun-ours");
-    download(&db, ordinary);
+    from_the_game(&db, "2");
     let (ours, _) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
     let summary = import(&temp_db("rerun-ours-there"), &ours).unwrap();
     assert_eq!((summary.added, about(&summary)), (1, Vec::new()));
+}
+
+#[test]
+fn a_channel_the_game_has_named_stays_named_on_another_pc() {
+    let named = (Some(Outcome::Loss), Some(true));
+    let db = temp_db("channel-named");
+    from_the_game(&db, "2");
+    assert_eq!(shown(&db), named);
+    let ours = export_backup(&db, &crate::catalog::Catalog::bundled()).unwrap();
+    // It proves nothing else about the pull.
+    let there = temp_db("channel-there");
+    import(&there, &ours).unwrap();
+    assert_eq!(shown(&there), named);
+    let of_it = |db: &Db| db.load(Game::Nap, "1300000009").unwrap().unwrap().pulls[0].clone();
+    assert_eq!(of_it(&there).source, Source::File);
+    // Nothing takes it away: no file that cannot tell the channels apart, no safety copy, no second file.
+    let then = ["2026-08-25 12:00:00", "2026-08-25 13:00:00"];
+    import(&there, &of_zenless("other", then)).unwrap();
+    assert_eq!(shown(&there), named);
+    there.clear_all_history().unwrap();
+    let copy = there.list_safety_copies().remove(0);
+    there.restore_safety_copy(&copy.id).unwrap();
+    assert_eq!(shown(&there), named);
+    let (again, _) = export(&there, ExportFormat::Uigf4, None, None).unwrap();
+    let third = temp_db("channel-third");
+    import(&third, &again).unwrap();
+    assert_eq!(shown(&third), named);
+    // A pull that is already there from such a file learns it.
+    let other = temp_db("channel-other");
+    import(&other, &of_zenless("other", then)).unwrap();
+    assert_eq!(shown(&other), (None, None));
+    assert_eq!(import(&other, &ours).unwrap().added, 0);
+    assert_eq!(shown(&other), named);
+    // Only our own files are believed, and one from before this field is read as it was.
+    let field = "wishtory_gacha_type";
+    assert_eq!(ours.matches(field).count(), 1);
+    let not_said = [
+        ours.replace("\"Wishtory\"", "\"Another\""),
+        ours.replace(field, "x"),
+    ];
+    for (at, file) in not_said.iter().enumerate() {
+        let db = temp_db(&format!("channel-not-said-{at}"));
+        import(&db, file).unwrap();
+        assert_eq!(shown(&db), (None, None), "{at}");
+    }
 }

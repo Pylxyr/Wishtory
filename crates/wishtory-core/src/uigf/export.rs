@@ -193,7 +193,8 @@ fn row(game: Game, pull: &Pull, account_lang: &str, note: Note) -> Value {
         add("uigf_gacha_type", shared);
     } else {
         add("gacha_id", &pull.gacha_id);
-        if is_rerun_gacha_type(game.as_str(), &pull.gacha_type) {
+        // The channel as the game has it, where the number above can mean two.
+        if note.channel_is_known || is_rerun_gacha_type(game.as_str(), &pull.gacha_type) {
             add("wishtory_gacha_type", &pull.gacha_type);
         }
     }
