@@ -358,3 +358,35 @@ fn an_id_of_the_game_is_not_given_up_for_a_list_without_ids_that_was_read_before
         ["61338", "61349", "61356", "61359", "61374", "61380"]
     );
 }
+
+#[test]
+fn in_genshin_every_id_the_game_gave_stays_whatever_the_first_ten_end_with() {
+    // A refresh with a single ten-pull whose ids happen to end like the UID, 800000009. In this game that says nothing about
+    // the ids that two files have for a ten-pull before it, six pulls and four.
+    let names = ["Raven Bow", "Cool Steel", "Slingshot"];
+    let name = |at: i64| names[usize::try_from(at).unwrap() % names.len()];
+    let as_listed = |at: i64| {
+        let id = real(70_009 + 100 * at).to_string();
+        stamped(&id, name(at), "2024-01-05 03:09:05")
+    };
+    let folder = Folder::new("ten-like-the-uid");
+    let db = folder.open();
+    let ten: Vec<Pull> = (0..10).map(as_listed).collect();
+    let marks = SyncMarks::from([("301".to_owned(), ten[9].id.clone())]);
+    let [account] = super::file(UID, 8, ten);
+    db.save_download(&Download::of(&db, account, &marks))
+        .unwrap();
+    let before: Vec<Row> = (0..10)
+        .map(|at| ("04:05", 60_111 + 10 * at, name(at)))
+        .collect();
+    for part in [&before[..6], &before[6..]] {
+        uigf::tests::import(&db, &file(part, |end| real(end).to_string())).unwrap();
+    }
+    let whole: Vec<String> = before
+        .iter()
+        .map(|(_, end, _)| real(*end).to_string())
+        .collect();
+    assert_eq!(ids(&db, "hk4e", UID)[..10], whole);
+    let notes = db.notes_for(Game::Hk4e, UID).unwrap();
+    assert!(!notes.values().any(|note| note.maybe_twice));
+}

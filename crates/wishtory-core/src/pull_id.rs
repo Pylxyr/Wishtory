@@ -3,8 +3,8 @@
 //! made up, or none. A pull without an id that can be used gets one from Wishtory.
 //!
 //! What is known about the numbers of the games: every one of Star Rail and Zenless ends in the last two digits of the
-//! UID, and some of Genshin do. So nothing follows from another ending, unless the game itself has shown it for the
-//! account.
+//! UID, and some of Genshin do. So nothing follows from another ending in Genshin, and in the other two only once the game
+//! itself has shown it for the account.
 
 use crate::{
     clock,
@@ -244,7 +244,8 @@ pub struct Form<'a> {
     owner: Owner<'a>,
     /// The clocks a time can be on. The hour an id begins with has to be that of its pull on one of them.
     clocks: Vec<i32>,
-    /// Whether the game has shown that all ids of the account end like its UID.
+    /// Whether the game has shown that all ids of the account end like its UID. In Genshin only some do, and ten of them
+    /// are often one ten-pull, so they show nothing.
     all_end_like_the_uid: bool,
 }
 
@@ -273,7 +274,8 @@ impl<'a> Form<'a> {
                 self.clocks.push(self.owner.zone + hours);
             }
         }
-        self.all_end_like_the_uid = seen >= ENOUGH_TO_SEE && like_the_uid == seen;
+        self.all_end_like_the_uid =
+            self.owner.game != Game::Hk4e && seen >= ENOUGH_TO_SEE && like_the_uid == seen;
         self
     }
 
@@ -483,9 +485,17 @@ mod tests {
     fn records_show_how_the_ids_of_an_account_look() {
         let ids: Vec<String> = (0..10).map(|n| format!("17043948000000{n:03}09")).collect();
         let records = |count: usize| ids[..count].iter().map(|id| (id.as_str(), TIME));
-        let form = || Form::of(owner("800000009", 8));
+        let of_genshin = owner("800000009", 8);
+        let of_star_rail = Owner {
+            game: Game::Hkrpg,
+            ..of_genshin
+        };
+        let form = || Form::of(of_star_rail);
         let of = |form: &Form<'_>, id| form.origin(id, "301", TIME);
         let another = "1704394800000000123";
+        // Some ids of Genshin end so by chance, and the others are as good.
+        let seen = Form::of(of_genshin).as_seen_in(records(10));
+        assert_eq!(of(&seen, another), Origin::Game);
         assert_eq!(of(&form().as_seen_in(records(9)), another), Origin::Game);
         assert_eq!(of(&form().as_seen_in(records(10)), another), Origin::Tool);
         let with_another = records(10).chain([(another, TIME)]);
