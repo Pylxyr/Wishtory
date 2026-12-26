@@ -103,3 +103,45 @@ fn a_rounded_id_of_one_of_two_equal_pulls_goes_to_neither_however_often_it_is_re
     let after = read_each_twice("one-of-two", &[file(&first, without), file(&second, js)]);
     assert_eq!(after[1], ["60200", "", "", "", "", ""]);
 }
+
+#[test]
+fn ids_a_tool_made_up_to_look_like_the_games_add_no_pull_the_second_time() {
+    // Neither file rounds, and no pull has the same id in both: one of the two made them up. The second one has a pull
+    // more, whose id is then the only one that both the file and the saved pulls have.
+    let real_ones = [
+        ("04:05", 60_111, "Raven Bow"),
+        ("14:25", 70_111, "Cool Steel"),
+        ("24:25", 80_111, "Slingshot"),
+        ("34:25", 90_111, "Magic Guide"),
+    ];
+    let as_the_game = |end: i64| real(end).to_string();
+    let made_up = [
+        ("04:05", 61_333, "Raven Bow"),
+        ("14:25", 71_333, "Cool Steel"),
+        ("24:25", 81_333, "Slingshot"),
+        ("34:25", 91_333, "Magic Guide"),
+        ("44:25", 95_333, "Debate Club"),
+    ];
+    let files = [file(&real_ones, as_the_game), file(&made_up, as_the_game)];
+    let after = read_each_twice("made-up", &files);
+    assert_eq!(after[1].len(), 5);
+}
+
+#[test]
+fn an_id_that_was_filled_in_by_counting_back_is_not_taken_for_one_of_the_game_later() {
+    // UIGF asks a tool to count back from the next pull where an id is missing. The second file has the ids of the game.
+    let as_the_game = |end: i64| real(end).to_string();
+    let filled_in = [
+        ("04:05", 70_109, "Raven Bow"),
+        ("14:25", 70_110, "Cool Steel"),
+        ("24:25", 70_111, "Slingshot"),
+    ];
+    let real_ones = [
+        ("04:05", 50_333, "Raven Bow"),
+        ("14:25", 60_777, "Cool Steel"),
+        ("24:25", 70_111, "Slingshot"),
+    ];
+    let files = [file(&filled_in, as_the_game), file(&real_ones, as_the_game)];
+    let after = read_each_twice("filled-in", &files);
+    assert_eq!(after, [["", "", "70111"], ["50333", "60777", "70111"]]);
+}

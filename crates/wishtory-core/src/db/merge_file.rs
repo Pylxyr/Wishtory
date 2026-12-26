@@ -75,6 +75,18 @@ pub fn save_file(
         }
     }
     merge.take_to_their_seconds(&mut seconds);
+    // A made-up id that looks like one of the game would be taken for one as soon as it is saved. Then the same file once
+    // more, or the next one with the real ids, has another pull for it.
+    for placed in seconds.values_mut().flat_map(|rows| &mut rows.list) {
+        let row = &placed.row;
+        if placed.origin == Origin::Tool
+            && form
+                .origin(&row.id, &row.wish_type, &row.time)
+                .is_the_games()
+        {
+            (placed.row.id, placed.origin) = (String::new(), Origin::None);
+        }
+    }
     let changed = merge.save(seconds)?;
     let done = merge.done;
     if coverage::add_file(tx, account, from)? || changed {
