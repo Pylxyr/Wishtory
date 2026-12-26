@@ -182,6 +182,38 @@ fn a_star_rail_version_opens_everywhere_at_the_same_moment() {
     }
 }
 
+#[test]
+fn a_banner_is_over_in_america_when_the_next_version_opens_there() {
+    // Phase II of 4.5 ends at 03:59:59 on 28 September of every server's own clock. Version 4.6 opens at 11:00 of that
+    // day in Asia, which is 22:00 the evening before in America and 04:00 in Europe.
+    let set = BannerSet::bundled();
+    let end = |zone: i32, id: &str| {
+        let list = crate::contract::BannerList::new(&set, Game::Hkrpg, zone).banners;
+        let found = list.into_iter().find(|b| b.id == id).unwrap();
+        found.end
+    };
+    let old = "hkrpg-character-version-4-5-phase-ii";
+    for (zone, expected) in [
+        (8, "2026-09-27T19:59:59Z"),
+        (1, "2026-09-28T02:59:59Z"),
+        (-5, "2026-09-28T02:59:59Z"),
+    ] {
+        assert_eq!(end(zone, old).as_deref(), Some(expected), "{zone}");
+    }
+    let index = BannerIndex::new(&set.banners, Game::Hkrpg, -5);
+    let ids = |time: &str| -> Vec<&str> {
+        let live = index.live(Pool::Character, clock::parse(time));
+        live.iter().map(|b| b.id.as_str()).collect()
+    };
+    assert_eq!(ids("2026-09-27 21:59:59"), [old]);
+    assert!(!ids("2026-09-27 22:00:00").contains(&old));
+    assert_eq!(ids("2026-09-27 22:00:00").len(), 2);
+    // The collaborations go on through every version.
+    assert_eq!(end(-5, "hkrpg-collab-version-4-4"), None);
+    let collabs = index.live(Pool::Collab, clock::parse("2026-10-10 12:00:00"));
+    assert_eq!(collabs.len(), 2);
+}
+
 /// Zenless 3.4 runs three Exclusive Channels at once from 2027-01-01 (Sunbringer and Robin until
 /// 01-12, Alice until 01-12, Kafka until 01-21), the same for the W-Engine channels. The real list
 /// must tell them apart by featured 5-star, and leave the rest alone while they overlap.

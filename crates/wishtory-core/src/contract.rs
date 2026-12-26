@@ -111,8 +111,7 @@ pub struct BannerList {
 
 impl BannerEntry {
     /// `None` for a game or pool a newer list has and this version does not know.
-    fn new(b: &catalog::BannerEntry, timezone: i32) -> Option<Self> {
-        let (start, end) = banners::open_from_to(b, timezone)?;
+    fn new(b: &catalog::BannerEntry, (start, end): (i64, Option<i64>)) -> Option<Self> {
         let moment = |at: i64| clock::format(at).replace(' ', "T") + "Z";
         Some(Self {
             id: b.id.clone(),
@@ -131,12 +130,13 @@ impl BannerEntry {
 impl BannerList {
     /// The banners of one game as a server in `timezone` (hours from UTC) runs them.
     pub fn new(set: &catalog::BannerSet, game: Game, timezone: i32) -> Self {
-        let of_game = set.banners.iter().filter(|b| b.game == game.as_str());
+        let of_game = banners::windows_of(&set.banners, game, timezone);
         Self {
             banners_version: set.banners_version,
             generated_at: set.generated_at.clone(),
             banners: of_game
-                .filter_map(|b| BannerEntry::new(b, timezone))
+                .into_iter()
+                .filter_map(|(b, window)| BannerEntry::new(b, window.in_utc(timezone)))
                 .collect(),
         }
     }

@@ -2,8 +2,9 @@
 //!
 //! Banner times are written on the clock of the server a person plays on, like the times of their pulls, with two
 //! exceptions. A Star Rail version opens everywhere at the same instant, and the list gives that instant in UTC+8. On
-//! an American server it is still the evening before, so those times are moved to the account's own clock first. And
-//! the banners a game started with are listed from the evening of its first day, but were open as soon as it was.
+//! an American server it is still the evening before, so those times are moved to the account's own clock first, and
+//! what the version replaces ends there with it. And the banners a game started with are listed from the evening of its
+//! first day, but were open as soon as it was.
 
 use crate::{
     catalog::{BannerEntry, BannerSet},
@@ -26,12 +27,19 @@ const HOUR: i64 = 3_600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     start: i64,
-    end: i64,
+    /// `None` when nobody has named one.
+    end: Option<i64>,
 }
 
 impl Window {
     pub fn holds(self, at: i64) -> bool {
-        self.start <= at && at <= self.end
+        self.start <= at && self.end.is_none_or(|end| at <= end)
+    }
+
+    /// The first and the last second in UTC, when this is a window on the clock of `zone`.
+    pub fn in_utc(self, zone: i32) -> (i64, Option<i64>) {
+        let utc = |at: i64| at - i64::from(zone) * HOUR;
+        (utc(self.start), self.end.map(utc))
     }
 }
 
@@ -49,35 +57,57 @@ fn first_day(game: &str) -> Option<&'static str> {
     }
 }
 
-/// When a banner is open, on the server's clock.
+/// Whether a banner opens with a version of Star Rail, which every server gets at the same moment.
+fn opens_with_a_version(entry: &BannerEntry) -> bool {
+    entry.game == "hkrpg" && entry.start.ends_with("11:00:00")
+}
+
+/// When the banners of a game are open, on the server's clock.
+pub fn windows_of(banners: &[BannerEntry], game: Game, zone: i32) -> Vec<(&BannerEntry, Window)> {
+    let of_game = banners.iter().filter(|b| b.game == game.as_str());
+    let mut windows: Vec<_> = of_game
+        .filter_map(|entry| Some((entry, window_of(entry, zone)?)))
+        .collect();
+    let versions: Vec<_> = windows
+        .iter()
+        .filter(|(entry, _)| opens_with_a_version(entry))
+        .map(|(entry, window)| (entry.start.as_str(), window.start))
+        .collect();
+    for (entry, window) in &mut windows {
+        // What ends before a version in the list does so on every server. In America the hour the list gives can be
+        // later than that.
+        let next = versions
+            .iter()
+            .filter(|(listed, _)| entry.end.as_str() < *listed);
+        for (_, opens) in next {
+            window.end = window.end.map(|end| end.min(opens - 1));
+        }
+    }
+    windows
+}
+
+/// When a banner is open by its own times, on the server's clock.
 fn window_of(entry: &BannerEntry, zone: i32) -> Option<Window> {
     let (start, end) = (clock::parse(&entry.start)?, clock::parse(&entry.end)?);
-    let global = |of_day: &str, text: &str| entry.game == "hkrpg" && text.ends_with(of_day);
     let opened_with_the_game =
         first_day(&entry.game).filter(|day| entry.start.get(..10) == Some(*day));
     Some(Window {
         start: if let Some(day) = opened_with_the_game {
             // Nobody pulled earlier that day, so its first minute is early enough.
             clock::parse(&format!("{day} 00:00:00"))? + from_utc8(zone)
-        } else if global("11:00:00", &entry.start) {
+        } else if opens_with_a_version(entry) {
             start + from_utc8(zone)
         } else {
             start
         },
-        end: if global("10:59:59", &entry.end) {
-            end + from_utc8(zone)
+        end: if entry.end.as_str() >= NO_END {
+            None
+        } else if entry.game == "hkrpg" && entry.end.ends_with("10:59:59") {
+            Some(end + from_utc8(zone))
         } else {
-            end
+            Some(end)
         },
     })
-}
-
-/// The first and the last second a banner is open on a server, in UTC. The last is `None` when nobody has named it.
-pub fn open_from_to(entry: &BannerEntry, zone: i32) -> Option<(i64, Option<i64>)> {
-    let window = window_of(entry, zone)?;
-    let here = i64::from(zone) * HOUR;
-    let end = (entry.end.as_str() < NO_END).then_some(window.end - here);
-    Some((window.start - here, end))
 }
 
 /// The whole days of a featured window, stretched to when a version really opened on this server: 11:00 in UTC+8,
@@ -88,7 +118,7 @@ fn days_of(window: &FeaturedWindow, zone: i32) -> Option<Window> {
     let opens = 11 * HOUR + from_utc8(zone);
     Some(Window {
         start: from.min(from + opens),
-        end: (to + DAY - 1).min(to + DAY + opens - 1),
+        end: Some((to + DAY - 1).min(to + DAY + opens - 1)),
     })
 }
 
@@ -145,8 +175,8 @@ impl Moment<'_> {
 impl<'a> BannerIndex<'a> {
     pub fn new(banners: &'a [BannerEntry], game: Game, zone: i32) -> Self {
         let mut pools: HashMap<Pool, PoolRows<'a>> = HashMap::new();
-        for entry in banners.iter().filter(|b| b.game == game.as_str()) {
-            let (Some(pool), Some(window)) = (pool_of(entry), window_of(entry, zone)) else {
+        for (entry, window) in windows_of(banners, game, zone) {
+            let Some(pool) = pool_of(entry) else {
                 continue;
             };
             let rows = pools.entry(pool).or_default();
@@ -164,7 +194,7 @@ impl<'a> BannerIndex<'a> {
                 .rows
                 .iter()
                 .map(|(window, _)| {
-                    latest = latest.max(window.end);
+                    latest = latest.max(window.end.unwrap_or(i64::MAX));
                     latest
                 })
                 .collect();
@@ -330,7 +360,7 @@ impl<'a> Judge<'a> {
                 .any(|(exact, entry)| {
                     features(entry, id)
                         && (exact.start - window.start).abs() <= DAY
-                        && (exact.end - window.end).abs() <= DAY
+                        && (exact.end.zip(window.end)).is_some_and(|(a, b)| (a - b).abs() <= DAY)
                 })
         };
         let featured_windows = rules
