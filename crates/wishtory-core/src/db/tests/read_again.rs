@@ -561,3 +561,84 @@ fn a_pull_that_two_lists_with_gaps_have_in_another_place_counts_once() {
     // One that counts, and one that is marked.
     assert_eq!([bow, before, behind], [(1, 1); 3]);
 }
+
+#[test]
+fn an_id_at_the_wrong_one_of_two_equal_pulls_makes_no_third_one() {
+    // The first list has no ids. The second one has the game's id of one of two equal pulls, and nothing shows of which.
+    // The third one shows it: the other one has another id. No list has more than two.
+    let whole = |end: i64| real(end).to_string();
+    let all_digits: fn(i64) -> String = |end| (real(end) / 256 * 256).to_string();
+    let slingshots = [
+        file(
+            &[
+                ("04:05", 0, "Slingshot"),
+                ("04:05", 0, "Cool Steel"),
+                ("04:05", 0, "Slingshot"),
+                ("04:05", 0, "Raven Bow"),
+            ],
+            without,
+        ),
+        file(
+            &[
+                ("04:05", 52_490, "Slingshot"),
+                ("04:05", 52_595, "Raven Bow"),
+            ],
+            whole,
+        ),
+        file(
+            &[
+                ("04:05", 52_252, "Slingshot"),
+                ("04:05", 52_484, "Cool Steel"),
+                ("04:05", 52_490, "Slingshot"),
+            ],
+            all_digits,
+        ),
+    ];
+    let swords = [
+        file(
+            &[
+                ("04:05", 0, "Cool Steel"),
+                ("04:05", 0, "Raven Bow"),
+                ("04:05", 0, "Cool Steel"),
+            ],
+            without,
+        ),
+        file(
+            &[
+                ("04:05", 62_024, "Cool Steel"),
+                ("04:05", 62_032, "Raven Bow"),
+            ],
+            whole,
+        ),
+        file(
+            &[
+                ("04:05", 62_006, "Cool Steel"),
+                ("04:05", 62_032, "Raven Bow"),
+            ],
+            whole,
+        ),
+    ];
+    let count = [
+        how_many("wrong-slingshot", &slingshots, "Slingshot"),
+        how_many("wrong-sword", &swords, "Cool Steel"),
+    ];
+    assert_eq!(count, [(2, 1), (2, 1)]);
+}
+
+#[test]
+fn a_list_that_contradicts_the_ids_of_the_game_moves_nothing_the_second_time() {
+    // The game has Diona before Jean. The list has two of Jean, and Diona behind both. A sword has taken the rounded id
+    // that all of them have.
+    let first = [("05:05", 68_938, "Diona"), ("05:05", 69_208, "Jean")];
+    let second = [
+        ("04:05", 66_000, "Cool Steel"),
+        ("04:05", 66_100, "Cool Steel"),
+        ("05:05", 68_700, "Jean"),
+        ("05:05", 68_800, "Jean"),
+        ("05:05", 68_938, "Diona"),
+    ];
+    let whole = |end: i64| real(end).to_string();
+    let files = [file(&first, whole), file(&second, digits15)];
+    let after = read_each_twice("against-the-ids", &files);
+    assert_eq!(after[1], ["60000", "", "68938", "69208"]);
+}

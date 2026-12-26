@@ -601,7 +601,7 @@ impl Meeting<'_> {
             // Two lists that contradict each other show no order.
             let saved = (left.as_slice(), saved_is_sure && open.is_empty());
             let new_rows = (takes_part.as_slice(), new.is_sure);
-            let (mut order, is_sure) = second::arrange(saved, new_rows, &saved_of);
+            let (mut order, mut is_sure) = second::arrange(saved, new_rows, &saved_of);
             if !is_sure {
                 // From now on the saved order is not sure, and the same list once more must not find another one.
                 (order, _) = second::arrange((saved.0, false), new_rows, &saved_of);
@@ -610,6 +610,19 @@ impl Meeting<'_> {
                 Entry::Saved(x) => &saved_rows[*x].row.item,
                 Entry::New(y) => &new.list[*y].row.item,
             };
+            // The ids of the game rise, whatever a list says. One that adds no pull, and has them the other way round, moves
+            // nothing.
+            let id_of_the_game = |entry: &Entry| match entry {
+                Entry::Saved(x) if saved_rows[*x].origin <= Origin::Game => {
+                    saved_rows[*x].row.id.parse::<i64>().ok()
+                }
+                _ => None,
+            };
+            let has_a_new_one = order.iter().any(|entry| matches!(entry, Entry::New(_)));
+            if !has_a_new_one && !order.iter().filter_map(id_of_the_game).is_sorted() {
+                order = left.iter().map(|x| Entry::Saved(*x)).collect();
+                is_sure &= saved_is_sure;
+            }
             // Between equal pulls another place can do as well.
             let is_the_only_one = late.is_none_or(|late| {
                 let (other, is_sure) = second::arrange(saved, new_rows, &late);

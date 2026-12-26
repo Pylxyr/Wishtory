@@ -678,6 +678,33 @@ fn a_new_item_with_two_names_hides_no_pull_that_another_place_shows() {
 }
 
 #[test]
+fn a_pull_that_two_old_sources_with_gaps_have_in_another_place_counts_once() {
+    // One tool has the bow behind the two swords, the other one before them. With the swords there more often it is one
+    // bow, and that makes no more than ten either.
+    let rows = [
+        rows_of(&[
+            ("2", "Cool Steel"),
+            ("3", "Cool Steel"),
+            ("4", "Raven Bow"),
+            ("5", "Slingshot"),
+        ]),
+        rows_of(&[
+            ("1704394800000060928", "Rabenbogen"),
+            ("1704394800000061440", "Kühle Klinge"),
+            ("1704394800000061696", "Kühle Klinge"),
+            ("1704394800000061952", "Steinschleuder"),
+        ]),
+    ];
+    let folder = Folder::new("upgrade-another-place");
+    old_file(&folder, 5, &rows.concat());
+    let account = folder.open().load(Game::Hk4e, UID).unwrap().unwrap();
+    let bows = account.pulls.iter();
+    let bows = bows.filter(|pull| account.items[pull.item].name == "Raven Bow");
+    let marked: Vec<bool> = bows.map(|pull| pull.maybe_twice).collect();
+    assert_eq!(marked, [false, true]);
+}
+
+#[test]
 fn a_new_item_with_two_names_can_hide_that_a_pull_is_missing() {
     // The game's list of ten pulls, of which a tool's row took the id of the last one: it was another item. With the
     // two names of the new item there seem to be ten.

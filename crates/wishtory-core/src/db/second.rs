@@ -166,8 +166,8 @@ pub struct Compared {
     pub copies: Vec<(usize, usize)>,
     /// New rows that a saved row shows to be another new one under another name.
     pub again: Vec<usize>,
-    /// New rows that are a saved pull in one way to compare the two lists, and one of their own in another that is just
-    /// as good. Nobody knows which, so each has a saved one here and may be another pull all the same.
+    /// New rows that are a saved pull in one way to compare the two lists, and one of their own in another. Nothing shows
+    /// which is true, so each has a saved one here and may be another pull all the same. See [`what_stays_open`].
     pub open: Vec<usize>,
     /// Another `saved_of` that is just as good, when there is one: the last of several equal pulls in place of the first.
     pub late: Option<Vec<Option<usize>>>,
@@ -278,6 +278,13 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     } else {
         Vec::new()
     };
+    // Then the two lists show no order any more, and the same one once more is compared without. So it is now already.
+    if !open.is_empty()
+        && let Some(better) =
+            with_the_games_in_order(a, &found, |x, y| worth(x, y).filter(|_| found[y].is_some()))
+    {
+        found = better;
+    }
     let late = is_one_way
         .then(|| in_one_order_from_behind(a.len(), b.len(), guesses, proven, guess))
         .filter(|late| *late != found && open.is_empty());
@@ -363,8 +370,11 @@ fn in_one_order_from_behind(
 /// catalog does not know can be one item too. For every item, as many new rows as that makes a difference for.
 ///
 /// And the best way need not be the true one. An item that both lists have left is there once for certain, and twice only
-/// when there would be more than `most` pulls in every way to compare them that takes the two for one. All of the rows get a
-/// saved one.
+/// when something proves it: the places, because every way to take the two for one leaves more than `most` pulls,
+/// whichever of the equal pulls has which id; or the ids, wherever the pulls stand. The two are asked one by one: an id
+/// can stand at the wrong one of several equal pulls since an earlier list, and then both together prove too much.
+///
+/// All of the rows get a saved one.
 pub fn what_stays_open(
     a: &[Row<'_>],
     b: &[Row<'_>],
@@ -386,6 +396,10 @@ pub fn what_stays_open(
                 && pull_id::can_be_one_pull((one.origin, one.id), (other.origin, other.id));
             can_be_one.then_some(POSSIBLE)
         })
+    };
+    let whatever_the_ids = |x: usize, y: usize| {
+        let is_alike = is_one_item(a[x].item, b[y].item);
+        or_two_names(x, y).or(is_alike.then_some(POSSIBLE))
     };
     let needed = (a.len() + b.len()).saturating_sub(most);
     let mut open = Vec::new();
@@ -410,30 +424,17 @@ pub fn what_stays_open(
             let fewest = fewest(&worth).min(fewest(&or_two_names));
             open.extend(paired.iter().rev().take(paired.len() - fewest));
         }
-        let is_free = |found: &[Option<usize>], x: usize, y: usize| {
-            worth(x, y).is_some() && !found.contains(&Some(x))
-        };
-        if !alone
-            .iter()
-            .any(|y| (0..a.len()).any(|x| is_free(found, x, *y)))
-        {
+        if alone.is_empty() {
             continue;
         }
-        // Which of several equal pulls has which id, their places do not show.
-        let or_another_id = |x: usize, y: usize| {
-            let are_two = a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
-            let is_alike = is_it(y) && is_one_item(a[x].item, b[y].item) && !are_two;
-            or_two_names(x, y).or(is_alike.then_some(POSSIBLE))
-        };
-        let possible = most_of_one_item((a.len(), b.len()), needed, or_another_id, is_it);
-        for y in alone
-            .into_iter()
-            .rev()
-            .take(possible.saturating_sub(paired.len()))
-        {
-            if let Some(x) = (0..a.len()).rev().find(|x| is_free(found, *x, y)) {
-                found[y] = Some(x);
+        // More of them can be a saved one, as far as the ids allow it and as often as the places do.
+        let possible = most_of_one_item((a.len(), b.len()), needed, whatever_the_ids, is_it);
+        let mut more = possible.saturating_sub(paired.len());
+        for y in alone.into_iter().rev() {
+            let of_it = |x: usize, y: usize| worth(x, y).filter(|_| is_it(y));
+            if more > 0 && pair_one_more(a.len(), y, found, of_it) {
                 open.push(y);
+                more -= 1;
             }
         }
     }
@@ -607,6 +608,27 @@ fn in_any_order(
         }
     }
     found
+}
+
+/// Finds a saved row for one more, if perhaps by giving others another one. What is certain does not move.
+fn pair_one_more(
+    a: usize,
+    y: usize,
+    found: &mut [Option<usize>],
+    worth: impl Fn(usize, usize) -> Option<u32>,
+) -> bool {
+    let mut new_of = vec![None; a];
+    for (y, x) in found.iter().enumerate() {
+        if let Some(x) = x {
+            new_of[*x] = Some(y);
+        }
+    }
+    let is_certain = |x: usize, y: usize| worth(x, y) == Some(CERTAIN);
+    let mut tried: Vec<bool> = (0..a)
+        .map(|x| new_of[x].is_some_and(|y| is_certain(x, y)))
+        .collect();
+    let can = |x: usize, y: usize| worth(x, y).is_some();
+    make_room(y, found, &mut new_of, &mut tried, &can)
 }
 
 /// Finds a saved row for `y`, if one can be had by giving others another one.
