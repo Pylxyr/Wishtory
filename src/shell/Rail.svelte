@@ -18,7 +18,7 @@
     {const on = $derived(inGame && session.game === game)}
     <!-- Each in its own game's hand and colour, whatever theme was chosen. The frame of the open one goes around its icon, not over it. -->
     <button type="button" class={['tile', 'cut', 'game']} data-game={game} style:--own={palette(INFO[game].themeId, theme.dark, game).accent} aria-label={INFO[game].name} aria-current={on ? 'page' : undefined}
-      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><GameMark {game} size={on ? 2.625 : 3} /></button>
+      {@attach tip(INFO[game].name, { keys: `Ctrl+${i + 1}`, side: 'right' })} onclick={() => session.openGame(game)}><GameMark {game} size={3} /></button>
   {/each}
   <span class="space"></span>
   <button type="button" class={['tile', 'cut', { on: !inGame }]} aria-label={settings} aria-current={inGame ? undefined : 'page'}
@@ -43,7 +43,9 @@
   .game > :global(img) { opacity: 0.62; transition: opacity var(--quick) var(--ease-out); }
   .game:is([aria-current], :focus-visible) > :global(img) { opacity: 1; }
   .game[aria-current] { --surface: var(--own); --edge: var(--own); }
-  .game[aria-current] > :global(img) { --corner: max(0px, var(--radius-control) - 0.1875rem); --cut: max(0px, var(--cut-control) - 0.11rem); } /* so that the frame is as wide along them */
+  :global(:root.by-key) .game > :global(img) { transition: none; }
+  /* 3 pixels of frame on each side. Its place stays as large as before, so nothing moves; corner and cut are such that the frame is as wide along them. */
+  .game[aria-current] > :global(img) { scale: 0.875; --corner: calc(max(0px, var(--radius-control) - 0.1875rem) / 0.875); --cut: calc(max(0px, var(--cut-control) - 0.11rem) / 0.875); }
   .tile:active { transform: scale(0.97); }
   .on { forced-color-adjust: none; } /* its own two colours belong together, also in a contrast theme */
   .on { --surface: var(--accent); color: var(--accent-ink); }
