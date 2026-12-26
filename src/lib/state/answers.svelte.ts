@@ -25,6 +25,11 @@ export class Answers {
     return (entry?.value as T | undefined) ?? null;
   }
 
+  /** Asks for an answer before anybody reads it, so that it is there when somebody does. Resolves once it has come or failed. */
+  ahead<T>(key: string, ask: () => Promise<T>): Promise<void> {
+    return this.#entries.get(key)?.era === this.#era ? Promise.resolve() : this.#ask(key, ask);
+  }
+
   /** What this page asked for under these keys and did not get. */
   trouble(mine: (key: string) => boolean): Trouble | null {
     const failed = [...this.#entries].filter(([key, entry]) => entry.error && entry.visit === session.visit && mine(key)).map(([, entry]) => entry);

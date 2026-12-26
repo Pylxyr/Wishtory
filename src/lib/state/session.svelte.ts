@@ -47,11 +47,17 @@ class Session {
 
   /** The accounts saved for the open game, and the one being looked at; null when there is none yet. */
   gameAccounts = $derived(accounts.list.filter((a) => a.game === this.#game));
-  account = $derived<Account | null>(this.gameAccounts.find((a) => a.uid === prefs.accountOf[this.#game]) ?? this.gameAccounts[0] ?? null);
+  account = $derived<Account | null>(this.accountIn(this.#game));
   /** What the open account is called on screen. Its UID does not belong on a page that people share pictures of. */
   accountName = $derived(this.account && accountName(this.account, this.gameAccounts));
   /** The hours ahead of UTC to count this game's banners in. */
-  timezone = $derived(this.account?.timezone ?? likelyServerZone());
+  timezone = $derived(this.timezoneIn(this.#game));
+  /** The account that a game shows when it is opened, and the hours its banners are counted in. */
+  accountIn(game: GameId): Account | null {
+    const own = accounts.list.filter((a) => a.game === game);
+    return own.find((a) => a.uid === prefs.accountOf[game]) ?? own[0] ?? null;
+  }
+  timezoneIn(game: GameId): number { return this.accountIn(game)?.timezone ?? likelyServerZone(); }
 
   /**
    * Names what a page is showing. A page is built anew for every game and account, so nothing it keeps in its own

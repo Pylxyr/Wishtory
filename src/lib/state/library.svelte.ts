@@ -64,6 +64,11 @@ class Library {
     if (await this.#answers.renew((key) => saved.some((s) => key.startsWith(s)))) this.accountsError = listError;
   }
 
+  /** Asks for the figures of an account before its page is drawn: a page that has them then does not rearrange itself. */
+  ahead(account: Account): Promise<void> {
+    return this.#answers.ahead(`${accountKey(account)}|pity`, () => backend.getPity(account.game, account.uid));
+  }
+
   #read<T>(what: string, get: (account: Account) => Promise<T>): T | null {
     const account = session.account;
     if (!account) return null;

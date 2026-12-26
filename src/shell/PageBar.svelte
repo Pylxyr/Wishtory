@@ -1,5 +1,6 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity';
+  import { GAMES, INFO } from '../lib/domain/games';
   import { APP_PAGES, GAME_PAGES, isGamePage, PAGE_LABEL, type PageId } from '../lib/domain/pages';
   import { refresh, session } from '../lib/state';
   import { Button, Tabs, tip } from '../lib/ui';
@@ -12,13 +13,18 @@
   /** Beside the tabs and a long account name there is only room for the short name of the game. */
   const short = new MediaQuery('max-width: 1103.98px');
   const inGame = $derived(isGamePage(session.page));
-  const title = $derived(!inGame ? 'Wishtory' : short.current ? session.info.short : session.info.name);
+  const called = (info: (typeof INFO)[keyof typeof INFO]) => (short.current ? info.short : info.name);
+  const title = $derived(inGame ? called(session.info) : 'Wishtory');
   const notes = $derived(appNotes());
   const tabs = $derived((inGame ? GAME_PAGES : APP_PAGES).map((id: PageId) => ({ id, label: PAGE_LABEL[id], note: notes[id] })));
 </script>
 
 <header>
-  <h1>{title}</h1>
+  <!-- The names of all three games take their room, each in its own face, so that nothing beside them moves from game to game. -->
+  <div class="title">
+    {#each GAMES as game (game)}<span data-game={game} aria-hidden="true">{called(INFO[game])}</span>{/each}
+    <h1>{title}</h1>
+  </div>
   <div class="tabs"><Tabs label="Pages of {title}" {tabs} {controls} selected={session.page} onselect={(page) => session.openPage(page)} /></div>
   {#if inGame}
     <AccountMenu />
@@ -37,16 +43,18 @@
     content: ''; position: absolute; inset: 0 0 -3.5rem; z-index: -1; pointer-events: none;
     background: linear-gradient(color-mix(in srgb, var(--bg) 80%, transparent) 30%, color-mix(in srgb, var(--bg) 45%, transparent) 65%, transparent);
   }
-  h1 { top: 0; white-space: nowrap; } /* everything here stands on one line, whatever the display face */
+  .title { display: grid; justify-items: start; }
+  .title > * { grid-area: 1 / 1; align-self: baseline; top: 0; white-space: nowrap; font: var(--display-weight) var(--size-h2) / 1.2 var(--font-display); } /* everything here stands on one line, whatever the display face */
+  .title > span { visibility: hidden; }
   @media (max-width: 1279.98px) {
     header { --tab-gap: var(--space-4); column-gap: var(--space-4); }
-    h1 { font-size: var(--size-h3); }
+    .title > * { font-size: var(--size-h3); }
   }
   /* The tabs get a row of their own. */
   @media (max-width: 899.98px) {
     header { --row: 3.5rem; }
     .tabs { order: 1; flex-basis: 100%; }
-    h1 { line-height: var(--row); }
+    .title > * { line-height: var(--row); }
   }
   @media (max-height: 699.98px) { header { --row: 3.5rem; } }
 </style>

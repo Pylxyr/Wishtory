@@ -5,8 +5,10 @@ import { tick } from 'svelte';
  * it went: it must not land on something the next key would press or keep waiting.
  */
 let byKey = true, keyAt = -Infinity;
-globalThis.addEventListener?.('keydown', () => { byKey = true; keyAt = performance.now(); }, true);
-globalThis.addEventListener?.('pointerdown', () => { byKey = false; }, true);
+/** The root says it too, for what the style sheets move: `:root.by-key`. */
+const said = (key: boolean) => { byKey = key; globalThis.document?.documentElement.classList.toggle('by-key', key); };
+globalThis.addEventListener?.('keydown', () => { keyAt = performance.now(); said(true); }, true);
+globalThis.addEventListener?.('pointerdown', () => said(false), true);
 export const lastByKey = (): boolean => byKey;
 /** Whether what happens now is the answer to a key. It is there at once then: nothing moves or fades. What comes a second later is news. */
 export const answersKey = (): boolean => byKey && performance.now() - keyAt < 1000;

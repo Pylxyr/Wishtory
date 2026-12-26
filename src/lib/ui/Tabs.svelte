@@ -64,6 +64,7 @@
     clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
   }
   button[aria-selected='true']:nth-child(n)::after { transform: none; }
+  :global(:root.by-key) button::after { transition: none; } /* what a key does is simply done */
   @media (forced-colors: active) { button::after { --accent: Highlight; } }
   /* Tabs that hold more stand on one line, which the mark of the chosen one covers. */
   .rich { gap: var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }

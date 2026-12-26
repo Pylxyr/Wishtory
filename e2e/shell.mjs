@@ -48,6 +48,83 @@ check('every page can be reached and shows itself', {}, async (page) => {
   await becomes(() => tab(page, 'Overview').getAttribute('aria-selected'), 'true');
 });
 
+/**
+ * Collects every layout shift, also those the browser forgives as the answer to a click: what moved, from where to where.
+ * Left out is what is another game's or account's and only stands where its own words need it: the account's name, which keeps
+ * its right edge, the game's name, which keeps its baseline, and the mark under a tab, which every game draws its own way.
+ *
+ * The Overview's stage is measured and set in the frame that builds it, which the browser counts as a shift although nothing
+ * of it was painted before. So the stage is looked at after every frame instead: `__painted` holds each way it was seen.
+ */
+const noteShifts = () => {
+  window.__shifts = [];
+  window.__painted = [''];
+  const look = () => {
+    const seen = [...document.querySelectorAll('#page .stages :is(h2, .says, .banner, .below)')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); }).join(' ');
+    if (seen !== window.__painted.at(-1)) window.__painted.push(seen);
+    requestAnimationFrame(() => setTimeout(look));
+  };
+  requestAnimationFrame(() => setTimeout(look));
+  const name = (node) => {
+    const e = node?.nodeType === 3 ? node.parentElement : node;
+    return e ? `${e.localName}.${[...e.classList].join('.')} "${e.textContent.trim().slice(0, 24)}"` : 'what is gone';
+  };
+  new PerformanceObserver((list) => {
+    for (const { sources } of list.getEntries()) for (const { node, previousRect: a, currentRect: b } of sources) {
+      const e = node?.nodeType === 3 ? node.parentElement : node;
+      if (e?.closest('.account, h1, .stages') || (!node && a.height <= 16)) continue;
+      window.__shifts.push(`${name(node)} ${Math.round(a.x)},${Math.round(a.y)} to ${Math.round(b.x)},${Math.round(b.y)}`);
+    }
+  }).observe({ type: 'layout-shift', buffered: true });
+};
+/** The shifts since the last time it was asked, after the browser has had time to draw and to report them. */
+const shifted = async (page) => {
+  await page.waitForTimeout(400);
+  return page.evaluate(() => window.__shifts.splice(0));
+};
+/** How often the stage was painted in a new way since the last time it was asked. A page that is built is painted once. */
+const repainted = (page) => page.evaluate(() => window.__painted.splice(0, window.__painted.length - 1).length);
+
+for (const [width, height] of [[1440, 900], [960, 1008], [640, 480]]) check(`nothing jumps at the start or at a change of game, ${width} wide, even with fonts that take their time`, { width, height, mock: noteShifts }, async (page) => {
+  await page.route(/\.woff2/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
+  await page.reload();
+  await page.locator('#page h2').first().waitFor();
+  assert.deepEqual(await shifted(page), [], 'at the start');
+  assert.equal(await repainted(page), 1, 'the stage at the start');
+  // What does not change from game to game stands exactly where it stood: the tabs, the button and the account's edge.
+  const places = () => page.evaluate(() => [...document.querySelectorAll('header [role=tab], header .primary, .rail button')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })
+    .concat(Math.round(document.querySelector('header .account').getBoundingClientRect().right)));
+  const before = await places();
+  for (const [key, name] of [['Control+2', 'Honkai: Star Rail'], ['Control+3', 'Zenless Zone Zero'], ['Control+1', 'Genshin Impact']]) {
+    await page.keyboard.press(key);
+    await becomes(() => heading(page).textContent(), width < 1104 ? name.replace(/^Honkai: | Impact| Zone Zero/g, '') : name);
+    await page.locator('#page h2').first().waitFor();
+    assert.deepEqual(await shifted(page), [], key);
+    assert.equal(await repainted(page), 1, `the stage, ${key}`);
+    assert.deepEqual(await places(), before, `everything stays at its place, ${key}`);
+  }
+});
+
+check('what a key does happens at once: no view transition and nothing that moves in the frame', { mock: () => {
+  const start = document.startViewTransition.bind(document);
+  window.__moves = 0;
+  document.startViewTransition = (change) => { window.__moves++; return start(change); };
+} }, async (page) => {
+  const moving = () => page.evaluate(() => document.getAnimations().filter((a) => a.effect.target?.closest('header, .rail')).map((a) => a.transitionProperty ?? a.animationName));
+  const moves = () => page.evaluate(() => window.__moves);
+  for (const [key, where] of [['Control+2', 'overview'], ['Control+3', 'overview'], ['Control+1', 'overview'], ['Control+,', 'settings'], ['F1', 'about'], ['Control+f', 'history']]) {
+    await page.keyboard.press(key);
+    await becomes(() => page.locator('#page').getAttribute('aria-labelledby'), `page-tab-${where}`);
+    assert.deepEqual([await moves(), await moving()], [0, []], key);
+  }
+  await tab(page, 'History').focus();
+  await page.keyboard.press('ArrowRight');
+  await becomes(() => tab(page, 'Insights').getAttribute('aria-selected'), 'true');
+  assert.deepEqual([await moves(), await moving()], [0, []], 'an arrow on the tabs');
+  await tab(page, 'Collection').click(); // a click still shows where one went
+  await becomes(moves, 1);
+});
+
 // Every answer is stamped with the account it was asked for, and the page is read on every frame.
 const stamped = () => {
   window.__wishtoryMock = { get_pity: async (args, real) => (await real()).map((p) => ({ ...p, label: args.uid })) };

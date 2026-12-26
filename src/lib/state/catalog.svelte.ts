@@ -59,6 +59,10 @@ class Catalog {
 
   #loadItems = newest(() => Promise.all([backend.gameMeta(), backend.getCatalog()]), ([meta, { items }]) => { this.#meta = meta; this.items = items; });
   #loadStatus = newest(backend.getCatalogStatus, (status) => { this.status = status; this.statusError = null; });
+  /** Asks for a game's banners before its page is drawn, as `library.ahead` does for an account's figures. */
+  ahead(game: GameId, timezone: number): Promise<void> {
+    return this.#answers.ahead(`${game}|${timezone}`, () => backend.getBanners(game, timezone));
+  }
   /** Only the status: after a check, or a change of its settings. */
   async reloadStatus(): Promise<void> {
     try { await this.#loadStatus(); } catch (e) { this.statusError = asError(e); throw e; }
@@ -67,7 +71,7 @@ class Catalog {
   /** Which part could not be read, and why, or null. The shell says so; `reload()` tries again. */
   trouble = $derived.by((): CatalogTrouble | null => {
     if (this.#itemsError) return { what: 'items', error: this.#itemsError };
-    const banners = this.#answers.trouble(() => true);
+    const banners = this.#answers.trouble((key) => key === `${session.game}|${session.timezone}`); // not those asked for ahead
     return banners && { what: 'banners', error: banners.error };
   });
   /** Why the banners or the newest items are missing, or null. */

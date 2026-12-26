@@ -1,13 +1,23 @@
 import { asError, backend } from '../backend/client';
-import type { ApiError, UpgradeNotice } from '../backend/types.gen';
+import type { ApiError, GameId, UpgradeNotice } from '../backend/types.gen';
+import { GAMES } from '../domain/games';
 import { tidyNickname } from '../domain/nickname';
 import { accounts } from './accounts.svelte';
 import { catalog } from './catalog.svelte';
 import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
+import { session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
 const DAY = 86_400_000;
+/** How long the first page may wait for its own figures. They come from the disk of this PC; longer, and its outline stands. */
+const WITH_THE_PAGE_MS = 100;
+
+/** What the Overview of a game is drawn with: its banners and the figures of its account. */
+const ahead = (game: GameId): Promise<unknown> => {
+  const account = session.accountIn(game);
+  return Promise.all([catalog.ahead(game, session.timezoneIn(game)), account && library.ahead(account)]);
+};
 
 /** Opening the app: what must be there before a page is shown, then the quiet checks nobody waits for. */
 class Startup {
@@ -27,12 +37,16 @@ class Startup {
         const about = backend.getAbout().then((a) => a.version).catch(() => null);
         [, , this.upgrade, this.version] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null), about]);
         forgetOldUpdate(this.version);
+        // So that the first page is not drawn twice, once without its figures and once with them.
+        await Promise.race([ahead(session.game), new Promise((done) => setTimeout(done, WITH_THE_PAGE_MS))]);
       }
     } catch (e) {
       this.error = asError(e);
     }
     this.phase = this.error ? 'failed' : 'ready';
     if (this.error) return;
+    // The other games too: a change of game then shows all of it at once.
+    for (const game of GAMES) void ahead(game);
     // Before the daily backup, so that backup already carries the nicknames.
     await moveNicknames().catch(() => {});
     await Promise.allSettled([backend.cloudBackupIfDue(), checkCatalog(), checkApp()]);
