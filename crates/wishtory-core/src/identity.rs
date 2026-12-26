@@ -9,7 +9,7 @@ use crate::{
     paimon_items,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, LazyLock},
 };
 
@@ -29,6 +29,12 @@ static TRANSLATED: LazyLock<HashMap<String, Vec<&'static str>>> = LazyLock::new(
         }
     }
     names
+});
+
+/// The items whose names in all these languages are known.
+static KNOWN_IN_EVERY_LANGUAGE: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    let lines = GENSHIN_NAMES.lines();
+    lines.filter_map(|line| line.split('\t').next()).collect()
 });
 
 /// The letters and digits of a name in lower case, so `Amos’ Bow`, `Amos' Bow` and `amos_bow` compare equal. Letters
@@ -134,6 +140,15 @@ impl Names {
         self.catalog
             .items
             .get(*self.by_id.get(&game)?.get(item_id)?)
+    }
+
+    /// Whether every name a source can have for an item is known, so that one nobody knows is the name of another. The
+    /// names in other languages come with the app and only for Genshin. An item that a later catalog adds has its
+    /// English one alone.
+    pub fn has_every_name_of(&self, game: Game, item_id: &str) -> bool {
+        game == Game::Hk4e
+            && self.get(game, item_id).is_some()
+            && KNOWN_IN_EVERY_LANGUAGE.contains(item_id)
     }
 
     /// Of several items that share a name, the one with the record's own rarity, else the first.
@@ -351,6 +366,23 @@ mod tests {
     fn a_translation_shared_by_two_items_is_settled_by_the_records_rarity() {
         assert_eq!(id(Game::Hk4e, "", "懸黎千鈞", 4).as_deref(), Some("15435"));
         assert_eq!(id(Game::Hk4e, "", "懸黎千鈞", 5).as_deref(), Some("15505"));
+    }
+
+    #[test]
+    fn every_item_in_the_table_has_a_name_in_the_languages_that_can_be_told_apart() {
+        // The others write some names as English does, and these are not in the table.
+        let is_in = |name: &str, letters: std::ops::RangeInclusive<char>| {
+            name.chars().any(|c| letters.contains(&c))
+        };
+        for line in GENSHIN_NAMES.lines() {
+            for letters in [
+                '\u{400}'..='\u{4ff}',
+                '\u{ac00}'..='\u{d7a3}',
+                '一'..='\u{9fff}',
+            ] {
+                assert!(is_in(line, letters.clone()), "{letters:?}: {line}");
+            }
+        }
     }
 
     #[test]

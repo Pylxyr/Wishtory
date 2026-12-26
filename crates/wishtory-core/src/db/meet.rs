@@ -9,7 +9,7 @@ use super::{
     stored::{self, Placed, Source, Stored},
 };
 use crate::{
-    identity::{Item, Names, RankFrom, same_item},
+    identity::{Item, Names, RankFrom, can_be_one_item, same_item},
     models::{Game, is_rerun_gacha_type, shared_wish_type},
     pull_id::{self, Form, MOST_IN_A_SECOND, Origin, Owner},
 };
@@ -421,12 +421,17 @@ impl Meeting<'_> {
         self.names.get(self.owner.game, &item.item_id).is_some()
     }
 
+    fn has_every_name(&self, item: &Item) -> bool {
+        self.names.has_every_name_of(self.owner.game, &item.item_id)
+    }
+
     fn row<'b>(&self, placed: &'b Placed, origin: Origin) -> second::Row<'b> {
         second::Row {
             id: &placed.row.id,
             origin,
             item: &placed.row.item,
             is_known: self.is_known(&placed.row.item),
+            has_every_name: self.has_every_name(&placed.row.item),
         }
     }
 
@@ -798,9 +803,16 @@ impl Meeting<'_> {
             let is_a_number = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
             (!id.is_empty(), is_a_number)
         };
-        if !self.is_known(here)
-            && (self.is_known(there) || (says(there) > says(here) && same_item(here, there)))
-        {
+        // What the game has listed is no other item, whatever two rows were taken for one pull. Only its own whole id
+        // proves that they are, and then a known name may be the one of the new item in English.
+        let can_be_named = !saved.row.source.is_official()
+            || (saved.row.id == new.row.id
+                && new.origin <= Origin::Game
+                && !self.has_every_name(there)
+                && can_be_one_item(here, there));
+        let is_better = (self.is_known(there) && can_be_named)
+            || (says(there) > says(here) && same_item(here, there));
+        if !self.is_known(here) && is_better {
             after.row.item = there.clone();
         }
         if !self.is_known(&after.row.item) {

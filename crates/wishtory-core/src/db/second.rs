@@ -8,7 +8,7 @@
 //! * or that there would be more pulls than anybody can make in one second.
 
 use crate::{
-    identity::{Item, RankFrom, same_item},
+    identity::{Item, RankFrom, can_be_one_item, same_item},
     models::Kind,
     pull_id::{self, MOST_IN_A_SECOND, Origin, Owner, Place},
 };
@@ -28,6 +28,17 @@ pub struct Row<'a> {
     pub item: &'a Item,
     /// Whether the catalog knows the item.
     pub is_known: bool,
+    /// See [`Names::has_every_name_of`](crate::identity::Names::has_every_name_of).
+    pub has_every_name: bool,
+}
+
+/// Whether two rows can be one item that one of the two sources calls by a name nobody knows.
+fn can_be_two_names(a: &Row<'_>, b: &Row<'_>) -> bool {
+    (!a.is_known || !b.is_known)
+        && !a.has_every_name
+        && !b.has_every_name
+        && can_be_one_item(a.item, b.item)
+        && looks_alike(a.item, b.item)
 }
 
 /// The rows of one source, or of what is saved, in their order.
@@ -184,10 +195,7 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
             // A rounded id can be that of several neighbours. The pull is one of them when no other row has it, and the
             // two can be one item in two languages.
             let can_be_one = is_alike(x, y)
-                || (!(one.is_known && other.is_known)
-                    && looks_alike(one.item, other.item)
-                    && is_alone(a, one.id)
-                    && is_alone(b, one.id));
+                || (can_be_two_names(one, other) && is_alone(a, one.id) && is_alone(b, one.id));
             return can_be_one.then_some(POSSIBLE + 3);
         }
         let can_be_one = is_alike(x, y)
@@ -227,7 +235,7 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     // is likelier to be another one without than one the catalog knows.
     let guess = |x: usize, y: usize| {
         let known = u32::from(a[x].is_known) + u32::from(b[y].is_known);
-        (known < 2 && looks_alike(a[x].item, b[y].item)).then_some(POSSIBLE - 10 * (known + 1))
+        can_be_two_names(&a[x], &b[y]).then(|| POSSIBLE - 10 * (known + 1))
     };
     let with_guesses = |found: &[Option<usize>], guess: &dyn Fn(usize, usize) -> Option<u32>| {
         let better = pair_the_unknown(saved, new, most, found, worth, guess);
@@ -372,7 +380,7 @@ pub fn what_stays_open(
         worth(x, y).or_else(|| {
             let (one, other) = (&a[x], &b[y]);
             let can_be_one = !(one.is_known || other.is_known)
-                && looks_alike(one.item, other.item)
+                && can_be_two_names(one, other)
                 && pull_id::can_be_one_pull((one.origin, one.id), (other.origin, other.id));
             can_be_one.then_some(POSSIBLE)
         })

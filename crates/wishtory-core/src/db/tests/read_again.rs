@@ -36,11 +36,12 @@ fn file(rows: &[Row], id: fn(i64) -> String) -> String {
     let row = |time: &str, id: String, name: &str| {
         let rank = match name {
             "Jean" | "Brand New Hero" | "新しい英雄" => "5",
-            "Diona" => "4",
+            "Diona" | "Favonius Sword" | "Brand New Blade" | "新しい刃" => "4",
             _ => "3",
         };
+        let kind = if rank == "5" { "Character" } else { "Weapon" };
         json!({
-            "id": id, "gacha_type": "301", "uigf_gacha_type": "301", "name": name, "item_type": "Weapon",
+            "id": id, "gacha_type": "301", "uigf_gacha_type": "301", "name": name, "item_type": kind,
             "rank_type": rank, "time": time, "item_id": "", "count": "1"
         })
     };
@@ -389,4 +390,116 @@ fn in_genshin_every_id_the_game_gave_stays_whatever_the_first_ten_end_with() {
     assert_eq!(ids(&db, "hk4e", UID)[..10], whole);
     let notes = db.notes_for(Game::Hk4e, UID).unwrap();
     assert!(!notes.values().any(|note| note.maybe_twice));
+}
+
+/// The items of the pulls that count, in their order, with what follows 17043948000000 in their ids.
+fn items_and_ends(db: &Db) -> Vec<(String, String)> {
+    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    let mut kept = Vec::new();
+    for pull in account.pulls.iter().filter(|pull| !pull.maybe_twice) {
+        let end = pull.id.strip_prefix("17043948000000").unwrap_or("");
+        kept.push((account.items[pull.item].name.clone(), end.to_owned()));
+    }
+    kept
+}
+
+#[test]
+fn a_new_item_the_game_has_listed_keeps_its_name_beside_a_known_one_with_its_rounded_id() {
+    // Nobody knows the blade yet. A tool that rounds has made the id of the blade of the one of the sword, and lacks the
+    // blade. The app knows the names of the sword in every language, so the blade is another weapon.
+    let ten = [
+        ("04:05", 60_209, "Cool Steel"),
+        ("04:05", 60_400, "Brand New Blade"),
+        ("04:05", 60_450, "Favonius Sword"),
+        ("04:05", 60_909, "Slingshot"),
+    ];
+    let folder = Folder::new("blade-beside-sword");
+    let db = folder.open();
+    let records: Vec<Pull> = ten
+        .iter()
+        .map(|(_, end, name)| Pull {
+            rank_type: if *end == 60_209 || *end == 60_909 {
+                3
+            } else {
+                4
+            },
+            item_type: "Weapon".into(),
+            ..stamped(&real(*end).to_string(), name, "2024-01-05 03:04:05")
+        })
+        .collect();
+    let marks = SyncMarks::from([("301".to_owned(), records[3].id.clone())]);
+    let [account] = super::file(UID, 8, records);
+    db.save_download(&Download::of(&db, account, &marks))
+        .unwrap();
+    let before = items_and_ends(&db);
+    let others = [ten[0], ten[2], ten[3]];
+    uigf::tests::import(&db, &file(&others, js)).unwrap();
+    assert_eq!(items_and_ends(&db)[..4], before);
+}
+
+#[test]
+fn an_id_of_the_game_stays_with_its_new_item_when_a_known_one_has_none() {
+    // Three lists of one ten-pull. The first one calls the new blade by another name than the others, so it is saved under
+    // both. Only the last one has the sword, and all its ids are rounded to the same.
+    let first = [
+        ("04:05", 60_099, "Diona"),
+        ("04:05", 60_103, "新しい刃"),
+        ("04:05", 60_122, "Cool Steel"),
+        ("04:05", 60_123, "Slingshot"),
+        ("04:05", 60_126, "Slingshot"),
+        ("04:05", 60_142, "Jean"),
+    ];
+    let second = [
+        ("04:05", 0, "Diona"),
+        ("04:05", 0, "Brand New Blade"),
+        ("04:05", 0, "Slingshot"),
+        ("04:05", 0, "Slingshot"),
+        ("04:05", 0, "Bloodtainted Greatsword"),
+        ("04:05", 0, "Jean"),
+    ];
+    let ten = [
+        ("04:05", 60_099, "Diona"),
+        ("04:05", 60_103, "Brand New Blade"),
+        ("04:05", 60_110, "Bloodtainted Greatsword"),
+        ("04:05", 60_118, "Slingshot"),
+        ("04:05", 60_120, "Favonius Sword"),
+        ("04:05", 60_122, "Cool Steel"),
+        ("04:05", 60_123, "Slingshot"),
+        ("04:05", 60_126, "Slingshot"),
+        ("04:05", 60_135, "Bloodtainted Greatsword"),
+        ("04:05", 60_142, "Jean"),
+    ];
+    let folder = Folder::new("blade-keeps-its-id");
+    let db = folder.open();
+    for file in [
+        file(&first, |end| real(end).to_string()),
+        file(&second, without),
+        file(&ten, js),
+    ] {
+        uigf::tests::import(&db, &file).unwrap();
+    }
+    let saved = items_and_ends(&db);
+    let has = |name: &str, end: &str| saved.contains(&(name.to_owned(), end.to_owned()));
+    assert!(has("新しい刃", "60103"), "{saved:?}");
+    assert!(!has("Favonius Sword", "60103"), "{saved:?}");
+}
+
+#[test]
+fn an_item_that_only_its_english_name_is_known_of_can_be_the_one_another_language_has() {
+    // A later catalog brings a hero, and with him his English name alone. A list of all ten calls him by it, and one that
+    // was read before by another. Eleven are more than there can be, so they are one.
+    let ten = |hero: &'static str| {
+        let names = ["Raven Bow", "Cool Steel", "Slingshot", "Diona", hero];
+        let row = |at: usize| ("04:05", 0, names[at % names.len()]);
+        (0..10).map(row).collect::<Vec<Row>>()
+    };
+    let folder = Folder::new("known-in-english");
+    let catalog = with_a_new_hero(&["Brand New Hero"]);
+    let db = Db::open_with(&folder.file(), catalog).unwrap();
+    for hero in ["新しい英雄", "Brand New Hero"] {
+        uigf::tests::import(&db, &file(&ten(hero), without)).unwrap();
+    }
+    let saved = items_and_ends(&db);
+    let heroes = saved.iter().filter(|(name, _)| name == "Brand New Hero");
+    assert_eq!((saved.len(), heroes.count()), (11, 2), "{saved:?}");
 }

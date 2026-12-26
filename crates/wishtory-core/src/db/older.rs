@@ -728,6 +728,7 @@ fn put_together(
             origin: origins[pull[0]],
             item: &rows[pull[0]].item,
             is_known: !rows[pull[0]].is_new(),
+            has_every_name: false, // only two new ones are compared by it here
         };
         pulls.iter().map(row).collect()
     };
