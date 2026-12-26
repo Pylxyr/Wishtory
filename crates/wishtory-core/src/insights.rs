@@ -329,7 +329,7 @@ impl Analysis {
         }
     }
 
-    /// The counters of the pools at `now` (UTC); see [`Analysis::counters`].
+    /// The counters at `now` (UTC); see [`Analysis::counters`].
     pub fn pity(&self, now: i64) -> Vec<PoolPity> {
         let pity_of = |(run, odds): (&PoolRun, &PoolOdds)| {
             let (avg_five_pity, avg_five_runs) = run.average_five(odds);
@@ -442,7 +442,7 @@ impl Analysis {
         table
     }
 
-    /// `now` (UTC) decides which pools are listed; see [`Analysis::counters`].
+    /// `now` (UTC) decides which pools are listed; see [`Analysis::pools_at`].
     pub fn insights(&self, now: i64) -> Insights {
         let pulls: Vec<_> = self.pulls.iter().filter(|p| !p.maybe_twice).collect();
         let mut insights = Insights {
@@ -450,7 +450,7 @@ impl Analysis {
             first: pulls.first().map(|p| p.time.clone()),
             last: pulls.last().map(|p| p.time.clone()),
             pools: self
-                .counters(now)
+                .pools_at(now)
                 .map(|(run, odds)| self.pool_insight(run, odds))
                 .collect(),
             ..Insights::default()

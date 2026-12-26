@@ -228,6 +228,23 @@ fn only_all_of_the_beginners_pulls_prove_the_first_day() {
 }
 
 #[test]
+fn the_departure_warp_has_no_counter_once_it_is_over() {
+    // It closes after its 50 pulls, and one 5★ is all it promises.
+    let shows = |rows: &[Row<'_>]| {
+        let a = of_rows(Game::Hkrpg, rows);
+        assert!(a.run(Pool::Beginner).unwrap().total > 0);
+        shown_at(&a, quiet_day()).contains(&Pool::Beginner)
+    };
+    assert!(shows(&poor("2", 49)));
+    assert!(!shows(&poor("2", 50)));
+    assert!(!shows(&[&poor("2", 20)[..], &[("2", 5, "1003")]].concat()));
+    // What was pulled there is part of the insights all the same.
+    let insights = of_rows(Game::Hkrpg, &poor("2", 50)).insights(quiet_day());
+    let departure = insights.pools.iter().find(|p| p.pool == Pool::Beginner);
+    assert_eq!(departure.unwrap().total, 50);
+}
+
+#[test]
 fn an_item_is_recognised_in_any_language_and_without_an_id() {
     // A game that runs in Japanese, saved before ids were filled in.
     for (game, wish, rank_five) in [

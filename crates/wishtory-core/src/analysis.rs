@@ -824,9 +824,14 @@ impl Analysis {
         self.pools.iter().find(|run| run.pool == pool)
     }
 
-    /// The counters of every pool the game has at `now` (UTC), pulled on or not, and of those that are over and hold
-    /// pulls. In the order of the game's pools.
+    /// The counters that go on: those of [`Analysis::pools_at`] without a Departure Warp that is over.
     pub fn counters(&self, now: i64) -> impl Iterator<Item = (&PoolRun, &PoolOdds)> {
+        self.pools_at(now).filter(|(run, _)| !run.is_over())
+    }
+
+    /// Every pool the game has at `now` (UTC), pulled on or not, and those that are over and hold pulls. In the order of
+    /// the game's pools.
+    pub fn pools_at(&self, now: i64) -> impl Iterator<Item = (&PoolRun, &PoolOdds)> {
         let here = now + i64::from(self.timezone) * 3_600;
         let open = move |run: &PoolRun| {
             run.seasons
