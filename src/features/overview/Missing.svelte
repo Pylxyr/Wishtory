@@ -49,8 +49,10 @@
     <!-- Keyed by the time, so that a button never comes to stand for another one. -->
     {#each missing.told as { text, gap, importHelps }, i (gap?.to ?? '')}
       <p class="muted"><span id="{id}-{i}">{text}</span>
-        {#if importHelps}{' '}<button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button>{/if}
-        {#if gap}{' '}<button type="button" class="link" aria-describedby="{id}-{i}" onclick={() => say(gap, null)}>Take it back</button>{/if}</p>
+        <span class="ways">
+          {#if importHelps}<button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button>{/if}
+          {#if gap}<button type="button" class="link" aria-describedby="{id}-{i}" onclick={() => say(gap, null)}>Take it back</button>{/if}
+        </span></p>
     {/each}
   </div>
 {/if}
@@ -59,5 +61,6 @@
   .missing { display: grid; gap: var(--space-2); }
   .answers { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .answers :global(button) { --side: var(--space-3); } /* both on one line beside the smallest art */
+  .ways { display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-3); } /* two ways on, not one long link */
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
 </style>
