@@ -53,17 +53,22 @@ export function markWords(fives: readonly Pick<FiveStar, 'outcome'>[], odds: num
   return there.map((words) => ({ ...words, text: won && words.mark === 'close' ? 'lost' : words.text.toLowerCase() }));
 }
 
+/** A sentence about pulls that are missing, among those the counter would count. */
+type Told = {
+  text: string;
+  /** What the person has said about this time, which they can take back; null where they were not asked. */
+  gap: Gap | null;
+  /** An import can bring what is missing. */
+  importHelps: boolean;
+};
+
 /** What is said about pulls that are missing, or may be, among those the counter would count. */
-export type MissingPulls =
+export type MissingPulls = {
   /** Only the person can know, and they have not said it yet. `text` says the same without a question. */
-  | { kind: 'asked'; gap: Gap; question: string; text: string }
-  | {
-    kind: 'told'; text: string;
-    /** What they have said about this time, which they can take back; null where they were not asked. */
-    gap: Gap | null;
-    /** An import can bring what is missing. */
-    importHelps: boolean;
-  };
+  asked: { gap: Gap; question: string; text: string } | null;
+  /** What stands below that: what the saved pulls show by themselves, or the answers the counter runs across, newest first. */
+  told: Told[];
+};
 
 /** null where the counter is right and stands on no answer. */
 export function missingPulls(pool: PoolPity, now: number): MissingPulls | null {
@@ -72,16 +77,17 @@ export function missingPulls(pool: PoolPity, now: number): MissingPulls | null {
   // It never goes back past the last 5★, so an older time does not touch it.
   const lastFive = pool.recent_fives[0]?.time ?? '', since = pool.gaps.filter((gap) => gap.to > lastFive);
   const open = since.filter((gap) => gap.missing !== 'nothing').at(-1);
-  const crossed = since.filter((gap) => gap.missing === 'nothing').at(-1) ?? null;
-  if (!pool.at_least) return crossed && { kind: 'told', text: `You said you made no pulls ${gapWords(crossed, now)}.`, gap: crossed, importHelps: false };
+  const crossed: Told[] = since.slice(open ? since.indexOf(open) + 1 : 0).reverse()
+    .map((gap) => ({ text: `You said you made no pulls ${gapWords(gap, now)}.`, gap, importHelps: false }));
+  if (!pool.at_least) return crossed.length ? { asked: null, told: crossed } : null;
   if (open) {
     const when = gapWords(open, now);
-    return open.missing === null ? { kind: 'asked', gap: open, question: `Did you pull ${when}?`, text: `Pulls ${when} may be missing.` }
-      : { kind: 'told', text: `Pulls ${when} are missing, so only later ones are counted.`, gap: open, importHelps: true };
+    if (open.missing === null) return { asked: { gap: open, question: `Did you pull ${when}?`, text: `Pulls ${when} may be missing.` }, told: crossed };
+    return { asked: null, told: [...crossed, { text: `Pulls ${when} are missing, so only later ones are counted.`, gap: open, importHelps: true }] };
   }
   // The saved pulls show by themselves that some are missing. Nobody knows when those were made.
   const text = pool.incomplete ? 'Some of your pulls here are missing, so only the ones after them are counted.' : 'Only the pulls that are certain are counted, so you may be further.';
-  return { kind: 'told', text: crossed ? `${text} You said you made none ${gapWords(crossed, now)}.` : text, gap: crossed, importHelps: pool.incomplete };
+  return { asked: null, told: [{ text, gap: null, importHelps: pool.incomplete }, ...crossed] };
 }
 
 const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);

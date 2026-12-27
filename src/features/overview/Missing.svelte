@@ -35,21 +35,23 @@
   }
 </script>
 
-{#if aside}<p class="muted small">{missing.text}</p>
+{#if aside}<p class="muted small">{missing.asked?.text ?? missing.told[0]?.text}</p>
 {:else}
   <div class="missing small" bind:this={place}>
-    {#if missing.kind === 'asked'}
-      <p id="{id}-text">{missing.question}</p>
-      <div class="answers" role="group" aria-labelledby="{id}-text">
-        <Button small busy={saying?.answer === 'nothing'} onclick={() => say(missing.gap, 'nothing')}>I made no pulls in that time</Button>
-        <Button small kind="quiet" busy={saying?.answer === 'something'} onclick={() => say(missing.gap, 'something')}>I did</Button>
+    {#if missing.asked}
+      {const asked = $derived(missing.asked)}
+      <p id="{id}-question">{asked.question}</p>
+      <div class="answers" role="group" aria-labelledby="{id}-question">
+        <Button small busy={saying?.answer === 'nothing'} onclick={() => say(asked.gap, 'nothing')}>I made no pulls in that time</Button>
+        <Button small kind="quiet" busy={saying?.answer === 'something'} onclick={() => say(asked.gap, 'something')}>I did</Button>
       </div>
-    {:else}
-      {const gap = $derived(missing.gap)}
-      <p class="muted"><span id="{id}-text">{missing.text}</span>
-        {#if missing.importHelps}{' '}<button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button>{/if}
-        {#if gap}{' '}<button type="button" class="link" aria-describedby="{id}-text" onclick={() => say(gap, null)}>Take it back</button>{/if}</p>
     {/if}
+    <!-- Keyed by the time, so that a button never comes to stand for another one. -->
+    {#each missing.told as { text, gap, importHelps }, i (gap?.to ?? '')}
+      <p class="muted"><span id="{id}-{i}">{text}</span>
+        {#if importHelps}{' '}<button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button>{/if}
+        {#if gap}{' '}<button type="button" class="link" aria-describedby="{id}-{i}" onclick={() => say(gap, null)}>Take it back</button>{/if}</p>
+    {/each}
   </div>
 {/if}
 

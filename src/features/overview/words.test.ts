@@ -56,7 +56,10 @@ const NOW = Date.UTC(2026, 11, 22);
 const plain = (text: string) => text.replaceAll('\u00a0', ' '); // a day and its month stay together at the end of a line
 const missing = (p: Partial<PoolPity>) => {
   const it = missingPulls(pool(p), NOW);
-  return it && { ...it, text: plain(it.text), ...(it.kind === 'asked' && { question: plain(it.question) }) };
+  return it && {
+    asked: it.asked && { ...it.asked, question: plain(it.asked.question), text: plain(it.asked.text) },
+    told: it.told.map((line) => ({ ...line, text: plain(line.text) }))
+  };
 };
 
 test('where nothing is in doubt nothing is said about missing pulls', () => {
@@ -67,36 +70,47 @@ test('where nothing is in doubt nothing is said about missing pulls', () => {
   expect(missing({ incomplete: true, gaps: [gap()], recent_fives: [five('2026-10-01 10:00:00')] })).toBeNull();
 });
 
+const said = (g: Gap, when: string) => ({ gap: g, text: `You said you made no pulls ${when}.`, importHelps: false });
+const unsure = { gap: null, text: 'Only the pulls that are certain are counted, so you may be further.', importHelps: false };
+const gone = (g: Gap, when: string) => ({ gap: g, text: `Pulls ${when} are missing, so only later ones are counted.`, importHelps: true });
+/** A second time, newer than `gap()`. */
+const later = (answer: Gap['missing'] = null): Gap => ({ from: '2026-10-05 12:00:00', to: '2026-11-20 12:00:00', missing: answer });
+const WHEN = 'between Mar 3 and Sep 20', LATER = 'between Oct 5 and Nov 20';
+
 test('what only the person can know is asked, about the newest time they have not spoken about', () => {
   expect(missing({ at_least: true, incomplete: true, gaps: [start, gap()] })).toEqual({
-    kind: 'asked', gap: gap(), question: 'Did you pull between Mar 3 and Sep 20?', text: 'Pulls between Mar 3 and Sep 20 may be missing.' });
-  expect(missing({ at_least: true, gaps: [start] })).toMatchObject({ kind: 'asked', gap: start, question: 'Did you pull before Dec 15, 2025?', text: 'Pulls before Dec 15, 2025 may be missing.' });
-  // They answered for the newer one, so the counter depends on the one before it.
-  expect(missing({ at_least: true, gaps: [start, gap('nothing')] })).toMatchObject({ kind: 'asked', gap: start });
+    asked: { gap: gap(), question: `Did you pull ${WHEN}?`, text: `Pulls ${WHEN} may be missing.` }, told: [] });
+  expect(missing({ at_least: true, gaps: [start] })?.asked).toEqual({ gap: start, question: 'Did you pull before Dec 15, 2025?', text: 'Pulls before Dec 15, 2025 may be missing.' });
+  // They answered for the newer one, so the counter depends on the one before it. The answer stays within reach, below the question.
+  expect(missing({ at_least: true, gaps: [start, gap('nothing')] })).toMatchObject({ asked: { gap: start }, told: [said(gap('nothing'), WHEN)] });
 });
 
 test('an answer can be taken back for as long as the counter stands on it', () => {
-  expect(missing({ gaps: [gap('nothing')] })).toEqual({ kind: 'told', gap: gap('nothing'), text: 'You said you made no pulls between Mar 3 and Sep 20.', importHelps: false });
-  expect(missing({ gaps: [gap('nothing')], recent_fives: [five('2026-02-01 10:00:00')] })).toMatchObject({ gap: gap('nothing') });
+  expect(missing({ gaps: [gap('nothing')] })).toEqual({ asked: null, told: [said(gap('nothing'), WHEN)] });
+  expect(missing({ gaps: [gap('nothing')], recent_fives: [five('2026-02-01 10:00:00')] })?.told).toEqual([said(gap('nothing'), WHEN)]);
   expect(missing({ gaps: [gap('nothing')], recent_fives: [five('2026-10-01 10:00:00')] }), 'a 5★ has begun a new run since').toBeNull();
   // Nobody is asked twice: what is missing is said, and what closes it.
-  expect(missing({ at_least: true, incomplete: true, gaps: [gap('something')] })).toEqual({
-    kind: 'told', gap: gap('something'), text: 'Pulls between Mar 3 and Sep 20 are missing, so only later ones are counted.', importHelps: true });
+  expect(missing({ at_least: true, incomplete: true, gaps: [gap('something')] })).toEqual({ asked: null, told: [gone(gap('something'), WHEN)] });
 });
 
-test('a time before the last 5★ is neither asked about nor named: this counter does not go back there', () => {
-  const recent_fives = [five('2026-10-01 10:00:00')], text = 'Only the pulls that are certain are counted, so you may be further.';
-  for (const answer of [null, 'something'] as const)
-    expect(missing({ at_least: true, gaps: [gap(answer)], recent_fives })).toEqual({ kind: 'told', gap: null, text, importHelps: false });
+test('every answer the counter runs across can be taken back, the newest first', () => {
+  expect(missing({ gaps: [gap('nothing'), later('nothing')] })?.told).toEqual([said(later('nothing'), LATER), said(gap('nothing'), WHEN)]);
+  expect(missing({ at_least: true, gaps: [gap('something'), later('nothing')] })?.told).toEqual([said(later('nothing'), LATER), gone(gap('something'), WHEN)]);
+  // The counter stops at the newer time, so it does not run across the older one.
+  expect(missing({ at_least: true, gaps: [gap('nothing'), later('something')] })?.told).toEqual([gone(later('something'), LATER)]);
 });
 
 test('where the saved pulls themselves show that some are missing there is no question and no time', () => {
-  const text = 'Some of your pulls here are missing, so only the ones after them are counted.';
-  expect(missing({ at_least: true, incomplete: true })).toEqual({ kind: 'told', gap: null, text, importHelps: true });
+  const some = { gap: null, text: 'Some of your pulls here are missing, so only the ones after them are counted.', importHelps: true };
+  expect(missing({ at_least: true, incomplete: true })).toEqual({ asked: null, told: [some] });
   // What they said before that can still be taken back.
-  expect(missing({ at_least: true, incomplete: true, gaps: [gap('nothing')] })).toEqual({
-    kind: 'told', gap: gap('nothing'), text: `${text} You said you made none between Mar 3 and Sep 20.`, importHelps: true });
-  expect(missing({ at_least: true })).toEqual({ kind: 'told', gap: null, text: 'Only the pulls that are certain are counted, so you may be further.', importHelps: false });
+  expect(missing({ at_least: true, incomplete: true, gaps: [gap('nothing')] })?.told).toEqual([some, said(gap('nothing'), WHEN)]);
+  expect(missing({ at_least: true })?.told).toEqual([unsure]);
+});
+
+test('a time before the last 5★ is neither asked about nor named: this counter does not go back there', () => {
+  const recent_fives = [five('2026-10-01 10:00:00')];
+  for (const answer of [null, 'something'] as const) expect(missing({ at_least: true, gaps: [gap(answer)], recent_fives })).toEqual({ asked: null, told: [unsure] });
 });
 
 const banner = (start: number, featured5: string[], name = 'A banner'): TimedBanner => ({ id: name, pool: 'character', name, start, end: start + DAY, featured5, featured4: [] });
