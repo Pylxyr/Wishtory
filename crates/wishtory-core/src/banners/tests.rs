@@ -690,8 +690,8 @@ fn the_hour_a_banner_closed_counts_not_only_the_day() {
 
 #[test]
 fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
-    // Custom Search: a limited S-Rank agent that no live Exclusive Channel features is a lost
-    // 50/50. The agents of the Rescreening channel running at the same time are no exception.
+    // An agent that Custom Search offers and no live Exclusive Channel features is a lost 50/50. The agents of the
+    // Rescreening channel running at the same time are no exception. Of any other agent nobody knows how that can be.
     let window = ("2026-08-19 12:00:00", "2026-09-08 14:59:59");
     let list = [
         event("nap-character-a", "nap", "character", window, &["1591"]),
@@ -700,7 +700,7 @@ fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
             "nap",
             "character",
             window,
-            &["1481", "1411"],
+            &["1241", "1411"],
         ),
     ];
     let rules = RuleSet::bundled();
@@ -710,8 +710,9 @@ fn a_rescreening_agent_is_not_featured_on_the_exclusive_channel() {
         let pull = moment(Pool::Character, "2026-08-20 12:00:00", item);
         judge.verdict(pull, "", index.place(pull), None).is_lost()
     };
-    assert_eq!(is_lost("1481"), Some(true));
+    assert_eq!(is_lost("1241"), Some(true));
     assert_eq!(is_lost("1591"), Some(false));
+    assert_eq!(is_lost("1411"), None);
 }
 
 #[test]

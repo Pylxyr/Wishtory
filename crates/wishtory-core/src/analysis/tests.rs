@@ -1048,6 +1048,25 @@ fn only_what_was_lost_for_certain_shows_that_pulls_are_missing() {
 }
 
 #[test]
+fn an_agent_whose_channel_the_list_lacks_promises_no_guarantee() {
+    // Nekomata was lost, and Alice was the one of a channel that the list does not have yet. That of another agent was
+    // open beside it. Custom Search does not offer Alice, so nothing says that she was lost.
+    let mut banners = BannerSet::bundled();
+    let before = banners.banners.len();
+    let is_hers = |id: &str| id == "nap-character-2027-01-01-alice";
+    banners.banners.retain(|banner| !is_hers(&banner.id));
+    assert_eq!(banners.banners.len() + 1, before);
+    let of = |n: usize, item: &str, day: &str| {
+        on_day(day, vec![pull(Game::Nap, "2", n, 5, item)]).remove(0)
+    };
+    let pulls = [of(0, "1021", "2026-12-20"), of(1, "1401", "2027-01-02")];
+    let a = read_with(Game::Nap, &pulls, &banners, &RuleSet::bundled());
+    let run = a.run(Pool::Character).unwrap();
+    assert_eq!((run.guaranteed, run.incomplete), (None, false));
+    assert_eq!(outcomes(&a, Pool::Character), [LOSS, NEVER]);
+}
+
+#[test]
 fn a_hole_found_late_takes_back_what_it_may_have_changed() {
     // Thirteen pulls after the 4★ and no other: pulls are missing, before the last 5★ or after it.
     let with = |last: &'static str| {

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     analysis::{Analysis, GameData, Outcome},
+    catalog::BannerEntry,
     db::{AccountPulls, Download, SavedAccount, Source, SyncMarks},
     models::Pool,
 };
@@ -83,15 +84,25 @@ fn a_file_with_two_lost_ones_in_a_row_lacks_some_and_that_is_said() {
     );
 }
 
-/// Yuzuha on the channel 2 of a Zenless file. In August 2026 she was only on the Rescreening channel. And an engine of the
-/// Stable Channel, which is new in every file.
+/// The list with Zhu Yuan, whom Custom Search offers, on the Rescreening channel of August 2026 in place of Yuzuha. In the
+/// real one no such agent has been on a rerun channel yet.
+fn with_a_rerun_of_zhu_yuan() -> BannerSet {
+    let mut set = BannerSet::bundled();
+    let is_it = |banner: &&mut BannerEntry| banner.id == "nap-character-2026-08-19-rescreening";
+    let rerun = set.banners.iter_mut().find(is_it).unwrap();
+    let yuzuha = rerun.featured_5.iter_mut().find(|id| *id == "1411");
+    *yuzuha.unwrap() = "1241".into();
+    set
+}
+
+/// Zhu Yuan on the channel 2 of a Zenless file, and an engine of the Stable Channel, which is new in every file.
 fn of_zenless(app: &str, times: [&str; 2]) -> String {
     let row = |channel: &str, id: &str, rank: &str, time: &str| {
         json!({"id": "", "gacha_type": channel, "gacha_id": "0", "item_id": id, "name": "", "rank_type": rank,
             "time": time, "item_type": "", "count": "1"})
     };
     let list = [
-        row("2", "1411", "4", times[0]),
+        row("2", "1241", "4", times[0]),
         row("1", "12001", "2", times[1]),
     ];
     json!({
@@ -106,7 +117,7 @@ fn shown(db: &Db) -> (Option<Outcome>, Option<bool>) {
     let account = db.load(Game::Nap, "1300000009").unwrap().unwrap();
     let data = GameData {
         names: &db.names(),
-        banners: &BannerSet::bundled(),
+        banners: &with_a_rerun_of_zhu_yuan(),
         rules: &crate::rules::RuleSet::bundled(),
     };
     let analysis = Analysis::new(account, data);
@@ -114,15 +125,15 @@ fn shown(db: &Db) -> (Option<Outcome>, Option<bool>) {
     (run.fives[0].outcome, run.guaranteed)
 }
 
-/// The same pull of Yuzuha as the game lists it, on this channel.
+/// The same pull of Zhu Yuan as the game lists it, on this channel.
 fn from_the_game(db: &Db, channel: &str) {
     let pull = Pull {
         id: "1787630400000000109".into(),
         game: "nap".into(),
         uid: "1300000009".into(),
         gacha_type: channel.into(),
-        item_id: "1411".into(),
-        name: "Yuzuha".into(),
+        item_id: "1241".into(),
+        name: "Zhu Yuan".into(),
         item_type: "Agents".into(),
         rank_type: 5,
         time: "2026-08-25 12:00:00".into(),
@@ -141,7 +152,7 @@ fn from_the_game(db: &Db, channel: &str) {
 
 #[test]
 fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
-    // On 25 August 2026 only the Rescreening channel featured Yuzuha. As an agent of the Exclusive Channel she would be
+    // On 25 August 2026 only the Rescreening channel has Zhu Yuan here. As an agent of the Exclusive Channel she would be
     // a lost one, and the next one would be certain.
     let db = temp_db("rerun-decides-nothing");
     let file = of_zenless("other", ["2026-08-25 12:00:00", "2026-08-25 13:00:00"]);
@@ -151,7 +162,7 @@ fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
     // July 2024 was the one of her channel, whoever says so.
     let db = temp_db("rerun-is-not-open");
     let ellen = file
-        .replace("1411", "1191")
+        .replace("1241", "1191")
         .replace("2026-08-25", "2024-07-10");
     import(&db, &ellen).unwrap();
     assert_eq!(shown(&db).1, Some(false));
@@ -159,7 +170,7 @@ fn an_agent_of_a_rerun_channel_decides_nothing_on_the_ordinary_one() {
 
 #[test]
 fn only_the_games_own_list_tells_a_channel_from_its_rerun() {
-    // Yuzuha and the engine Metanukimorphosis were on the two rerun channels that day.
+    // Zhu Yuan and the engine Metanukimorphosis are on the two rerun channels that day.
     let guaranteed = |channel: &str, pool: Pool, item: &str, is_known: bool| {
         let names = Names::new(std::sync::Arc::new(crate::catalog::Catalog::bundled()));
         let mut pull = crate::analysis::tests::pull(Game::Nap, channel, 0, 5, item);
@@ -168,13 +179,13 @@ fn only_the_games_own_list_tells_a_channel_from_its_rerun() {
         account.pulls[0].channel_is_known = is_known;
         let data = GameData {
             names: &names,
-            banners: &BannerSet::bundled(),
+            banners: &with_a_rerun_of_zhu_yuan(),
             rules: &crate::rules::RuleSet::bundled(),
         };
         Analysis::new(account, data).run(pool).unwrap().guaranteed
     };
     for (channel, pool, item, known) in [
-        ("2", Pool::Character, "1411", Some(true)),
+        ("2", Pool::Character, "1241", Some(true)),
         ("3", Pool::Weapon, "14141", Some(false)),
     ] {
         assert_eq!(guaranteed(channel, pool, item, true), known);

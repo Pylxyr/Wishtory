@@ -472,8 +472,9 @@ impl<'a> Judge<'a> {
         if pull.item_id.is_empty() {
             return Verdict::Unknown;
         }
-        // Zenless Custom Search lets players keep limited agents, and their W-Engines, among the results of a lost
-        // search. An engine counts as featured while its agent has a live banner.
+        // Zenless Custom Search lets players keep some limited agents, and their W-Engines, among the results of a lost
+        // search. An engine counts as featured while its agent has a live banner. Any other agent whom no banner features
+        // shows that a list is behind or the clock is wrong, and that promises nobody the next one.
         if let Some((from, engines)) = &self.custom_search
             && pull.at.is_none_or(|at| at >= *from)
             && let Some(agent) = match pull.pool {
@@ -483,12 +484,12 @@ impl<'a> Judge<'a> {
             }
         {
             let live = self.index.live(Pool::Character, pull.at);
-            return if live.is_empty() {
-                Verdict::Unknown
-            } else if live.iter().any(|b| features(b, agent)) {
+            return if live.iter().any(|b| features(b, agent)) {
                 Verdict::Featured
-            } else {
+            } else if !live.is_empty() && engines.values().any(|offered| *offered == agent) {
                 Verdict::Lost
+            } else {
+                Verdict::Unknown
             };
         }
         // No lost 5★ gives this item, so it was the featured one, unless the banner is known and says otherwise.
