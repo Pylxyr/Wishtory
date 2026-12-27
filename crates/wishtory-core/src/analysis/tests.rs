@@ -970,6 +970,49 @@ fn two_lost_ones_in_a_row_show_that_pulls_are_missing_between_them() {
     assert_eq!((run.pity, run.guaranteed), (1, Some(true)));
 }
 
+/// After this 5★, if any, so many ten-pulls that two sources had in different orders, each with a lost 5★ in the middle.
+fn lost_ones_in_shuffled_tens(before: Option<&str>, tens: usize) -> Analysis {
+    let mut rows: Vec<(usize, u8, &str)> = before.map(|item| (0, 5, item)).into_iter().collect();
+    let first = rows.len();
+    for ten in 1..=tens {
+        rows.extend([(ten, 3, "a"); 3]);
+        rows.push((ten, 5, JEAN));
+        rows.extend([(ten, 3, "a"); 5]);
+        rows.push((ten, 4, "b"));
+    }
+    let shuffled = first..rows.len();
+    rows.extend([(tens + 1, 3, "a"), (tens + 2, 3, "a")]);
+    of_seconds(&rows, |at, pull| {
+        pull.source = Source::File;
+        pull.is_in_place = !shuffled.contains(&at);
+    })
+}
+
+#[test]
+fn a_lost_one_in_a_ten_pull_of_unknown_order_is_not_two_in_a_row() {
+    for before in [None, Some(LIMITED)] {
+        let a = lost_ones_in_shuffled_tens(before, 1);
+        let run = a.run(Pool::Character).unwrap();
+        assert_eq!(run.holes.len(), 0, "{before:?}: {:?}", run.holes);
+        assert_eq!((run.incomplete, run.guaranteed), (false, Some(true)));
+    }
+}
+
+#[test]
+fn a_lost_one_in_each_of_two_ten_pulls_of_unknown_order_shows_a_hole_between_them() {
+    let a = lost_ones_in_shuffled_tens(None, 2);
+    let run = a.run(Pool::Character).unwrap();
+    let holes: Vec<_> = run
+        .holes
+        .iter()
+        .map(|hole| (hole.from, hole.pull))
+        .collect();
+    // From the first lost one to the ten with the second.
+    assert_eq!(holes, [(3, 10)]);
+    assert_eq!(run.holes[0].proof, Proof::LostTwice);
+    assert_eq!((run.incomplete, run.guaranteed), (true, Some(true)));
+}
+
 #[test]
 fn only_what_was_lost_for_certain_shows_that_pulls_are_missing() {
     let is_missing = |game: Game, wish: &str, item: &str, days: [&str; 2], is_known: bool| {

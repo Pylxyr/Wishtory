@@ -658,7 +658,9 @@ impl PoolRun {
         }
         // Whether the run ends here, or can have, and whether it ends with a lost one.
         let (ends_five, any_star, is_lost) = if let Second::Shuffled(ten) = second {
-            (ten.fives > 0, ten.fives + ten.fours > 0, ten.is_lost)
+            // Every pull of the ten says that a lost one is among them. It is compared with the 5★ before the ten, so once.
+            let is_lost = ten.is_lost && ten.is_first;
+            (ten.fives > 0, ten.fives + ten.fours > 0, is_lost)
         } else {
             let can_be = |stars| rank.is_none_or(|rank| rank >= stars);
             (can_be(5), can_be(4), verdict == Verdict::Lost)
