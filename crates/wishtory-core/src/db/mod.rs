@@ -114,30 +114,30 @@ impl FileAccount {
     }
 
     /// The same on another clock.
-    fn moved_to(&self, zone: i32) -> Self {
-        let mut moved = self.clone();
-        let by = i64::from(zone - self.account.tz) * 3_600;
-        moved.account.tz = zone;
+    fn moved_to(mut self, zone: i32) -> Self {
+        let account = &mut self.account;
+        let by = i64::from(zone - account.tz) * 3_600;
+        account.tz = zone;
         let owner = Owner {
-            game: self.account.game,
-            uid: &self.account.uid,
+            game: account.game,
+            uid: &account.uid,
             zone,
         };
-        for pull in &mut moved.account.pulls {
+        for pull in &mut account.pulls {
             let was = (&*pull.id, &*pull.gacha_type, &*pull.time);
             if let Some((id, time)) = clocks::moved(owner, by, was) {
                 (pull.id, pull.time) = (id, time);
             }
         }
-        for stretch in &mut moved.coverage {
+        for stretch in &mut self.coverage {
             stretch.from += by;
             stretch.to += by;
         }
-        for Answer { between, .. } in &mut moved.answers {
+        for Answer { between, .. } in &mut self.answers {
             between.from = between.from.map(|from| from + by);
             between.to += by;
         }
-        moved
+        self
     }
 }
 
@@ -565,9 +565,11 @@ impl Db {
     /// Saves the accounts of a file in one transaction: either everything is stored or nothing is. An account without
     /// a pull is not created. A nickname goes to a saved account that has none, so that it never replaces what the
     /// person chose here; one that is not allowed is left out. When this changes anything, the history is copied first.
+    ///
+    /// Takes the accounts, because the pulls of a large file must not stay in memory while the history is put together.
     pub fn save_file(
         &self,
-        accounts: &[FileAccount],
+        accounts: Vec<FileAccount>,
         nicknames: &[Nickname],
     ) -> Result<SavedFile, AppError> {
         let mut conn = self.conn();
@@ -575,7 +577,7 @@ impl Db {
         let tx = conn.transaction()?;
         let before = safety::state(&tx)?;
         let accounts: Vec<Saved> = accounts
-            .iter()
+            .into_iter()
             .map(|account| merge_file::save_file(&tx, &names, account))
             .collect::<Result<_, _>>()?;
         for Nickname {
@@ -612,7 +614,7 @@ impl Db {
             .iter()
             .map(|account| FileAccount::of(account.clone()))
             .collect();
-        let saved = self.save_file(&accounts, &[])?;
+        let saved = self.save_file(accounts, &[])?;
         Ok(saved.accounts.iter().map(|saved| saved.added.len()).sum())
     }
 

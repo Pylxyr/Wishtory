@@ -2,8 +2,11 @@
 
 use super::{
     APP_NAME, ImportSummary, Impossible, Possible, coverage,
-    export::{ID_IS_WHOLE, IS_PROVEN, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in},
-    is_newest_first, normalize_lang, paimon, text_of,
+    export::{
+        BACKUP_SECTION, ID_IS_WHOLE, IS_PROVEN, MAYBE_TWICE, RANK_IS_WORKED_OUT, nicknames_in,
+    },
+    is_newest_first, normalize_lang, paimon,
+    part::{Fields, Part},
 };
 use crate::{
     analysis::{AnalysedPull, Analysis, GameData},
@@ -11,8 +14,8 @@ use crate::{
     catalog::BannerSet,
     clock,
     db::{
-        AccountPulls, Checked, Copies, Db, FileAccount, Joined, Note, OldRow, Said, Spelled, Twice,
-        are_all_pulls, check_the_number, copies_under_another_name, settle,
+        AccountPulls, Checked, Copies, Db, FileAccount, Joined, Nickname, Note, OldRow, Said,
+        Spelled, Twice, are_all_pulls, check_the_number, copies_under_another_name, settle,
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
@@ -23,41 +26,130 @@ use crate::{
     pull_id::{self, Form, OF_MANY_TOOLS, Origin, Owner},
     rules,
 };
-use serde_json::Value;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
 };
 
-/// Reads a history file of any supported format and saves its pulls.
-pub fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary, AppError> {
-    let root: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-    let mut file = if paimon::is_backup(&root) {
-        paimon::read(db, banners, &root)?
+/// The parts of a file.
+const FILE: [&str; 6] = ["info", "list", "hk4e", "hkrpg", "nap", BACKUP_SECTION];
+
+/// What a file says about itself and about an account. The older formats have both in one part.
+pub type About<'a> = Fields<'a, 12>;
+pub const ABOUT: [&str; 12] = [
+    "version",
+    "srgf_version",
+    "uigf_version",
+    "export_app",
+    "export_timestamp",
+    "uid",
+    "lang",
+    "timezone",
+    "region_time_zone",
+    coverage::FIELD,
+    coverage::ANSWERS,
+    "list",
+];
+
+type RowFields<'a> = Fields<'a, 17>;
+const ROW: [&str; 17] = [
+    "id",
+    "time",
+    "gacha_type",
+    "uigf_gacha_type",
+    "wishtory_gacha_type",
+    "gacha_id",
+    "item_id",
+    "wishtory_item_id",
+    "name",
+    "item_type",
+    "rank_type",
+    "count",
+    "lang",
+    "wishtory_lang",
+    "wishtory_rank",
+    "wishtory_id",
+    "wishtory_pull",
+];
+
+/// More pulls than anybody has: three accounts with 50,000 each are 150,000. So many of them, with everything that is
+/// worked out about them, fit into the memory a file may take.
+const MAX_PULLS: usize = 200_000;
+
+/// Twice the text that the pulls of a real file have. It is in memory several times while they are saved.
+const MAX_TEXT: usize = 40 * 1024 * 1024;
+
+/// A list of more accounts is not that of a person. A file with one for every pull would keep the app busy for minutes.
+pub const MAX_ACCOUNTS: usize = 1_000;
+
+pub fn too_many_accounts() -> AppError {
+    AppError::Format("it lists more than 1,000 accounts; that cannot be a wish history".into())
+}
+
+/// Understands a file of any supported format, and saves nothing yet.
+pub(super) fn read_file(
+    db: &Db,
+    banners: &BannerSet,
+    text: &str,
+) -> Result<(ReadFile, Vec<Nickname>), AppError> {
+    let root = Part::of_file(text.trim_start_matches('\u{feff}'))?;
+    let parts = root.fields(&FILE);
+    let file = if paimon::is_backup(root) {
+        paimon::read(db, banners, root)?
     } else {
-        read(db, banners, &root)?
+        read(db, banners, &parts)?
     };
+    Ok((file, nicknames_in(parts.get(BACKUP_SECTION))))
+}
+
+/// Reads a history file of any supported format and saves its pulls.
+pub fn import(
+    db: &Db,
+    banners: &BannerSet,
+    text: impl Into<String>,
+) -> Result<ImportSummary, AppError> {
+    let text = text.into();
+    let (file, nicknames) = read_file(db, banners, &text)?;
+    drop(text); // as large as the file, and everything is read
+    let mut summary = file.summary;
+    let heads: Vec<Head> = file.accounts.iter().map(Head::of).collect();
     // Every account of the file is read first and stored in one transaction, so a file that fails halfway never
     // leaves a partial import behind. A cloud backup also has nicknames, which UIGF has no place for.
-    let saved = db.save_file(&file.accounts, &nicknames_in(&root))?;
-    for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
-        file.summary.saved(&from.account.uid, saved);
+    let saved = db.save_file(file.accounts, &nicknames)?;
+    for (from, saved) in heads.iter().zip(&saved.accounts) {
+        summary.saved(&from.uid, saved);
     }
-    file.summary.safety_copy_id = saved.safety_copy_id;
-    let undo = file.summary.safety_copy_id.clone();
+    summary.safety_copy_id = saved.safety_copy_id;
+    let undo = summary.safety_copy_id.clone();
     after_saving(db, undo.as_deref(), || {
-        for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
-            let nobody_knows = db.items_without_rarity(from.account.game, &from.account.uid)?;
-            file.summary
-                .without_rarity(&nobody_knows, &from.account.uid);
+        for (from, saved) in heads.iter().zip(&saved.accounts) {
+            let nobody_knows = db.items_without_rarity(from.game, &from.uid)?;
+            summary.without_rarity(&nobody_knows, &from.uid);
             if !saved.added.is_empty() {
-                say_what_nothing_shows(db, banners, from, &saved.added, &mut file.summary)?;
+                say_what_nothing_shows(db, banners, from, &saved.added, &mut summary)?;
             }
         }
         Ok(())
     });
-    Ok(file.summary)
+    Ok(summary)
+}
+
+/// What is still asked about an account of a file when its pulls are saved.
+struct Head {
+    game: Game,
+    uid: String,
+    is_ours: bool,
+}
+
+impl Head {
+    fn of(from: &FileAccount) -> Self {
+        Self {
+            game: from.account.game,
+            uid: from.account.uid.clone(),
+            is_ours: from.is_ours,
+        }
+    }
 }
 
 /// Looks at what an import saved. The pulls are in the history by now, so a problem only costs the remarks about them. A
@@ -88,11 +180,11 @@ pub(super) fn after_saving(
 fn say_what_nothing_shows(
     db: &Db,
     banners: &BannerSet,
-    from: &FileAccount,
+    from: &Head,
     added: &[String],
     summary: &mut ImportSummary,
 ) -> Result<(), AppError> {
-    let (game, uid) = (from.account.game, from.account.uid.as_str());
+    let (game, uid) = (from.game, from.uid.as_str());
     let Some(account) = db.load(game, uid)? else {
         return Ok(());
     };
@@ -126,15 +218,74 @@ fn say_what_nothing_shows(
 }
 
 /// A file that was understood but not saved yet.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ReadFile {
     pub summary: ImportSummary,
     pub accounts: Vec<FileAccount>,
+    /// The rows of all lists so far, whatever is in them.
+    rows: usize,
+    /// How long the texts of all pulls are that are kept so far.
+    text: usize,
+}
+
+/// Counts the text of pulls while they are read.
+#[derive(Clone, Copy)]
+pub struct TextCount(usize);
+
+impl TextCount {
+    pub fn count(&mut self, pull: &Pull) -> Result<(), AppError> {
+        let texts = [
+            &pull.id,
+            &pull.game,
+            &pull.uid,
+            &pull.gacha_type,
+            &pull.gacha_id,
+            &pull.item_id,
+            &pull.name,
+            &pull.item_type,
+            &pull.time,
+            &pull.lang,
+        ];
+        self.0 += texts.iter().map(|text| text.len()).sum::<usize>();
+        if self.0 > MAX_TEXT {
+            return Err(AppError::Format(
+                "the names and numbers in it are far longer than those of a wish history".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl ReadFile {
+    /// The rows of a list of pulls. A file with more of them than anybody has is refused before they take any memory.
+    pub fn rows_of<'a>(&mut self, list: Option<Part<'a>>) -> Result<Vec<Part<'a>>, AppError> {
+        let room = MAX_PULLS - self.rows;
+        let (rows, count) = list.map_or_default(|list| list.items(room));
+        if count > room {
+            return Err(AppError::Format(
+                "it lists more than 200,000 pulls; that cannot be a wish history".into(),
+            ));
+        }
+        self.rows += count;
+        Ok(rows)
+    }
+
+    /// The accounts of a game.
+    fn accounts_of(list: Option<Part<'_>>) -> Result<Vec<Part<'_>>, AppError> {
+        let (accounts, count) = list.map_or_default(|list| list.items(MAX_ACCOUNTS));
+        if count > MAX_ACCOUNTS {
+            return Err(too_many_accounts());
+        }
+        Ok(accounts)
+    }
+
+    pub fn text_so_far(&self) -> TextCount {
+        TextCount(self.text)
+    }
+
     /// Keeps an account that has something to save. One without a usable pull must not appear in the app.
-    pub fn keep(&mut self, from: FileAccount) {
+    pub fn keep(&mut self, from: FileAccount, text: TextCount) {
+        self.text = text.0;
         if !from.account.pulls.is_empty() {
             self.summary.accounts += 1;
             self.accounts.push(from);
@@ -142,28 +293,25 @@ impl ReadFile {
     }
 }
 
-fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppError> {
+fn read(db: &Db, banners: &BannerSet, root: &Fields<'_, 6>) -> Result<ReadFile, AppError> {
     let info = root.get("info").ok_or_else(|| {
         AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
     })?;
+    let info = &info.fields(&ABOUT);
     let mut reader = FileReader {
         db,
         banners,
-        ours: text_of(info, "export_app") == APP_NAME,
+        ours: info.text("export_app") == APP_NAME,
         possible: Possible::new(db, &db.names(), written_at(info))?,
         file: ReadFile::default(),
     };
     let mut found = false;
-    let word = |key: &str| info.get(key).and_then(Value::as_str);
+    let word = |key: &str| info.get(key).and_then(Part::string);
     if let Some(version) = word("version").filter(|v| v.starts_with("v4")) {
         reader.file.summary.format = format!("UIGF {version}");
         for game in Game::ALL {
-            for account in root
-                .get(game.as_str())
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
+            for account in ReadFile::accounts_of(root.get(game.as_str()))? {
+                let account = &account.fields(&ABOUT);
                 found |= reader.account(game, account, account.get("list"))?;
             }
         }
@@ -185,22 +333,21 @@ fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppError
 }
 
 /// When a file says it was written. Some tools write milliseconds.
-fn written_at(info: &Value) -> Option<i64> {
-    let at: i64 = text_of(info, "export_timestamp").parse().ok()?;
+fn written_at(info: &About<'_>) -> Option<i64> {
+    let at: i64 = info.text("export_timestamp").parse().ok()?;
     Some(if at > 100_000_000_000 { at / 1_000 } else { at })
 }
 
 /// The time zone a file states; one that exists nowhere is as good as none.
-pub fn stated_zone(meta: &Value) -> Option<i32> {
-    let hours = match meta
+pub fn stated_zone(meta: &About<'_>) -> Option<i32> {
+    let hours = meta
         .get("timezone")
-        .or_else(|| meta.get("region_time_zone"))?
-    {
-        Value::Number(n) => n.as_i64().and_then(|n| i32::try_from(n).ok()),
-        Value::String(s) => s.trim().parse().ok(),
-        _ => None,
-    };
-    hours.filter(|h| clock::ZONES.contains(h))
+        .or_else(|| meta.get("region_time_zone"))?;
+    hours
+        .text()
+        .parse()
+        .ok()
+        .filter(|h| clock::ZONES.contains(h))
 }
 
 /// The clock of the server an account is on: what the game said when it was downloaded, else the region in the UID.
@@ -274,16 +421,14 @@ impl FileReader<'_> {
     fn account(
         &mut self,
         game: Game,
-        meta: &Value,
-        list: Option<&Value>,
+        meta: &About<'_>,
+        list: Option<Part<'_>>,
     ) -> Result<bool, AppError> {
-        let uid = text_of(meta, "uid");
-        let rows = list
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
+        let uid = meta.text("uid");
         if uid.is_empty() {
             return Ok(false);
         }
+        let rows = &self.file.rows_of(list)?;
         // Versions before this rule saved accounts with other UIDs, and their backups must come back.
         if !is_uid(&uid) && !self.ours {
             self.file.summary.skipped += rows.len();
@@ -309,7 +454,7 @@ impl FileReader<'_> {
         let mut reader = RowReader {
             game,
             uid: &uid,
-            lang: text_of(meta, "lang"),
+            lang: meta.text("lang"),
             zone: file_zone,
             file_zone,
             names: &names,
@@ -318,12 +463,20 @@ impl FileReader<'_> {
             is_ours: self.ours,
             is_older: self.ours && !coverage::is_stated(meta),
         };
-        let mut best: Option<(Agreement, i32, Rows)> = None;
+        let mut best: Option<(Agreement, i32)> = None;
+        // Only one reading at a time: a large one takes as much memory as the file.
+        let (mut read, mut text) = (Rows::default(), self.file.text_so_far());
+        let mut read_on = |reader: &mut RowReader<'_>, read: &mut Rows, clock: i32| {
+            (reader.file_zone, reader.zone) = (clock, saved_zone.unwrap_or(clock));
+            *read = Rows::default();
+            text = self.file.text_so_far();
+            *read = reader.read_all(rows, &mut text)?;
+            Ok::<(), AppError>(())
+        };
         // What each clock has for it, in the order they are tried.
         let mut agreements = Vec::with_capacity(clocks.len());
         for clock in &clocks {
-            (reader.file_zone, reader.zone) = (*clock, saved_zone.unwrap_or(*clock));
-            let read = reader.read_all(rows);
+            read_on(&mut reader, &mut read, *clock)?;
             let right = if clocks.len() > 1 {
                 let owner = Owner {
                     game,
@@ -337,12 +490,14 @@ impl FileReader<'_> {
             };
             agreements.push(right);
             if best.as_ref().is_none_or(|(most, ..)| right > *most) {
-                best = Some((right, *clock, read));
+                best = Some((right, *clock));
             }
         }
-        let (right, clock, mut read) = best.unwrap_or_default();
-        let zone = saved_zone.unwrap_or(clock);
-        (reader.file_zone, reader.zone) = (clock, zone);
+        let (right, clock) = best.unwrap_or_default();
+        if reader.file_zone != clock {
+            read_on(&mut reader, &mut read, clock)?;
+        }
+        let zone = reader.zone;
         // Two files contradict each other about one list of times, and the server is on one of the two clocks. Or a banner
         // was only open on that one. An id of the game that is right on the other clock is worth more than that.
         let on_the_saved = Owner {
@@ -421,28 +576,31 @@ impl FileReader<'_> {
         let maybe_twice = places(|row| row.note.maybe_twice);
         let proven = places(|row| row.note.is_proven);
         let known_channels = places(|row| row.note.channel_is_known);
-        self.file.keep(FileAccount {
-            account: AccountPulls {
-                game,
-                tz: zone,
-                uid: uid.clone(),
-                pulls: read.list.into_iter().map(|row| row.pull).collect(),
+        self.file.keep(
+            FileAccount {
+                account: AccountPulls {
+                    game,
+                    tz: zone,
+                    uid: uid.clone(),
+                    pulls: read.list.into_iter().map(|row| row.pull).collect(),
+                },
+                is_ours: self.ours || is_older,
+                is_in_order: read.is_in_order,
+                worked_out,
+                whole_ids,
+                maybe_twice,
+                proven,
+                known_channels,
+                coverage: coverage.unwrap_or_default(),
+                answers: if self.ours {
+                    coverage::read_answers(meta, &reader)
+                } else {
+                    Vec::new()
+                },
+                shows_the_servers_clock,
             },
-            is_ours: self.ours || is_older,
-            is_in_order: read.is_in_order,
-            worked_out,
-            whole_ids,
-            maybe_twice,
-            proven,
-            known_channels,
-            coverage: coverage.unwrap_or_default(),
-            answers: if self.ours {
-                coverage::read_answers(meta, &reader)
-            } else {
-                Vec::new()
-            },
-            shows_the_servers_clock,
-        });
+            text,
+        );
         Ok(true)
     }
 }
@@ -630,11 +788,14 @@ impl RowReader<'_> {
         self.names.describe(self.game, &row.pull, RankFrom::File)
     }
 
-    fn read_all(&self, rows: &[Value]) -> Rows {
+    fn read_all(&self, rows: &[Part<'_>], text: &mut TextCount) -> Result<Rows, AppError> {
         let mut read = Rows::default();
         for row in rows {
-            match self.read(row) {
-                Ok(row) => read.list.push(row),
+            match self.read(&row.fields(&ROW)) {
+                Ok(row) => {
+                    text.count(&row.pull)?;
+                    read.list.push(row);
+                }
                 Err(Unusable::NoTimeOrType) => read.unusable += 1,
                 Err(Unusable::NotYet(time)) => read.not_yet.push(time),
             }
@@ -648,17 +809,17 @@ impl RowReader<'_> {
         }
         read.is_in_order = is_newest_first.is_some();
         read.list.sort_by(|a, b| a.pull.time.cmp(&b.pull.time));
-        read
+        Ok(read)
     }
 
-    fn read(&self, row: &Value) -> Result<Row, Unusable> {
-        let written = text_of(row, "time");
+    fn read(&self, row: &RowFields<'_>) -> Result<Row, Unusable> {
+        let written = row.text("time");
         let time = self.time_of_a_pull(&written)?;
         let (wish_type, channel_is_known) = self.wish_type(row);
         if wish_type.is_empty() {
             return Err(Unusable::NoTimeOrType); // without a wish type no counter can count it
         }
-        let id = text_of(row, "id");
+        let id = row.text("id");
         // Made from the time as it is in the file, and from the one it is saved with from now on.
         let in_the_file = clock::read(&written, self.file_zone);
         let own_id =
@@ -669,12 +830,12 @@ impl RowReader<'_> {
         };
         let own_id = own_id.is_some();
         // Our own files say which key another tool gave an item that has no id of the game yet.
-        let mut item_id = text_of(row, "item_id");
+        let mut item_id = row.text("item_id");
         if item_id.is_empty() {
-            item_id = text_of(row, "wishtory_item_id");
+            item_id = row.text("wishtory_item_id");
         }
-        let name = text_of(row, "name");
-        let stated: Option<u8> = text_of(row, "rank_type").parse().ok();
+        let name = row.text("name");
+        let stated: Option<u8> = row.text("rank_type").parse().ok();
         // Name, kind and rarity are optional in UIGF v4: the item id says them all.
         let rank_type = match stated {
             Some(rank) if self.shifted_ranks && (2..=4).contains(&rank) => rank + 1,
@@ -687,21 +848,21 @@ impl RowReader<'_> {
         // UIGF has one language for the whole account; ours and older files also have one for a pull.
         let lang = ["wishtory_lang", "lang"]
             .into_iter()
-            .map(|key| text_of(row, key))
+            .map(|key| row.text(key))
             .find(|lang| !lang.is_empty());
         let mut pull = Pull {
             id,
             game: self.game.as_str().into(),
             uid: self.uid.into(),
             gacha_type: wish_type,
-            gacha_id: text_of(row, "gacha_id"),
+            gacha_id: row.text("gacha_id"),
             item_id,
             name,
-            item_type: text_of(row, "item_type"),
+            item_type: row.text("item_type"),
             rank_type,
             time,
             lang: lang.map_or_else(|| self.lang.clone(), |lang| normalize_lang(&lang)),
-            count: text_of(row, "count").parse().unwrap_or(1),
+            count: row.text("count").parse().unwrap_or(1),
         };
         let spelled = Spelled::of(&pull, stated.unwrap_or(rank_type));
         let checked = if self.is_older {
@@ -715,28 +876,27 @@ impl RowReader<'_> {
             spelled,
             checked,
             note: Note {
-                rank_is_worked_out: self.is_ours
-                    && text_of(row, "wishtory_rank") == RANK_IS_WORKED_OUT,
-                id_is_whole: self.is_ours && text_of(row, "wishtory_id") == ID_IS_WHOLE,
-                maybe_twice: self.is_ours && text_of(row, "wishtory_pull") == MAYBE_TWICE,
-                is_proven: self.is_ours && text_of(row, "wishtory_pull") == IS_PROVEN,
+                rank_is_worked_out: self.is_ours && row.text("wishtory_rank") == RANK_IS_WORKED_OUT,
+                id_is_whole: self.is_ours && row.text("wishtory_id") == ID_IS_WHOLE,
+                maybe_twice: self.is_ours && row.text("wishtory_pull") == MAYBE_TWICE,
+                is_proven: self.is_ours && row.text("wishtory_pull") == IS_PROVEN,
                 channel_is_known,
             },
         })
     }
 
     /// Also whether the game has named it, where a file can only say that for one of ours.
-    fn wish_type(&self, row: &Value) -> (String, bool) {
-        let stated = text_of(row, "gacha_type");
+    fn wish_type(&self, row: &RowFields<'_>) -> (String, bool) {
+        let stated = row.text("gacha_type");
         let stated = if stated.is_empty() {
-            text_of(row, "uigf_gacha_type")
+            row.text("uigf_gacha_type")
         } else {
             stated
         };
         // UIGF lists only the ordinary Zenless channels, so Wishtory's own export reports a Rescreening or
         // Reverberation pull as 2 or 3 and keeps the real channel in a field of its own. The field also names the ordinary
         // channel where the game has. It is only believed when it agrees with the type next to it.
-        let own = text_of(row, "wishtory_gacha_type");
+        let own = row.text("wishtory_gacha_type");
         let game = self.game.as_str();
         if is_rerun_gacha_type(game, &own)
             && shared_wish_type(game, &own) == shared_wish_type(game, &stated)
@@ -751,10 +911,13 @@ impl RowReader<'_> {
 
 /// Whether a Zenless list counts its ranks as 2, 3, 4 (the game's own way, and UIGF's) or as 3, 4, 5 like the other
 /// games. A 2 or a 5 settles it; without either, the items the catalog knows do.
-fn ranks_are_shifted(rows: &[Value], names: &Names) -> bool {
-    let ranks: Vec<(u8, &Value)> = rows
+fn ranks_are_shifted(rows: &[Part<'_>], names: &Names) -> bool {
+    let ranks: Vec<(u8, Part<'_>)> = rows
         .iter()
-        .filter_map(|row| Some((text_of(row, "rank_type").parse().ok()?, row)))
+        .filter_map(|row| {
+            let rank = row.fields(&["rank_type"]).text("rank_type");
+            Some((rank.parse().ok()?, *row))
+        })
         .collect();
     if ranks.iter().any(|(rank, _)| *rank == 2) {
         return true;
@@ -765,12 +928,8 @@ fn ranks_are_shifted(rows: &[Value], names: &Names) -> bool {
     let votes: i64 = ranks
         .iter()
         .filter_map(|(rank, row)| {
-            let item = names.find(
-                Game::Nap,
-                &text_of(row, "item_id"),
-                &text_of(row, "name"),
-                0,
-            )?;
+            let row = row.fields(&["item_id", "name"]);
+            let item = names.find(Game::Nap, &row.text("item_id"), &row.text("name"), 0)?;
             Some(match item.rarity.checked_sub(*rank)? {
                 0 => -1,
                 1 => 1,

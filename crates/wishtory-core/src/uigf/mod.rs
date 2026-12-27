@@ -5,6 +5,7 @@ mod coverage;
 mod export;
 mod import;
 mod paimon;
+mod part;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -20,7 +21,6 @@ use crate::{
     models::{Game, shared_wish_type},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{cmp::Ordering, collections::HashMap};
 
 const LANGS: [&str; 15] = [
@@ -258,15 +258,6 @@ fn is_newest_first<'a>(
         Ordering::Less => Some(true),
         Ordering::Equal => None,
         Ordering::Greater => Some(false),
-    }
-}
-
-/// The text of a field that some tools write as a number.
-fn text_of(row: &Value, key: &str) -> String {
-    match row.get(key) {
-        Some(Value::String(s)) => s.trim().to_owned(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
     }
 }
 

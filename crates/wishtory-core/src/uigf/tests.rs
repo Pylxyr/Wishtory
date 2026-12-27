@@ -4,7 +4,7 @@ use crate::{
     db::Db,
     models::{Game, Pull},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
 /// A database in a folder of its own, which goes when the test is over.
@@ -660,15 +660,19 @@ fn a_file_without_a_time_zone_uses_the_account_then_the_region_of_the_uid() {
 
 #[test]
 fn only_time_zones_that_exist_are_taken_from_a_file() {
-    use super::import::stated_zone;
-    assert_eq!(stated_zone(&json!({"timezone": "-5"})), Some(-5));
-    assert_eq!(stated_zone(&json!({"region_time_zone": 1})), Some(1));
-    assert_eq!(stated_zone(&json!({})), None);
+    let stated_zone = |about: Value| {
+        let text = about.to_string();
+        let about = part::Part::of_file(&text).unwrap();
+        import::stated_zone(&about.fields(&import::ABOUT))
+    };
+    assert_eq!(stated_zone(json!({"timezone": "-5"})), Some(-5));
+    assert_eq!(stated_zone(json!({"region_time_zone": 1})), Some(1));
+    assert_eq!(stated_zone(json!({})), None);
     // Out-of-range and wrapped-around values are ignored instead of being truncated.
-    assert_eq!(stated_zone(&json!({"timezone": 4_294_967_304_i64})), None);
-    assert_eq!(stated_zone(&json!({"timezone": 99})), None);
-    assert_eq!(stated_zone(&json!({"timezone": "-13"})), None);
-    assert_eq!(stated_zone(&json!({"timezone": 14})), Some(14));
+    assert_eq!(stated_zone(json!({"timezone": 4_294_967_304_i64})), None);
+    assert_eq!(stated_zone(json!({"timezone": 99})), None);
+    assert_eq!(stated_zone(json!({"timezone": "-13"})), None);
+    assert_eq!(stated_zone(json!({"timezone": 14})), Some(14));
     assert_eq!(Game::Hk4e.server_zone("600000001"), -5);
     assert_eq!(Game::Hkrpg.server_zone("700000001"), 1);
     assert_eq!(Game::Hk4e.server_zone("800000001"), 8);
@@ -822,4 +826,5 @@ fn an_empty_history_says_what_to_do_first() {
 mod clocks;
 mod copies;
 mod files;
+mod limits;
 mod messages;

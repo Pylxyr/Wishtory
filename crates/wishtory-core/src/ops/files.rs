@@ -12,34 +12,25 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-/// Import files above this size are refused (a full multi-game UIGF file is a few MB at most).
-const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
+/// Import files above this size are refused. Three accounts with 50,000 pulls each make up to 70 MB, because an export of
+/// ours has one line for every field.
+const MAX_IMPORT_BYTES: u64 = 128 * 1024 * 1024;
 
-/// Decodes a user-selected file. Windows tools (PowerShell `Out-File`) often write UTF-16.
-fn decode_text(bytes: &[u8]) -> Result<String, AppError> {
-    let utf16 = |b: &[u8], le: bool| -> String {
-        let units: Vec<u16> = b
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| {
-                if le {
-                    u16::from_le_bytes(*c)
-                } else {
-                    u16::from_be_bytes(*c)
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
+/// Decodes a user-selected file. Windows tools (PowerShell `Out-File`) often write UTF-16. Takes the bytes, because a large
+/// file must not be in memory twice.
+fn decode_text(bytes: Vec<u8>) -> Result<String, AppError> {
+    let unit = match bytes.get(..2) {
+        Some([0xFF, 0xFE]) => u16::from_le_bytes,
+        Some([0xFE, 0xFF]) => u16::from_be_bytes,
+        _ => {
+            return String::from_utf8(bytes)
+                .map_err(|_| AppError::Format("the file is not UTF-8 or UTF-16 text".into()));
+        }
     };
-    if bytes.starts_with(&[0xFF, 0xFE]) {
-        return Ok(utf16(&bytes[2..], true));
-    }
-    if bytes.starts_with(&[0xFE, 0xFF]) {
-        return Ok(utf16(&bytes[2..], false));
-    }
-    String::from_utf8(bytes.to_vec())
-        .map_err(|_| AppError::Format("the file is not UTF-8 or UTF-16 text".into()))
+    let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| unit(*pair));
+    Ok(char::decode_utf16(units)
+        .map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect())
 }
 
 /// Reads a user-selected import file, never more than `max` bytes. The limit is applied to the
@@ -51,11 +42,12 @@ fn read_import_file(path: &str, max: u64) -> Result<Vec<u8>, AppError> {
     let size = file.metadata()?.len();
     wlog!(Level::Debug, "import: reading a {size}-byte file");
     let too_big =
-        || AppError::Format("the file is larger than 64 MB; that cannot be a wish history".into());
+        || AppError::Format("the file is larger than 128 MB; that cannot be a wish history".into());
     if size > max {
         return Err(too_big());
     }
-    let mut bytes = Vec::new();
+    // Room for all of it at once: a list that grows is in memory twice while it does.
+    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0) + 1);
     file.take(max + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Err(too_big());
@@ -72,8 +64,8 @@ pub async fn import_file(
     let banners = banners.current();
     // File read, JSON parse and database merge can take a while: keep them off the async runtime.
     db.run_whole(move |db| {
-        let text = decode_text(&read_import_file(&path, MAX_IMPORT_BYTES)?)?;
-        import(db, &banners, &text)
+        let text = decode_text(read_import_file(&path, MAX_IMPORT_BYTES)?)?;
+        import(db, &banners, text)
     })
     .await
 }
@@ -87,10 +79,10 @@ pub async fn import_text(
     text: String,
 ) -> Result<ImportSummary, AppError> {
     let banners = banners.current();
-    db.run_whole(move |db| import(db, &banners, &text)).await
+    db.run_whole(move |db| import(db, &banners, text)).await
 }
 
-fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary, AppError> {
+fn import(db: &Db, banners: &BannerSet, text: String) -> Result<ImportSummary, AppError> {
     uigf::import(db, banners, text)
         .inspect(|r| {
             wlog!(
@@ -231,10 +223,12 @@ mod tests {
 
     #[test]
     fn decodes_utf8_with_bom_and_utf16() {
-        assert_eq!(decode_text(b"{\"a\":1}").unwrap(), "{\"a\":1}");
+        assert_eq!(decode_text(b"{\"a\":1}".to_vec()).unwrap(), "{\"a\":1}");
         let mut le = vec![0xFF, 0xFE];
         le.extend("{}".encode_utf16().flat_map(u16::to_le_bytes));
-        assert_eq!(decode_text(&le).unwrap(), "{}");
-        assert!(decode_text(&[0x80, 0x81]).is_err());
+        assert_eq!(decode_text(le).unwrap(), "{}");
+        let be = vec![0xFE, 0xFF, 0xD8, 0x3C, 0xDF, 0x1F, 0xD8, 0x00, 0x00];
+        assert_eq!(decode_text(be).unwrap(), "\u{1F31F}\u{FFFD}");
+        assert!(decode_text(vec![0x80, 0x81]).is_err());
     }
 }

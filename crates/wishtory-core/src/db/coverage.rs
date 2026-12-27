@@ -270,18 +270,24 @@ fn between_pulls(game: Game, pulls: &[(&str, i64)]) -> Vec<Stretch> {
 }
 
 /// Everything between the first and the last pull of a file, or what the file says itself.
-pub fn add_file(tx: &Transaction<'_>, account: i64, from: &FileAccount) -> Result<bool, AppError> {
-    let file = &from.account;
-    let mut stretches = from.coverage.clone();
-    if stretches.is_empty() {
-        let pulls = file.pulls.iter();
-        let pulls: Vec<(&str, i64)> = pulls
-            .filter_map(|p| Some((p.gacha_type.as_str(), clock::parse(&p.time)?)))
-            .collect();
-        stretches = between_pulls(file.game, &pulls);
+pub fn of_a_file(from: &FileAccount) -> Vec<Stretch> {
+    if !from.coverage.is_empty() {
+        return from.coverage.clone();
     }
+    let pulls = from.account.pulls.iter();
+    let pulls: Vec<(&str, i64)> = pulls
+        .filter_map(|p| Some((p.gacha_type.as_str(), clock::parse(&p.time)?)))
+        .collect();
+    between_pulls(from.account.game, &pulls)
+}
+
+pub fn add_all(
+    tx: &Transaction<'_>,
+    account: i64,
+    stretches: &[Stretch],
+) -> Result<bool, AppError> {
     let mut changed = false;
-    for stretch in &stretches {
+    for stretch in stretches {
         changed |= add(tx, account, stretch)?;
     }
     Ok(changed)

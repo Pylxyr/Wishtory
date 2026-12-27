@@ -24,7 +24,7 @@ const ENOUGH_TO_DOUBT: usize = 3;
 pub fn save_file(
     tx: &Transaction<'_>,
     names: &Names,
-    from: &FileAccount,
+    mut from: FileAccount,
 ) -> Result<Saved, AppError> {
     let file = &from.account;
     if file.pulls.is_empty() {
@@ -33,33 +33,36 @@ pub fn save_file(
     let known = stored::account_of(tx, file.game, &file.uid)?;
     if let Some((account, zone)) = known.filter(|_| from.shows_the_servers_clock)
         && zone == file.tz
-        && let Some(done) = put_on_the_servers_clock(tx, names, from, (account, zone))?
+        && !has_official_pulls(tx, account)?
     {
-        return Ok(done);
+        return put_on_the_servers_clock(tx, names, from, (account, zone));
     }
     let (account, zone) = match known {
         // The file was read before a refresh found out which clock the account is on.
         Some((_, zone)) if zone != file.tz => {
-            return save_file(tx, names, &from.moved_to(zone));
+            return save_file(tx, names, from.moved_to(zone));
         }
         Some(known) => known,
         None => (stored::add_account(tx, file)?, file.tz),
     };
     let owner = Owner {
-        game: file.game,
-        uid: &file.uid,
+        game: from.account.game,
+        uid: &from.account.uid,
         zone,
     };
     let rows = stored::since(tx, account, "")?;
     let records = rows.iter().filter(|row| row.source.is_official());
     let form = Form::of(owner).as_seen_in(records.map(|row| (row.id.as_str(), row.time.as_str())));
-    let read = file_rows::read(owner, &form, names, from);
+    let read = file_rows::read(owner, &form, names, &from);
+    let stretches = coverage::of_a_file(&from);
+    // Everything about them is in `read` by now. Both together are what takes the most memory.
+    from.account.pulls = Vec::new();
     let mut merge = FileMerge {
         tx,
         account,
         meeting: Meeting { names, owner },
         taken: rows.iter().map(|row| row.id.clone()).collect(),
-        saved: meet::by_second(&form, file.game, rows),
+        saved: meet::by_second(&form, owner.game, rows),
         done: Saved {
             listed_twice: read.listed_twice,
             too_many_in_a_second: read.too_many,
@@ -90,7 +93,7 @@ pub fn save_file(
     let mut changed = merge.save(seconds)?;
     let done = merge.done;
     changed |= answers::drop_the_wrong(tx, account, &done.added)?;
-    changed |= coverage::add_file(tx, account, from)?;
+    changed |= coverage::add_all(tx, account, &stretches)?;
     changed |= answers::add_file(tx, account, &from.answers)?;
     if changed {
         stored::raise_revision(tx, account)?;
@@ -98,19 +101,19 @@ pub fn save_file(
     Ok(done)
 }
 
-/// See [`FileAccount::shows_the_servers_clock`]. Pulls that two files saved on two clocks are one again after this. `None`
-/// when the game itself has said which clock it is.
+/// Whether the game itself has said which clock an account is on.
+fn has_official_pulls(tx: &Transaction<'_>, account: i64) -> Result<bool, AppError> {
+    let rows = stored::since(tx, account, "")?;
+    Ok(rows.iter().any(|row| row.source.is_official()))
+}
+
+/// See [`FileAccount::shows_the_servers_clock`]. Pulls that two files saved on two clocks are one again after this.
 fn put_on_the_servers_clock(
     tx: &Transaction<'_>,
     names: &Names,
-    from: &FileAccount,
+    mut from: FileAccount,
     (account, zone): (i64, i32),
-) -> Result<Option<Saved>, AppError> {
-    let rows = stored::since(tx, account, "")?;
-    if rows.iter().any(|row| row.source.is_official()) {
-        return Ok(None);
-    }
-    let mut from = from.clone();
+) -> Result<Saved, AppError> {
     from.shows_the_servers_clock = false;
     let file = &mut from.account;
     file.tz = file.game.server_zone(&file.uid);
@@ -121,9 +124,9 @@ fn put_on_the_servers_clock(
         params![account, file.tz],
     )?;
     stored::raise_revision(tx, account)?;
-    let mut done = save_file(tx, names, &from)?;
+    let mut done = save_file(tx, names, from)?;
     done.repeats_removed += repeats;
-    Ok(Some(done))
+    Ok(done)
 }
 
 struct FileMerge<'a> {

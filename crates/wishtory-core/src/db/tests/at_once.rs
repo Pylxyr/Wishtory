@@ -199,7 +199,7 @@ fn a_file_read_before_the_game_named_its_clock_is_moved_to_it() {
         .unwrap();
     for added in [1, 0] {
         let saved = db
-            .save_file(std::slice::from_ref(&read_before), &[])
+            .save_file(vec![read_before.clone()], &[])
             .unwrap()
             .accounts;
         assert_eq!(saved[0].added.len(), added);

@@ -3,9 +3,10 @@
 //! a 5★ or 4★ is what that counter had reached. A 5★ does not start the 4★ counter again.
 
 use super::{
-    ExportSummary, ImportSummary, Impossible, Possible,
-    import::{ReadFile, agreement, server_zone},
-    is_newest_first, normalize_lang, text_of,
+    ExportSummary, Impossible, Possible,
+    import::{MAX_ACCOUNTS, ReadFile, TextCount, agreement, server_zone, too_many_accounts},
+    is_newest_first, normalize_lang,
+    part::{Fields, Part},
 };
 use crate::{
     catalog::BannerSet,
@@ -18,7 +19,10 @@ use crate::{
     pull_id::Owner,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 /// Paimon.moe's name of each wish, and the wish types it holds.
 const COLLECTIONS: [Collection; 5] = [
@@ -29,26 +33,60 @@ const COLLECTIONS: [Collection; 5] = [
     ("chronicled", &["500"]),
 ];
 
-pub fn is_backup(root: &Value) -> bool {
-    root.as_object().is_some_and(|fields| {
-        fields
-            .keys()
-            .any(|key| key == "wish-uid" || key.starts_with("wish-counter-"))
-    })
+const UID: &str = "wish-uid";
+const COUNTER: &str = "wish-counter-";
+const ROW: [&str; 5] = ["id", "time", "pity", "type", "code"];
+type RowFields<'a> = Fields<'a, 5>;
+
+pub fn is_backup(root: Part<'_>) -> bool {
+    let mut is_one = false;
+    root.each_field(|key, _| is_one |= key == UID || key.starts_with(COUNTER));
+    is_one
 }
 
-pub fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppError> {
-    let mut file = ReadFile {
-        summary: ImportSummary {
-            format: "Paimon.moe local data".into(),
-            ..ImportSummary::default()
-        },
-        ..ReadFile::default()
-    };
+/// The fields of a backup that say something about pulls. Paimon.moe keeps all of its own data beside them.
+struct Backup<'a>(HashMap<Cow<'a, str>, Part<'a>>);
+
+impl<'a> Backup<'a> {
+    fn of(root: Part<'a>) -> Result<Self, AppError> {
+        let most = MAX_ACCOUNTS * (1 + COLLECTIONS.len());
+        let mut fields = HashMap::new();
+        root.each_field(|key, part| {
+            let is_wanted = key == "accounts"
+                || key == "locale"
+                || key.ends_with(UID)
+                || COLLECTIONS.iter().any(|(name, _)| {
+                    let before = key.strip_suffix(name);
+                    before.is_some_and(|before| before.ends_with(COUNTER))
+                });
+            if is_wanted && fields.len() <= most {
+                fields.insert(key, part);
+            }
+        });
+        if fields.len() > most {
+            return Err(too_many_accounts());
+        }
+        Ok(Self(fields))
+    }
+
+    fn text(&self, key: &str) -> String {
+        self.0.get(key).copied().map_or_default(Part::text)
+    }
+
+    /// What is saved for one wish of an account.
+    fn wish(&self, prefix: &str, (name, _): &Collection) -> Option<Part<'a>> {
+        self.0.get(&*format!("{prefix}{COUNTER}{name}")).copied()
+    }
+}
+
+pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, AppError> {
+    let root = &Backup::of(root)?;
+    let mut file = ReadFile::default();
+    file.summary.format = "Paimon.moe local data".into();
     // The first account has no name in front of its keys; the others do.
     let mut accounts = vec![String::new()];
     accounts.extend(
-        text_of(root, "accounts")
+        root.text("accounts")
             .split(',')
             .map(str::trim)
             .filter(|name| !name.is_empty() && *name != "main")
@@ -56,17 +94,17 @@ pub fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppE
     );
     let mut found = false;
     for prefix in accounts {
-        let uid = text_of(root, &format!("{prefix}wish-uid"));
+        let uid = root.text(&format!("{prefix}{UID}"));
         let holds_pulls = COLLECTIONS
             .iter()
-            .any(|(name, _)| root.get(format!("{prefix}wish-counter-{name}")).is_some());
+            .any(|collection| root.wish(&prefix, collection).is_some());
         if !holds_pulls {
             continue;
         }
         found = true;
+        let wishes = &rows_of(&mut file, root, &prefix)?;
         if !is_uid(&uid) {
             let who = prefix.trim_end_matches('-');
-            let wishes = rows_of(root, &prefix);
             file.summary.skipped += wishes.iter().map(|(_, rows)| rows.len()).sum::<usize>();
             file.summary.warnings.push(format!(
                 "The Paimon.moe account{} was left out: it has no valid UID. Set the UID in Paimon.moe, export again and import that file.",
@@ -74,8 +112,10 @@ pub fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppE
             ));
             continue;
         }
-        let account = read_account((db, banners), &mut file.summary, root, &prefix, uid)?;
-        file.keep(account);
+        let lang = normalize_lang(&root.text("locale"));
+        let mut text = file.text_so_far();
+        let account = read_account((db, banners), &mut file, &mut text, (wishes, &lang), uid)?;
+        file.keep(account, text);
     }
     if !found {
         return Err(AppError::Format("it contains no wish history".into()));
@@ -84,26 +124,30 @@ pub fn read(db: &Db, banners: &BannerSet, root: &Value) -> Result<ReadFile, AppE
 }
 
 type Collection = (&'static str, &'static [&'static str]);
-type RowsOfAWish<'a> = (&'static Collection, Vec<&'a Value>);
+type RowsOfAWish<'a> = (&'static Collection, Vec<RowFields<'a>>);
 
 /// The rows of every wish of an account, oldest first.
-fn rows_of<'a>(root: &'a Value, prefix: &str) -> Vec<RowsOfAWish<'a>> {
-    let mut wishes: Vec<_> = COLLECTIONS
-        .iter()
-        .filter_map(|collection| {
-            let rows = root
-                .get(format!("{prefix}wish-counter-{}", collection.0))?
-                .get("pulls")?
-                .as_array()?;
-            Some((collection, rows.iter().collect::<Vec<_>>()))
-        })
-        .collect();
+fn rows_of<'a>(
+    file: &mut ReadFile,
+    root: &Backup<'a>,
+    prefix: &str,
+) -> Result<Vec<RowsOfAWish<'a>>, AppError> {
+    let mut wishes: Vec<RowsOfAWish<'_>> = Vec::new();
+    for collection in &COLLECTIONS {
+        let wish = root.wish(prefix, collection);
+        let list = wish.and_then(|wish| wish.fields(&["pulls"]).get("pulls"));
+        let rows = file.rows_of(list)?;
+        wishes.push((
+            collection,
+            rows.iter().map(|row| row.fields(&ROW)).collect(),
+        ));
+    }
     // Paimon.moe writes the oldest first, also where all pulls are of one second and nothing else shows it. A backup
     // somebody has turned round is read back to front, so the order the pulls were made in is the order they are stored in.
     let times: Vec<(&str, String)> = wishes
         .iter()
-        .flat_map(|((wish, _), rows)| rows.iter().map(|row| (*wish, *row)))
-        .filter_map(|(wish, row)| Some((wish, clock::read(&text_of(row, "time"), 8)?)))
+        .flat_map(|((wish, _), rows)| rows.iter().map(|row| (*wish, row)))
+        .filter_map(|(wish, row)| Some((wish, clock::read(&row.text("time"), 8)?)))
         .collect();
     let times = times.iter().map(|(wish, time)| (*wish, time.as_str()));
     if is_newest_first(Game::Hk4e, times) == Some(true) {
@@ -111,7 +155,7 @@ fn rows_of<'a>(root: &'a Value, prefix: &str) -> Vec<RowsOfAWish<'a>> {
             rows.reverse();
         }
     }
-    wishes
+    Ok(wishes)
 }
 
 /// The pulls of one account of a backup, read on one clock.
@@ -128,9 +172,9 @@ struct Reading {
 
 fn read_account(
     (db, banners): (&Db, &BannerSet),
-    summary: &mut ImportSummary,
-    root: &Value,
-    prefix: &str,
+    file: &mut ReadFile,
+    text: &mut TextCount,
+    (wishes, lang): (&[RowsOfAWish<'_>], &str),
     uid: String,
 ) -> Result<FileAccount, AppError> {
     // The file does not name its clock. Paimon.moe takes the times as the game shows them.
@@ -138,11 +182,13 @@ fn read_account(
     let zone = db.timezone_of(Game::Hk4e, &uid)?.unwrap_or(file_zone);
     // The format does not say when a file was written.
     let possible = Possible::new(db, &db.names(), None)?;
-    let read_on = |zones| read_pulls(db, root, prefix, &uid, zones, possible);
-    let mut read = read_on((file_zone, zone));
+    let mut read_on = |zones| {
+        *text = file.text_so_far();
+        read_pulls(db, (wishes, lang), &uid, zones, possible, text)
+    };
+    let mut read = read_on((file_zone, zone))?;
     let mut shows_the_servers_clock = false;
     if file_zone != zone {
-        let as_saved = read_on((zone, zone));
         let owner = Owner {
             game: Game::Hk4e,
             uid: &uid,
@@ -150,13 +196,19 @@ fn read_account(
         };
         let agreement =
             |read: &Reading| agreement(db, banners, owner, file_zone, read.pulls.iter());
-        let (saved, servers) = (agreement(&as_saved)?, agreement(&read)?);
-        if saved > servers {
-            read = as_saved;
+        let servers = agreement(&read)?;
+        drop(read); // only one reading at a time: a large one takes as much memory as the file
+        read = read_on((zone, zone))?;
+        let saved = agreement(&read)?;
+        if saved <= servers {
+            drop(read);
+            read = read_on((file_zone, zone))?;
+        } else {
             // Unless a banner was only open on the clock they are saved with. Then the times of the file are on that one.
             shows_the_servers_clock = saved.with_banners <= servers.with_banners;
         }
     }
+    let summary = &mut file.summary;
     summary.leave_out(
         read.unreadable,
         &uid,
@@ -187,20 +239,19 @@ fn read_account(
 /// Reads the pulls with their times moved from the first clock to the second.
 fn read_pulls(
     db: &Db,
-    root: &Value,
-    prefix: &str,
+    (wishes, lang): (&[RowsOfAWish<'_>], &str),
     uid: &str,
     (file_zone, zone): (i32, i32),
     possible: Possible,
-) -> Reading {
+    text: &mut TextCount,
+) -> Result<Reading, AppError> {
     let names = db.names();
-    let lang = normalize_lang(&text_of(root, "locale"));
     let mut read = Reading::default();
-    for ((_, types), rows) in rows_of(root, prefix) {
-        let ranks = ranks(&rows, &names);
-        for (row, (rank, is_worked_out)) in rows.into_iter().zip(ranks) {
-            let key = text_of(row, "id");
-            let time = clock::read_on(&text_of(row, "time"), file_zone, zone);
+    for ((_, types), rows) in wishes {
+        let ranks = ranks(rows, &names);
+        for (row, (rank, is_worked_out)) in rows.iter().zip(ranks) {
+            let key = row.text("id");
+            let time = clock::read_on(&row.text("time"), file_zone, zone);
             let Some(time) = time.filter(|_| !key.is_empty()) else {
                 read.unreadable += 1;
                 continue;
@@ -220,7 +271,7 @@ fn read_pulls(
             let kind = known
                 .map(|item| item.kind.clone())
                 .or_else(|| paimon_items::lookup(&key).map(|(_, _, kind)| kind.to_owned()))
-                .unwrap_or_else(|| text_of(row, "type"));
+                .unwrap_or_else(|| row.text("type"));
             let name = known
                 .map(|item| item.name.clone())
                 .or_else(|| paimon_items::lookup(&key).map(|(name, _, _)| name.to_owned()))
@@ -231,11 +282,11 @@ fn read_pulls(
                     }
                     name
                 });
-            let code = text_of(row, "code");
+            let code = row.text("code");
             if is_worked_out {
                 read.worked_out.insert(read.pulls.len());
             }
-            read.pulls.push(Pull {
+            let pull = Pull {
                 id: String::new(), // it gets one by its place when it is saved
                 game: Game::Hk4e.as_str().into(),
                 uid: uid.into(),
@@ -252,12 +303,14 @@ fn read_pulls(
                     .into(),
                 rank_type: rank,
                 time,
-                lang: lang.clone(),
+                lang: lang.into(),
                 count: 1,
-            });
+            };
+            text.count(&pull)?;
+            read.pulls.push(pull);
         }
     }
-    read
+    Ok(read)
 }
 
 /// `brand_new_sword` as "Brand New Sword", until the catalog has the real name.
@@ -277,18 +330,18 @@ fn readable(key: &str) -> String {
 /// The rarity of every row of one wish. Dropping a row with an item nobody knows would shift every counter after it,
 /// so its rarity is read off the counters: the next 5★ or 4★ says how many pulls ago the last one was, and the row
 /// itself says what its own counter had reached. `true` for those.
-fn ranks(rows: &[&Value], names: &Names) -> Vec<(u8, bool)> {
+fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
     let known: Vec<Option<u8>> = rows
         .iter()
         .map(|row| {
-            let key = text_of(row, "id");
+            let key = row.text("id");
             names
                 .find(Game::Hk4e, &key, "", 0)
                 .map(|item| item.rarity)
                 .or_else(|| paimon_items::lookup(&key).map(|(_, rarity, _)| rarity))
         })
         .collect();
-    let pity = |at: usize| text_of(rows[at], "pity").parse::<usize>().ok();
+    let pity = |at: usize| rows[at].text("pity").parse::<usize>().ok();
     // Positions a later 5★ or 4★ of a known item points back to.
     let mut pointed: HashMap<usize, u8> = HashMap::new();
     for (at, rank) in known.iter().enumerate() {

@@ -1280,3 +1280,36 @@ fn what_goes_wrong_after_saving_leaves_all_of_the_import_or_nothing() {
     catch_unwind(AssertUnwindSafe(look)).unwrap_err();
     assert_eq!(count(), 1);
 }
+
+#[test]
+fn a_file_with_more_than_anybody_has_is_refused_and_changes_nothing() {
+    let db = temp_db("too-many");
+    db.merge(
+        "hk4e",
+        UID,
+        8,
+        &[from_the_game("1704452645000000001", "Jean", 5)],
+    )
+    .unwrap();
+    let nothing = |count: usize| vec!["{}"; count].join(",");
+    let in_v4 = |entries: &str| format!(r#"{{"info":{{"version":"v4.0"}},"nap":[{entries}]}}"#);
+    let pulls = |uid: &str, count| format!(r#"{{"uid":"{uid}","list":[{}]}}"#, nothing(count));
+    let pieces = [pulls(UID, 100_000), pulls("1000000012", 100_001)].join(",");
+    let wishes = format!(
+        r#"{{"wish-uid":"{UID}","wish-counter-standard":{{"pulls":[{}]}}}}"#,
+        nothing(200_001)
+    );
+    for (file, why) in [
+        (in_v4(&pieces), "it lists more than 200,000 pulls"),
+        (wishes, "it lists more than 200,000 pulls"),
+        (in_v4(&nothing(1_001)), "it lists more than 1,000 accounts"),
+    ] {
+        let said = import(&db, &file).unwrap_err().to_string();
+        assert!(said.contains(why), "{said}");
+        assert_eq!(names(&db, UID), ["Jean"]);
+        assert_eq!(db.list_accounts().unwrap().len(), 1);
+    }
+    // As many as may be are read, also when nothing in them is a pull.
+    let read = import(&db, &in_v4(&pulls(UID, 200_000))).unwrap();
+    assert_eq!((read.added, read.skipped), (0, 200_000));
+}

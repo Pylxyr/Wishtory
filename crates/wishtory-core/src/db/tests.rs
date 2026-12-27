@@ -131,7 +131,9 @@ fn nicknames_are_checked_survive_refreshes_and_are_never_overwritten() {
             uid: "1".into(),
             nickname: nickname.into(),
         };
-        db.save_file(&[], &[nickname]).unwrap().safety_copy_id
+        db.save_file(Vec::new(), &[nickname])
+            .unwrap()
+            .safety_copy_id
     };
     assert_eq!(fill("Other"), None);
     assert_eq!(nick(&db), "Lumine ✦");

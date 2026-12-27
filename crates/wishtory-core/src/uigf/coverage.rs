@@ -2,19 +2,21 @@
 //! from two sources with a gap between them must not look complete after it went through a file. What the person has said
 //! about such a gap is in another one.
 
-use super::import::RowReader;
+use super::{
+    import::{About, RowReader},
+    part::Part,
+};
 use crate::{
     clock,
     db::{Answer, Between, Missing, Stretch},
-    models::{Game, Pull},
+    models::{Game, PoolSpec, Pull},
 };
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-const FIELD: &str = "wishtory_coverage";
+pub const FIELD: &str = "wishtory_coverage";
 /// Each with its first and last second, null for everything before, what is missing in it, and in how many seconds of it
 /// there are pulls.
-const ANSWERS: &str = "wishtory_answers";
+pub const ANSWERS: &str = "wishtory_answers";
 /// More than any history has; a file that claims more is read no further.
 const MOST: usize = 500;
 /// The end of the newest stretch is only written to this precision. Every refresh moves it, and a cloud backup is only
@@ -64,43 +66,59 @@ pub fn write_answers(account: &mut Value, answers: &[Answer]) {
     }
 }
 
-pub fn read_answers(account: &Value, times: &RowReader<'_>) -> Vec<Answer> {
-    let rows = account.get(ANSWERS).and_then(Value::as_array);
-    let read = |row: &Value| {
-        let at = |end: usize| clock::parse(&times.time(row.get(end)?.as_str()?)?);
-        let from = match row.get(0)? {
-            Value::Null => None,
-            _ => Some(at(0)?),
-        };
+pub fn read_answers(account: &About<'_>, times: &RowReader<'_>) -> Vec<Answer> {
+    let read = |row: Part<'_>| {
+        let [from, to, missing, moments] = first(row)?;
         let answer = Answer {
-            between: Between { from, to: at(1)? },
-            missing: Missing::deserialize(row.get(2)?).ok()?,
-            moments: row.get(3)?.as_i64()?,
+            between: Between {
+                from: if from.is_null() {
+                    None
+                } else {
+                    Some(moment(from, times)?)
+                },
+                to: moment(to, times)?,
+            },
+            missing: missing.read::<Missing>()?,
+            moments: moments.read()?,
         };
         Some(answer).filter(|answer| answer.between.begin() <= answer.between.to)
     };
-    rows.into_iter()
-        .flatten()
-        .take(MOST)
-        .filter_map(read)
-        .collect()
+    let rows = account.get(ANSWERS).map(|rows| rows.items(MOST).0);
+    rows.into_iter().flatten().filter_map(read).collect()
+}
+
+/// The first items of a list that has at least so many.
+fn first<const N: usize>(list: Part<'_>) -> Option<[Part<'_>; N]> {
+    list.items(N).0.try_into().ok()
+}
+
+fn moment(text: Part<'_>, times: &RowReader<'_>) -> Option<i64> {
+    clock::parse(&times.time(&text.string()?)?)
 }
 
 /// Whether the file says for which times it is complete, which every version does that keeps each pull once.
-pub fn is_stated(account: &Value) -> bool {
-    account.get(FIELD).is_some_and(Value::is_object)
+pub fn is_stated(account: &About<'_>) -> bool {
+    account.get(FIELD).is_some_and(Part::is_object)
 }
 
 /// `None` when the file does not have the field.
-pub fn read(account: &Value, game: Game, times: &RowReader<'_>) -> Option<Vec<Stretch>> {
-    let pools = account.get(FIELD)?.as_object()?;
+pub fn read(account: &About<'_>, game: Game, times: &RowReader<'_>) -> Option<Vec<Stretch>> {
+    let pools = account.get(FIELD).filter(|pools| pools.is_object())?;
+    let mut lists = vec![None; game.pools().len()];
+    pools.each_field(|wish_type, list| {
+        let is_it = |pool: &PoolSpec| pool.wish_types[0] == wish_type;
+        if let Some(at) = game.pools().iter().position(is_it) {
+            lists[at] = Some(list);
+        }
+    });
     let mut coverage = Vec::new();
-    for pool in game.pools() {
+    for (pool, list) in game.pools().iter().zip(lists) {
         let wish_type = pool.wish_types[0];
-        let stretches = pools.get(wish_type).and_then(Value::as_array);
-        for stretch in stretches.into_iter().flatten().take(MOST) {
-            let at = |end: usize| clock::parse(&times.time(stretch.get(end)?.as_str()?)?);
-            if let (Some(from), Some(to)) = (at(0), at(1))
+        let stretches = list.map(|list| list.items(MOST).0);
+        for stretch in stretches.into_iter().flatten() {
+            let ends = first(stretch)
+                .and_then(|[from, to]| Some((moment(from, times)?, moment(to, times)?)));
+            if let Some((from, to)) = ends
                 && from <= to
             {
                 coverage.push(Stretch {

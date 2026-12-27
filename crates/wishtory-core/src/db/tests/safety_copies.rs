@@ -97,7 +97,7 @@ fn import(db: &Db, from: usize, count: usize) -> Option<String> {
         tz: 8,
         pulls: pulls(from, count),
     };
-    db.save_file(&[FileAccount::of(account)], &[])
+    db.save_file(vec![FileAccount::of(account)], &[])
         .unwrap()
         .safety_copy_id
 }

@@ -1,6 +1,6 @@
 //! Writing UIGF and SRGF files, and the nicknames a cloud backup carries on top.
 
-use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, paimon};
+use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, paimon, part::Part};
 use crate::{
     catalog::Catalog,
     clock,
@@ -8,7 +8,6 @@ use crate::{
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, shared_wish_type},
 };
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -244,31 +243,22 @@ pub fn export_backup(db: &Db, _catalog: &Catalog) -> Result<String, AppError> {
     Ok(serde_json::to_string_pretty(&Value::Object(root))?)
 }
 
-#[derive(Deserialize)]
-struct BackupSection {
-    #[serde(default)]
-    nicknames: Vec<BackupNickname>,
-}
-
-#[derive(Deserialize)]
-struct BackupNickname {
-    game: String,
-    uid: String,
-    nickname: String,
-}
-
 /// The nicknames in the `wishtory` section of a backup. A file without one, or with something else in its place, has none.
-pub fn nicknames_in(root: &Value) -> Vec<Nickname> {
-    let section = root.get(BACKUP_SECTION);
-    let Some(Ok(section)) = section.map(BackupSection::deserialize) else {
-        return Vec::new();
-    };
-    let nicknames = section.nicknames.into_iter().take(MAX_BACKUP_NICKNAMES);
-    let known = nicknames.filter_map(|n| {
+pub fn nicknames_in(section: Option<Part<'_>>) -> Vec<Nickname> {
+    let list = section.and_then(|section| section.fields(&["nicknames"]).get("nicknames"));
+    let rows = list.map(|list| list.items(MAX_BACKUP_NICKNAMES).0);
+    let read: Option<Vec<_>> = (rows.into_iter().flatten())
+        .map(|row| {
+            let row = row.fields(&["game", "uid", "nickname"]);
+            let text = |name| row.get(name).and_then(Part::string);
+            Some((text("game")?, text("uid")?, text("nickname")?))
+        })
+        .collect();
+    let known = read.into_iter().flatten().filter_map(|(game, uid, name)| {
         Some(Nickname {
-            game: Game::parse(&n.game)?,
-            uid: n.uid,
-            nickname: n.nickname,
+            game: Game::parse(&game)?,
+            uid: uid.into_owned(),
+            nickname: name.into_owned(),
         })
     });
     known.collect()
