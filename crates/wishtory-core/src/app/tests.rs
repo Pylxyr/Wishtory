@@ -536,3 +536,23 @@ fn a_data_folder_that_cannot_be_used_is_named_with_what_to_do() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn a_call_that_fails_in_the_code_still_gets_an_answer() {
+    let folder = Folder::new("answered");
+    let app = App::open(&folder.0).unwrap();
+    // While it holds the turn of the cloud, and after it has waited once.
+    let work = async {
+        let _turn = app.running.begin().unwrap();
+        tokio::task::yield_now().await;
+        if folder.0.exists() {
+            panic!("on purpose");
+        }
+        Ok(())
+    };
+    let error = answered(work).await.unwrap_err().to_string();
+    assert!(error.contains("last-crash.txt"), "{error}");
+    assert!(!error.contains("on purpose"), "{error}");
+    app.running.begin().unwrap();
+    assert_eq!(answered(async { Ok(1) }).await.unwrap(), 1);
+}

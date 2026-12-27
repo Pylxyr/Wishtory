@@ -71,7 +71,7 @@ pub async fn import_file(
 ) -> Result<ImportSummary, AppError> {
     let banners = banners.current();
     // File read, JSON parse and database merge can take a while: keep them off the async runtime.
-    db.run(move |db| {
+    db.run_whole(move |db| {
         let text = decode_text(&read_import_file(&path, MAX_IMPORT_BYTES)?)?;
         import(db, &banners, &text)
     })
@@ -87,7 +87,7 @@ pub async fn import_text(
     text: String,
 ) -> Result<ImportSummary, AppError> {
     let banners = banners.current();
-    db.run(move |db| import(db, &banners, &text)).await
+    db.run_whole(move |db| import(db, &banners, &text)).await
 }
 
 fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary, AppError> {
@@ -114,7 +114,7 @@ pub async fn export_file(
     uid: Option<String>,
 ) -> Result<ExportSummary, AppError> {
     // Discovery, the database read, serialization and the fsync'd write are all blocking.
-    db.run(move |db| {
+    db.run_whole(move |db| {
         let roots: Vec<String> = discover::known_game_roots()
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())

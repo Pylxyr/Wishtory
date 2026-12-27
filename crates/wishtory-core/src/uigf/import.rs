@@ -16,6 +16,7 @@ use crate::{
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
+    logging::Level,
     models::{
         Game, Pool, Pull, has_a_rerun_channel, is_rerun_gacha_type, is_uid, shared_wish_type,
     },
@@ -26,6 +27,7 @@ use serde_json::Value;
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
 };
 
 /// Reads a history file of any supported format and saves its pulls.
@@ -41,15 +43,44 @@ pub fn import(db: &Db, banners: &BannerSet, text: &str) -> Result<ImportSummary,
     let saved = db.save_file(&file.accounts, &nicknames_in(&root))?;
     for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
         file.summary.saved(&from.account.uid, saved);
-        let nobody_knows = db.items_without_rarity(from.account.game, &from.account.uid)?;
-        file.summary
-            .without_rarity(&nobody_knows, &from.account.uid);
-        if !saved.added.is_empty() {
-            say_what_nothing_shows(db, banners, from, &saved.added, &mut file.summary)?;
-        }
     }
     file.summary.safety_copy_id = saved.safety_copy_id;
+    let undo = file.summary.safety_copy_id.clone();
+    after_saving(db, undo.as_deref(), || {
+        for (from, saved) in file.accounts.iter().zip(&saved.accounts) {
+            let nobody_knows = db.items_without_rarity(from.account.game, &from.account.uid)?;
+            file.summary
+                .without_rarity(&nobody_knows, &from.account.uid);
+            if !saved.added.is_empty() {
+                say_what_nothing_shows(db, banners, from, &saved.added, &mut file.summary)?;
+            }
+        }
+        Ok(())
+    });
     Ok(file.summary)
+}
+
+/// Looks at what an import saved. The pulls are in the history by now, so a problem only costs the remarks about them. A
+/// fault in the code is worse: the pages look at the history in the same way and would all fail. So the import is taken
+/// back with the safety copy `undo`, and the fault goes on to whoever tells the person.
+pub(super) fn after_saving(
+    db: &Db,
+    undo: Option<&str>,
+    look: impl FnOnce() -> Result<(), AppError>,
+) {
+    let fault = match catch_unwind(AssertUnwindSafe(look)) {
+        Ok(Ok(())) => return,
+        Ok(Err(e)) => {
+            wlog!(Level::Warn, "import: saved, but not looked at: {e}");
+            return;
+        }
+        Err(fault) => fault,
+    };
+    if let Some(Err(e)) = undo.map(|copy| db.undo_import(copy)) {
+        wlog!(Level::Error, "import: saved, and not taken back: {e}");
+        return; // the answer has to say that the pulls are there
+    }
+    resume_unwind(fault);
 }
 
 /// Says what may be wrong with the pulls that were added, where no other source can be asked. The person can: with a

@@ -1503,6 +1503,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
 }
 
 mod at_once;
+mod faults;
 mod foreign;
 mod gap_answers;
 mod gaps;

@@ -1,7 +1,8 @@
 //! What becomes of the rows of a file: that no pull is lost, none is saved twice, and none changes its place.
 
 use super::*;
-use crate::pull_id;
+use crate::{pull_id, uigf::import::after_saving};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) const UID: &str = "800000009";
 pub(super) const SECOND: &str = "2024-01-05 03:04:05";
@@ -1250,4 +1251,32 @@ fn a_pull_without_a_rarity_is_saved_and_counts_once_somebody_knows_it() {
     };
     db.merge("hk4e", UID, 8, &[hero]).unwrap();
     assert_eq!(ranks(&db), [3, 5]);
+}
+
+#[test]
+fn what_goes_wrong_after_saving_leaves_all_of_the_import_or_nothing() {
+    let file = |id: u32| {
+        format!(
+            r#"{{"info":{{"version":"v4.0"}},"hk4e":[{{"uid":"800000002","timezone":8,"list":[
+            {{"uigf_gacha_type":"301","gacha_type":"301","item_id":"10000003","time":"2024-01-01 00:00:0{id}","id":"{id}"}}]}}]}}"#
+        )
+    };
+    let db = temp_db("after");
+    let count = || db.pulls_for("hk4e", "800000002").unwrap().len();
+    import(&db, &file(1)).unwrap();
+    let undo = import(&db, &file(2)).unwrap().safety_copy_id;
+
+    // The pulls are saved, and an answer that they were not would be wrong.
+    after_saving(&db, undo.as_deref(), || {
+        Err(AppError::Io("a problem".into()))
+    });
+    assert_eq!(count(), 2);
+    // A history the app cannot work with would stop every page.
+    let look = || after_saving(&db, undo.as_deref(), || panic!("on purpose"));
+    catch_unwind(AssertUnwindSafe(look)).unwrap_err();
+    assert_eq!(count(), 1);
+    // And one that brought nothing changes nothing.
+    let look = || after_saving(&db, None, || panic!("on purpose"));
+    catch_unwind(AssertUnwindSafe(look)).unwrap_err();
+    assert_eq!(count(), 1);
 }

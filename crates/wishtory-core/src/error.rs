@@ -34,6 +34,13 @@ pub enum AppError {
     Io(String),
     #[error("Unsupported or invalid file: {0}")]
     Format(String),
+    /// A mistake in the code of the app, which `last-crash.txt` tells about. What the code said is not for the person, and
+    /// may hold parts of a file. The text says what became of the history, where that is known; see
+    /// [`AppError::HISTORY_IS_WHOLE`].
+    #[error(
+        "Wishtory ran into a fault of its own and could not finish this.{0} Try again. If it happens again, the file last-crash.txt in Wishtory's data folder says what went wrong."
+    )]
+    Fault(&'static str),
     /// The person stopped it. The interface is told with an event of its own.
     #[error("Cancelled.")]
     Cancelled,
@@ -41,6 +48,11 @@ pub enum AppError {
     /// catalog / banner / rule feeds, links that may not be opened).
     #[error("{0}")]
     Message(String),
+}
+
+impl AppError {
+    /// For a [`AppError::Fault`] in work that changes the history in one step or not at all.
+    pub const HISTORY_IS_WHOLE: &str = " Your saved history is as it was before.";
 }
 
 /// What went wrong, as a code the interface can act on, so it never has to read the message.
@@ -82,7 +94,7 @@ impl From<AppError> for ApiError {
             AppError::Db(_) => ErrorCode::Database,
             AppError::Io(_) => ErrorCode::File,
             AppError::Format(_) => ErrorCode::Format,
-            AppError::Cancelled | AppError::Message(_) => ErrorCode::Other,
+            AppError::Fault(_) | AppError::Cancelled | AppError::Message(_) => ErrorCode::Other,
         };
         Self {
             code,

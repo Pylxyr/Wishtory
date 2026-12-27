@@ -1054,7 +1054,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<T, AppError> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|e| AppError::Io(format!("A background task failed: {e}")))?
+        .map_err(|_| AppError::Fault(""))?
 }
 
 /// The state without a Google account. The id of this PC stays, so its earlier backups are still its own.

@@ -47,7 +47,7 @@ fn beside_a_history(name: &str, sql: &str) -> (Folder, Db) {
 }
 
 /// Every row of every table.
-fn everything(db: &Db) -> Vec<String> {
+pub fn everything(db: &Db) -> Vec<String> {
     let conn = db.conn();
     let mut tables = conn
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")

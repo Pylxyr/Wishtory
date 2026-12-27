@@ -466,7 +466,20 @@ impl Db {
         let db = self.clone();
         tokio::task::spawn_blocking(move || work(&db))
             .await
-            .map_err(|e| AppError::Io(format!("A background task failed: {e}")))?
+            .map_err(|_| AppError::Fault(""))?
+    }
+
+    /// The same for work that changes the history in one step or not at all: an import, a restore, an export. A fault in
+    /// the code ends the transaction it was in, and the message can say that the history is as it was.
+    pub async fn run_whole<T, F>(&self, work: F) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Db) -> Result<T, AppError> + Send + 'static,
+    {
+        self.run(work).await.map_err(|e| match e {
+            AppError::Fault(_) => AppError::Fault(AppError::HISTORY_IS_WHOLE),
+            other => other,
+        })
     }
 
     /// The catalog records are identified with.

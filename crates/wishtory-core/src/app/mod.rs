@@ -34,7 +34,15 @@ use crate::{
 use analyses::Analyses;
 use running::Running;
 use serde::Serialize;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    future::poll_fn,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+    pin::pin,
+    sync::Arc,
+    task::Poll,
+    time::Duration,
+};
 
 /// How long a folder may take to say that it is there.
 const FOLDER_ANSWERS: Duration = Duration::from_secs(10);
@@ -380,15 +388,17 @@ impl App {
 
     /// Replaces the saved history with a safety copy. The history as it is now becomes a safety copy itself.
     pub async fn restore_safety_copy(&self, id: String) -> Result<(), AppError> {
-        self.db
-            .run(move |db| {
-                db.restore_safety_copy(&id)
-                    .inspect(|()| wlog!(Level::Info, "brought back the safety copy {id}"))
-                    .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
-            })
-            .await?;
-        self.history_was_replaced();
-        Ok(())
+        let restore = self.db.run_whole(move |db| {
+            db.restore_safety_copy(&id)
+                .inspect(|()| wlog!(Level::Info, "brought back the safety copy {id}"))
+                .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
+        });
+        answered(async {
+            restore.await?;
+            self.history_was_replaced();
+            Ok(())
+        })
+        .await
     }
 
     /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
@@ -584,9 +594,12 @@ impl App {
     // ---- Import and export ----
 
     pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
-        let summary = ops::import_file(&self.db, &self.banners, path).await?;
-        self.note_saved(summary.added);
-        Ok(summary)
+        answered(async {
+            let summary = ops::import_file(&self.db, &self.banners, path).await?;
+            self.note_saved(summary.added);
+            Ok(summary)
+        })
+        .await
     }
 
     /// The last import, also one of a cloud backup, while it can be undone. That ends as soon as anything else is saved.
@@ -597,15 +610,17 @@ impl App {
     /// Brings back the history as it was before the last import, named by its safety copy. The history with the import in
     /// it becomes a safety copy itself.
     pub async fn undo_import(&self, id: String) -> Result<(), AppError> {
-        self.db
-            .run(move |db| {
-                db.undo_import(&id)
-                    .inspect(|()| wlog!(Level::Info, "undid an import with the safety copy {id}"))
-                    .inspect_err(|e| wlog!(Level::Error, "the import was not undone: {e}"))
-            })
-            .await?;
-        self.history_was_replaced();
-        Ok(())
+        let undo = self.db.run_whole(move |db| {
+            db.undo_import(&id)
+                .inspect(|()| wlog!(Level::Info, "undid an import with the safety copy {id}"))
+                .inspect_err(|e| wlog!(Level::Error, "the import was not undone: {e}"))
+        });
+        answered(async {
+            undo.await?;
+            self.history_was_replaced();
+            Ok(())
+        })
+        .await
     }
 
     /// `game` and `uid` select one account, or both `None` for everything.
@@ -616,7 +631,7 @@ impl App {
         game: Option<Game>,
         uid: Option<String>,
     ) -> Result<ExportSummary, AppError> {
-        ops::export_file(&self.db, path, format, game, uid).await
+        answered(ops::export_file(&self.db, path, format, game, uid)).await
     }
 
     // ---- Cloud backup: the person's own Google Drive, encrypted on this PC ----
@@ -657,16 +672,20 @@ impl App {
 
     /// Returns the newest backup of this PC when it already holds exactly what is saved.
     pub async fn cloud_backup_now(&self) -> Result<CloudBackup, AppError> {
-        self.cloud
-            .backup_now(&self.db, &self.catalog, &self.settings)
-            .await
+        answered(
+            self.cloud
+                .backup_now(&self.db, &self.catalog, &self.settings),
+        )
+        .await
     }
 
     /// The automatic backup. See [`Cloud::backup_if_due`].
     pub async fn cloud_backup_if_due(&self) -> Result<Option<CloudBackup>, AppError> {
-        self.cloud
-            .backup_if_due(&self.db, &self.catalog, &self.settings)
-            .await
+        answered(
+            self.cloud
+                .backup_if_due(&self.db, &self.catalog, &self.settings),
+        )
+        .await
     }
 
     /// Newest first.
@@ -681,15 +700,26 @@ impl App {
         id: String,
         passphrase: Option<String>,
     ) -> Result<ImportSummary, AppError> {
-        self.cloud
-            .restore(
-                &self.db,
-                &self.catalog,
-                &self.banners,
-                &self.settings,
-                id,
-                passphrase,
-            )
-            .await
+        answered(self.cloud.restore(
+            &self.db,
+            &self.catalog,
+            &self.banners,
+            &self.settings,
+            id,
+            passphrase,
+        ))
+        .await
     }
+}
+
+/// For the calls that read or write a whole history. A fault in the code between two waits would end the task of the call,
+/// and the interface would wait for its answer for ever.
+async fn answered<T>(work: impl Future<Output = Result<T, AppError>>) -> Result<T, AppError> {
+    let mut work = pin!(work);
+    poll_fn(|cx| {
+        // After a fault it is never asked again, and what it held is given back.
+        catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)))
+            .unwrap_or_else(|_| Poll::Ready(Err(AppError::Fault(""))))
+    })
+    .await
 }
