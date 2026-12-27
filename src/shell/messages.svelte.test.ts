@@ -1,6 +1,6 @@
 import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FetchSummary } from '../lib/backend/types.gen';
+import type { FetchSummary, UpgradeNotice } from '../lib/backend/types.gen';
 import type { TestHooks } from '../lib/backend/mock';
 import { catalog, library, refresh, session, startup, toasts } from '../lib/state';
 import { messages } from './messages.svelte';
@@ -9,7 +9,8 @@ vi.mock('../lib/state/rem', () => ({ rem: { px: 16 } })); // the only store that
 
 const hooks = globalThis as TestHooks;
 const ids = () => messages.list.map((s) => s.id);
-const summary: FetchSummary = { game: 'genshin', uid: '812345678', fetched: 40, added: 10, repeats_removed: 0, warning: null, highlights: [] };
+const summary: FetchSummary = { game: 'genshin', uid: '812345678', fetched: 40, added: 10, repeats_removed: 0, warning: null, highlights: [], safety_copy_id: null };
+const upgrade: UpgradeNotice = { pulls_saved_twice: 120, pulls_maybe_twice: 0, pulls_brought_back: 0, pulls_without_rarity: 0, safety_copy_id: 'x' };
 const broken = { code: 'database', message: 'The file is damaged.' } as const;
 
 beforeEach(async () => {
@@ -26,7 +27,7 @@ beforeEach(async () => {
 describe('the strips above the page', () => {
   it('stand in the order of how much they matter now', () => {
     expect(ids()).toEqual([]);
-    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    startup.upgrade = upgrade;
     refresh.state = { phase: 'done', game: 'genshin', summary: { ...summary, repeats_removed: 12 } };
     expect(ids()).toEqual(['refreshed', 'upgrade']);
     vi.spyOn(catalog, 'trouble', 'get').mockReturnValue({ what: 'banners', error: broken });
@@ -42,7 +43,7 @@ describe('the strips above the page', () => {
     const shown = () => { flushSync(); return messages.shown.map((s) => s.id); };
     const after = () => new Promise((done) => setTimeout(done, 150)); // the page that came is there
     await after();
-    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    startup.upgrade = upgrade;
     refresh.state = { phase: 'failed', game: 'genshin', error: broken };
     expect([shown(), messages.held.map((s) => s.id)], 'what was asked for comes at once').toEqual([['failed'], ['upgrade']]);
     await session.openPage('history');
@@ -51,7 +52,7 @@ describe('the strips above the page', () => {
     expect(shown(), 'once it stands it stays').toEqual(['failed', 'upgrade']);
     startup.upgrade = null;
     shown();
-    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    startup.upgrade = upgrade;
     expect(shown(), 'news that comes back is news').toEqual(['failed']);
     await session.openGame('zenless');
     expect(shown()).toEqual(['failed', 'upgrade']);
@@ -121,8 +122,19 @@ describe('the strips above the page', () => {
     expect(done({ repeats_removed: 12, warning: '3 pulls could not be read and were not saved.' }))
       .toMatchObject({ title: '3 pulls could not be read and were not saved', text: '12 doubled pulls from a file were removed. Totals and pity may have changed.' });
     refresh.dismiss();
-    startup.upgrade = { pulls_saved_twice: 120, safety_copy_id: 'x' };
+    startup.upgrade = upgrade;
     expect(messages.list[0]).toMatchObject({ title: '120 doubled pulls from a Paimon.moe file were removed', text: 'Totals and pity may have changed. A safety copy is kept.' });
+  });
+
+  it('say of an upgrade only what it did', () => {
+    const said = (done: Partial<UpgradeNotice>) => { startup.upgrade = { ...upgrade, pulls_saved_twice: 0, ...done }; return messages.list[0]; };
+    expect(said({ pulls_maybe_twice: 4 })).toMatchObject({ title: '4 pulls may be saved twice', text: 'All were kept, and a refresh can settle it. A safety copy is kept.' });
+    expect(said({ pulls_brought_back: 1 })).toMatchObject({ title: '1 pull that was missing is back', text: 'Totals and pity may have changed. A safety copy is kept.' });
+    expect(said({ pulls_without_rarity: 2 })).toMatchObject({ title: 'Nobody knows yet how rare 2 pulls are', text: 'Pity is not counted across them until a refresh or a newer catalog tells. A safety copy is kept.' });
+    expect(said({ pulls_saved_twice: 120, pulls_brought_back: 3, pulls_maybe_twice: 1 })).toMatchObject({
+      title: '120 doubled pulls from a Paimon.moe file were removed',
+      text: '3 pulls that were missing are back. 1 pull may be saved twice. All were kept, and a refresh can settle it. Totals and pity may have changed. A safety copy is kept.'
+    });
   });
 
   it('names the game in that message when another one was opened meanwhile', async () => {

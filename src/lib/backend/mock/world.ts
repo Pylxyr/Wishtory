@@ -77,7 +77,7 @@ export class MockAccount {
     this.#analysis = null;
     const star = this.analysis.pity().find((p) => p.pool === 'character')!.recent_fives[0];
     return {
-      game, uid, fetched: 200, added: added.length, repeats_removed, warning: null,
+      game, uid, fetched: 200, added: added.length, repeats_removed, warning: null, safety_copy_id: null,
       highlights: [{ ...star, kind: itemKind(added[hit - 1].item), rank: 5, pool: 'character' }]
     };
   }

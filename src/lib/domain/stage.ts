@@ -4,6 +4,9 @@ import type { TimedBanner } from './banners';
 /** A featured 5★ with the banner that brings it. */
 export interface Featured { id: string; banner: TimedBanner }
 
+/** The catalog has no banners for the Light Cone warp of a collaboration, which is open whenever that of the characters is. */
+const opensWith = (pool: PoolKey): PoolKey => (pool === 'collab_weapon' ? 'collab' : pool);
+
 /** What stands on the stage of one pool. */
 export interface Stage {
   pool: PoolKey;
@@ -11,7 +14,9 @@ export interface Stage {
   featured: Featured[];
   /** The rate-up 4★ of the same banners, each once. */
   fours: string[];
-  /** When the first of the banners ends; null without one. */
+  /** Whether something runs in the pool now, known by name or not. */
+  runs: boolean;
+  /** When the first of the banners ends; null when none has a known end, so ask `runs` whether there is one. */
   ends: number | null;
   /** Whether all of them end together, so that saying it once is enough. */
   sameEnd: boolean;
@@ -31,7 +36,7 @@ export function stagesOf(pools: readonly { pool: PoolKey }[], running: readonly 
     for (const banner of banners) for (const id of banner.featured5) if (!featured.has(id)) featured.set(id, { id, banner });
     return {
       pool, featured: [...featured.values()], fours: [...new Set(banners.flatMap((b) => b.featured4))],
-      ends: banners.length ? Math.min(...banners.map((b) => b.end)) : null, sameEnd: banners.every((b) => b.end === banners[0].end),
+      runs: running.some((b) => b.pool === opensWith(pool)), ends: banners.length ? banners[0].end : null, sameEnd: banners.every((b) => b.end === banners[0].end),
       next: announced.filter((b) => b.start === announced[0].start)
     };
   });
@@ -40,10 +45,15 @@ export function stagesOf(pools: readonly { pool: PoolKey }[], running: readonly 
 /** Pools that never close. The others are open only while something runs in them. */
 export const alwaysOpen = (pool: PoolKey): boolean => pool === 'standard' || pool === 'bangboo';
 
-/** The pools a game has at the moment, for somebody whose own are not known: without an account, or until they are loaded. */
-export function openPools<P extends { key: PoolKey }>(pools: readonly P[], running: readonly TimedBanner[]): P[] {
-  const comesAndGoes = (pool: PoolKey) => pool.startsWith('collab') || pool === 'rescreening' || pool === 'reverberation';
-  return pools.filter(({ key }) => key !== 'beginner' && (!comesAndGoes(key) || running.some((b) => b.pool === key)));
+/**
+ * The pools a game has at the moment, for somebody whose own are not known: without an account, or until they are loaded. As long
+ * as `running` is not known either (null), what is there most of the time stands there already, so that nothing moves for it.
+ */
+export function openPools<P extends { key: PoolKey }>(pools: readonly P[], running: readonly TimedBanner[] | null): P[] {
+  const isCollab = (pool: PoolKey) => opensWith(pool) === 'collab';
+  const comesAndGoes = (pool: PoolKey) => isCollab(pool) || pool === 'rescreening' || pool === 'reverberation';
+  const isOn = (pool: PoolKey) => (running ? running.some((b) => b.pool === opensWith(pool)) : isCollab(pool));
+  return pools.filter(({ key }) => key !== 'beginner' && (!comesAndGoes(key) || isOn(key)));
 }
 
 /** The faces of one banner: which one of the stage's is the first, and how many there are. They always stand together. */

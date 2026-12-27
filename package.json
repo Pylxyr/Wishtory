@@ -12,6 +12,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "types:gen": "cargo test --locked -p wishtory-core --lib contract::typescript::write_the_contract -- --exact --ignored",
+    "types:check": "cargo test --locked -p wishtory-core --lib contract::typescript::the_contract_matches_the_rust_types -- --exact",
     "web:test": "vitest run",
     "tauri": "tauri",
     "shots": "node e2e/shots.mjs",

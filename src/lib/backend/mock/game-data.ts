@@ -87,7 +87,9 @@ const GAME_OF: Record<string, GameId> = Object.fromEntries(GAMES.map((g) => [INF
 
 /** A banner with its times as they are published: on the clock of each server, or at one instant for all (then in UTC+8). */
 export interface PublishedBanner extends BannerEntry { atOnce: { start: boolean; end: boolean } }
-type InFile = Omit<BannerEntry, 'game' | 'gacha_ids' | 'featured_4'> & { game: string; featured_4?: string[] };
+type InFile = Omit<BannerEntry, 'game' | 'gacha_ids' | 'featured_4' | 'end'> & { game: string; end: string; featured_4?: string[] };
+/** The file has to give every banner an end; one from this year on says that nobody has named one. */
+const NO_END = '2099';
 
 /** Zenless rerun periods are published under the character and weapon pools and told apart by their id only. */
 const poolOf = ({ id, pool }: Pick<BannerEntry, 'id' | 'pool'>): PoolKey =>
@@ -102,7 +104,7 @@ export function bannersAround(now: number, day: string): PublishedBanner[] {
   const move = (time: string) => toServerTime(toMoment(time, 0) + minutes * 60_000, 0);
   return (bannerFile.banners as InFile[]).flatMap((b) => {
     const entry: PublishedBanner = {
-      gacha_ids: [], ...b, pool: poolOf(b), featured_4: b.featured_4 ?? [], game: GAME_OF[b.game], start: move(b.start), end: move(b.end),
+      gacha_ids: [], ...b, pool: poolOf(b), featured_4: b.featured_4 ?? [], game: GAME_OF[b.game], start: move(b.start), end: b.end >= NO_END ? null : move(b.end),
       // A version of Star Rail opens everywhere at the same instant.
       atOnce: { start: b.game === 'hkrpg' && b.start.endsWith('11:00:00'), end: b.game === 'hkrpg' && b.end.endsWith('10:59:59') }
     };
@@ -115,12 +117,12 @@ export function bannersAround(now: number, day: string): PublishedBanner[] {
 /** The banners of one game as the Rust side sends them: with the moments they open and close on a server, in UTC. */
 export function bannersFor(banners: readonly PublishedBanner[], game: GameId, timezone: number): BannerEntry[] {
   const moment = (time: string, atOnce: boolean) => `${new Date(toMoment(time, atOnce ? 8 : timezone)).toISOString().slice(0, 19)}Z`;
-  return banners.filter((b) => b.game === game).map(({ atOnce, ...b }) => ({ ...b, start: moment(b.start, atOnce.start), end: moment(b.end, atOnce.end) }));
+  return banners.filter((b) => b.game === game).map(({ atOnce, ...b }) => ({ ...b, start: moment(b.start, atOnce.start), end: b.end === null ? null : moment(b.end, atOnce.end) }));
 }
 
 /** The banners of a pool open at a server time. */
 export const openAt = (banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): BannerEntry[] =>
-  banners.filter((b) => b.game === game && b.pool === pool && b.start <= time && time <= b.end);
+  banners.filter((b) => b.game === game && b.pool === pool && b.start <= time && (b.end === null || time <= b.end));
 
 /** Whether a game has a pool at a server time. Nothing says who is a beginner, so that pool counts as closed. */
 export function isOpen(banners: readonly BannerEntry[], game: GameId, pool: PoolKey, time: string): boolean {

@@ -42,7 +42,7 @@ test('each account shows the case the README names', () => {
 
   // Pulls that nobody saved, since the last 5★ and long ago.
   expect(pool('Wise', 'character')).toMatchObject({ pity: 12, at_least: true, incomplete: true, guaranteed: null });
-  expect(of('Wise').plan('character', 1)).toMatchObject({ pity: 0, incomplete: true, at_least: true, guaranteed: null });
+  expect(of('Wise').plan('character', 1)).toMatchObject({ pity: 12, incomplete: true, at_least: true, guaranteed: null });
   const settled = pool('Wise', 'weapon');
   expect(settled).toMatchObject({ pity: 20, at_least: false, incomplete: true, guaranteed: false });
   expect(settled.recent_fives.filter((f) => f.at_least)).toHaveLength(1);
@@ -62,7 +62,12 @@ test('a banner opens in the hours of the server, and a version of Star Rail ever
   };
   expect(later('genshin')).toEqual(new Set([13]));
   expect(later('star_rail')).toEqual(new Set([0, 13]));
-  expect(bannersFor(w.banners, 'genshin', 8).every((b) => b.game === 'genshin' && /^\d{4}-\d\d-\d\dT[\d:]{8}Z$/.test(b.end) && !('atOnce' in b))).toBe(true);
+  expect(bannersFor(w.banners, 'genshin', 8).every((b) => b.game === 'genshin' && /^\d{4}-\d\d-\d\dT[\d:]{8}Z$/.test(b.end ?? '') && !('atOnce' in b))).toBe(true);
+});
+
+test('a banner for which the catalog names no end has none', () => {
+  const collabs = bannersFor(world().banners, 'star_rail', 8).filter((b) => b.pool === 'collab');
+  expect(collabs.map((b) => b.end)).toEqual([null, null]);
 });
 
 test('Zenless rerun periods belong to their own pools', () => {
@@ -86,19 +91,19 @@ test('two character banners run in Genshin and Star Rail and one in Zenless, wha
 test('the counters are the ones the approved look shows', () => {
   const pity = (game: string) => world().accounts.find((a) => a.game === game)!.analysis.pity().map((p) => p.pity);
   expect(pity('genshin').slice(0, 2)).toEqual([61, 33]);
-  expect(pity('star_rail')).toEqual([78, 29, 7]);
+  expect(pity('star_rail')).toEqual([78, 29, 7, 0, 0]);
   expect(pity('zenless')).toEqual([12, 51, 30, 8]);
 });
 
 test('a pool has a counter while it is open, before the first pull too, and none after it', () => {
   const shown = (search: string, game: string) => world(search).accounts.filter((a) => a.game === game).map((a) => a.analysis.pity().map((p) => p.pool));
   const usual = ['character', 'weapon', 'standard'];
-  expect(shown('', 'star_rail')).toEqual([usual, usual]);
-  const warps = shown('?day=2026-09-01', 'star_rail');
-  expect(warps[1], 'an account without pulls').toEqual(expect.arrayContaining([...usual, 'collab', 'collab_weapon']));
+  // Nobody has named an end for the collaborations of Star Rail, so they are open whatever the day.
+  const warps = [...usual, 'collab', 'collab_weapon'];
+  expect(shown('', 'star_rail'), 'the second one has no pulls').toEqual([warps, warps]);
   expect(shown('?day=2026-09-01', 'zenless')[0]).toEqual(expect.arrayContaining(['rescreening', 'reverberation']));
-  expect(shown('?day=2026-09-05', 'star_rail')).toEqual([usual, usual]);
-  const empty = world('?day=2026-09-01').accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
+  expect(shown('', 'zenless')[0]).toEqual([...usual, 'bangboo']);
+  const empty = world().accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
   expect(empty).toMatchObject({ pity: 0, total: 0, soft_pity: 74, featured_odds: 50, guaranteed: null, avg_five_pity: null, recent_fives: [] });
 });
 

@@ -11,6 +11,7 @@ pub const RELEASES: &str = "https://github.com/Pylxyr/Wishtory/releases";
 const ISSUES: &str = "https://github.com/Pylxyr/Wishtory/issues";
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Credit {
     pub name: &'static str,
     pub role: &'static str,
@@ -20,6 +21,7 @@ pub struct Credit {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreditGroup {
     pub title: &'static str,
     pub note: &'static str,
@@ -27,6 +29,7 @@ pub struct CreditGroup {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AboutInfo"))]
 pub struct About {
     pub name: &'static str,
     pub version: &'static str,

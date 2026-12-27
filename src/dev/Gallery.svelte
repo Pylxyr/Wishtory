@@ -147,7 +147,7 @@
     {#if library.pity}
       <ul data-pity>{#each library.pity as pool (pool.pool)}<li>{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
     {:else if session.account}<Skeleton height={5.625} />{/if}
-    {#each catalog.running ?? [] as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
+    {#each catalog.running ?? [] as banner (banner.id)}<p class="muted">{banner.name}{banner.end === null ? '' : `, ${duration(banner.end - clock.now)} left`}</p>{/each}
   </Panel>
 
   <Panel title="Items">

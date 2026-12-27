@@ -232,7 +232,7 @@ describe('catalog', () => {
     await vi.waitFor(() => expect(catalog.running).not.toBeNull());
     const running = catalog.running!.filter((b) => b.pool === 'character');
     expect(running).toHaveLength(2);
-    vi.useFakeTimers({ now: Math.max(...running.map((b) => b.end)) + 1 });
+    vi.useFakeTimers({ now: Math.max(...running.map((b) => b.end ?? 0)) + 1 });
     clock.run([])();
     expect(catalog.running!.filter((b) => running.includes(b))).toHaveLength(0);
   });

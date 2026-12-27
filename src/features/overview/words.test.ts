@@ -6,8 +6,8 @@ import { chanceWords, fourWords, markWords, missingWords, nextWords, shortPool, 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const pool = (p: Partial<PoolPity>): PoolPity => ({
   pool: 'character', label: 'Character Event Wish', pity: 61, at_least: false, hard_pity: 90, soft_pity: 74, four_pity: 3, four_at_least: false,
-  current_fours: [], rates: [], guaranteed: null, featured_odds: 55, total: 400, five_stars: 5, four_stars: 40, avg_five_pity: null, avg_four_pity: null,
-  incomplete: false, recent_fives: [], recent_fours: [], ...p
+  current_fours: [], rates: [], guaranteed: null, featured_odds: 55, total: 400, five_stars: 5, four_stars: 40, avg_five_pity: null, avg_five_runs: 0, avg_four_pity: null,
+  incomplete: false, complete_to: null, gaps: [], recent_fives: [], recent_fours: [], ...p
 });
 
 test('a pool is called by the game’s own name for it, without the words all of them share', () => {

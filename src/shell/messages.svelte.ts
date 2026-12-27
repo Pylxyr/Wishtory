@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { backend } from '../lib/backend/client';
-import type { ApiError } from '../lib/backend/types.gen';
+import type { ApiError, UpgradeNotice } from '../lib/backend/types.gen';
 import { plural } from '../lib/domain/format';
 import { isGamePage } from '../lib/domain/pages';
 import { refreshFailure, refreshWarning } from '../lib/domain/refresh-help';
@@ -30,6 +30,17 @@ export interface Strip {
 
 const removed = (doubles: number, file: string) => `${plural(doubles, 'doubled pull')} from a ${file} ${doubles === 1 ? 'was' : 'were'} removed`;
 const CHANGED = 'Totals and pity may have changed.';
+
+/** What an upgrade did, the weightiest first: a sentence for each, and what has to be known with it. */
+function upgradeNews(done: UpgradeNotice): { what: string; more?: string }[] {
+  const { pulls_saved_twice: twice, pulls_brought_back: back, pulls_maybe_twice: maybe, pulls_without_rarity: unknown } = done;
+  return [
+    ...(twice ? [{ what: removed(twice, 'Paimon.moe file') }] : []),
+    ...(back ? [{ what: `${plural(back, 'pull')} that ${back === 1 ? 'was' : 'were'} missing ${back === 1 ? 'is' : 'are'} back` }] : []),
+    ...(maybe ? [{ what: `${plural(maybe, 'pull')} may be saved twice`, more: 'All were kept, and a refresh can settle it.' }] : []),
+    ...(unknown ? [{ what: `Nobody knows yet how rare ${plural(unknown, 'pull is', 'pulls are')}`, more: 'Pity is not counted across them until a refresh or a newer catalog tells.' }] : [])
+  ];
+}
 
 /** An action that says only when it does not work, and until it does. */
 const failing = (about: string, what: () => Promise<void>) => () => what().then(() => toasts.settled(about), (e) => toasts.error(e, { about }));
@@ -124,8 +135,12 @@ class Messages {
   /** There is no way back to offer: bringing the safety copy back would settle the same pulls again. */
   #upgrade(): Strip | null {
     const done = startup.upgrade;
-    return done && {
-      id: 'upgrade', kind: 'info', waits: true, title: removed(done.pulls_saved_twice, 'Paimon.moe file'), text: `${CHANGED} A safety copy is kept.`,
+    if (!done) return null;
+    const [first, ...others] = upgradeNews(done);
+    const counts = done.pulls_saved_twice || done.pulls_brought_back;
+    const text = [first?.more, ...others.flatMap(({ what, more }) => [`${what}.`, more]), counts && CHANGED, 'A safety copy is kept.'].filter(Boolean).join(' ');
+    return {
+      id: 'upgrade', kind: 'info', waits: true, title: first?.what ?? 'Your history was upgraded', text,
       action: { label: 'Show the safety copy', run: failing('safety-folder', backend.openSafetyFolder) }, close: failing('dismiss-upgrade', () => startup.dismissUpgrade())
     };
   }

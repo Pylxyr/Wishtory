@@ -19,6 +19,8 @@ interface Walk {
   incomplete: boolean;
   /** Whether the next 5★ is guaranteed; null when nobody can know. */
   owed: boolean | null;
+  /** The decided 5★ in their order, without the lost ones of which nobody knows whether they were owed: those are only counted. */
+  record: T.PullOutcome[]; leftOut: number;
   whole: Whole | null; longest: Whole;
 }
 
@@ -41,7 +43,7 @@ export class Analysis {
       const known = fromStart && pulls.length > 0 && (pulledOn.has(rules.key) || !gaps);
       return {
         rules, total: 0, fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], atLeast: !known, fourAtLeast: !known, incomplete: false,
-        owed: known && rules.odds != null ? false : null, whole: known ? { pulls: 0, fives: 0 } : null, longest: { pulls: 0, fives: 0 }
+        owed: known && rules.odds != null ? false : null, record: [], leftOut: 0, whole: known ? { pulls: 0, fives: 0 } : null, longest: { pulls: 0, fives: 0 }
       };
     });
     const walkOf = new Map(this.#walks.map((w) => [w.rules.key, w]));
@@ -61,6 +63,7 @@ export class Analysis {
       const outcome = lost == null ? null : lost ? 'loss' : w.owed == null ? null : w.owed ? 'guaranteed' : 'win';
       const star: T.FiveStar = { item_id, name, pity: w.sinceFive, at_least: w.atLeast, time, outcome };
       w.fives.push(star);
+      if (outcome === 'loss' && w.owed === null) w.leftOut++; else if (outcome) w.record.push(outcome);
       if (w.rules.odds != null) w.owed = lost;
       // The first 5★ after an unknown start only says that the counter is empty now.
       if (w.whole) w.whole.fives++; else w.whole = { pulls: 0, fives: 0 };
@@ -76,6 +79,11 @@ export class Analysis {
   }
 
   #average(stars: readonly { pity: number; at_least: boolean }[]) { return mean(stars.filter((s) => !s.at_least).map((s) => s.pity)); }
+  /** The average of the whole runs, or as long as there is none, how long the open one will be by its chances. */
+  #averageFive({ fives, sinceFive, atLeast, rules }: Walk): Pick<T.PoolPity, 'avg_five_pity' | 'avg_five_runs'> {
+    const outlook = atLeast || !sinceFive ? null : sinceFive + landing(rules.rates, sinceFive).reduce((all, chance, i) => all + chance * (i + 1), 0);
+    return { avg_five_pity: this.#average(fives) ?? outlook, avg_five_runs: fives.filter((f) => !f.at_least).length };
+  }
 
   pity(): T.PoolPity[] {
     return this.#walks.map((w) => ({
@@ -83,7 +91,7 @@ export class Analysis {
       four_pity: w.sinceFour, four_at_least: w.fourAtLeast, current_fours: w.currentFours, rates: w.rules.rates,
       guaranteed: w.owed, featured_odds: w.rules.odds,
       total: w.total, five_stars: w.fives.length, four_stars: w.fours.length,
-      avg_five_pity: this.#average(w.fives), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete,
+      ...this.#averageFive(w), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete, complete_to: this.pulls.at(-1)?.time ?? null, gaps: [],
       recent_fives: w.fives.slice(-50).reverse(), recent_fours: w.fours.slice(-20).reverse()
     }));
   }
@@ -97,7 +105,7 @@ export class Analysis {
     return (this.#history ??= this.#buildHistory());
   }
   #buildHistory(): T.HistoryTable {
-    const table: T.HistoryTable = { items: [], banners: [], id: [], time: [], item: [], banner: [], pity: [], pity_at_least: [], outcome: [] };
+    const table: T.HistoryTable = { items: [], banners: [], id: [], time: [], item: [], banner: [], pity: [], pity_at_least: [], outcome: [], maybe_twice: [] };
     const place = new Map<string, number>();
     /** The index of a distinct item or banner, added to its list the first time it is met. */
     const indexIn = <V,>(list: V[], key: string, make: () => V) => {
@@ -109,7 +117,7 @@ export class Analysis {
       const { id, time, pool, item, banner } = this.pulls[i], star = this.#landed[i];
       if (star?.at_least) table.pity_at_least.push(table.pity.length);
       table.id.push(id); table.time.push(time); table.pity.push(star?.pity ?? null); table.outcome.push(star && 'outcome' in star ? star.outcome : null);
-      table.item.push(indexIn(table.items, `item|${item.id || item.name}`, () => ({ item_id: item.id, name: item.name, kind: itemKind(item), rank: item.rarity })));
+      table.item.push(indexIn(table.items, `item|${item.id || item.name}`, () => ({ item_id: item.id, name: item.name, kind: itemKind(item), rank: item.rarity, rank_is_known: true })));
       table.banner.push(indexIn(table.banners, `banner|${pool}|${banner}`, () => ({ pool, pool_label: shortPoolLabel(this.game, pool), name: banner })));
     }
     return table;
@@ -148,8 +156,8 @@ export class Analysis {
     for (const f of whole) histogram[f.pity - 1]++;
     return {
       pool: rules.key, label: rules.label, total, five_stars: fives.length, hard_pity: rules.hard, soft_pity: rules.soft, rates: rules.rates, histogram,
-      avg_five_pity: this.#average(fives), expected_pity: 1 / rules.overall,
-      luck: measured.pulls < 50 ? null : luck(rules, measured), featured: rules.odds == null ? null : featuredRecord(rules.odds, fives),
+      ...this.#averageFive(w), expected_pity: 1 / rules.overall,
+      luck: measured.pulls < 50 ? null : luck(rules, measured), featured: rules.odds == null ? null : featuredRecord(rules.odds, w),
       earliest: whole[0] ?? null, latest: whole.at(-1) ?? null
     };
   }
@@ -158,7 +166,7 @@ export class Analysis {
     const w = this.#walks.find((x) => x.rules.key === pool);
     const rules = w?.rules ?? pools[this.game].find((r) => r.key === pool)!;
     const at_least = w?.atLeast ?? true, incomplete = at_least && !!w?.incomplete, guaranteed = w?.owed ?? null;
-    const pity = incomplete ? 0 : w?.sinceFive ?? 0;
+    const pity = w?.sinceFive ?? 0;
     // Two weapons are featured in Genshin, and the plan is for one of them, chosen on the Epitomized Path.
     const chosen = this.game === 'genshin' && pool === 'weapon' ? 0.5 : 1;
     const cdf = planCdf(rules, copies, pity, rules.odds == null ? 1 : (guaranteed ? 1 : rules.odds / 100) * chosen, rules.odds == null ? 1 : (rules.odds / 100) * chosen);
@@ -198,13 +206,12 @@ function luck(rules: PoolRules, { pulls, fives }: Whole): T.Luck {
   return { percentile: Math.min(0.999, Math.max(0.001, 1 / (1 + Math.exp(-1.702 * z)))), expected_fives: expected, pulls, fives };
 }
 
-function featuredRecord(odds: number, fives: readonly T.FiveStar[]): T.FeaturedRecord {
-  const record = fives.map((f) => f.outcome).filter((o) => o !== null);
-  const tosses = record.filter((o): o is 'win' | 'loss' => o !== 'guaranteed');
+function featuredRecord(odds: number, { fives, record, leftOut }: Walk): T.FeaturedRecord {
+  const tosses = fives.map((f) => f.outcome).filter((o): o is 'win' | 'loss' => o === 'win' || o === 'loss');
   const kind = tosses.at(-1);
   const other = kind ? tosses.findLastIndex((o) => o !== kind) : -1;
   const count = (outcome: T.PullOutcome) => record.filter((o) => o === outcome).length;
-  return { odds, wins: count('win'), losses: count('loss'), guaranteed: count('guaranteed'), streak: kind ? { kind, length: tosses.length - 1 - other } : null, record };
+  return { odds, wins: count('win'), losses: count('loss'), guaranteed: count('guaranteed'), left_out: leftOut, streak: kind ? { kind, length: tosses.length - 1 - other } : null, record };
 }
 
 /**

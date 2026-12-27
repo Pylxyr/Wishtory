@@ -18,7 +18,7 @@
   let { label, stage, counted, onroom }: Props = $props();
   const pity = $derived(counted.kind === 'known' ? counted.pity : null);
   const words = $derived(pity && guaranteeWords(session.game, pity));
-  const when = $derived(stage.ends !== null ? timeLeft(stage.ends - clock.now) : alwaysOpen(stage.pool) ? 'Always open' : catalog.running ? 'No banner now' : null);
+  const when = $derived(stage.ends !== null ? timeLeft(stage.ends - clock.now) : alwaysOpen(stage.pool) ? 'Always open' : catalog.running && !stage.runs ? 'No banner now' : null);
 
   let known = $state.raw<HTMLElement>();
   /** The browser has put the faces on the second line when they found no room on the first one, so only that is asked. */
@@ -70,8 +70,9 @@
   :global(.faceless) .faces { translate: 0 4rem; }
   @container page (width < 67rem) { :global(.many) { .fixed .when { display: none; } b { font-size: var(--size-small); } } }
   /* In less than that a second row says all of it, where the window is high enough for one. Where it is not, the names alone decide how
-     wide a tab has to be, and what finds no room under them goes to the line that is not shown, as a whole. */
-  @container page (width < 58rem) and (height < 36rem) {
+     wide a tab has to be, and what finds no room under them goes to the line that is not shown, as a whole. Under 44rem the page
+     scrolls whatever the strip takes. */
+  @container page (44rem <= width < 58rem) and (height < 36rem) {
     :global(.many) {
       .faces { display: none; }
       .known, .words { flex: 1; }

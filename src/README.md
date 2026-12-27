@@ -39,7 +39,7 @@ The mock answers every command from the real catalog and a made-up history. Choo
 | `?seed=3` | Other pulls; the same number always gives the same ones |
 | `?slow=1` | Late answers in the wrong order. Try every page with it |
 | `?cloud=ready`, `expired`, `passphrase_mismatch` | The state cloud backup starts in |
-| `?day=2026-09-01` | The day of the banner schedule that is today. On this one a collaboration and a rerun period are open, so Star Rail and Zenless have two pools more |
+| `?day=2026-09-01` | The day of the banner schedule that is today. On this one a rerun period is open, so Zenless has two pools more |
 | `?upgraded=120` | The notice about pulls that had been saved twice and were removed |
 | `?repeats=12` | The next refresh finds out that a file had added 12 pulls twice, and removes them |
 
@@ -51,9 +51,10 @@ A history does not always tell everything, and a page has to be right with all o
 | A counter that is a minimum (`at_least`), and nobody knows if the next 5★ is guaranteed | Genshin, Aether, the weapon wish. The saved history begins in the middle of a run |
 | The first saved 5★ took "at least" so many, and has no result | Genshin, Aether, the character wish |
 | Soft pity | Star Rail, Stelle, the character warp |
+| Banners that run without a known end (`end` is `null`), two at once | Star Rail, any account, the collaboration warp |
 | An account without a nickname and without a pull | Star Rail, the second one |
 | Items that are not in the catalog yet, so without an id and a picture | Zenless, Belle, the Bangboo channel |
-| Pulls missing since the last 5★: the plan starts from 0 (`incomplete` and `at_least`) | Zenless, Wise, the exclusive channel |
+| Pulls missing since the last 5★: the plan starts from the pulls after them (`incomplete` and `at_least`) | Zenless, Wise, the exclusive channel |
 | Pulls missing long ago (`incomplete` alone): only averages, luck and one 5★ show it | Zenless, Wise, the W-Engine channel |
 | Safety copies: one with only 10 pulls, and one that cannot be read (`pulls` is `null`) | Accounts or Settings, the third and the last copy |
 | An export that leaves pulls out | Import and export, the Paimon.moe format: 3 are left out. Any other leaves out none |
@@ -93,7 +94,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | `session`: the open game, page and account | `session.info.name`, `session.accountName`, `session.openPage('history')`, `session.pickAccount(uid)` |
 | `library`: what is saved about the open account | `library.pity`, `library.pool` (the pool that is looked at), `library.history`, `library.insights`, `library.poolStars('character', 5)`, `library.plan('character', 1)` |
 | `catalog`: items and banners | `catalog.itemById(id)?.name`, `catalog.running`, `catalog.upcoming`, `catalog.pools`, `catalog.status` (`catalog.statusError` says why there is none). The two lists of banners are `null` until they are there, which does not mean that no banner runs |
-| `clock`: the time to count from | `duration(banner.end - clock.now)` moves by itself; never use `Date.now()` in a template |
+| `clock`: the time to count from | `duration(until - clock.now)` moves by itself; never use `Date.now()` in a template |
 | `refresh`: reading new pulls from the game | `refresh.start()`, `refresh.cancel()`, `refresh.openLink()`, `refresh.state.phase`, `refresh.highlights` |
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
 | `toasts`: short messages | `toasts.ok('Nickname saved.', { about: 'nickname' })`, `catch (e) { toasts.error(e, { about: 'nickname' }); }` |

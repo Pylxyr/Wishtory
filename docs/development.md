@@ -27,17 +27,17 @@ npm run check             # svelte-check
 
 Releases are described in [Releasing](releasing.md).
 
-Checks to run: `cargo fmt --all --check` and `cargo test --locked --workspace`; `npm run check`; `npm run catalog:test`; `python3 -m unittest discover -s scripts -p "test_*.py"`.
+Checks to run: `cargo fmt --all --check` and `cargo test --locked --workspace`; `npm run types:check` (after changing a Rust type the interface uses, `npm run types:gen`); `npm run check`; `npm run catalog:test`; `python3 -m unittest discover -s scripts -p "test_*.py"`.
 
 ## Project layout
 
 ```
 src/                  Svelte 5 interface: pages/, components/ and lib/ (state, themes, per-game motion, API, mock)
-src-tauri/            Tauri 2 shell: commands that forward the window's calls to wishtory-api
+src-tauri/            Tauri 2 shell: commands that forward the window's calls to the core
 e2e/                  Playwright script that screenshots the interface against the mock backend
-crates/wishtory-core/ Rust core: discover, authkey (read-only cache parsing), fsutil, wine, fetch, db, pity,
-                      uigf, paimon_items, catalog (signed feeds), rules (pity rules), update, about, settings
-crates/wishtory-api/  The calls and serialisable data types the interface uses, over the core (src/api)
+crates/wishtory-core/ Rust core: app (the one handle the shell holds), identity (which item a record means), db,
+                      odds, banners, analysis and insights (what the screens show), fetch, uigf, ops, catalog
+                      (signed feeds), rules (pity rules), discover, authkey, fsutil, wine, update, about, settings
 catalog/              Banner list, pity rules and signing public key (the item catalog is generated and signed in CI)
 assets/icons/         App icons
 packaging/            Windows installer script, Linux package script and desktop file, Arch PKGBUILDs

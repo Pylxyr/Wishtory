@@ -25,7 +25,7 @@
   const fresh = $derived(!session.account?.pull_count);
   const known = $derived(fresh ? null : library.pity);
   const loading = $derived(!fresh && !library.pity && !library.error);
-  const pools = $derived(known ?? openPools(catalog.pools, running).map(({ key, label }) => ({ pool: key, label })));
+  const pools = $derived(known ?? openPools(catalog.pools, catalog.running).map(({ key, label }) => ({ pool: key, label })));
   const stages = $derived(stagesOf(pools, running, catalog.upcoming ?? []));
   const countedOf = (i: number): Counted => (known ? { kind: 'known', pity: known[i] } : { kind: loading ? 'coming' : 'none' });
   const tabs = $derived(pools.map(({ pool, label }, i) => ({ id: pool, label, stage: stages[i], counted: countedOf(i) })));

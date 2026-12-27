@@ -33,7 +33,8 @@ check('the strip tells of every pool how far it is, whether the next one is guar
     tab.querySelector('[role=img]')?.getAttribute('aria-label'), ...tab.querySelector('.words').innerText.split('\n')].join(' | ').replace(/\d+ d (\d+ h )?left/, 'N left')));
   const told = {
     'Genshin Impact': ['61 of 90 pulls | Character | Guaranteed | N left', '33 of 80 pulls | Weapon | 75/25 | N left', '45 of 90 pulls | Standard | Always open', '12 of 90 pulls | Chronicled | No banner now'],
-    'Honkai: Star Rail': ['78 of 90 pulls, in soft pity | Character | 50/50 | N left', '29 of 80 pulls | Light Cone | Guaranteed | N left', '7 of 90 pulls | Stellar | Always open'],
+    'Honkai: Star Rail': ['78 of 90 pulls, in soft pity | Character | 50/50 | N left', '29 of 80 pulls | Light Cone | Guaranteed | N left', '7 of 90 pulls | Stellar | Always open',
+      '0 of 90 pulls | Collaboration | 50/50', '0 of 80 pulls | Collaboration Light Cone | 75/25'], // nobody has named an end for those
     'Zenless Zone Zero': ['12 of 90 pulls | Exclusive | 50/50 | N left', '51 of 80 pulls | W-Engine | 75/25 | N left', '30 of 90 pulls | Standard | Always open', '8 of 80 pulls | Bangboo | Always open']
   };
   for (const [game, lines] of Object.entries(told)) {
@@ -63,7 +64,7 @@ check('the line under the last ones says what their marks mean, and only those t
   });
   for (const [game, name, says] of [
     ['Genshin Impact', 'Character', 'Pulls each took: lost 50/50, guaranteed'], ['Genshin Impact', 'Weapon', 'Pulls each took: won 75/25'],
-    ['Genshin Impact', 'Standard', 'The ones before it, newest first'], ['Honkai: Star Rail', 'Character', 'Pulls each took: won 50/50, lost, guaranteed']
+    ['Genshin Impact', 'Standard', 'The ones before it, newest first'], ['Zenless Zone Zero', 'Exclusive', 'Pulls each took: won 50/50, lost, guaranteed']
   ]) {
     await page.getByRole('button', { name: game }).click();
     await pool(page, name).click();
@@ -708,7 +709,7 @@ for (const [pictures, how] of [[true, ''], [false, ', also where emblems stand f
       await enter(page, key);
       if (!pictures) await becomes(async () => (await seen(page)).every((one) => /^\p{L}$/u.test(one)), true);
       const all = await page.locator('#page *').count();
-      assert.ok(all < 300, `${GAMES[key - 1]} has ${all} elements`);
+      assert.ok(all < 325, `${GAMES[key - 1]} has ${all} elements`); // about 25 of them for each pool of the strip, and Star Rail has five
     }
   });
 }
@@ -1111,8 +1112,8 @@ const LONGEST = () => {
   window.__wishtoryMock = {
     get_banners: async (_, real) => ({ ...await real(), banners: [] }),
     get_pity: async ({ game }, real) => {
-      const all = (await real()).map((pool) => open(pool)), more = { collab: 'Collaboration Warp', collab_weapon: 'Collaboration Light Cone Warp', beginner: 'Departure Warp' };
-      return game === 'star_rail' ? [...all, ...Object.entries(more).map(([pool, label]) => open(all[1], { pool, label }))] : all;
+      const all = (await real()).map((pool) => open(pool)); // both collaborations of Star Rail are among them
+      return game === 'star_rail' ? [...all, open(all[1], { pool: 'beginner', label: 'Departure Warp' })] : all;
     }
   };
 };
@@ -1273,8 +1274,8 @@ for (const game of GAMES) {
         await tabs.nth(i).click();
         await becomes(() => tabs.nth(i).getAttribute('aria-selected'), 'true');
         await settled(page);
-        // The smallest window shows two people, their dial and what it says without scrolling.
-        const whole = onScreen(size) || (size[0] === 640 && await stage(page).locator('.face').count() < 3);
+        // The smallest window shows two people, their dial and what it says without scrolling, unless the strip takes a second row there.
+        const whole = onScreen(size) || (size[0] === 640 && await tabs.count() < 5 && await stage(page).locator('.face').count() < 3);
         wrong.push(...(await faults(page, size, whole)).map((line) => `${size.join('x')}, pool ${i + 1}: ${line}`));
       }
     } }));

@@ -65,7 +65,7 @@
   {#each groups as { banner, from, count }, line (banner.id)}
     <p class="banner" style:--from={from + 1} style:--count={count} style:--line={line * 3 + 3}>
       {#if banner.name !== poolName}<span class="name">{banner.name}</span>{/if}
-      {#if !stage.sameEnd}{@render time(banner.end)}{/if}
+      {#if !stage.sameEnd && banner.end !== null}{@render time(banner.end)}{/if}
     </p>
   {/each}
   {#if told && !groups.length && last}
@@ -73,7 +73,7 @@
   {/if}
   <p class="below">
     {#if stage.ends !== null}{#if stage.sameEnd}<span class="end">{@render time(stage.ends)}</span>{/if}
-    {:else if catalog.running}<b class="time">{alwaysOpen(stage.pool) ? 'Always open' : 'No banner now'}</b>{/if}
+    {:else if catalog.running && !stage.runs}<b class="time">{alwaysOpen(stage.pool) ? 'Always open' : 'No banner now'}</b>{/if}
     {#if next}<span class="next">{next}</span>{/if}
   </p>
 </div>
@@ -93,7 +93,7 @@
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
   /* What stands has the ground under it. What is framed hangs in the middle, with its names and its time, like the dial beside it. */
   .framed { --art: 0px; --high: max-content; align-content: center; }
-  .framed .place { justify-self: stretch; align-self: end; aspect-ratio: 5 / 7; max-height: 100%; }
+  .framed .place { justify-self: stretch; align-self: end; aspect-ratio: 5 / 7; max-height: var(--framed-most, 100%); }
   /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */
   .who {
     position: relative; top: var(--display-shift); place-self: end center; padding: 0 var(--space-1);

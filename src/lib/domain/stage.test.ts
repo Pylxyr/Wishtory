@@ -3,7 +3,7 @@ import type { PoolKey } from '../backend/types.gen';
 import { upcomingAt, type TimedBanner } from './banners';
 import { alwaysOpen, below, beside, castOf, groupsOf, inLines, openPools, roomOf, stagesOf, type Cast, type Stage } from './stage';
 
-const banner = (id: string, pool: PoolKey, featured5: string[], start = 0, end = 100, featured4: string[] = []): TimedBanner =>
+const banner = (id: string, pool: PoolKey, featured5: string[], start = 0, end: number | null = 100, featured4: string[] = []): TimedBanner =>
   ({ id, pool, name: id, start, end, featured5, featured4 });
 const pools: { pool: PoolKey }[] = [{ pool: 'character' }, { pool: 'weapon' }, { pool: 'chronicled' }, { pool: 'standard' }];
 const faces = (stage: Stage) => stage.featured.map((f) => f.id);
@@ -20,6 +20,16 @@ test('two banners of one pool share its stage, and each face keeps its own banne
   expect(stage.featured.map((f) => [f.banner.name, f.banner.end])).toEqual([['soon', 50], ['late', 90]]);
   expect(stage.ends).toBe(50);
   expect(stage.sameEnd).toBe(false);
+});
+
+test('a banner without a named end says nothing about one, and is not the same as no banner', () => {
+  const forever = banner('forever', 'collab', ['2'], 0, null);
+  const [alone] = stagesOf([{ pool: 'collab' }], [forever], []);
+  expect(alone).toMatchObject({ runs: true, ends: null, sameEnd: true });
+  const [mixed] = stagesOf([{ pool: 'collab' }], [banner('soon', 'collab', ['1'], 0, 50), forever], []);
+  expect(mixed).toMatchObject({ runs: true, ends: 50, sameEnd: false });
+  expect(stagesOf([{ pool: 'collab' }], [], [])[0]).toMatchObject({ runs: false, ends: null });
+  expect(stagesOf([{ pool: 'collab_weapon' }], [forever], [])[0], 'it is on, but nobody says who').toMatchObject({ runs: true, featured: [], ends: null });
 });
 
 test('none, one, two and four faces, and an item on two banners stands there once', () => {
@@ -57,7 +67,9 @@ test('a pool that never closes is told from one that has no banner now', () => {
 test('without an account the strip has the pools that are open to everybody now', () => {
   const all = (['character', 'weapon', 'standard', 'collab', 'collab_weapon', 'beginner'] as const).map((key) => ({ key }));
   expect(openPools(all, []).map((p) => p.key)).toEqual(['character', 'weapon', 'standard']);
-  expect(openPools(all, [banner('c', 'collab', ['1'])]).map((p) => p.key)).toEqual(['character', 'weapon', 'standard', 'collab']);
+  // The Light Cone warp of a collaboration has no banner of its own in the catalog. It opens with that of the characters.
+  expect(openPools(all, [banner('c', 'collab', ['1'])]).map((p) => p.key)).toEqual(['character', 'weapon', 'standard', 'collab', 'collab_weapon']);
+  expect(openPools(all, null), 'not known yet: nobody has named an end for the collaborations').toEqual(openPools(all, [banner('c', 'collab', ['1'])]));
 });
 
 test('what stands on a stage: a painting, a cutout or a thing, and one face where no banner runs', () => {

@@ -58,6 +58,7 @@
     display: grid; grid-template: var(--rest) / minmax(0, 1fr) max(var(--dial), var(--least)); height: 100%;
     column-gap: max(var(--space-5), var(--gutter)); /* the art comes a gutter over its place when it leans, and never under a word */
   }
+  .aside .inside { --least: 17.5rem; } /* the longest name of a pool on one line, clear of art that leans */
   .aside .inside > :global(:first-child) { order: 1; }
   .instead .inside { --least: min(40cqw, 22rem); }
   .alone .inside { grid-template-columns: minmax(0, 1fr); }
@@ -65,7 +66,7 @@
      Its dial takes the height of the window that the words leave. */
   @container page (width < 46rem) and (height < 80rem) {
     .stage { container-type: inline-size; display: grid; height: auto; }
-    .shape { display: grid; grid-template-columns: minmax(0, 1fr); --rest: 1fr; --art: clamp(13rem, 45cqw, 20rem); }
+    .shape { display: grid; grid-template-columns: minmax(0, 1fr); --rest: 1fr; --art: clamp(13rem, 45cqw, 20rem); --framed-most: var(--art); /* one frame alone would be as wide as the window */ }
     .inside { height: auto; --dial: clamp(6.5rem, 100cqh - 12.5rem, 28cqw); }
   }
   @container style(--under: 1) {

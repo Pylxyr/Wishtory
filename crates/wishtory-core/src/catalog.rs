@@ -629,7 +629,7 @@ fn normalize_name(name: &str) -> String {
 pub struct BannerEntry {
     pub id: String,
     pub game: String,
-    /// Banner key, matching `pity::banner_key` ("character", "weapon", "collab", ...).
+    /// Banner key, as in `models::Pool` ("character", "weapon", "collab", ...).
     pub pool: String,
     pub name: String,
     /// `gacha_id` values the game reports for this banner (Star Rail and Zenless only).
@@ -773,6 +773,7 @@ const GAME_IDS: [&str; 3] = ["hk4e", "hkrpg", "nap"];
 /// are applied by `scripts/changelog.mjs`. Ordered from most to least important.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChangeSeverity"))]
 pub enum Severity {
     Major,
     Minor,
@@ -781,6 +782,7 @@ pub enum Severity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ChangeScope {
     Items,
     Banners,
@@ -807,6 +809,7 @@ pub struct ChangeEntry {
 /// The exact feed versions that make up one catalog release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "CatalogComponents"))]
 pub struct Components {
     pub catalog: u64,
     pub banners: u64,

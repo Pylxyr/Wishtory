@@ -72,13 +72,17 @@ const safetyCopy = (created: string, size: number, reason: T.SafetyCopy['reason'
 let copies: T.SafetyCopy[] = [
   safetyCopy(iso(3), 1_482_752, 'delete_account', 3410), safetyCopy(iso(30), 1_310_720, 'upgrade', 3120), safetyCopy(iso(75), 24_576, 'clear', 10), safetyCopy(iso(120), 917_504, 'restore', null)
 ];
-let notice: T.UpgradeNotice | null = options.upgraded ? { pulls_saved_twice: options.upgraded, safety_copy_id: copies[1].id } : null;
+let notice: T.UpgradeNotice | null = options.upgraded
+  ? { pulls_saved_twice: options.upgraded, pulls_maybe_twice: 0, pulls_brought_back: 0, pulls_without_rarity: 0, safety_copy_id: copies[1].id } : null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
 const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
 
-const keepCopy = (reason: T.SafetyCopy['reason']) => {
-  copies = [safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls()), ...copies].slice(0, 5);
+/** Keeps the history as it is now and answers the id of the copy. */
+const keepCopy = (reason: T.SafetyCopy['reason']): string => {
+  const copy = safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls());
+  copies = [copy, ...copies].slice(0, 5);
+  return copy.id;
 };
 
 /** The history link is checked but never repeated, logged or kept, like in the core. */
@@ -94,7 +98,9 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
     await wait(step);
   }
   if (cancelled) return onEvent({ kind: 'cancelled' });
-  onEvent({ kind: 'finished', summary: world.refreshed(game).makeTenPull() });
+  // An ordinary refresh only adds pulls; before it removes some, the history is kept as it was.
+  const safety_copy_id = world.repeats ? keepCopy('refresh') : null;
+  onEvent({ kind: 'finished', summary: { ...world.refreshed(game).makeTenPull(), safety_copy_id } });
 }
 
 const handlers: Handlers = {
@@ -185,7 +191,7 @@ const handlers: Handlers = {
   get_catalog_history: () => applied,
   set_catalog_auto_apply: ({ enabled }) => { status = { ...status, auto_apply: enabled }; return enabled; },
 
-  import_file: () => ({ format: 'UIGF v4.2', accounts: 1, added: 120, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'] }),
+  import_file: () => ({ format: 'UIGF v4.2', accounts: 1, added: 120, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id: keepCopy('import') }),
   // Paimon.moe does not know the newest items, so a file for it leaves their pulls out.
   export_file: ({ format, game, uid }) => {
     const pulls = world.accounts.filter((a) => (!game || a.game === game) && (!uid || a.uid === uid)).reduce((n, a) => n + a.summary.pull_count, 0);
@@ -216,7 +222,7 @@ const handlers: Handlers = {
   },
   cloud_backup_if_due: () => null,
   cloud_list_backups: () => backups,
-  cloud_restore: () => ({ format: 'Wishtory backup', accounts: world.accounts.length, added: 0, skipped: 660, warnings: [] }),
+  cloud_restore: () => ({ format: 'Wishtory backup', accounts: world.accounts.length, added: 0, skipped: 660, warnings: [], safety_copy_id: null }),
 
   get_about: () => ({
     name: 'Wishtory', version: '0.8.1', description: 'Track your wish history, pity and 50/50 results.', copyright: '© Wishtory contributors', license: 'MIT',

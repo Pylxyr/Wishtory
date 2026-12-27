@@ -106,6 +106,15 @@ test('large changes are grouped and the ids list stays bounded', () => {
   assert.match(out[0].summary, /150 new items/);
 });
 
+test('a banner whose end nobody has named is described without the end of the list', () => {
+  const open = banner('b1', { end: '2099-12-31 23:59:59' });
+  assert.equal(one(diffBanners(banners([]), banners([open]))).summary, 'New Genshin Impact banner: “Banner b1” (2026-01-01 18:00:00, no end named).');
+  assert.equal(
+    one(diffBanners(banners([banner('b1')]), banners([open]))).summary,
+    'The dates of the Genshin Impact banner “Banner b1” changed. Before: 2026-01-01 18:00:00 to 2026-01-21 14:59:59. Now: 2026-01-01 18:00:00, no end named.',
+  );
+});
+
 test('entries are ordered major, minor, info and have unique ids', () => {
   const before = { catalog: catalog([item('a')]), banners: banners([banner('b1')]), rules: rules() };
   const after = {
