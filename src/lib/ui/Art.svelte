@@ -105,8 +105,9 @@
     for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
   }
 
-  /** What is there when the page opens and was seen before does not fade in again. */
+  /** What is there when the page opens and was seen before does not fade in again. It leaves like any other, and comes back like any other. */
   let known = $state.raw(untrack(() => (wanted && pictures.seen(wanted) ? wanted : null)));
+  $effect(() => { if (known !== wanted) known = null; });
   /** For a place that is new or another one: what stood here has been left behind there, and what stands here now has just come. */
   const begins: Attachment<HTMLElement> = (node) => {
     beginnings.set(node, {

@@ -198,17 +198,30 @@ check('the last picture stays until the next one has come, on a PC that stands s
   await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
   await sleep(400);
   await watch(page);
-  // The frame in which the next picture is told to come takes longer than the whole change does.
+  // Nothing is painted for longer than a change takes, from the moment on in which the next picture is told to come.
   await page.evaluate(() => {
     new MutationObserver((_, observer) => {
       if (!document.querySelector('#pool-stage .picture.visible img[src*=Mizuki]')) return;
       observer.disconnect();
-      requestAnimationFrame(() => { for (const until = performance.now() + 600; performance.now() < until;); });
+      for (const until = performance.now() + 600; performance.now() < until;);
     }).observe(document.querySelector('#pool-stage'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     document.getElementById('pool-stage-tab-chronicled').click();
   });
   await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mizuki.png']);
   await becomes(() => stage(page).locator('.picture').count(), 1); // and then it goes
+  assert.deepEqual(await holes(page), []);
+});
+
+check('a picture that was here before leaves as slowly as any other', { width: 1360, pictures: true, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
+  // Seen already when the page opens again, so it does not fade in. It still has to fade out.
+  for (const name of ['History', 'Overview']) await page.getByRole('tab', { name, exact: true }).click();
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
+  await sleep(400);
+  await watch(page);
+  await page.evaluate(() => document.getElementById('pool-stage-tab-chronicled').click());
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mizuki.png']);
+  await becomes(() => stage(page).locator('.picture').count(), 1);
   assert.deepEqual(await holes(page), []);
 });
 
