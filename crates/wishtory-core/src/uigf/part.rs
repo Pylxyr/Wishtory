@@ -11,7 +11,7 @@ use serde_json::{Number, value::RawValue};
 use std::{borrow::Cow, fmt};
 
 /// Some value of a file, as it is written there.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Part<'a>(&'a str);
 
 impl<'a> Part<'a> {
@@ -101,7 +101,7 @@ impl<'a> Part<'a> {
 }
 
 /// Some fields of an object, those that somebody asked for.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fields<'a, const N: usize> {
     names: &'static [&'static str; N],
     parts: [Option<Part<'a>>; N],

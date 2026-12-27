@@ -4,7 +4,10 @@
 
 use super::{
     ExportSummary, Impossible, Possible,
-    import::{MAX_ACCOUNTS, ReadFile, TextCount, agreement, server_zone, too_many_accounts},
+    import::{
+        MAX_ACCOUNTS, ReadFile, TextCount, agreement, grouped, server_zone, too_many_accounts,
+        what_is_saved,
+    },
     is_newest_first, normalize_lang,
     part::{Fields, Part},
 };
@@ -110,6 +113,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     drop(seen);
     drop(listed);
     let mut found = false;
+    let mut aliases = Vec::new();
     for prefix in accounts {
         let uid = root.text(&format!("{prefix}{UID}"));
         let holds_pulls = COLLECTIONS
@@ -119,8 +123,8 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
             continue;
         }
         found = true;
-        let wishes = &rows_of(&mut file, root, &prefix)?;
         if !is_uid(&uid) {
+            let wishes = rows_of(&mut file, root, &prefix, &mut HashSet::new())?;
             let who = prefix.trim_end_matches('-');
             file.summary.skipped += wishes.iter().map(|(_, rows)| rows.len()).sum::<usize>();
             file.summary.warnings.push(format!(
@@ -129,9 +133,18 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
             ));
             continue;
         }
-        let lang = normalize_lang(&root.text("locale"));
+        aliases.push((uid, prefix));
+    }
+    let lang = normalize_lang(&root.text("locale"));
+    for (uid, prefixes) in grouped(aliases) {
+        // Each list has its own direction and pity counters, even for the same wish.
+        let mut wishes = Vec::new();
+        let mut collections = HashSet::new();
+        for prefix in prefixes {
+            wishes.extend(rows_of(&mut file, root, &prefix, &mut collections)?);
+        }
         let mut text = file.text_so_far();
-        let account = read_account((db, banners), &mut file, &mut text, (wishes, &lang), uid)?;
+        let account = read_account((db, banners), &mut file, &mut text, (&wishes, &lang), uid)?;
         file.keep(account, text);
     }
     if !found {
@@ -148,12 +161,17 @@ fn rows_of<'a>(
     file: &mut ReadFile,
     root: &Backup<'a>,
     prefix: &str,
+    seen: &mut HashSet<(&'static str, Part<'a>)>,
 ) -> Result<Vec<RowsOfAWish<'a>>, AppError> {
     let mut wishes: Vec<RowsOfAWish<'_>> = Vec::new();
     for collection in &COLLECTIONS {
         let wish = root.wish(prefix, collection);
         let list = wish.and_then(|wish| wish.fields(&["pulls"]).get("pulls"));
         let rows = file.rows_of(list)?;
+        if list.is_some_and(|list| !seen.insert((collection.0, list))) {
+            file.summary.skipped += rows.len();
+            continue;
+        }
         wishes.push((
             collection,
             rows.iter()
@@ -213,12 +231,22 @@ fn read_account(
             uid: &uid,
             zone,
         };
-        let agreement =
-            |read: &Reading| agreement(db, banners, owner, file_zone, read.pulls.iter());
-        let servers = agreement(&read)?;
+        let history = db.load(Game::Hk4e, &uid)?;
+        let said = what_is_saved(Game::Hk4e, history.as_ref());
+        let agreement = |read: &Reading| {
+            agreement(
+                &db.names(),
+                &said,
+                banners,
+                owner,
+                file_zone,
+                read.pulls.iter(),
+            )
+        };
+        let servers = agreement(&read);
         drop(read); // only one reading at a time: a large one takes as much memory as the file
         read = read_on((zone, zone))?;
-        let saved = agreement(&read)?;
+        let saved = agreement(&read);
         if saved <= servers {
             drop(read);
             read = read_on((file_zone, zone))?;
@@ -266,6 +294,7 @@ fn read_pulls(
 ) -> Result<Reading, AppError> {
     let names = db.names();
     let mut read = Reading::default();
+    let mut unknown = HashSet::new();
     for ((_, types), rows) in wishes {
         let ranks = ranks(rows, &names);
         for (row, (rank, is_worked_out)) in rows.iter().zip(ranks) {
@@ -296,7 +325,7 @@ fn read_pulls(
                 .or_else(|| paimon_items::lookup(&key).map(|(name, _, _)| name.to_owned()))
                 .unwrap_or_else(|| {
                     let name = readable(&key);
-                    if !read.unknown.contains(&name) {
+                    if unknown.insert(name.clone()) {
                         read.unknown.push(name.clone());
                     }
                     name
@@ -362,15 +391,23 @@ fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
         .collect();
     let pity = |at: usize| rows[at].text("pity").parse::<usize>().ok();
     // Positions a later 5★ or 4★ of a known item points back to.
-    let mut pointed: HashMap<usize, u8> = HashMap::new();
+    let mut pointed = vec![None; rows.len()];
+    let (mut four, mut five) = (None, None);
     for (at, rank) in known.iter().enumerate() {
-        if let (Some(rank @ 4..=5), Some(pity)) = (rank, pity(at))
-            && let Some(last) = at.checked_sub(pity)
-            // Only when no known item of that rank lies in between does the count reach back to it.
-            && !known[last + 1..at].contains(&Some(*rank))
+        let previous = match rank {
+            Some(4) => &mut four,
+            Some(5) => &mut five,
+            _ => continue,
+        };
+        if let Some(last) = pity(at).and_then(|count| at.checked_sub(count))
+            && last < at
+            // A later count cannot reach past an intervening known pull of this rank.
+            && previous.is_none_or(|before| before <= last)
+            && pointed[last].is_none()
         {
-            pointed.entry(last).or_insert(*rank);
+            pointed[last] = *rank;
         }
+        *previous = Some(at);
     }
     let (mut since_five, mut since_four) = (0usize, 0usize);
     known
@@ -379,18 +416,16 @@ fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
         .map(|(at, known)| {
             since_five += 1;
             since_four += 1;
-            let rank = known
-                .or_else(|| pointed.get(&at).copied())
-                .unwrap_or_else(|| {
-                    let pity = pity(at).unwrap_or(0);
-                    // Only a 5★ can come after more than 11 pulls without a 4★. Otherwise the counter that fits decides;
-                    // an item new enough to be unknown is never a 3★, and most are 4★.
-                    if pity > 11 || (pity == since_five && pity != since_four && pity > 1) {
-                        5
-                    } else {
-                        4
-                    }
-                });
+            let rank = known.or(pointed[at]).unwrap_or_else(|| {
+                let pity = pity(at).unwrap_or(0);
+                // Only a 5★ can come after more than 11 pulls without a 4★. Otherwise the counter that fits decides;
+                // an item new enough to be unknown is never a 3★, and most are 4★.
+                if pity > 11 || (pity == since_five && pity != since_four && pity > 1) {
+                    5
+                } else {
+                    4
+                }
+            });
             match rank {
                 5 => since_five = 0,
                 4 => since_four = 0,

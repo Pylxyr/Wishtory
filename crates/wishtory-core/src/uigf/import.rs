@@ -14,8 +14,9 @@ use crate::{
     catalog::BannerSet,
     clock,
     db::{
-        AccountPulls, Checked, Copies, Db, FileAccount, Joined, Nickname, Note, OldRow, Said,
-        Spelled, Twice, are_all_pulls, check_the_number, copies_under_another_name, settle,
+        AccountPulls, Answer, Checked, Copies, Db, FileAccount, Joined, Nickname, Note, OldRow,
+        Said, SavedAccount, Spelled, Stretch, Twice, are_all_pulls, check_the_number,
+        copies_under_another_name, settle,
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
@@ -310,17 +311,21 @@ fn read(db: &Db, banners: &BannerSet, root: &Fields<'_, 6>) -> Result<ReadFile, 
     if let Some(version) = word("version").filter(|v| v.starts_with("v4")) {
         reader.file.summary.format = format!("UIGF {version}");
         for game in Game::ALL {
+            let mut entries = Vec::new();
             for account in ReadFile::accounts_of(root.get(game.as_str()))? {
-                let account = &account.fields(&ABOUT).checked()?;
-                found |= reader.account(game, account, account.get("list"))?;
+                let account = account.fields(&ABOUT).checked()?;
+                entries.push((account.text("uid"), (account, account.get("list"))));
+            }
+            for (uid, entries) in grouped(entries) {
+                found |= reader.account(game, uid, &entries)?;
             }
         }
     } else if let Some(version) = word("srgf_version") {
         reader.file.summary.format = format!("SRGF {version}");
-        found = reader.account(Game::Hkrpg, info, root.get("list"))?;
+        found = reader.account(Game::Hkrpg, info.text("uid"), &[(*info, root.get("list"))])?;
     } else if let Some(version) = word("uigf_version") {
         reader.file.summary.format = format!("UIGF {version}");
-        found = reader.account(Game::Hk4e, info, root.get("list"))?;
+        found = reader.account(Game::Hk4e, info.text("uid"), &[(*info, root.get("list"))])?;
     } else {
         return Err(AppError::Format(
             "its format is not one Wishtory knows. It reads UIGF v2 to v4, SRGF v1 and Paimon.moe backups".into(),
@@ -368,25 +373,28 @@ pub struct Agreement {
     pub with_banners: usize,
 }
 
-/// How much agrees when the times are on the clock of `owner`, and its server is on the clock of `of_the_server`.
-pub fn agreement<'a>(
-    db: &Db,
-    banners: &BannerSet,
-    owner: Owner<'_>,
-    of_the_server: i32,
-    pulls: impl Iterator<Item = &'a Pull> + Clone,
-) -> Result<Agreement, AppError> {
-    let saved = db.load(owner.game, owner.uid)?;
-    let names = db.names();
-    let said = Said::new(
-        owner.game,
+/// The saved history is indexed once, however many clocks and lists we try.
+pub fn what_is_saved(game: Game, saved: Option<&SavedAccount>) -> Said<'_> {
+    Said::new(
+        game,
         saved.iter().flat_map(|saved| {
             saved.pulls.iter().map(|p| {
                 let item = &saved.items[p.item];
                 (p.time.as_str(), p.wish_type.as_str(), p.id.as_str(), item)
             })
         }),
-    );
+    )
+}
+
+/// How much agrees when the times are on the clock of `owner`, and its server is on the clock of `of_the_server`.
+pub fn agreement<'a>(
+    names: &Names,
+    said: &Said<'_>,
+    banners: &BannerSet,
+    owner: Owner<'_>,
+    of_the_server: i32,
+    pulls: impl Iterator<Item = &'a Pull> + Clone,
+) -> Agreement {
     let agrees = |pull: &&Pull| {
         owner.is_of_the_hour(&pull.id, &pull.time)
             || said.agrees(
@@ -400,10 +408,45 @@ pub fn agreement<'a>(
         .map(|pull| (pull, names.describe(owner.game, pull, RankFrom::File)))
         .collect();
     let items = items.iter().map(|(pull, item)| (*pull, item));
-    Ok(Agreement {
+    Agreement {
         with_ids_and_saved,
         with_banners: in_their_time(banners, owner, of_the_server, items),
-    })
+    }
+}
+
+/// Keep the order of first appearance. Each account can have several entries, and each
+/// entry still has its own settings and its own order within a ten-pull.
+pub fn grouped<T>(entries: Vec<(String, T)>) -> Vec<(String, Vec<T>)> {
+    let mut places = HashMap::new();
+    let mut groups: Vec<(String, Vec<T>)> = Vec::new();
+    for (uid, entry) in entries {
+        let at = places.entry(uid.clone()).or_insert_with(|| {
+            groups.push((uid, Vec::new()));
+            groups.len() - 1
+        });
+        groups[*at].1.push(entry);
+    }
+    groups
+}
+
+type Entry<'a> = (About<'a>, Option<Part<'a>>);
+
+/// The parts of an account that must follow a pull when all its lists are put in order.
+#[derive(Default)]
+struct Combined {
+    zone: Option<i32>,
+    rows: Vec<Row>,
+    unordered: bool,
+    older: bool,
+    coverage: Vec<Stretch>,
+    answers: Vec<Answer>,
+    shows_the_servers_clock: bool,
+}
+
+struct Clocks<'a> {
+    server: i32,
+    saved: Option<i32>,
+    said: Said<'a>,
 }
 
 struct FileReader<'a> {
@@ -416,22 +459,21 @@ struct FileReader<'a> {
 }
 
 impl FileReader<'_> {
-    /// Reads one account. `meta` carries its UID, language and time zone (an account entry in v4, the `info` part in
-    /// older files). Returns whether there was one at all.
+    /// Read the entries for one UID together, retaining the settings of each list.
     fn account(
         &mut self,
         game: Game,
-        meta: &About<'_>,
-        list: Option<Part<'_>>,
+        uid: String,
+        entries: &[Entry<'_>],
     ) -> Result<bool, AppError> {
-        let uid = meta.text("uid");
         if uid.is_empty() {
             return Ok(false);
         }
-        let rows = &self.file.rows_of(list)?;
         // Versions before this rule saved accounts with other UIDs, and their backups must come back.
         if !is_uid(&uid) && !self.ours {
-            self.file.summary.skipped += rows.len();
+            for (_, list) in entries {
+                self.file.summary.skipped += self.file.rows_of(*list)?.len();
+            }
             self.file.summary.warnings.push(format!(
                 "The {} account \"{}\" was left out: a UID has 8 to 10 digits.",
                 game.display(),
@@ -439,6 +481,85 @@ impl FileReader<'_> {
             ));
             return Ok(true);
         }
+        let server = server_zone(self.db, game, &uid)?;
+        let saved = self.db.timezone_of(game, &uid)?;
+        let compare = saved.is_some_and(|zone| {
+            zone != server
+                || entries
+                    .iter()
+                    .any(|(meta, _)| stated_zone(meta).is_some_and(|z| z != zone))
+        });
+        let account = if compare {
+            self.db.load(game, &uid)?
+        } else {
+            None
+        };
+        let history = Clocks {
+            server,
+            saved,
+            said: what_is_saved(game, account.as_ref()),
+        };
+        let mut combined = Combined::default();
+        let mut seen = HashSet::new();
+        for (meta, list) in entries {
+            let rows = self.file.rows_of(*list)?;
+            // Only a whole identical entry is a repeat. Two rows inside it may be
+            // two equal weapons from one ten-pull, even without distinct ids.
+            if entries.len() > 1 && !seen.insert(*meta) {
+                self.file.summary.leave_out(
+                    rows.len(),
+                    &uid,
+                    "the file repeats the same account entry.",
+                );
+                continue;
+            }
+            self.entry(game, &uid, meta, &rows, &history, &mut combined)?;
+        }
+        if entries.len() > 1 {
+            combined.rows.sort_by(|a, b| a.pull.time.cmp(&b.pull.time));
+        }
+        let places = |has: fn(&Row) -> bool| -> HashSet<usize> {
+            let rows = combined.rows.iter().enumerate();
+            rows.filter(|(_, row)| has(row)).map(|(at, _)| at).collect()
+        };
+        let worked_out = places(|row| row.note.rank_is_worked_out);
+        let whole_ids = places(|row| row.note.id_is_whole);
+        let maybe_twice = places(|row| row.note.maybe_twice);
+        let proven = places(|row| row.note.is_proven);
+        let known_channels = places(|row| row.note.channel_is_known);
+        self.file.keep(
+            FileAccount {
+                account: AccountPulls {
+                    game,
+                    tz: combined.zone.unwrap_or(server),
+                    uid,
+                    pulls: combined.rows.into_iter().map(|row| row.pull).collect(),
+                },
+                is_ours: self.ours || combined.older,
+                is_in_order: !combined.unordered,
+                worked_out,
+                whole_ids,
+                maybe_twice,
+                proven,
+                known_channels,
+                coverage: combined.coverage,
+                answers: combined.answers,
+                shows_the_servers_clock: combined.shows_the_servers_clock,
+            },
+            self.file.text_so_far(),
+        );
+        Ok(true)
+    }
+
+    fn entry(
+        &mut self,
+        game: Game,
+        uid: &str,
+        meta: &About<'_>,
+        rows: &[Part<'_>],
+        history: &Clocks<'_>,
+        combined: &mut Combined,
+    ) -> Result<(), AppError> {
         let names = self.db.names();
         if game == Game::Nap {
             // Zenless looks these up before the full rows are read.
@@ -447,9 +568,9 @@ impl FileReader<'_> {
             }
         }
         let stated = stated_zone(meta);
-        let of_the_server = server_zone(self.db, game, &uid)?;
+        let of_the_server = history.server;
         let file_zone = stated.unwrap_or(of_the_server);
-        let saved_zone = self.db.timezone_of(game, &uid)?;
+        let saved_zone = history.saved;
         // The clock the times are on: the first of these, unless more pulls are right on another one.
         let mut clocks = vec![file_zone];
         for clock in saved_zone.into_iter().chain([of_the_server]) {
@@ -459,7 +580,7 @@ impl FileReader<'_> {
         }
         let mut reader = RowReader {
             game,
-            uid: &uid,
+            uid,
             lang: meta.text("lang"),
             zone: file_zone,
             file_zone,
@@ -473,7 +594,8 @@ impl FileReader<'_> {
         // Only one reading at a time: a large one takes as much memory as the file.
         let (mut read, mut text) = (Rows::default(), self.file.text_so_far());
         let mut read_on = |reader: &mut RowReader<'_>, read: &mut Rows, clock: i32| {
-            (reader.file_zone, reader.zone) = (clock, saved_zone.unwrap_or(clock));
+            (reader.file_zone, reader.zone) =
+                (clock, saved_zone.or(combined.zone).unwrap_or(clock));
             *read = Rows::default();
             text = self.file.text_so_far();
             *read = reader.read_all(rows, &mut text)?;
@@ -486,11 +608,18 @@ impl FileReader<'_> {
             let right = if clocks.len() > 1 {
                 let owner = Owner {
                     game,
-                    uid: &uid,
+                    uid,
                     zone: reader.zone,
                 };
                 let pulls = read.list.iter().map(|row| &row.pull);
-                agreement(self.db, self.banners, owner, of_the_server, pulls)?
+                agreement(
+                    &names,
+                    &history.said,
+                    self.banners,
+                    owner,
+                    of_the_server,
+                    pulls,
+                )
             } else {
                 Agreement::default()
             };
@@ -508,7 +637,7 @@ impl FileReader<'_> {
         // was only open on that one. An id of the game that is right on the other clock is worth more than that.
         let on_the_saved = Owner {
             game,
-            uid: &uid,
+            uid,
             zone: clock,
         };
         let of_the_servers_clock = clocks.iter().position(|other| *other == of_the_server);
@@ -542,72 +671,58 @@ impl FileReader<'_> {
         let summary = &mut self.file.summary;
         summary.leave_out(
             read.unusable,
-            &uid,
+            uid,
             "no wish type, or a time that cannot be read or cannot be right.",
         );
-        summary.not_yet(&read.not_yet, &uid);
+        summary.not_yet(&read.not_yet, uid);
         // A file of an older version can hold a pull twice, as its history did. One that says for which times it is
         // complete comes from a version that keeps each once, except those of an item nobody knew yet.
         let coverage = coverage::read(meta, game, &reader);
         let has_ids_of_ours = || read.list.iter().any(|row| row.own_id);
         let is_older = reader.is_older || (coverage.is_none() && has_ids_of_ours());
-        let owner = Owner {
-            game,
-            uid: &uid,
-            zone,
-        };
+        let owner = Owner { game, uid, zone };
         if is_older {
             let clocks = [clock, of_the_server, OF_MANY_TOOLS].map(|other| other + zone - clock);
             let copies = read.settle(&reader, owner, &clocks);
             summary.leave_out(
                 copies.dropped,
-                &uid,
+                uid,
                 "the file has them twice, as two sources had them. Each was saved once.",
             );
-            summary.brought_back(copies.brought_back, &uid);
+            summary.brought_back(copies.brought_back, uid);
         } else if self.ours {
             let copies = read.drop_copies_under_another_name(&reader, owner);
             summary.leave_out(
                 copies,
-                &uid,
+                uid,
                 "the file has them twice, under two names of an item nobody knew yet. Each was saved once.",
             );
         }
-        let places = |has: fn(&Row) -> bool| -> HashSet<usize> {
-            let rows = read.list.iter().enumerate();
-            rows.filter(|(_, row)| has(row)).map(|(at, _)| at).collect()
-        };
-        let worked_out = places(|row| row.note.rank_is_worked_out);
-        let whole_ids = places(|row| row.note.id_is_whole);
-        let maybe_twice = places(|row| row.note.maybe_twice);
-        let proven = places(|row| row.note.is_proven);
-        let known_channels = places(|row| row.note.channel_is_known);
-        self.file.keep(
-            FileAccount {
-                account: AccountPulls {
-                    game,
-                    tz: zone,
-                    uid: uid.clone(),
-                    pulls: read.list.into_iter().map(|row| row.pull).collect(),
-                },
-                is_ours: self.ours || is_older,
-                is_in_order: read.is_in_order,
-                worked_out,
-                whole_ids,
-                maybe_twice,
-                proven,
-                known_channels,
-                coverage: coverage.unwrap_or_default(),
-                answers: if self.ours {
-                    coverage::read_answers(meta, &reader)
-                } else {
-                    Vec::new()
-                },
-                shows_the_servers_clock,
-            },
-            text,
-        );
-        Ok(true)
+        // Keep notes on the rows until they are all on one clock and in their final order.
+        self.file.text = text.0;
+        if !read.list.is_empty()
+            || coverage.as_ref().is_some_and(|c| !c.is_empty())
+            || meta.get(coverage::ANSWERS).is_some()
+        {
+            combined.zone.get_or_insert(zone);
+        }
+        combined.older |= is_older;
+        combined.unordered |= !read.is_in_order && read.list.len() > 1;
+        combined.shows_the_servers_clock |= shows_the_servers_clock;
+        if let Some(coverage) = coverage {
+            combined.coverage.extend(coverage);
+        }
+        if self.ours {
+            combined
+                .answers
+                .extend(coverage::read_answers(meta, &reader));
+        }
+        if combined.rows.is_empty() {
+            combined.rows = read.list;
+        } else {
+            combined.rows.extend(read.list);
+        }
+        Ok(())
     }
 }
 

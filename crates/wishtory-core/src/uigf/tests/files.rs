@@ -1313,3 +1313,79 @@ fn a_file_with_more_than_anybody_has_is_refused_and_changes_nothing() {
     let read = import(&db, &in_v4(&pulls(UID, 200_000))).unwrap();
     assert_eq!((read.added, read.skipped), (0, 200_000));
 }
+
+#[test]
+fn one_account_in_pieces_keeps_the_clock_language_and_notes_of_each_piece() {
+    let db = temp_db("uigf-pieces");
+    let mut first = row("1", "New Sword", 3, SECOND);
+    first["wishtory_pull"] = "proven".into();
+    let later = "2024-01-05 04:04:05";
+    let file = json!({"info":{"version":"v4.2","export_app":"Wishtory"}, "hk4e":[
+        {"uid":UID, "timezone":8, "lang":"ja-jp", "list":[first],
+         "wishtory_coverage":{"301":[[SECOND,SECOND]]}},
+        {"uid":UID, "timezone":7, "lang":"fr-fr", "list":[row("2", "Other Sword", 3, SECOND)],
+         "wishtory_coverage":{"301":[[SECOND,SECOND]]},
+         "wishtory_answers":[[null,"2024-01-01 00:00:00","nothing",0]]}
+    ]})
+    .to_string();
+    let summary = import(&db, &file).unwrap();
+    assert_eq!((summary.accounts, summary.added), (1, 2));
+    let rows = db.pulls_for("hk4e", UID).unwrap();
+    assert_eq!((&*rows[0].time, &*rows[0].lang), (SECOND, "ja-jp"));
+    assert_eq!((&*rows[1].time, &*rows[1].lang), (later, "fr-fr"));
+    let notes = db.notes_for(Game::Hk4e, UID).unwrap();
+    assert!(notes[&rows[0].id].is_proven);
+    assert!(!notes.get(&rows[1].id).is_some_and(|n| n.is_proven));
+    let saved = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    assert_eq!(saved.coverage.len(), 2);
+    assert_eq!(saved.answers.len(), 1);
+    assert_eq!(import(&db, &file).unwrap().added, 0);
+}
+
+#[test]
+fn account_aliases_are_read_once_and_keep_every_pull_in_a_ten_pull() {
+    let db = temp_db("paimon-aliases");
+    let file = json!({
+        "accounts":"main,a,b,a,b", "wish-uid":UID,
+        "a-wish-uid":UID, "b-wish-uid":UID,
+        "a-wish-counter-standard":{"pulls":[
+            {"id":"cool_steel","time":SECOND}, {"id":"cool_steel","time":SECOND}
+        ]},
+        "b-wish-counter-standard":{"pulls":[
+            {"id":"raven_bow","time":SECOND}
+        ]}
+    })
+    .to_string();
+    let summary = import(&db, &file).unwrap();
+    assert_eq!(
+        (summary.accounts, summary.added, summary.skipped),
+        (1, 3, 0)
+    );
+    assert_eq!(names(&db, UID), ["Cool Steel", "Cool Steel", "Raven Bow"]);
+    assert_eq!(import(&db, &file).unwrap().added, 0);
+}
+
+#[test]
+fn a_zero_counter_does_not_point_back_to_the_same_pull() {
+    let db = temp_db("zero-pity");
+    let file = paimon(&["jean"]).replace("\"pity\":1", "\"pity\":0");
+    assert_eq!(import(&db, &file).unwrap().added, 1);
+}
+
+#[test]
+fn a_list_repeated_in_full_does_not_double_its_identical_weapons() {
+    let db = temp_db("repeated-lists");
+    let weapon = row("", "Cool Steel", 3, SECOND);
+    let account = json!({"uid":UID, "list":[weapon, weapon, row("", "Raven Bow",3, SECOND)]});
+    let extra = json!({"uid":UID, "list":[row("", "Slingshot",3,SECOND)]});
+    let uigf = json!({"info":{"version":"v4.2"}, "hk4e":[account, account,extra]}).to_string();
+    assert_eq!(import(&db, &uigf).unwrap().added, 4);
+    let db = temp_db("repeated-collections");
+    let weapon = json!({"id":"cool_steel","time":SECOND});
+    let wish = json!({"pulls":[weapon, weapon, {"id":"raven_bow","time":SECOND}]});
+    let paimon = json!({"accounts":"main,a,b","wish-uid":UID,"a-wish-uid":UID,"b-wish-uid":UID,
+        "b-wish-counter-standard":{"pulls":[{"id":"slingshot","time":SECOND}]},
+        "wish-counter-standard":wish,"a-wish-counter-standard":wish})
+    .to_string();
+    assert_eq!(import(&db, &paimon).unwrap().added, 4);
+}

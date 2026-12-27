@@ -21,7 +21,7 @@ const FILE: &str = "WISHTORY_TEST_FILE";
 const HISTORY: &str = "WISHTORY_TEST_HISTORY";
 
 const UID: &str = "800000001";
-/// Repeat the same cases at the earlier limit with WISHTORY_TEST_64 set.
+/// Repeat the same cases at the earlier limit with `WISHTORY_TEST_64` set.
 fn full() -> usize {
     let mib = if env::var_os("WISHTORY_TEST_64").is_some() {
         64
