@@ -95,7 +95,7 @@ fn contract() -> String {
             impact::Shown, impact::Reason, impact::AffectedPull, impact::AccountImpact, releases::CatalogReview,
             releases::ApplyResult, contract::CatalogHistoryEntry;
         "Import, export, backup":
-            uigf::ExportFormat, uigf::ExportSummary, uigf::ImportSummary, cloud::CloudState, cloud::CloudStatus,
+            uigf::ExportFormat, uigf::ExportSummary, app::ImportProgress, uigf::ImportSummary, cloud::CloudState, cloud::CloudStatus,
             cloud::CloudBackup, db::SafetyCopy, db::LastImport, db::UpgradeNotice;
         "App":
             about::Credit, about::CreditGroup, about::About, update::AppUpdate, contract::LogLevel,

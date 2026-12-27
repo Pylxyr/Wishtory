@@ -518,6 +518,18 @@ export type ExportSummary = {
   left_out: number,
 };
 
+/** Bytes read from the file, then rows encountered (including rows later skipped). Once saving begins, wait for the command's result. Cancel can no longer win. */
+export type ImportProgress = {
+  "kind": "reading",
+  id: number,
+  bytes: number,
+  rows: number,
+} | {
+  "kind": "saving",
+  id: number,
+  rows: number,
+};
+
 export type ImportSummary = {
   format: string,
   /** Accounts of the file that had at least one usable pull. */

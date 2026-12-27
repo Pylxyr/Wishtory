@@ -37,6 +37,7 @@ pub mod fetch;
 pub mod fsutil;
 pub mod identity;
 pub mod impact;
+mod import_progress;
 pub mod insights;
 pub mod models;
 pub mod net;

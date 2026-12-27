@@ -118,6 +118,8 @@ fn main() {
             commands::get_catalog_history,
             commands::set_catalog_auto_apply,
             commands::import_file,
+            commands::import_with_progress,
+            commands::cancel_import,
             commands::get_last_import,
             commands::undo_import,
             commands::export_file,

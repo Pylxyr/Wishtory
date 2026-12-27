@@ -11,6 +11,7 @@ use super::{
 use crate::{
     error::AppError,
     identity::{Item, Names},
+    import_progress::Control,
     pull_id::{self, Form, Origin, Owner},
 };
 use rusqlite::{Transaction, params};
@@ -25,6 +26,7 @@ pub fn save_file(
     tx: &Transaction<'_>,
     names: &Names,
     mut from: FileAccount,
+    control: &Control,
 ) -> Result<Saved, AppError> {
     let file = &from.account;
     if file.pulls.is_empty() {
@@ -35,12 +37,12 @@ pub fn save_file(
         && zone == file.tz
         && !has_official_pulls(tx, account)?
     {
-        return put_on_the_servers_clock(tx, names, from, (account, zone));
+        return put_on_the_servers_clock(tx, names, from, (account, zone), control);
     }
     let (account, zone) = match known {
         // The file was read before a refresh found out which clock the account is on.
         Some((_, zone)) if zone != file.tz => {
-            return save_file(tx, names, from.moved_to(zone));
+            return save_file(tx, names, from.moved_to(zone), control);
         }
         Some(known) => known,
         None => (stored::add_account(tx, file)?, file.tz),
@@ -51,9 +53,11 @@ pub fn save_file(
         zone,
     };
     let rows = stored::since(tx, account, "")?;
+    control.check()?;
     let records = rows.iter().filter(|row| row.source.is_official());
     let form = Form::of(owner).as_seen_in(records.map(|row| (row.id.as_str(), row.time.as_str())));
-    let read = file_rows::read(owner, &form, names, &from);
+    let read = file_rows::read(owner, &form, names, &from, control)?;
+    control.check()?;
     // Protect answers as they stood before the import. A new pull can make
     // one obsolete, but the same file cannot then answer in the person's place.
     if !from.answers.is_empty() {
@@ -69,6 +73,7 @@ pub fn save_file(
     // Everything about them is in `read` by now. Both together are what takes the most memory.
     from.account.pulls = Vec::new();
     let mut merge = FileMerge {
+        control,
         tx,
         account,
         meeting: Meeting { names, owner },
@@ -89,6 +94,7 @@ pub fn save_file(
         }
     }
     merge.take_to_their_seconds(&mut seconds);
+    control.check()?;
     // A made-up id that looks like one of the game would be taken for one as soon as it is saved. Then the same file once
     // more, or the next one with the real ids, has another pull for it.
     for placed in seconds.values_mut().flat_map(|rows| &mut rows.list) {
@@ -128,6 +134,7 @@ fn put_on_the_servers_clock(
     names: &Names,
     mut from: FileAccount,
     (account, zone): (i64, i32),
+    control: &Control,
 ) -> Result<Saved, AppError> {
     from.shows_the_servers_clock = false;
     let file = &mut from.account;
@@ -139,12 +146,13 @@ fn put_on_the_servers_clock(
         params![account, file.tz],
     )?;
     stored::raise_revision(tx, account)?;
-    let mut done = save_file(tx, names, from)?;
+    let mut done = save_file(tx, names, from, control)?;
     done.repeats_removed += repeats;
     Ok(done)
 }
 
 struct FileMerge<'a> {
+    control: &'a Control,
     tx: &'a Transaction<'a>,
     account: i64,
     meeting: Meeting<'a>,
@@ -264,6 +272,7 @@ impl FileMerge<'_> {
         let owner = self.meeting.owner;
         let mut all = Vec::with_capacity(seconds.len());
         for (second, new) in seconds {
+            self.control.check()?;
             let saved = self.saved.remove(&second).unwrap_or_default();
             let before: Vec<Stored> = saved.iter().map(|placed| placed.row.clone()).collect();
             for row in &before {
@@ -277,11 +286,13 @@ impl FileMerge<'_> {
         while goes_on {
             goes_on = false;
             for (.., met) in &mut all {
+                self.control.check()?;
                 goes_on |= met.take_ids(owner, &mut self.taken);
             }
         }
         let mut changes = Vec::with_capacity(all.len());
         for (second, before, met) in all {
+            self.control.check()?;
             self.done.doubts += met.doubts;
             self.done.repeats_removed += met.repeats;
             self.done.not_in_the_games_list += met.refused;
@@ -295,8 +306,13 @@ impl FileMerge<'_> {
             changes.push(Change { before, after });
         }
         let items = &mut ItemTable::load(self.tx)?;
-        let written =
-            stored::replace_all(self.tx, self.account, &mut changes, (items, owner.game))?;
+        let written = stored::replace_all(
+            self.tx,
+            self.account,
+            &mut changes,
+            (items, owner.game),
+            Some(self.control),
+        )?;
         Ok(written != Written::Nothing)
     }
 }

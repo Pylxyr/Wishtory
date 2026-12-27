@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Args, Command, Invoke, Result } from './commands';
-import type { ApiError, ExportFormat, GameId, Gap, Missing, PoolKey, RefreshEvent } from './types.gen';
+import type { ApiError, ExportFormat, GameId, Gap, ImportProgress, Missing, PoolKey, RefreshEvent } from './types.gen';
 
 // In the app every call goes to a Rust command. In a plain browser started with VITE_MOCK=1 the mock answers instead;
 // a normal build does not contain it.
@@ -14,7 +14,7 @@ const call = <C extends Command>(command: C, ...[args]: Args<C> extends void ? [
 
 type OnRefresh = (event: RefreshEvent) => void;
 /** A Tauri channel in the app; in a browser the mock only needs the function. */
-const channel = (onmessage: OnRefresh) => (isTauri() ? new Channel<RefreshEvent>(onmessage) : { onmessage });
+const channel = <T>(onmessage: (event: T) => void) => (isTauri() ? new Channel<T>(onmessage) : { onmessage });
 
 /** One function per command of the Rust side. Each rejects with an `ApiError`; read a caught value through `asError`. */
 export const backend = {
@@ -74,8 +74,19 @@ export const backend = {
   getCatalogHistory: () => call('get_catalog_history'),
   setCatalogAutoApply: (enabled: boolean) => call('set_catalog_auto_apply', { enabled }),
 
-  /** Opens the file dialog. null when it was closed without choosing. */
-  importFile: () => call('import_file'),
+  /** null on dismissal or cancellation. Ignore any progress still in transit after the command returns. */
+  importFile: async (onProgress?: (event: ImportProgress) => void) => {
+    if (!onProgress) return call('import_file');
+    let active = true;
+    const progress = channel<ImportProgress>(event => { if (active) onProgress(event); });
+    try {
+      return await call('import_with_progress', { onProgress: progress });
+    } finally {
+      active = false;
+    }
+  },
+  /** Only a reading event can be cancelled. Always wait for importFile to settle before retrying. */
+  cancelImport: (id: ImportProgress['id']) => call('cancel_import', { id }),
   /** The last import, also one of a cloud backup, for as long as nothing else has been saved; null then. */
   getLastImport: () => call('get_last_import'),
   /** `id` is the `safety_copy_id` of the last import. The history with the import in it becomes a safety copy itself. */

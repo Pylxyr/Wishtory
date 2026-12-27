@@ -2,6 +2,7 @@ import type * as T from './types.gen';
 
 /** What the app does with the events of a running refresh. The last one is always `finished`, `failed` or `cancelled`. */
 export interface RefreshChannel { onmessage: (event: T.RefreshEvent) => void }
+export interface ImportChannel { onmessage: (event: T.ImportProgress) => void }
 
 type Of = { game: T.GameId; uid: string };
 
@@ -54,6 +55,8 @@ export interface Commands {
   set_catalog_auto_apply: { args: { enabled: boolean }; result: boolean };
 
   import_file: { args: void; result: T.ImportSummary | null };
+  import_with_progress: { args: { onProgress: ImportChannel }; result: T.ImportSummary | null };
+  cancel_import: { args: { id: number }; result: boolean };
   get_last_import: { args: void; result: T.LastImport | null };
   undo_import: { args: { id: string }; result: void };
   export_file: { args: { format: T.ExportFormat; game: T.GameId | null; uid: string | null }; result: T.ExportSummary | null };

@@ -6,6 +6,8 @@ use crate::{
 };
 use std::{path::PathBuf, sync::Mutex};
 
+mod file_import;
+
 struct Folder(PathBuf);
 
 impl Folder {

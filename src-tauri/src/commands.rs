@@ -14,7 +14,7 @@ use tauri::{AppHandle, State, WebviewWindow, async_runtime, ipc::Channel};
 use tokio::sync::OnceCell;
 use wishtory_core::{
     about::{self, About},
-    app::{App, Emit, RefreshEvent},
+    app::{App, Emit, ImportProgress, RefreshEvent},
     cloud::{CloudBackup, CloudStatus},
     contract::{self, BannerList, CatalogHistoryEntry, GameCatalog, GameMeta, LogEntry},
     db::{LastImport, Missing, SafetyCopy, UpgradeNotice},
@@ -386,20 +386,55 @@ pub async fn set_catalog_auto_apply(shell: State<'_, Shell>, enabled: bool) -> R
 
 // ---- Import and export ----
 
-/// Asks for a file and imports it. Null when the person closed the dialog.
+/// Null when the person closed the picker or stopped the import before saving.
 #[tauri::command]
 pub async fn import_file(
     shell: State<'_, Shell>,
     changed: State<'_, Changed>,
     window: WebviewWindow,
 ) -> Reply<Option<ImportSummary>> {
+    pick_and_import(&shell, &changed, &window, None).await
+}
+
+#[tauri::command]
+pub async fn import_with_progress(
+    shell: State<'_, Shell>,
+    changed: State<'_, Changed>,
+    window: WebviewWindow,
+    on_progress: Channel<ImportProgress>,
+) -> Reply<Option<ImportSummary>> {
+    pick_and_import(&shell, &changed, &window, Some(on_progress)).await
+}
+
+async fn pick_and_import(
+    shell: &Shell,
+    changed: &Changed,
+    window: &WebviewWindow,
+    on_progress: Option<Channel<ImportProgress>>,
+) -> Reply<Option<ImportSummary>> {
     let app = shell.app().await?;
-    let Some(path) = dialogs::history_to_import(&window).await else {
+    let import = app.begin_import()?;
+    let Some(path) = dialogs::history_to_import(window).await else {
         return Ok(None);
     };
-    let summary = app.import_file(utf8(path)?).await?;
+    let result = import
+        .read(utf8(path)?, move |progress| {
+            if let Some(channel) = &on_progress {
+                let _ = channel.send(progress);
+            }
+        })
+        .await;
+    let summary = match result {
+        Err(AppError::Cancelled) => return Ok(None),
+        result => result?,
+    };
     changed.tell();
     Ok(Some(summary))
+}
+
+#[tauri::command]
+pub async fn cancel_import(shell: State<'_, Shell>, id: u32) -> Reply<bool> {
+    Ok(shell.app().await?.cancel_import(id))
 }
 
 /// The last import, while it can still be undone.

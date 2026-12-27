@@ -17,6 +17,7 @@ use crate::{
     db::{AccountPulls, Db, FileAccount},
     error::AppError,
     identity::Names,
+    import_progress::{Control, Progress},
     models::{Account, Game, Kind, Pull, is_uid},
     paimon_items,
     pull_id::Owner,
@@ -88,9 +89,15 @@ impl<'a> Backup<'a> {
     }
 }
 
-pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, AppError> {
+pub fn read<'a>(
+    db: &Db,
+    banners: &BannerSet,
+    root: Part<'_>,
+    progress: &'a Progress,
+) -> Result<ReadFile<'a>, AppError> {
+    progress.control.check()?;
     let root = &Backup::of(root)?;
-    let mut file = ReadFile::default();
+    let mut file = ReadFile::new(progress);
     file.summary.format = "Paimon.moe local data".into();
     // The first account has no name in front of its keys; the others do.
     let listed = root
@@ -101,6 +108,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     let mut seen = HashSet::new();
     let mut accounts = vec![String::new()];
     for name in listed.split(',').map(str::trim) {
+        progress.control.check()?;
         if name.is_empty() || name == "main" || !seen.insert(name) {
             continue;
         }
@@ -115,6 +123,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     let mut found = false;
     let mut aliases = Vec::new();
     for prefix in accounts {
+        progress.control.check()?;
         let uid = root.text(&format!("{prefix}{UID}"), "uid");
         let holds_pulls = COLLECTIONS
             .iter()
@@ -137,6 +146,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     }
     let lang = normalize_lang(&root.text("locale", "lang"));
     for (uid, prefixes) in grouped(aliases) {
+        progress.control.check()?;
         // Each list has its own direction and pity counters, even for the same wish.
         let mut wishes = Vec::new();
         let mut collections = HashSet::new();
@@ -175,7 +185,10 @@ fn rows_of<'a>(
         wishes.push((
             collection,
             rows.iter()
-                .map(|row| row.fields(&ROW).checked())
+                .map(|row| {
+                    file.progress.control.check()?;
+                    row.fields(&ROW).checked()
+                })
                 .collect::<Result<_, _>>()?,
         ));
     }
@@ -221,7 +234,15 @@ fn read_account(
     let possible = Possible::new(db, &db.names(), None)?;
     let mut read_on = |zones| {
         *text = file.text_so_far();
-        read_pulls(db, (wishes, lang), &uid, zones, possible, text)
+        read_pulls(
+            db,
+            (wishes, lang),
+            &uid,
+            zones,
+            possible,
+            text,
+            &file.progress.control,
+        )
     };
     let mut read = read_on((file_zone, zone))?;
     let mut shows_the_servers_clock = false;
@@ -291,14 +312,17 @@ fn read_pulls(
     (file_zone, zone): (i32, i32),
     possible: Possible,
     text: &mut TextCount,
+    control: &Control,
 ) -> Result<Reading, AppError> {
     let names = db.names();
     let mut read = Reading::default();
     let mut unknown = HashSet::new();
     let mut examples = Vec::new();
     for ((_, types), rows) in wishes {
-        let ranks = ranks(rows, &names);
+        control.check()?;
+        let ranks = ranks(rows, &names, control)?;
         for (row, (rank, is_worked_out)) in rows.iter().zip(ranks) {
+            control.check()?;
             let key = row.text("id");
             let time = clock::read_on(&row.text("time"), file_zone, zone);
             let Some(time) = time else {
@@ -385,17 +409,22 @@ fn readable(key: &str) -> String {
 /// The rarity of every row of one wish. Dropping a row with an item nobody knows would shift every counter after it,
 /// so its rarity is read off the counters: the next 5★ or 4★ says how many pulls ago the last one was, and the row
 /// itself says what its own counter had reached. `true` for those.
-fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
+fn ranks(
+    rows: &[RowFields<'_>],
+    names: &Names,
+    control: &Control,
+) -> Result<Vec<(u8, bool)>, AppError> {
     let known: Vec<Option<u8>> = rows
         .iter()
         .map(|row| {
+            control.check()?;
             let key = row.text("id");
-            names
+            Ok(names
                 .find(Game::Hk4e, &key, "", 0)
                 .map(|item| item.rarity)
-                .or_else(|| paimon_items::lookup(&key).map(|(_, rarity, _)| rarity))
+                .or_else(|| paimon_items::lookup(&key).map(|(_, rarity, _)| rarity)))
         })
-        .collect();
+        .collect::<Result<_, AppError>>()?;
     let pity = |at: usize| rows[at].text("pity").parse::<usize>().ok();
     // Positions a later 5★ or 4★ of a known item points back to.
     let mut pointed = vec![None; rows.len()];
@@ -417,7 +446,7 @@ fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
         *previous = Some(at);
     }
     let (mut since_five, mut since_four) = (0usize, 0usize);
-    known
+    Ok(known
         .iter()
         .enumerate()
         .map(|(at, known)| {
@@ -440,7 +469,7 @@ fn ranks(rows: &[RowFields<'_>], names: &Names) -> Vec<(u8, bool)> {
             }
             (rank, known.is_none())
         })
-        .collect()
+        .collect())
 }
 
 pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppError> {

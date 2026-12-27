@@ -7,6 +7,7 @@ use crate::{
     catalog::BannerSet,
     db::Db,
     error::AppError,
+    import_progress::{Control, Progress},
     models::Game,
     uigf::{ImportSummary, part::Part},
 };
@@ -40,19 +41,20 @@ struct Index {
 /// Limit what serde can allocate before it hands back a value, even on an unterminated string.
 /// Count bytes delivered to the decoder, not the read-ahead inside the buffered file.
 #[derive(Default)]
-struct Budget {
+struct Budget<'a> {
+    control: Option<&'a Control>,
     position: Cell<u64>,
     end: Cell<u64>,
     uid_bytes: Cell<u64>,
 }
 
-impl Budget {
+impl Budget<'_> {
     fn allow(&self, bytes: u64) {
         self.end.set(self.position.get() + bytes);
     }
 }
 
-struct Limited<'a, R>(&'a mut R, &'a Budget);
+struct Limited<'a, R>(&'a mut R, &'a Budget<'a>);
 
 impl<R: Read> Read for Limited<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -71,7 +73,7 @@ impl<R: Read> Read for Limited<'_, R> {
     }
 }
 
-struct Accounts<'a>(&'a Budget);
+struct Accounts<'a>(&'a Budget<'a>);
 type Entries = Vec<(String, Location)>;
 
 impl<'de> DeserializeSeed<'de> for Accounts<'_> {
@@ -100,7 +102,7 @@ impl<'de> Visitor<'de> for Accounts<'_> {
                 ));
             }
             let text = raw.get();
-            let part = Part::of_file(text).map_err(A::Error::custom)?;
+            let part = Part::checked_file(text, self.0.control).map_err(A::Error::custom)?;
             if !part.is_object() {
                 return Err(A::Error::custom("an account entry is not an object"));
             }
@@ -126,7 +128,7 @@ impl<'de> Visitor<'de> for Accounts<'_> {
     }
 }
 
-impl<'de> Visitor<'de> for &Budget {
+impl<'de> Visitor<'de> for &Budget<'_> {
     type Value = Index;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a UIGF v4 history")
@@ -154,7 +156,7 @@ impl<'de> Visitor<'de> for &Budget {
                     .insert(game, map.next_value_seed(Accounts(self))?);
             } else {
                 let raw = map.next_value::<Box<RawValue>>()?;
-                Part::of_file(raw.get()).map_err(A::Error::custom)?;
+                Part::checked_file(raw.get(), self.control).map_err(A::Error::custom)?;
                 other += self.position.get() - start;
                 if other > WINDOW {
                     return Err(A::Error::custom(
@@ -172,13 +174,26 @@ impl<'de> Visitor<'de> for &Budget {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn import_large(
     db: &Db,
     banners: &BannerSet,
     source: impl Read + Seek,
 ) -> Result<ImportSummary, AppError> {
+    read_large(db, banners, source, &Progress::default())
+}
+
+pub(crate) fn read_large(
+    db: &Db,
+    banners: &BannerSet,
+    source: impl Read + Seek,
+    progress: &Progress,
+) -> Result<ImportSummary, AppError> {
     let mut source = BufReader::new(source);
-    let budget = Budget::default();
+    let budget = Budget {
+        control: Some(&progress.control),
+        ..Budget::default()
+    };
     budget.allow(HEADER);
     let mut decoder = serde_json::Deserializer::from_reader(Limited(&mut source, &budget));
     // A serde type error quotes the unexpected value. It can contain private text,
@@ -191,6 +206,7 @@ pub(crate) fn import_large(
         }
     })?;
     decoder.end()?;
+    progress.report()?;
     let info = index.info.ok_or_else(|| {
         AppError::Format(
             "a file this large must be a UIGF v4 history. Export it again as UIGF v4.".into(),
@@ -203,39 +219,50 @@ pub(crate) fn import_large(
         .map(|raw| Part::of_file(raw.get()))
         .transpose()?;
     let nicknames = nicknames_in(backup);
-    import_v4(db, banners, &info, &nicknames, |reader, writer| {
-        let mut found = false;
-        for game in Game::ALL {
-            for (uid, locations) in grouped(index.games.remove(&game).unwrap_or_default()) {
-                let mut room = WINDOW;
-                let mut texts = Vec::with_capacity(locations.len());
-                for location in locations {
-                    room = room.checked_sub(location.bytes as u64).ok_or_else(|| {
-                        AppError::Format(
-                            "one account takes more than 128 MB. Nothing was changed.".into(),
-                        )
-                    })?;
-                    source.seek(SeekFrom::Start(location.start))?;
-                    let mut bytes = vec![0; location.bytes];
-                    source.read_exact(&mut bytes)?;
-                    if digest(&SHA256, &bytes).as_ref() != location.checksum.as_ref() {
-                        return Err(AppError::Format(
-                            "the file changed while it was being read. Try again.".into(),
-                        ));
+    import_v4(
+        db,
+        banners,
+        &info,
+        &nicknames,
+        progress,
+        |reader, writer| {
+            let mut found = false;
+            for game in Game::ALL {
+                for (uid, locations) in grouped(index.games.remove(&game).unwrap_or_default()) {
+                    progress.control.check()?;
+                    let mut room = WINDOW;
+                    let mut texts = Vec::with_capacity(locations.len());
+                    for location in locations {
+                        room = room.checked_sub(location.bytes as u64).ok_or_else(|| {
+                            AppError::Format(
+                                "one account takes more than 128 MB. Nothing was changed.".into(),
+                            )
+                        })?;
+                        source.seek(SeekFrom::Start(location.start))?;
+                        let mut bytes = vec![0; location.bytes];
+                        source.read_exact(&mut bytes)?;
+                        if digest(&SHA256, &bytes).as_ref() != location.checksum.as_ref() {
+                            return Err(AppError::Format(
+                                "the file changed while it was being read. Try again.".into(),
+                            ));
+                        }
+                        texts.push(
+                            String::from_utf8(bytes).map_err(|_| {
+                                AppError::Format("the file is not UTF-8 text".into())
+                            })?,
+                        );
                     }
-                    texts.push(
-                        String::from_utf8(bytes)
-                            .map_err(|_| AppError::Format("the file is not UTF-8 text".into()))?,
-                    );
+                    let mut entries = Vec::with_capacity(texts.len());
+                    for text in &texts {
+                        let account = Part::checked_file(text, budget.control)?
+                            .fields(&ABOUT)
+                            .checked()?;
+                        entries.push((account, account.get("list")));
+                    }
+                    found |= reader.save_group(writer, game, uid, &entries)?;
                 }
-                let mut entries = Vec::with_capacity(texts.len());
-                for text in &texts {
-                    let account = Part::of_file(text)?.fields(&ABOUT).checked()?;
-                    entries.push((account, account.get("list")));
-                }
-                found |= reader.save_group(writer, game, uid, &entries)?;
             }
-        }
-        Ok(found)
-    })
+            Ok(found)
+        },
+    )
 }

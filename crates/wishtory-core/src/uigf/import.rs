@@ -22,6 +22,7 @@ use crate::{
     },
     error::AppError,
     identity::{Item, Names, RankFrom},
+    import_progress::Progress,
     logging::Level,
     models::{
         Game, Pool, Pull, has_a_rerun_channel, is_rerun_gacha_type, is_uid, shared_wish_type,
@@ -95,40 +96,58 @@ pub fn import(
     banners: &BannerSet,
     text: impl Into<String>,
 ) -> Result<ImportSummary, AppError> {
-    let text = text.into();
-    let root = Part::of_file(text.trim_start_matches('\u{feff}'))?;
+    read_text(db, banners, text.into(), &Progress::default())
+}
+
+pub(crate) fn read_text(
+    db: &Db,
+    banners: &BannerSet,
+    text: String,
+    progress: &Progress,
+) -> Result<ImportSummary, AppError> {
+    let root = Part::checked_file(text.trim_start_matches('\u{feff}'), Some(&progress.control))?;
+    progress.control.check()?;
     let parts = root.fields(&FILE);
+    progress.control.check()?;
     let nicknames = nicknames_in(parts.get(BACKUP_SECTION));
     let file = if paimon::is_backup(root) {
-        paimon::read(db, banners, root)?
+        paimon::read(db, banners, root, progress)?
     } else {
         let info = parts.get("info").ok_or_else(|| {
             AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
         })?.fields(&ABOUT).checked()?;
         if version_of(&info).is_some() {
-            return import_v4(db, banners, &info, &nicknames, |reader, writer| {
-                let mut found = false;
-                for game in Game::ALL {
-                    let mut entries = Vec::new();
-                    for account in ReadFile::accounts_of(parts.get(game.as_str()))? {
-                        let account = account.fields(&ABOUT).checked()?;
-                        entries.push((account.text("uid"), (account, account.get("list"))));
+            return import_v4(
+                db,
+                banners,
+                &info,
+                &nicknames,
+                progress,
+                |reader, writer| {
+                    let mut found = false;
+                    for game in Game::ALL {
+                        let mut entries = Vec::new();
+                        for account in ReadFile::accounts_of(parts.get(game.as_str()))? {
+                            progress.control.check()?;
+                            let account = account.fields(&ABOUT).checked()?;
+                            entries.push((account.text("uid"), (account, account.get("list"))));
+                        }
+                        for (uid, entries) in grouped(entries) {
+                            found |= reader.save_group(writer, game, uid, &entries)?;
+                        }
                     }
-                    for (uid, entries) in grouped(entries) {
-                        found |= reader.save_group(writer, game, uid, &entries)?;
-                    }
-                }
-                Ok(found)
-            });
+                    Ok(found)
+                },
+            );
         }
-        read_older(db, banners, &parts, &info)?
+        read_older(db, banners, &parts, &info, progress)?
     };
     drop(text); // as large as the file, and everything is read
     let mut summary = file.summary;
     let heads: Vec<Head> = file.accounts.iter().map(Head::of).collect();
     // Every account of the file is read first and stored in one transaction, so a file that fails halfway never
     // leaves a partial import behind. A cloud backup also has nicknames, which UIGF has no place for.
-    let saved = db.save_file(file.accounts, &nicknames)?;
+    let saved = db.save_with_progress(file.accounts, &nicknames, progress)?;
     for (from, saved) in heads.iter().zip(&saved.accounts) {
         summary.saved(&from.uid, saved);
     }
@@ -229,8 +248,8 @@ fn say_what_nothing_shows(
 }
 
 /// A file that was understood but not saved yet.
-#[derive(Debug, Default)]
-pub struct ReadFile {
+pub struct ReadFile<'a> {
+    pub progress: &'a Progress,
     pub summary: ImportSummary,
     pub accounts: Vec<FileAccount>,
     /// The rows of all lists so far, whatever is in them.
@@ -267,17 +286,34 @@ impl TextCount {
     }
 }
 
-impl ReadFile {
+impl<'p> ReadFile<'p> {
+    pub fn new(progress: &'p Progress) -> Self {
+        Self {
+            progress,
+            summary: ImportSummary::default(),
+            accounts: Vec::new(),
+            rows: 0,
+            text: 0,
+        }
+    }
+
     /// The rows of a list of pulls. A file with more of them than anybody has is refused before they take any memory.
     pub fn rows_of<'a>(&mut self, list: Option<Part<'a>>) -> Result<Vec<Part<'a>>, AppError> {
         let room = MAX_PULLS - self.rows;
-        let (rows, count) = list.map_or_default(|list| list.items(room));
+        self.progress.control.check()?;
+        let (rows, count) = list.map_or_default(|list| list.pull_rows(room, self.progress));
+        self.progress.control.check()?;
         if count > room {
             return Err(AppError::Format(
                 "it lists more than 200,000 pulls; that cannot be a wish history".into(),
             ));
         }
         self.rows += count;
+        // An account may now take seconds to identify and merge. Don't leave
+        // the last batch of its rows out of the number on the page.
+        if count > 512 {
+            self.progress.report()?;
+        }
         Ok(rows)
     }
 
@@ -330,6 +366,7 @@ fn import_v4(
     banners: &BannerSet,
     info: &About<'_>,
     nicknames: &[Nickname],
+    progress: &Progress,
     run: impl FnOnce(&mut FileReader<'_>, &mut FileWriter<'_>) -> Result<bool, AppError>,
 ) -> Result<ImportSummary, AppError> {
     let version = version_of(info).ok_or_else(|| {
@@ -337,9 +374,9 @@ fn import_v4(
             "a file this large must be a UIGF v4 history. Export it again as UIGF v4.".into(),
         )
     })?;
-    let mut reader = FileReader::new(db, banners, info)?;
+    let mut reader = FileReader::new(db, banners, info, progress)?;
     reader.file.summary.format = format_name("UIGF", &version, "UIGF v4");
-    let ((), undo) = db.write_file(nicknames, |writer| {
+    let ((), undo) = db.write_file(nicknames, progress, |writer| {
         if !run(&mut reader, writer)? {
             return Err(AppError::Format("it contains no wish history".into()));
         }
@@ -349,13 +386,14 @@ fn import_v4(
     Ok(reader.file.summary)
 }
 
-fn read_older(
-    db: &Db,
-    banners: &BannerSet,
+fn read_older<'a>(
+    db: &'a Db,
+    banners: &'a BannerSet,
     root: &Fields<'_, 6>,
     info: &About<'_>,
-) -> Result<ReadFile, AppError> {
-    let mut reader = FileReader::new(db, banners, info)?;
+    progress: &'a Progress,
+) -> Result<ReadFile<'a>, AppError> {
+    let mut reader = FileReader::new(db, banners, info, progress)?;
     let found;
     let word = |key: &str| info.get(key).and_then(Part::string);
     if let Some(version) = word("srgf_version") {
@@ -493,17 +531,22 @@ struct FileReader<'a> {
     /// Written by Wishtory, which may know more about its pulls than the format has fields for.
     ours: bool,
     possible: Possible,
-    file: ReadFile,
+    file: ReadFile<'a>,
 }
 
 impl<'a> FileReader<'a> {
-    fn new(db: &'a Db, banners: &'a BannerSet, info: &About<'_>) -> Result<Self, AppError> {
+    fn new(
+        db: &'a Db,
+        banners: &'a BannerSet,
+        info: &About<'_>,
+        progress: &'a Progress,
+    ) -> Result<Self, AppError> {
         Ok(Self {
             db,
             banners,
             ours: info.text("export_app") == APP_NAME,
             possible: Possible::new(db, &db.names(), written_at(info))?,
-            file: ReadFile::default(),
+            file: ReadFile::new(progress),
         })
     }
 
@@ -522,6 +565,7 @@ impl<'a> FileReader<'a> {
         };
         let from = Head::of(&account);
         let saved = writer.save(account)?;
+        self.file.progress.control.check()?;
         self.file.rows = 0;
         self.file.text = 0;
         let summary = &mut self.file.summary;
@@ -531,6 +575,7 @@ impl<'a> FileReader<'a> {
             summary.without_rarity(&unknown, &from.uid);
             if !saved.added.is_empty() {
                 let account = writer.load(game, &from.uid)?;
+                self.file.progress.control.check()?;
                 say_what_nothing_shows(
                     self.db,
                     account,
@@ -555,6 +600,7 @@ impl<'a> FileReader<'a> {
         uid: String,
         entries: &[Entry<'_>],
     ) -> Result<bool, AppError> {
+        self.file.progress.control.check()?;
         // Versions before this rule saved accounts with other UIDs, and their backups must come back.
         if uid.is_empty() || (!is_uid(&uid) && !self.ours) {
             let mut skipped = 0;
@@ -654,6 +700,7 @@ impl<'a> FileReader<'a> {
         if game == Game::Nap {
             // Zenless looks these up before the full rows are read.
             for row in rows {
+                self.file.progress.control.check()?;
                 row.fields(&["rank_type", "name", "item_id"]).checked()?;
             }
         }
@@ -688,7 +735,7 @@ impl<'a> FileReader<'a> {
                 (clock, saved_zone.or(combined.zone).unwrap_or(clock));
             *read = Rows::default();
             text = self.file.text_so_far();
-            *read = reader.read_all(rows, &mut text)?;
+            *read = reader.read_all(rows, &mut text, self.file.progress)?;
             Ok::<(), AppError>(())
         };
         // What each clock has for it, in the order they are tried.
@@ -999,9 +1046,15 @@ impl RowReader<'_> {
         self.names.describe(self.game, &row.pull, RankFrom::File)
     }
 
-    fn read_all(&self, rows: &[Part<'_>], text: &mut TextCount) -> Result<Rows, AppError> {
+    fn read_all(
+        &self,
+        rows: &[Part<'_>],
+        text: &mut TextCount,
+        progress: &Progress,
+    ) -> Result<Rows, AppError> {
         let mut read = Rows::default();
         for row in rows {
+            progress.control.check()?;
             match self.read(&row.fields(&ROW).checked()?) {
                 Ok(row) => {
                     text.count(&row.pull)?;

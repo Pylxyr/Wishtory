@@ -6,15 +6,19 @@ use crate::{
     discover,
     error::AppError,
     fsutil,
+    import_progress::{Control, Progress},
     logging::Level,
     models::Game,
     uigf::{self, ExportFormat, ExportSummary, ImportSummary, MAX_IMPORT_BYTES},
 };
-use std::path::{Path, PathBuf};
+use std::{
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
 
 /// Decodes a user-selected file. Windows tools (PowerShell `Out-File`) often write UTF-16. Takes the bytes, because a large
 /// file must not be in memory twice.
-fn decode_text(bytes: Vec<u8>) -> Result<String, AppError> {
+fn decode_text(bytes: Vec<u8>, control: &Control) -> Result<String, AppError> {
     let unit = match bytes.get(..2) {
         Some([0xFF, 0xFE]) => u16::from_le_bytes,
         Some([0xFE, 0xFF]) => u16::from_be_bytes,
@@ -28,23 +32,32 @@ fn decode_text(bytes: Vec<u8>) -> Result<String, AppError> {
         char::decode_utf16(units).map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER));
     // A UTF-16 file can grow by half in UTF-8. Reserve exactly what it needs, with the same
     // budget as an import that was UTF-8 already.
-    let size: usize = letters.clone().map(char::len_utf8).sum();
+    let mut size = 0;
+    for (at, letter) in letters.clone().enumerate() {
+        if at.is_multiple_of(65_536) {
+            control.check()?;
+        }
+        size += letter.len_utf8();
+    }
     if size as u64 > MAX_IMPORT_BYTES {
         return Err(AppError::Format(
             "the decoded file is larger than 128 MB".into(),
         ));
     }
     let mut text = String::with_capacity(size);
-    text.extend(letters);
+    for (at, letter) in letters.enumerate() {
+        if at.is_multiple_of(65_536) {
+            control.check()?;
+        }
+        text.push(letter);
+    }
     Ok(text)
 }
 
 /// Reads a user-selected import file, never more than `max` bytes. The limit is applied to the
 /// bytes actually read, so a file that grows after the size check, or a device or pipe that
 /// reports no size, cannot exhaust memory.
-fn read_import_file(file: std::fs::File, max: u64) -> Result<Vec<u8>, AppError> {
-    use std::io::Read;
-    let size = file.metadata()?.len();
+fn read_import_file(file: impl Read, size: u64, max: u64) -> Result<Vec<u8>, AppError> {
     wlog!(Level::Debug, "import: reading a {size}-byte file");
     let too_big =
         || AppError::Format("the file is larger than 128 MB; that cannot be a wish history".into());
@@ -60,23 +73,71 @@ fn read_import_file(file: std::fs::File, max: u64) -> Result<Vec<u8>, AppError> 
     Ok(bytes)
 }
 
+/// The indexed reader seeks back after its first pass. Keep checking for
+/// cancellation then, but only include bytes from the first pass in the count.
+struct Source<'a> {
+    file: std::fs::File,
+    progress: &'a Progress,
+    first: bool,
+}
+
+impl Read for Source<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.progress.control.check().map_err(io::Error::other)?;
+        let size = buf.len().min(256 * 1024);
+        let n = self.file.read(&mut buf[..size])?;
+        if self.first {
+            self.progress.bytes(n).map_err(io::Error::other)?;
+        }
+        Ok(n)
+    }
+}
+
+impl Seek for Source<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.first = false;
+        self.file.seek(pos)
+    }
+}
+
 /// Reads a history file the person chose.
 pub async fn import_file(
     db: &Db,
     banners: &BannerStore,
     path: String,
 ) -> Result<ImportSummary, AppError> {
+    read_file(db, banners, path, Progress::default(), None).await
+}
+
+pub(crate) async fn read_file(
+    db: &Db,
+    banners: &BannerStore,
+    path: String,
+    progress: Progress,
+    permit: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> Result<ImportSummary, AppError> {
     let banners = banners.current();
     // File read, JSON parse and database merge can take a while: keep them off the async runtime.
     db.run_whole(move |db| {
+        let _permit = permit;
+        progress.control.check()?;
         let file = std::fs::File::open(path)?;
         let meta = file.metadata()?;
-        if meta.is_file() && meta.len() > MAX_IMPORT_BYTES {
-            report(uigf::import_large(db, &banners, file))
+        let file = Source {
+            file,
+            progress: &progress,
+            first: true,
+        };
+        let result = if meta.is_file() && meta.len() > MAX_IMPORT_BYTES {
+            uigf::read_large(db, &banners, file, &progress)
         } else {
-            let text = decode_text(read_import_file(file, MAX_IMPORT_BYTES)?)?;
-            report(uigf::import(db, &banners, text))
-        }
+            let bytes = read_import_file(file, meta.len(), MAX_IMPORT_BYTES)?;
+            progress.report()?;
+            let text = decode_text(bytes, &progress.control)?;
+            uigf::read_text(db, &banners, text, &progress)
+        };
+        progress.control.check()?;
+        report(result)
     })
     .await
 }
@@ -227,7 +288,11 @@ mod tests {
             std::env::temp_dir().join(format!("wishtory-import-{}.json", std::process::id()));
         std::fs::write(&path, b"0123456789").unwrap();
         let path_str = path.to_string_lossy();
-        let read = |path: &str, max| read_import_file(std::fs::File::open(path)?, max);
+        let read = |path: &str, max| {
+            let file = std::fs::File::open(path)?;
+            let size = file.metadata()?.len();
+            read_import_file(file, size, max)
+        };
         assert_eq!(read(&path_str, 10).unwrap(), b"0123456789");
         assert!(read(&path_str, 9).is_err());
         assert!(read("/definitely/not/here.json", 10).is_err());
@@ -236,6 +301,7 @@ mod tests {
 
     #[test]
     fn decodes_utf8_with_bom_and_utf16() {
+        let decode_text = |bytes| super::decode_text(bytes, &Control::default());
         assert_eq!(decode_text(b"{\"a\":1}".to_vec()).unwrap(), "{\"a\":1}");
         let mut le = vec![0xFF, 0xFE];
         le.extend("{}".encode_utf16().flat_map(u16::to_le_bytes));

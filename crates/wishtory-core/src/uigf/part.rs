@@ -2,10 +2,14 @@
 //! fill two gigabytes, and even a large honest history a multiple of its own size. Here a part of the file is only the
 //! place where it stands in the text, and is read when somebody asks for what is in it.
 
-use crate::{error::AppError, nickname};
+use crate::{
+    error::AppError,
+    import_progress::{Control, Progress},
+    nickname,
+};
 use serde::{
     Deserialize, Deserializer,
-    de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
+    de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Number, value::RawValue};
 use std::{borrow::Cow, fmt};
@@ -40,7 +44,16 @@ impl<'a> Part<'a> {
     /// Takes the text of a whole file, and refuses one that is not JSON to its end. Nothing in it has to be checked again
     /// when it is read.
     pub fn of_file(text: &'a str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str::<Sound>(text)?;
+        Self::checked_file(text, None)
+    }
+
+    pub fn checked_file(
+        text: &'a str,
+        control: Option<&Control>,
+    ) -> Result<Self, serde_json::Error> {
+        let mut decoder = serde_json::Deserializer::from_str(text);
+        Sound(control).deserialize(&mut decoder)?;
+        decoder.end()?;
         Ok(Self(text.trim_ascii_start()))
     }
 
@@ -119,7 +132,19 @@ impl<'a> Part<'a> {
 
     /// The first items of a list, at most so many, and how many it has. Anything else has none.
     pub fn items(self, most: usize) -> (Vec<Self>, usize) {
-        self.visit(Items { most }).unwrap_or_default()
+        self.visit(Items {
+            most,
+            progress: None,
+        })
+        .unwrap_or_default()
+    }
+
+    pub fn pull_rows(self, most: usize, progress: &Progress) -> (Vec<Self>, usize) {
+        self.visit(Items {
+            most,
+            progress: Some(progress),
+        })
+        .unwrap_or_default()
     }
 
     fn visit<V: Visitor<'a>>(self, visitor: V) -> Option<V::Value> {
@@ -175,11 +200,12 @@ impl<'a, F: FnMut(Cow<'a, str>, Part<'a>)> Visitor<'a> for EachField<F> {
     }
 }
 
-struct Items {
+struct Items<'a> {
     most: usize,
+    progress: Option<&'a Progress>,
 }
 
-impl<'a> Visitor<'a> for Items {
+impl<'a> Visitor<'a> for Items<'_> {
     type Value = (Vec<Part<'a>>, usize);
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -193,10 +219,25 @@ impl<'a> Visitor<'a> for Items {
                 break;
             };
             items.push(Part(item.get()));
+            if let Some(progress) = self.progress
+                && items.len().is_multiple_of(512)
+            {
+                progress.rows(512).map_err(A::Error::custom)?;
+            }
         }
         let mut count = items.len();
+        if let Some(progress) = self.progress
+            && !count.is_multiple_of(512)
+        {
+            progress.rows(count % 512).map_err(A::Error::custom)?;
+        }
         while count >= self.most && list.next_element::<IgnoredAny>()?.is_some() {
             count += 1;
+            if let Some(progress) = self.progress
+                && count.is_multiple_of(512)
+            {
+                progress.control.check().map_err(A::Error::custom)?;
+            }
         }
         Ok((items, count))
     }
@@ -204,15 +245,20 @@ impl<'a> Visitor<'a> for Items {
 
 /// Any value, read to its end and not kept. `IgnoredAny` is less strict: it takes numbers no computer can hold, halves
 /// of letters, and lists in lists without an end, which would only show when the part is read.
-struct Sound;
+#[derive(Clone, Copy)]
+struct Sound<'a>(Option<&'a Control>);
 
-impl<'de> Deserialize<'de> for Sound {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        from.deserialize_any(Self)
+impl<'de> DeserializeSeed<'de> for Sound<'_> {
+    type Value = Self;
+    fn deserialize<D: Deserializer<'de>>(self, from: D) -> Result<Self, D::Error> {
+        if let Some(control) = self.0 {
+            control.check().map_err(D::Error::custom)?;
+        }
+        from.deserialize_any(self)
     }
 }
 
-impl<'de> Visitor<'de> for Sound {
+impl<'de> Visitor<'de> for Sound<'_> {
     type Value = Self;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -244,12 +290,12 @@ impl<'de> Visitor<'de> for Sound {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Self, A::Error> {
-        while list.next_element::<Self>()?.is_some() {}
+        while list.next_element_seed(self)?.is_some() {}
         Ok(self)
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
-        while map.next_entry::<Self, Self>()?.is_some() {}
+        while map.next_entry_seed(self, self)?.is_some() {}
         Ok(self)
     }
 }

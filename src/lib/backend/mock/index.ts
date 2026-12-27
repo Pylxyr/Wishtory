@@ -2,7 +2,7 @@
 // answers the whole contract from this repository's real catalog and a made-up, repeatable pull history.
 // `options.ts` lists what can be chosen in the address.
 import type * as T from '../types.gen';
-import type { Args, Command, Commands, Invoke, Result } from '../commands';
+import type { Args, Command, Commands, ImportChannel, Invoke, Result } from '../commands';
 import { mostCopies } from './analysis';
 import { bannersFor, catalog, pools } from './game-data';
 import { readOptions } from './options';
@@ -76,6 +76,8 @@ let notice: T.UpgradeNotice | null = options.upgraded
   ? { pulls_saved_twice: options.upgraded, pulls_maybe_twice: 0, pulls_brought_back: 0, pulls_without_rarity: 0, safety_copy_id: copies[1].id } : null;
 /** The last import, until something else is saved. */
 let imported: T.LastImport | null = null;
+let nextImport = 0;
+let importing: { id: number; state: 'reading' | 'saving' | 'stopped' } | null = null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
 const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
@@ -105,6 +107,28 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
   const safety_copy_id = world.repeats ? keepCopy('refresh') : null;
   imported = null;
   onEvent({ kind: 'finished', summary: { ...world.refreshed(game).makeTenPull(), safety_copy_id } });
+}
+
+async function importHistory(onProgress?: ImportChannel): Promise<T.ImportSummary | null> {
+  if (importing) return refuse('Another file is still being imported. Wait for it to finish or cancel it first.');
+  const id = ++nextImport;
+  importing = { id, state: 'reading' };
+  try {
+    if (onProgress) {
+      for (const rows of [0, 60, 124]) {
+        onProgress.onmessage({ kind: 'reading', id, bytes: rows ? 30_000 : 0, rows });
+        await wait(options.slow ? 600 : 60);
+        if (importing.state === 'stopped') return null;
+      }
+    }
+    importing.state = 'saving';
+    onProgress?.onmessage({ kind: 'saving', id, rows: 124 });
+    const safety_copy_id = keepCopy('import'), added = 120;
+    imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
+    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id };
+  } finally {
+    importing = null;
+  }
 }
 
 export const handlers: Handlers = {
@@ -200,10 +224,12 @@ export const handlers: Handlers = {
   get_catalog_history: () => applied,
   set_catalog_auto_apply: ({ enabled }) => { status = { ...status, auto_apply: enabled }; return enabled; },
 
-  import_file: () => {
-    const safety_copy_id = keepCopy('import'), added = 120;
-    imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
-    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id };
+  import_file: () => importHistory(),
+  import_with_progress: ({ onProgress }) => importHistory(onProgress),
+  cancel_import: ({ id }) => {
+    if (importing?.id !== id || importing.state !== 'reading') return false;
+    importing.state = 'stopped';
+    return true;
   },
   get_last_import: () => imported,
   undo_import: ({ id }) => {

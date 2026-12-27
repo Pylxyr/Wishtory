@@ -4,4 +4,5 @@ mod files;
 pub mod refresh;
 pub mod releases;
 
+pub(crate) use files::read_file;
 pub use files::{export_file, import_file, import_text};

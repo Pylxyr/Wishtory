@@ -27,7 +27,7 @@ function ofInterface(): Signatures {
 
 // ---- src-tauri ----
 
-const RENAMED: Record<string, string> = { Game: 'GameId', Pool: 'PoolKey', About: 'AboutInfo', String: 'string', '&str': 'string', bool: 'boolean', '()': 'void', 'Channel<RefreshEvent>': 'RefreshChannel' };
+const RENAMED: Record<string, string> = { Game: 'GameId', Pool: 'PoolKey', About: 'AboutInfo', String: 'string', '&str': 'string', bool: 'boolean', '()': 'void', 'Channel<RefreshEvent>': 'RefreshChannel', 'Channel<ImportProgress>': 'ImportChannel' };
 /** What Tauri hands over by itself. */
 const INSIDE = /^(State<|AppHandle$|WebviewWindow$)/;
 

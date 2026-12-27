@@ -225,7 +225,7 @@ pub fn replace(
     change: &mut Change,
     items: (&mut ItemTable, Game),
 ) -> Result<Written, AppError> {
-    replace_all(tx, account, std::slice::from_mut(change), items)
+    replace_all(tx, account, std::slice::from_mut(change), items, None)
 }
 
 /// The same for several seconds at once. A pull of one can take the id that one of another had.
@@ -234,11 +234,15 @@ pub fn replace_all(
     account: i64,
     changes: &mut [Change],
     (items, game): (&mut ItemTable, Game),
+    control: Option<&crate::import_progress::Control>,
 ) -> Result<Written, AppError> {
     let mut written = Written::Nothing;
     let mut new = Vec::new();
     // All that change are out of the way before anything takes one of their ids.
     for Change { before, after } in changes {
+        if let Some(control) = control {
+            control.check()?;
+        }
         for row in after.iter_mut() {
             row.item_row = items.save(tx, game.as_str(), &row.item)?;
         }
@@ -259,6 +263,9 @@ pub fn replace_all(
         new.extend(after.iter().filter(|new| !stays.contains(new.id.as_str())));
     }
     for row in new {
+        if let Some(control) = control {
+            control.check()?;
+        }
         insert(tx, account, row)?;
         written = written.max(Written::Added);
     }

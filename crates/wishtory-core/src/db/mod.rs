@@ -35,6 +35,7 @@ use crate::{
     clock,
     error::AppError,
     identity::{Item, Names, RankFrom},
+    import_progress::{Control, Progress},
     models::{Account, Game, Kind, Pull, has_a_rerun_channel, shared_wish_type},
     nickname::clean_nickname,
     pull_id::{self, Form, Origin, Owner},
@@ -161,6 +162,7 @@ pub struct SavedFile {
 /// The single write transaction of an import. Each account can be released before reading
 /// the next one. Lookups through this handle include the changes made by the current import.
 pub(crate) struct FileWriter<'a> {
+    control: &'a Control,
     tx: &'a rusqlite::Transaction<'a>,
     names: &'a Names,
     generation: u64,
@@ -169,7 +171,8 @@ pub(crate) struct FileWriter<'a> {
 
 impl FileWriter<'_> {
     pub fn save(&mut self, account: FileAccount) -> Result<Saved, AppError> {
-        let saved = merge_file::save_file(self.tx, self.names, account)?;
+        self.control.check()?;
+        let saved = merge_file::save_file(self.tx, self.names, account, self.control)?;
         self.added += saved.added.len();
         Ok(saved)
     }
@@ -601,7 +604,16 @@ impl Db {
         accounts: Vec<FileAccount>,
         nicknames: &[Nickname],
     ) -> Result<SavedFile, AppError> {
-        let (accounts, safety_copy_id) = self.write_file(nicknames, |writer| {
+        self.save_with_progress(accounts, nicknames, &Progress::default())
+    }
+
+    pub(crate) fn save_with_progress(
+        &self,
+        accounts: Vec<FileAccount>,
+        nicknames: &[Nickname],
+        progress: &Progress,
+    ) -> Result<SavedFile, AppError> {
+        let (accounts, safety_copy_id) = self.write_file(nicknames, progress, |writer| {
             accounts
                 .into_iter()
                 .map(|account| writer.save(account))
@@ -618,13 +630,17 @@ impl Db {
     pub(crate) fn write_file<T>(
         &self,
         nicknames: &[Nickname],
+        progress: &Progress,
         read: impl FnOnce(&mut FileWriter<'_>) -> Result<T, AppError>,
     ) -> Result<(T, Option<String>), AppError> {
+        progress.control.check()?;
         let mut conn = self.conn();
+        progress.control.check()?;
         let names = self.names();
         let tx = conn.transaction()?;
         let before = safety::state(&tx)?;
         let mut writer = FileWriter {
+            control: &progress.control,
             tx: &tx,
             names: &names,
             generation: self.generation(),
@@ -637,6 +653,7 @@ impl Db {
             nickname,
         } in nicknames
         {
+            progress.control.check()?;
             let Ok(nickname) = clean_nickname(nickname) else {
                 continue;
             };
@@ -646,7 +663,9 @@ impl Db {
             )?;
         }
         let mut safety_copy_id = None;
-        if safety::state(&tx)? != before {
+        let changed = safety::state(&tx)? != before;
+        progress.saving()?;
+        if changed {
             let copy = safety::create_before_commit(&self.path, SafetyReason::Import)?;
             safety::note_import(&tx, &copy, writer.added)?;
             safety_copy_id = Some(copy);

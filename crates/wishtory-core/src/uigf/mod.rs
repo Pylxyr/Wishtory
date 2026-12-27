@@ -11,7 +11,12 @@ pub(crate) mod tests;
 
 pub use export::{export, export_backup, is_counted};
 pub use import::import;
-pub(crate) use import::large::{WINDOW as MAX_IMPORT_BYTES, import_large};
+#[cfg(test)]
+pub(crate) use import::large::import_large;
+pub(crate) use import::{
+    large::{WINDOW as MAX_IMPORT_BYTES, read_large},
+    read_text,
+};
 
 use crate::{
     analysis::Proof,

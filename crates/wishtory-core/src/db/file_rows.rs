@@ -11,7 +11,9 @@ use super::{
     stored::{Placed, Source, Stored},
 };
 use crate::{
+    error::AppError,
     identity::{Item, Names, RankFrom},
+    import_progress::Control,
     models::{Game, shared_wish_type},
     pull_id::{self, Form, MOST_IN_A_SECOND, Origin, Owner},
 };
@@ -85,27 +87,43 @@ struct Reader<'a> {
     done: FileRows,
 }
 
-pub fn read(owner: Owner<'_>, form: &Form<'_>, names: &Names, from: &FileAccount) -> FileRows {
-    let mut reader = Reader::new(owner.game, form, names, from);
+pub fn read(
+    owner: Owner<'_>,
+    form: &Form<'_>,
+    names: &Names,
+    from: &FileAccount,
+    control: &Control,
+) -> Result<FileRows, AppError> {
+    let mut reader = Reader::new(owner.game, form, names, from, control)?;
     if !from.is_ours {
         reader.look_at_the_neighbours();
+        control.check()?;
         reader.find_the_ids_an_app_filled_in();
         reader.drop_whole_lists();
     }
+    control.check()?;
     reader.drop_rows_with_one_id();
     if !from.is_ours {
+        control.check()?;
         reader.drop_what_is_too_much();
     }
-    reader.sort()
+    reader.sort(control)
 }
 
 impl<'a> Reader<'a> {
-    fn new(game: Game, form: &Form<'_>, names: &Names, from: &'a FileAccount) -> Self {
+    fn new(
+        game: Game,
+        form: &Form<'_>,
+        names: &Names,
+        from: &'a FileAccount,
+        control: &Control,
+    ) -> Result<Self, AppError> {
         let mut done = FileRows::default();
         let mut rows = Vec::with_capacity(from.account.pulls.len());
         let mut seconds: BTreeMap<Second<'_>, Vec<usize>> = BTreeMap::new();
         let mut doubts: BTreeMap<Second<'_>, Vec<usize>> = BTreeMap::new();
         for (at, pull) in from.account.pulls.iter().enumerate() {
+            control.check()?;
             let pool = shared_wish_type(game.as_str(), &pull.gacha_type);
             let key = (pull.time.as_str(), pool);
             let second = seconds.entry(key).or_default();
@@ -136,14 +154,14 @@ impl<'a> Reader<'a> {
                 at,
             });
         }
-        Self {
+        Ok(Self {
             from,
             rows,
             seconds,
             out_of_order: HashSet::new(),
             doubts,
             done,
-        }
+        })
     }
 
     fn look_at_the_neighbours(&mut self) {
@@ -565,10 +583,11 @@ impl<'a> Reader<'a> {
     }
 
     /// Puts the rows of every second in the order the pulls were made in, as far as the file shows it.
-    fn sort(mut self) -> FileRows {
+    fn sort(mut self, control: &Control) -> Result<FileRows, AppError> {
         let directions = self.directions();
         let whole = self.pools_with_every_pull();
         for ((time, pool), mut rows) in std::mem::take(&mut self.seconds) {
+            control.check()?;
             let number = |at: &usize| self.rows[*at].id.parse::<i64>().unwrap_or(0);
             let mut is_sure = self.from.is_in_order && !self.out_of_order.contains(&(time, pool));
             if self.from.is_ours {
@@ -635,7 +654,7 @@ impl<'a> Reader<'a> {
             let second = (time.to_owned(), pool.to_owned());
             self.done.seconds.insert(second, rows);
         }
-        self.done
+        Ok(self.done)
     }
 
     /// The pools of which the list has every pull after its oldest second, as far as it shows: no ten-pull there lacks one.

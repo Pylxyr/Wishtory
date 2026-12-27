@@ -2,10 +2,12 @@
 //! here knows about windows or toolkits; the Tauri shell in `src-tauri` forwards to it.
 
 mod analyses;
+mod importing;
 mod running;
 #[cfg(test)]
 mod tests;
 
+pub use crate::import_progress::ImportProgress;
 use crate::{
     about,
     analysis::GameData,
@@ -32,6 +34,7 @@ use crate::{
     uigf::{ExportFormat, ExportSummary, ImportSummary},
 };
 use analyses::Analyses;
+pub use importing::FileImport;
 use running::Running;
 use serde::Serialize;
 use std::{
@@ -101,6 +104,7 @@ pub struct App {
     cloud: Cloud,
     analyses: Arc<Analyses>,
     running: Running,
+    imports: importing::Imports,
     /// Held for as long as this copy of Wishtory runs: a second copy on the same data folder would race
     /// on the settings file and on cloud backups. The system releases it when the process ends, however.
     _instance_lock: std::fs::File,
@@ -174,6 +178,7 @@ impl App {
             cloud: Cloud::new(&Place::of(dir)),
             analyses: Arc::default(),
             running: Running::default(),
+            imports: importing::Imports::default(),
             _instance_lock: instance_lock,
         })
     }
@@ -594,12 +599,7 @@ impl App {
     // ---- Import and export ----
 
     pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
-        answered(async {
-            let summary = ops::import_file(&self.db, &self.banners, path).await?;
-            self.note_saved(summary.added);
-            Ok(summary)
-        })
-        .await
+        self.begin_import()?.read(path, |_| {}).await
     }
 
     /// The last import, also one of a cloud backup, while it can be undone. That ends as soon as anything else is saved.
