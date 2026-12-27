@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import type { PoolPity, PullOutcome, PullPlan } from '../../lib/backend/types.gen';
+import type { FiveStar, Gap, PoolPity, PullOutcome, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
-import { chanceWords, fourWords, markWords, missingWords, nextWords, shortPool, softPityWords, stageTime, sureWords, timeLeft, untilWords } from './words';
+import { chanceWords, fourWords, markWords, missingPulls, nextWords, shortPool, softPityWords, stageTime, sureWords, timeLeft, untilWords } from './words';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const pool = (p: Partial<PoolPity>): PoolPity => ({
@@ -49,12 +49,48 @@ test('how far soft pity is, and no more than the saved pulls prove', () => {
   expect(softPityWords(pool({ soft_pity: null }))).toBeNull();
 });
 
-test('a counter that is only a minimum says why', () => {
-  expect(missingWords(pool({}))).toBeNull();
-  expect(missingWords(pool({ incomplete: true }))).toBeNull(); // pulls are missing long ago, and this run is whole
-  expect(missingWords(pool({ at_least: true, total: 0 }))).toBeNull();
-  expect(missingWords(pool({ at_least: true }))).toMatch(/begin in the middle/);
-  expect(missingWords(pool({ at_least: true, incomplete: true }))).toMatch(/missing/);
+const five = (time: string): FiveStar => ({ item_id: '1', name: 'Kafka', pity: 70, at_least: false, time, outcome: 'win' });
+const gap = (missing: Gap['missing'] = null): Gap => ({ from: '2026-03-03 18:20:32', to: '2026-09-20 21:04:10', missing });
+const start: Gap = { from: null, to: '2025-12-15 09:00:00', missing: null };
+const NOW = Date.UTC(2026, 11, 22);
+const plain = (text: string) => text.replaceAll('\u00a0', ' '); // a day and its month stay together at the end of a line
+const missing = (p: Partial<PoolPity>) => {
+  const it = missingPulls(pool(p), NOW);
+  return it && { ...it, text: plain(it.text), ...(it.kind === 'asked' && { question: plain(it.question) }) };
+};
+
+test('where nothing is in doubt nothing is said about missing pulls', () => {
+  expect(missing({})).toBeNull();
+  expect(missing({ at_least: true, total: 0, gaps: [start] })).toBeNull(); // nothing pulled, so there is nothing to be careful about
+  // `incomplete` names no time, and this run is whole.
+  expect(missing({ incomplete: true })).toBeNull();
+  expect(missing({ incomplete: true, gaps: [gap()], recent_fives: [five('2026-10-01 10:00:00')] })).toBeNull();
+});
+
+test('what only the person can know is asked, about the newest time they have not spoken about', () => {
+  expect(missing({ at_least: true, incomplete: true, gaps: [start, gap()] })).toEqual({
+    kind: 'asked', gap: gap(), question: 'Did you pull between Mar 3 and Sep 20?', text: 'Pulls between Mar 3 and Sep 20 may be missing.' });
+  expect(missing({ at_least: true, gaps: [start] })).toMatchObject({ kind: 'asked', gap: start, question: 'Did you pull before Dec 15, 2025?', text: 'Pulls before Dec 15, 2025 may be missing.' });
+  // They answered for the newer one, so the counter depends on the one before it.
+  expect(missing({ at_least: true, gaps: [start, gap('nothing')] })).toMatchObject({ kind: 'asked', gap: start });
+});
+
+test('an answer can be taken back for as long as the counter stands on it', () => {
+  expect(missing({ gaps: [gap('nothing')] })).toEqual({ kind: 'told', gap: gap('nothing'), text: 'You said you made no pulls between Mar 3 and Sep 20.', importHelps: false });
+  expect(missing({ gaps: [gap('nothing')], recent_fives: [five('2026-02-01 10:00:00')] })).toMatchObject({ gap: gap('nothing') });
+  expect(missing({ gaps: [gap('nothing')], recent_fives: [five('2026-10-01 10:00:00')] }), 'a 5★ has begun a new run since').toBeNull();
+  // Nobody is asked twice: what is missing is said, and what closes it.
+  expect(missing({ at_least: true, incomplete: true, gaps: [gap('something')] })).toEqual({
+    kind: 'told', gap: gap('something'), text: 'Pulls between Mar 3 and Sep 20 are missing, so only later ones are counted.', importHelps: true });
+});
+
+test('where the saved pulls themselves show that some are missing there is no question and no time', () => {
+  const text = 'Some of your pulls here are missing, so only the ones after them are counted.';
+  expect(missing({ at_least: true, incomplete: true })).toEqual({ kind: 'told', gap: null, text, importHelps: true });
+  // What they said before that can still be taken back.
+  expect(missing({ at_least: true, incomplete: true, gaps: [gap('nothing')] })).toEqual({
+    kind: 'told', gap: gap('nothing'), text: `${text} You said you made none between Mar 3 and Sep 20.`, importHelps: true });
+  expect(missing({ at_least: true })).toEqual({ kind: 'told', gap: null, text: 'Only the pulls that are certain are counted, so you may be further.', importHelps: false });
 });
 
 const banner = (start: number, featured5: string[], name = 'A banner'): TimedBanner => ({ id: name, pool: 'character', name, start, end: start + DAY, featured5, featured4: [] });
@@ -94,7 +130,7 @@ test('what the marks under the last ones mean, and only those that are there', (
   const said = (outcomes: (PullOutcome | null)[], odds: number | null) => markWords(outcomes.map((outcome) => ({ outcome })), odds).map(({ mark, text }) => `${mark} ${text}`);
   expect(said(['guaranteed', 'loss', 'guaranteed', 'win'], 55)).toEqual(['check won 50/50', 'close lost', 'dot guaranteed']);
   expect(said(['guaranteed', 'loss'], 75)).toEqual(['close lost 75/25', 'dot guaranteed']);
-  expect(said([null, 'win', 'win'], 50)).toEqual(['check won 50/50', 'unknown not known']);
+  expect(said([null, 'win', 'win'], 50)).toEqual(['check won 50/50', 'unknown not known yet']);
   expect(said([null, null], null)).toEqual([]); // nothing to win there
 });
 

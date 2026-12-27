@@ -11,6 +11,8 @@ interface Whole { pulls: number; fives: number }
 /** One pool, walked from its oldest pull to its newest. */
 interface Walk {
   rules: PoolRules; total: number;
+  /** When its last pull was made; "" before the first one. */
+  until: string;
   fives: T.FiveStar[]; fours: T.FourStar[];
   sinceFive: number; sinceFour: number; currentFours: number[];
   /** The counters may be higher than they read. */
@@ -27,6 +29,8 @@ interface Walk {
 /** Everything about one account, worked out once for as long as its pulls stay the same. */
 export class Analysis {
   #walks: Walk[];
+  /** The times between two saved pulls in which some may be missing. */
+  #between: readonly T.Gap[];
   /** What each 4★ or 5★ was, by its place in the history. */
   #landed: (T.FiveStar | T.FourStar | null)[];
   #history: T.HistoryTable | null = null;
@@ -34,29 +38,40 @@ export class Analysis {
 
   /**
    * Every pool that is open now has a counter, pulled on or not, and so has one that is over but holds pulls. With a gap
-   * `before` them the first run began before the saved pulls, so its length and what is owed after it are not known,
-   * unless the person says that nothing is missing there.
+   * before them the first run began before the saved pulls, so its length and what is owed after it are not known, and behind
+   * one between them every counter begins again, unless the person says that nothing is missing there.
    */
-  constructor(private game: T.GameId, private pulls: readonly MockPull[], openNow: (pool: T.PoolKey) => boolean, private before: T.Gap | null) {
-    const fromStart = !before || before.missing === 'nothing', gaps = pulls.some((p) => p.afterGap);
+  constructor(private game: T.GameId, private pulls: readonly MockPull[], openNow: (pool: T.PoolKey) => boolean, private gaps: readonly T.Gap[]) {
+    const open = gaps.filter((gap) => gap.missing !== 'nothing'), fromStart = open.every((gap) => gap.from !== null);
+    this.#between = open.filter((gap) => gap.from !== null);
+    const isWhole = !this.#between.length && !pulls.some((p) => p.afterGap);
     const pulledOn = new Set(pulls.map((p) => p.pool));
     this.#walks = pools[game].map((rules) => {
-      const known = fromStart && pulls.length > 0 && (pulledOn.has(rules.key) || !gaps);
+      const known = fromStart && pulls.length > 0 && (pulledOn.has(rules.key) || isWhole);
       return {
-        rules, total: 0, fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], atLeast: !known, fourAtLeast: !known, incomplete: false,
+        rules, total: 0, until: '', fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], atLeast: !known, fourAtLeast: !known, incomplete: false,
         owed: known && rules.odds != null ? false : null, record: [], leftOut: 0, whole: known ? { pulls: 0, fives: 0 } : null, longest: { pulls: 0, fives: 0 }
       };
     });
     const walkOf = new Map(this.#walks.map((w) => [w.rules.key, w]));
     this.#landed = pulls.map((p) => this.#count(walkOf.get(p.pool)!, p));
+    for (const w of this.#walks) if (w.total && this.#crossesAGap(w, null)) this.#breakOff(w);
     this.#walks = this.#walks.filter((w) => w.total > 0 || openNow(w.rules.key));
   }
 
+  /** Whether pulls may be missing between the last one of a pool and the next one, or the end of the history. */
+  #crossesAGap(w: Walk, next: string | null): boolean {
+    return this.#between.some(({ to }) => w.until < to && (next === null || to < next));
+  }
+
+  /** A 5★ may be among the missing pulls: the counters begin again and count what is proven. */
+  #breakOff(w: Walk): void {
+    Object.assign(w, { longest: longer(w.whole, w.longest), whole: null, sinceFive: 0, sinceFour: 0, currentFours: [], owed: null, incomplete: true, atLeast: true, fourAtLeast: true });
+  }
+
   #count(w: Walk, { item, lost, time, afterGap }: MockPull): T.FiveStar | T.FourStar | null {
-    if (afterGap) {
-      // A 5★ may be among the missing pulls: the counters begin again and count what is proven.
-      Object.assign(w, { longest: longer(w.whole, w.longest), whole: null, sinceFive: 0, sinceFour: 0, currentFours: [], owed: null, incomplete: true, atLeast: true, fourAtLeast: true });
-    }
+    if (afterGap || this.#crossesAGap(w, time)) this.#breakOff(w);
+    w.until = time;
     w.total++; w.sinceFive++; w.sinceFour++;
     if (w.whole) w.whole.pulls++;
     const { id: item_id, name, rarity } = item;
@@ -92,7 +107,7 @@ export class Analysis {
       four_pity: w.sinceFour, four_at_least: w.fourAtLeast, current_fours: w.currentFours, rates: w.rules.rates,
       guaranteed: w.owed, featured_odds: w.rules.odds,
       total: w.total, five_stars: w.fives.length, four_stars: w.fours.length,
-      ...this.#averageFive(w), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete, complete_to: this.pulls.at(-1)?.time ?? null, gaps: this.before ? [this.before] : [],
+      ...this.#averageFive(w), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete, complete_to: this.pulls.at(-1)?.time ?? null, gaps: [...this.gaps],
       recent_fives: w.fives.slice(-50).reverse(), recent_fours: w.fours.slice(-20).reverse()
     }));
   }

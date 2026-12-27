@@ -19,7 +19,7 @@
   }
   let { item, rank = 5, odds = null, size = 2.75 }: Props = $props();
   const words = $derived(outcomeWords(item.outcome ?? null, odds));
-  const all = $derived([item.name, item.pity !== null && pullsTaken(item.pity, item.at_least), words?.text].filter(Boolean).join(', '));
+  const all = $derived([item.name, item.pity !== null && pullsTaken(item.pity, item.at_least), words?.mark === 'unknown' ? 'result not known yet' : words?.text].filter(Boolean).join(', '));
 </script>
 
 <span class="item" role="img" aria-label={all} {@attach tip(all)}>

@@ -12,7 +12,7 @@ test('a result has one word and one colour, and nothing is said where nothing wa
   expect(outcomeWords('win', 50)).toMatchObject({ text: 'Won 50/50', tone: 'gold' });
   expect(outcomeWords('loss', 75)).toMatchObject({ text: 'Lost 75/25', tone: 'muted' });
   expect(outcomeWords('guaranteed', 50)).toMatchObject({ text: 'Guaranteed' });
-  expect(outcomeWords(null, 50)).toMatchObject({ text: 'Not known', tone: 'muted' });
+  expect(outcomeWords(null, 50)).toMatchObject({ text: 'Not known yet', tone: 'muted' });
   expect(outcomeWords(null, null)).toBeNull();
   // The marks differ too, so that nobody has to tell the colours apart.
   const marks = (['win', 'loss', 'guaranteed', null] as const).map((o) => outcomeWords(o, 50)!.mark);
@@ -36,7 +36,7 @@ test('what is not known says so, and why', () => {
   const why = (over: Partial<PoolPity>) => guaranteeWords('genshin', pool({ guaranteed: null, ...over }));
   expect(why({})).toMatchObject({ short: 'Not known yet', sentence: 'Not known yet if the next 5★ is guaranteed', tone: 'muted' });
   expect(why({})!.why).toMatch(/last 5★ here was the featured one\. Wishtory knows it again after your next 5★\.$/);
-  expect(why({ incomplete: true, at_least: true })!.why).toMatch(/^Some of your pulls here are missing/);
-  expect(why({ incomplete: true })!.why, 'pulls that went missing long ago are not the reason').not.toMatch(/missing/);
+  expect(why({ incomplete: true, at_least: true })!.why).toMatch(/^Pulls may be missing here/);
+  expect(why({ incomplete: true })!.why, 'it names no time, so the pulls after your last 5★ need not be the reason').not.toMatch(/missing/);
   expect(why({ five_stars: 0 })!.why).toMatch(/^No 5★ is saved/);
 });

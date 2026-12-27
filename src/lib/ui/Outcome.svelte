@@ -1,5 +1,5 @@
 <script lang="ts">
-  // What a 5★ was: "Won 50/50", "Lost 75/25", "Guaranteed", "Not known". Nothing where nothing was at stake.
+  // What a 5★ was: "Won 50/50", "Lost 75/25", "Guaranteed", "Not known yet". Nothing where nothing was at stake.
   import type { PullOutcome } from '../backend/types.gen';
   import { outcomeWords } from '../domain/outcome';
   import Icon from './Icon.svelte';

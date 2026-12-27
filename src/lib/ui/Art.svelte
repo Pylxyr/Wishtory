@@ -59,18 +59,23 @@
   let late = $state(false);
 
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
-  /** The pictures that are on their way out stay as long as that takes, and this much longer: the clock of the styles starts later than the
-      one here. One that is wanted again meanwhile turns round where it is. */
-  const SPARE = 50;
-  let leaving = $state.raw<string[]>([]);
+  /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
+  let leaving = $state.raw<string[]>([]), place = $state.raw<HTMLElement>();
   const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
   $effect(() => {
     const stay = [current, wanted].filter((url) => url !== null);
     const length = melts();
     if (!length) { leaving = stay; return; }
     leaving = [...new Set([...untrack(() => leaving), ...stay])];
-    const timer = setTimeout(() => { leaving = stay; }, length + SPARE);
-    return () => clearTimeout(timer);
+    // The styles move them, and their clock begins with the frame that shows the change. On a busy PC that can be much later than now, so
+    // they are asked themselves whether the next one is there. Asking begins what has not begun yet.
+    let over = false;
+    const timer = setTimeout(async () => {
+      const moving = [...place?.querySelectorAll('.picture') ?? []].flatMap((one) => one.getAnimations());
+      await Promise.allSettled(moving.map((one) => one.finished));
+      if (!over) leaving = stay;
+    }, length);
+    return () => { over = true; clearTimeout(timer); };
   });
   const bare = $derived(!current && (!wanted || late));
   /** The colours of the small pictures that stand in front of a print of themselves, by address. */
@@ -138,7 +143,7 @@
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
-  style:--reach={reach === undefined ? null : `${reach * 100}cqw`} {@attach begins}>
+  style:--reach={reach === undefined ? null : `${reach * 100}cqw`} {@attach begins} bind:this={place}>
   {#if bare || (current && artShape(current) === 'small' && !prints[current])}
     <div class="emblem" transition:melt>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />

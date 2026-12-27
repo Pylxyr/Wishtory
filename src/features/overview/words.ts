@@ -1,12 +1,12 @@
 // What this page says in words. Each of them says no more than the saved pulls prove.
-import type { FiveStar, GameId, PoolPity, PullPlan } from '../../lib/backend/types.gen';
+import type { FiveStar, GameId, Gap, PoolPity, PullPlan } from '../../lib/backend/types.gen';
 import type { TimedBanner } from '../../lib/domain/banners';
 import { counterOf } from '../../lib/domain/dial';
 import { groupDigits, percent, plural } from '../../lib/domain/format';
 import { INFO } from '../../lib/domain/games';
 import { outcomeWords, type OutcomeWords } from '../../lib/domain/outcome';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
-import { duration, momentLabel } from '../../lib/domain/time';
+import { duration, gapWords, momentLabel } from '../../lib/domain/time';
 
 export { shortPool } from '../../lib/domain/games';
 
@@ -53,10 +53,33 @@ export function markWords(fives: readonly Pick<FiveStar, 'outcome'>[], odds: num
   return there.map((words) => ({ ...words, text: won && words.mark === 'close' ? 'lost' : words.text.toLowerCase() }));
 }
 
-/** Why a counter is only a minimum, and null where it is right. */
-export function missingWords(pool: PoolPity): string | null {
-  if (!pool.at_least || pool.total === 0) return null;
-  return pool.incomplete ? 'Some of your pulls here are missing. Only the ones after them are counted.' : 'Your saved pulls begin in the middle of this run, so you may be further.';
+/** What is said about pulls that are missing, or may be, among those the counter would count. */
+export type MissingPulls =
+  /** Only the person can know, and they have not said it yet. `text` says the same without a question. */
+  | { kind: 'asked'; gap: Gap; question: string; text: string }
+  | {
+    kind: 'told'; text: string;
+    /** What they have said about this time, which they can take back; null where they were not asked. */
+    gap: Gap | null;
+    /** An import can bring what is missing. */
+    importHelps: boolean;
+  };
+
+/** null where the counter is right and stands on no answer. */
+export function missingPulls(pool: PoolPity, now: number): MissingPulls | null {
+  if (pool.total === 0) return null;
+  // The counter goes back to the newest time that is not answered with `nothing`, and across those that are.
+  const open = pool.gaps.filter((gap) => gap.missing !== 'nothing').at(-1), lastFive = pool.recent_fives[0]?.time ?? '';
+  const crossed = pool.gaps.filter((gap) => gap.missing === 'nothing' && gap.to > lastFive).at(-1) ?? null;
+  if (!pool.at_least) return crossed && { kind: 'told', text: `You said you made no pulls ${gapWords(crossed, now)}.`, gap: crossed, importHelps: false };
+  if (open) {
+    const when = gapWords(open, now);
+    return open.missing === null ? { kind: 'asked', gap: open, question: `Did you pull ${when}?`, text: `Pulls ${when} may be missing.` }
+      : { kind: 'told', text: `Pulls ${when} are missing, so only later ones are counted.`, gap: open, importHelps: true };
+  }
+  // The saved pulls show by themselves that some are missing. Nobody knows when those were made.
+  const text = pool.incomplete ? 'Some of your pulls here are missing, so only the ones after them are counted.' : 'Only the pulls that are certain are counted, so you may be further.';
+  return { kind: 'told', text: crossed ? `${text} You said you made none ${gapWords(crossed, now)}.` : text, gap: crossed, importHelps: pool.incomplete };
 }
 
 const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);

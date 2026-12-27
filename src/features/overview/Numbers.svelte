@@ -6,10 +6,11 @@
   import { counterOf } from '../../lib/domain/dial';
   import { inSoftPity } from '../../lib/domain/pity';
   import { planNotes } from '../../lib/domain/plan';
-  import { accountKey, library, prefs, session } from '../../lib/state';
+  import { accountKey, clock, library, prefs, session } from '../../lib/state';
   import { Dial, Explain, Guarantee, Icon, ItemIcon, ItemPity, PullsSaved, Ranked, Skeleton } from '../../lib/ui';
+  import Missing from './Missing.svelte';
   import { nameOf } from './names';
-  import { chanceWords, fourWords, markWords, missingWords, softPityWords, sureWords } from './words';
+  import { chanceWords, fourWords, markWords, missingPulls, softPityWords, sureWords } from './words';
 
   interface Props {
     /** null while it is loading. */
@@ -26,7 +27,7 @@
   const star = $derived(session.info.r5);
   /** What cannot be known is said in whole sentences. */
   const unsure = $derived(pool !== null && pool.featured_odds !== null && pool.guaranteed === null);
-  const soft = $derived(pool && softPityWords(pool)), missing = $derived(pool && missingWords(pool));
+  const soft = $derived(pool && softPityWords(pool)), missing = $derived(pool && missingPulls(pool, clock.now));
   const four = $derived(pool && fourWords(session.game, pool));
   const saved = $derived(session.account ? prefs.pullsToSpend[accountKey(session.account)] ?? null : null);
   const plan = $derived(title || !pool ? null : library.plan(pool.pool, 1));
@@ -48,7 +49,7 @@
       {#if !pool}<Skeleton height={1.5} width={12} /><Skeleton width={8} />{:else}
       {#if pool.featured_odds !== null}<p class={['headline', { gold: pool.guaranteed }]}><Guarantee {pool} /></p>{/if}
       {#if soft}<p class={[pool.featured_odds === null ? 'headline' : 'soft', { gold: inSoftPity(pool) }]}>{soft}</p>{/if}
-      {#if missing}<p class="muted small">{missing} <button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button></p>{/if}
+      {#if missing}<Missing {missing} aside={!!title} />{/if}
       {/if}
     </div>
     {#if !title}
@@ -71,6 +72,7 @@
               {#each marks as { mark, tone, text }, i (mark)}
                 <span class="mark"><span class={tone || 'plain'}><Icon name={mark} size={0.75} /></span>{text}{i < marks.length - 1 ? ',' : ''}</span>
               {/each}
+              {#if marks.some(({ mark }) => mark === 'unknown')}<Explain><Ranked text={`Nothing shows whether it was won or guaranteed: that depends on the ${star} before it, or on who was featured then.`} /></Explain>{/if}
             </p>{/if}
           </div>
         </div>
@@ -107,7 +109,6 @@
   .headline { font-size: var(--headline); line-height: 1.25; }
   .soft { font-size: var(--soft); }
   .headline.gold { font-weight: 600; }
-  .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
   .saved { display: grid; gap: var(--space-1); }
   .chance b { font-size: var(--size-h3); }
   .reason { display: block; }

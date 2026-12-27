@@ -49,13 +49,13 @@ A history does not always tell everything, and a page has to be right with all o
 | :--- | :--- |
 | A history from the first day on, with the next 5★ guaranteed | Genshin, Lumine |
 | A counter that is a minimum (`at_least`), and nobody knows if the next 5★ is guaranteed | Genshin, Aether, the weapon wish. The saved history begins in the middle of a run |
-| A time only the person knows about (`gaps`), which `answer_gap` settles for every pool | Genshin, Aether, any wish: before the first saved pull |
+| A time only the person knows about (`gaps`), which `answer_gap` settles for every pool | Genshin, Aether, the weapon wish: before the first saved pull. Star Rail, Caelus, the character warp: between two files, and with "I made no pulls in that time" the next 5★ is guaranteed |
 | The first saved 5★ took "at least" so many, and has no result | Genshin, Aether, the character wish |
 | Soft pity | Star Rail, Stelle, the character warp |
 | Banners that run without a known end (`end` is `null`), two at once | Star Rail, any account, the collaboration warp |
 | An account without a nickname and without a pull | Star Rail, the second one |
 | Items that are not in the catalog yet, so without an id and a picture | Zenless, Belle, the Bangboo channel |
-| Pulls missing since the last 5★: the plan starts from the pulls after them (`incomplete` and `at_least`) | Zenless, Wise, the exclusive channel |
+| Pulls missing since the last 5★, which the saved ones show themselves, so nobody is asked (`incomplete` and `at_least`, no `gaps`): the plan starts from the pulls after them | Zenless, Wise, the exclusive channel |
 | Pulls missing long ago (`incomplete` alone): only averages, luck and one 5★ show it | Zenless, Wise, the W-Engine channel |
 | Safety copies: one with only 10 pulls, and one that cannot be read (`pulls` is `null`) | Accounts or Settings, the third and the last copy |
 | An export that leaves pulls out | Import and export, the Paimon.moe format: 3 are left out. Any other leaves out none |
@@ -144,9 +144,10 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 
 **Never say more than the saved pulls prove.** People spend money on these numbers.
 
+- What is missing under a counter is said in one place, `missingPulls(pool, now)` in `features/overview/words`: the question for the person, what they said, or what the saved pulls show. `gapWords(gap, now)` names the time: "between Mar 3 and Sep 20".
 - `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
 - `at_least` means that a number is a minimum, and it always says so. In a history the rows in `pity_at_least` are the ones. A pool with a `total` of 0 has it too, but there is nothing to say "at least" about.
-- `incomplete` means that pulls are missing somewhere in the pool. It stays true for good; whether the open run is affected is `at_least`.
+- `incomplete` means that pulls are missing somewhere in the pool, or may be: also in a gap that nobody has spoken about. It stays true until a source or an answer closes the time, and it names none, so a page does not either. Whether the open run is affected is `at_least`.
 - Luck names what it was measured on: "based on 110 pulls", from `luck.pulls`.
 
 ## Primitives
@@ -174,7 +175,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <PullsSaved />                                                                  <!-- the same for the pulls the open account could make now -->
 <ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
 <ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, "14+" for at least 14, for a row of the last ones -->
-<Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known" -->
+<Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known yet" -->
 <Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
 <Explain>Only pulls made since March are saved.</Explain>            <!-- "Why?" with a short answer; `ask` for another question -->
 <Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} />   <!-- one tick per pull, as wide as its place -->

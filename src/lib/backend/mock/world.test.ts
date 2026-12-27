@@ -68,7 +68,27 @@ test('only the person knows whether pulls are missing before the first saved one
   expect(account.answerGap(gap, null), 'taken back').toBe(true);
   expect(weapon()).toMatchObject({ at_least: true, guaranteed: null, gaps: [gap] });
   expect(account.answerGap({ ...gap, to: '2020-01-01 00:00:00' }, 'nothing'), 'nobody asked about this').toBe(false);
-  expect(world().accounts.filter((a) => a.nickname !== 'Aether').flatMap((a) => a.analysis.pity()).flatMap((p) => p.gaps)).toEqual([]);
+  expect(world().accounts.filter((a) => !['Aether', 'Caelus'].includes(a.nickname)).flatMap((a) => a.analysis.pity()).flatMap((p) => p.gaps)).toEqual([]);
+});
+
+test('only the person knows whether pulls are missing between two files', () => {
+  const account = world().accounts.find((a) => a.nickname === 'Caelus')!;
+  const character = () => account.analysis.pity().find((p) => p.pool === 'character')!;
+  const before = character(), [gap] = before.gaps;
+  expect(gap.missing).toBeNull();
+  expect(Date.parse(gap.to) - Date.parse(gap.from!)).toBeGreaterThan(100 * 86_400_000);
+  expect(account.pulls.some((p) => p.time >= gap.from! && p.time <= gap.to)).toBe(false);
+  // It lies in the open run, so the counter begins again behind it.
+  expect(before.recent_fives[0].time < gap.from!).toBe(true);
+  expect(before).toMatchObject({ at_least: true, incomplete: true, guaranteed: null });
+  expect(before.pity).toBeGreaterThan(5);
+  expect(before.pity).toBeLessThan(36);
+  expect(account.answerGap(gap, 'nothing')).toBe(true);
+  expect(character()).toMatchObject({ pity: 41, at_least: false, incomplete: false, guaranteed: true, gaps: [{ ...gap, missing: 'nothing' }] });
+  expect(account.answerGap(gap, 'something')).toBe(true);
+  expect(character()).toMatchObject({ pity: before.pity, at_least: true, incomplete: true, guaranteed: null, gaps: [{ ...gap, missing: 'something' }] });
+  expect(account.answerGap(gap, null)).toBe(true);
+  expect(character()).toEqual(before);
 });
 
 test('an import can be undone until something else is saved', async () => {
@@ -129,7 +149,7 @@ test('a pool has a counter while it is open, before the first pull too, and none
   const usual = ['character', 'weapon', 'standard'];
   // Nobody has named an end for the collaborations of Star Rail, so they are open whatever the day.
   const warps = [...usual, 'collab', 'collab_weapon'];
-  expect(shown('', 'star_rail'), 'the second one has no pulls').toEqual([warps, warps]);
+  expect(shown('', 'star_rail'), 'the second one has no pulls').toEqual([warps, warps, warps]);
   expect(shown('?day=2026-09-01', 'zenless')[0]).toEqual(expect.arrayContaining(['rescreening', 'reverberation']));
   expect(shown('', 'zenless')[0]).toEqual([...usual, 'bangboo']);
   const empty = world().accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;

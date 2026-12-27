@@ -12,10 +12,9 @@ test('a plan from a whole history needs no explaining', () => {
 
 test('what is not known makes a plan careful, and it says so', () => {
   expect(notes('zenless', { at_least: true, guaranteed: null })).toBe(
-    'Pulls you made before the saved ones count too, so it may take fewer. It is not known whether your next S-Rank is guaranteed, so this does not count on it.');
-  const broken = notes('star_rail', { at_least: true, incomplete: true, guaranteed: null, pity: 0 });
-  expect(broken).toMatch(/starts from 0 and counts on no guarantee/);
-  expect(broken, 'said once').not.toMatch(/not known/);
+    'It starts from the pulls that are certain. You may be further, so it may take fewer. It is not known whether your next S-Rank is guaranteed, so this does not count on it.');
+  // Pulls that are missing change nothing about that: it starts from the counter, and never from 0.
+  expect(notes('star_rail', { at_least: true, incomplete: true, guaranteed: null })).toBe(notes('star_rail', { at_least: true, guaranteed: null }));
 });
 
 test('what the games keep to themselves is named', () => {

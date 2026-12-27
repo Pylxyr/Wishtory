@@ -7,12 +7,15 @@ import type { MockOptions } from './options';
 import { Dealer, playHistory, type MockPull, type PoolPlan } from './pulls';
 import { Random } from './random';
 
-interface Profile { game: GameId; uid: string; nickname: string; timezone: number; share: number; pools: PoolPlan[]; late?: boolean }
+const DAY = 86_400_000;
+
+interface Profile { game: GameId; uid: string; nickname: string; timezone: number; share: number; pools: PoolPlan[]; late?: boolean; silence?: boolean }
 
 /**
- * Between them: a guaranteed featured 5★, a pool in soft pity, one without a nickname and one without a single pull. Two
- * have histories that do not tell everything: Aether's, on another server, was saved from the middle on (`late`), and Wise
- * has made pulls that were never saved. The README of the interface says which case is where.
+ * Between them: a guaranteed featured 5★, a pool in soft pity, one without a nickname and one without a single pull. Three
+ * have histories that do not tell everything: Aether's, on another server, was saved from the middle on (`late`), Caelus' comes from
+ * two files with half a year between them (`silence`), and Wise has made pulls that were never saved. The README of the interface says
+ * which case is where.
  */
 const PROFILES: readonly Profile[] = [
   { game: 'genshin', uid: '812345678', nickname: 'Lumine', timezone: 8, share: 1, pools: [
@@ -23,6 +26,8 @@ const PROFILES: readonly Profile[] = [
   { game: 'star_rail', uid: '702468135', nickname: 'Stelle', timezone: 8, share: 1, pools: [
     { pool: 'character', share: 0.55, open: 78 }, { pool: 'weapon', share: 0.25, open: 29, guaranteed: true }, { pool: 'standard', share: 0.2, open: 7 }] },
   { game: 'star_rail', uid: '801357924', nickname: '', timezone: 8, share: 0, pools: [] },
+  { game: 'star_rail', uid: '600135792', nickname: 'Caelus', timezone: -5, share: 0.5, silence: true, pools: [
+    { pool: 'character', share: 0.6, open: 41, guaranteed: true }, { pool: 'weapon', share: 0.2, open: 12 }, { pool: 'standard', share: 0.2, open: 9 }] },
   { game: 'zenless', uid: '1300975312', nickname: 'Belle', timezone: 8, share: 1, pools: [
     { pool: 'character', share: 0.4, open: 12 }, { pool: 'weapon', share: 0.2, open: 51 },
     { pool: 'standard', share: 0.25, open: 30 }, { pool: 'bangboo', share: 0.15, open: 8 }] },
@@ -36,8 +41,8 @@ export class MockAccount {
   #pulls: MockPull[] | null = null;
   #analysis: Analysis | null = null;
   #count: number;
-  /** What the person has said about the time before the first saved pull. */
-  #before: Missing | null = null;
+  /** What the person has said, by the end of the time it is about. */
+  #said = new Map<string, Missing | null>();
 
   constructor(private profile: Profile, private world: World) {
     this.nickname = profile.nickname;
@@ -51,22 +56,25 @@ export class MockAccount {
   }
   get pulls(): MockPull[] {
     const { game, timezone, pools } = this.profile;
-    return (this.#pulls ??= playHistory(game, timezone, this.#count, pools, this.world.banners, this.world.now, this.world.options.seed));
+    return (this.#pulls ??= playHistory(game, timezone, this.#count, pools, this.world.banners, this.world.now, this.world.options.seed, this.profile.silence));
   }
   get analysis(): Analysis {
     const { banners, now } = this.world, here = toServerTime(now, this.profile.timezone);
-    return (this.#analysis ??= new Analysis(this.game, this.pulls, (pool) => isOpen(banners, this.game, pool, here), this.#gap));
+    return (this.#analysis ??= new Analysis(this.game, this.pulls, (pool) => isOpen(banners, this.game, pool, here), this.#gaps));
   }
-  /** Only a history that was saved from the middle on leaves a question: whether there were pulls before it. */
-  get #gap(): Gap | null {
-    if (!this.profile.late || !this.pulls.length) return null;
-    return { from: null, to: toServerTime(toMoment(this.pulls[0].time, 0) - 1000, 0), missing: this.#before };
+  /** What a history leaves open: whether there were pulls before it, or in the long time between its two halves. */
+  get #gaps(): Gap[] {
+    const { pulls } = this, { late, silence } = this.profile;
+    const at = (i: number, seconds: number) => toServerTime(toMoment(pulls[i].time, 0) + seconds * 1000, 0);
+    const gap = (from: string | null, to: string): Gap => ({ from, to, missing: this.#said.get(to) ?? null });
+    if (late && pulls.length) return [gap(null, at(0, -1))];
+    const half = silence ? pulls.findIndex(({ time }, i) => i > 0 && toMoment(time, 0) - toMoment(pulls[i - 1].time, 0) > 100 * DAY) : -1;
+    return half < 0 ? [] : [gap(at(half - 1, 1), at(half, -1))];
   }
   /** Takes the answer about a time, and says whether anybody asked about it. */
   answerGap({ from, to }: Pick<Gap, 'from' | 'to'>, missing: Missing | null): boolean {
-    const gap = this.#gap;
-    if (gap?.from !== from || gap.to !== to) return false;
-    this.#before = missing;
+    if (!this.#gaps.some((gap) => gap.from === from && gap.to === to)) return false;
+    this.#said.set(to, missing);
     this.#analysis = null;
     return true;
   }

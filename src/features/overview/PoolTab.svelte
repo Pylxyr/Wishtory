@@ -25,7 +25,7 @@
   const tellsRoom: Attachment<HTMLElement> = (faces) => {
     const beside = known, pool = faces.parentElement;
     if (!beside || !pool) return;
-    const observer = new ResizeObserver(() => onroom(faces.offsetTop < beside.offsetTop + beside.offsetHeight));
+    const observer = new ResizeObserver(() => onroom(faces.offsetTop < beside.offsetTop + beside.offsetHeight / 2)); // whole pixels: at its end the two lines can seem to touch
     for (const part of [pool, beside, faces]) observer.observe(part);
     return () => { observer.disconnect(); onroom(true); };
   };

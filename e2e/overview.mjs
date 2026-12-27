@@ -168,8 +168,12 @@ for (const [from, to, right] of PAIRS) {
   });
 
   check(`a picture that changes back while the next one fades in is the right one and leaves no hole, ${to}`, { width: 1360, pictures: true, prefs: { poolOf: { genshin: from } } }, async (page) => {
-    await becomes(() => seen(page), right);
-    await sleep(400);
+    // The next ones are here already: for a picture that takes longer to come than anybody should wait the emblem stands in.
+    for (const [name, there] of [[to, to === 'weapon' ? THINGS : ['ui/UI_Gacha_AvatarImg_Mizuki.png']], [from, right]]) {
+      await page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
+      await becomes(() => seen(page), there);
+      await sleep(400);
+    }
     await watch(page);
     // Within the page, where the change can be held still in its middle for the click.
     const both = await page.evaluate(([from, to, count]) => new Promise((done) => {
@@ -189,6 +193,24 @@ for (const [from, to, right] of PAIRS) {
     await rightAndWhole(page, right);
   });
 }
+
+check('the last picture stays until the next one has come, on a PC that stands still meanwhile too', { width: 1360, pictures: true, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
+  await sleep(400);
+  await watch(page);
+  // The frame in which the next picture is told to come takes longer than the whole change does.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('#pool-stage .picture.visible img[src*=Mizuki]')) return;
+      observer.disconnect();
+      requestAnimationFrame(() => { for (const until = performance.now() + 600; performance.now() < until;); });
+    }).observe(document.querySelector('#pool-stage'), { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    document.getElementById('pool-stage-tab-chronicled').click();
+  });
+  await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mizuki.png']);
+  await becomes(() => stage(page).locator('.picture').count(), 1); // and then it goes
+  assert.deepEqual(await holes(page), []);
+});
 
 check('a painting waits for the curve it melts along, and is not there without it', { width: 1360, pictures: true }, async (page) => {
   let held = [];
@@ -592,7 +614,7 @@ check('an account that begins in the middle of a run says so and promises nothin
   await says(page, 'Not known yet if the next 5★ is guaranteed');
   await stage(page).getByRole('img', { name: /at least 14 of 80 pulls/i }).waitFor();
   await says(page, 'Soft pity in 49 at most');
-  await says(page, 'Your saved pulls begin in the middle of this run, so you may be further.');
+  await stage(page).getByText(/^Did you pull before \w{3}\s\d+(, \d{4})?\?/).waitFor();
   await says(page, 'No 5★ from here is saved yet.');
   await pool(page, 'Weapon').getByText('Not known yet').waitFor();
   await stage(page).getByRole('spinbutton').fill('60');
@@ -604,10 +626,52 @@ check('an account that begins in the middle of a run says so and promises nothin
 check('an account with missing pulls says that they are missing', { width: 1360, ...at('zenless') }, async (page) => {
   await openAccount(page, 'Wise');
   await says(page, 'Not known yet if the next S-Rank is guaranteed');
-  await says(page, 'Some of your pulls here are missing. Only the ones after them are counted.');
-  await saysNot(page, /Next S-Rank is/);
+  await says(page, 'Some of your pulls here are missing, so only the ones after them are counted.');
+  await saysNot(page, /Next S-Rank is|Did you pull|Take it back/); // the pulls show it themselves, so nobody is asked
   await stage(page).getByRole('button', { name: 'Import a file' }).click();
   await becomes(() => page.locator('#page h2').first().textContent(), 'Import and export');
+});
+
+check('what only the person can know is asked once, holds for every pool, and is taken back at the same place', { width: 1360, ...at('star_rail') }, async (page) => {
+  await openAccount(page, 'Caelus');
+  const button = (name) => stage(page).getByRole('button', { name }), none = button('I made no pulls in that time');
+  const dial = () => stage(page).getByRole('img', { name: /of 90 pulls/ }).first().getAttribute('aria-label');
+  const asked = /^Did you pull between \w{3}\s\d+(, \d{4})? and \w{3}\s\d+(, \d{4})?\?/;
+  await stage(page).getByText(asked).waitFor();
+  const before = await dial();
+  assert.match(before, /at least \d+ of 90/i);
+  await none.click();
+  await says(page, 'Next 5★ is guaranteed');
+  await becomes(async () => /: 41 of 90 pulls/.test(await dial()), true);
+  await says(page, /^You said you made no pulls between /);
+  await saysNot(page, /at most|may be missing|Not known yet if/);
+  // One answer is enough for the account.
+  await pool(page, 'Stellar').click();
+  await becomes(() => none.count(), 0);
+  await pool(page, 'Character').click();
+  // By keyboard: the place that was pressed has another button now, and focus is on it.
+  const focused = () => page.evaluate(() => document.activeElement.textContent.trim());
+  await button('Take it back').focus();
+  await page.keyboard.press('Enter');
+  await stage(page).getByText(asked).waitFor();
+  await becomes(focused, 'I made no pulls in that time');
+  await becomes(dial, before);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await says(page, /^Pulls between .* are missing, so only later ones are counted\.$/);
+  await becomes(focused, 'Import a file');
+  assert.equal(await dial(), before);
+  assert.equal(await none.count(), 0);
+  assert.deepEqual((await page.evaluate(() => window.__wishtoryCalls.filter(({ cmd }) => cmd === 'answer_gap').map(({ args }) => args.missing))), ['nothing', null, 'something']);
+});
+
+check('an answer about a time that is no longer right says so, and the question stands again', { width: 1360, ...at('star_rail'), mock: () => {
+  window.__wishtoryMock = { answer_gap: () => { throw { code: 'other', message: 'Something has been saved meanwhile.' }; } };
+} }, async (page) => {
+  await openAccount(page, 'Caelus');
+  await stage(page).getByRole('button', { name: 'I made no pulls in that time' }).click();
+  await page.getByText('Something has been saved meanwhile.').waitFor();
+  await stage(page).getByText(/^Did you pull between /).waitFor();
 });
 
 check('a rank is never broken over two lines', { ...at('zenless'), width: 1280, height: 720 }, async (page) => {
@@ -1300,6 +1364,8 @@ const STATES = [
   ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
   ['a counter that is only a minimum', { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' }, pullsToSpend: { 'genshin|700246813': 9999 } } }],
   ['a guarantee that is not known', { ...at('genshin'), mock: UNSURE }],
+  ['a question that only the person can answer', { ...at('star_rail'), prefs: { accountOf: { star_rail: '600135792' }, pullsToSpend: { 'star_rail|600135792': 9999 } } }],
+  ['pulls that are missing', { ...at('zenless'), prefs: { accountOf: { zenless: '1500864209' }, pullsToSpend: { 'zenless|1500864209': 9999 } } }],
   ['pictures that are not there', at('star_rail', { pictures: false })]
 ];
 for (const [name, options] of STATES) {
