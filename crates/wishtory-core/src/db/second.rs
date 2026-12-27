@@ -34,11 +34,12 @@ pub struct Row<'a> {
 
 /// Whether two rows can be one item that one of the two sources calls by a name nobody knows.
 fn can_be_two_names(a: &Row<'_>, b: &Row<'_>) -> bool {
-    (!a.is_known || !b.is_known)
-        && !a.has_every_name
-        && !b.has_every_name
-        && can_be_one_item(a.item, b.item)
-        && looks_alike(a.item, b.item)
+    !a.has_every_name && !b.has_every_name && can_be_an_old_name(a, b)
+}
+
+/// The same when the name can also be an old one of an item: of these nobody has a list.
+fn can_be_an_old_name(a: &Row<'_>, b: &Row<'_>) -> bool {
+    (!a.is_known || !b.is_known) && can_be_one_item(a.item, b.item) && looks_alike(a.item, b.item)
 }
 
 /// The rows of one source, or of what is saved, in their order.
@@ -233,10 +234,18 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
     };
     // Rows whose names only may mean one item: nothing shows it, so it proves nothing more. An item without a known name
     // is likelier to be another one without than one the catalog knows.
-    let guess = |x: usize, y: usize| {
+    let likely = |x: usize, y: usize| {
         let known = u32::from(a[x].is_known) + u32::from(b[y].is_known);
-        can_be_two_names(&a[x], &b[y]).then(|| POSSIBLE - 10 * (known + 1))
+        POSSIBLE - 10 * (known + 1)
     };
+    let by_names = |x: usize, y: usize| can_be_two_names(&a[x], &b[y]).then(|| likely(x, y));
+    // Both can only be from the game, so they are two pulls.
+    let are_two = |x: usize, y: usize| a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
+    let by_an_old_name = |x: usize, y: usize| {
+        let can_be_one = !are_two(x, y) && can_be_an_old_name(&a[x], &b[y]);
+        can_be_one.then(|| likely(x, y))
+    };
+    let mut guess: &dyn Fn(usize, usize) -> Option<u32> = &by_names;
     let with_guesses = |found: &[Option<usize>], guess: &dyn Fn(usize, usize) -> Option<u32>| {
         let better = pair_the_unknown(saved, new, most, found, worth, guess);
         let by_the_ids = || pair_as_the_game_has_them(a, b.len(), most, worth, guess);
@@ -246,21 +255,25 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         // More than there can be. An item with two names explains it, and every id of the game is right then.
         let as_the_ids_allow = |x: usize, y: usize| {
             let ids = [&a[x], &b[y]].map(|row| (row.origin, row.id));
-            guess(x, y).filter(|_| pull_id::can_be_one_pull(ids[0], ids[1]))
+            by_names(x, y).filter(|_| pull_id::can_be_one_pull(ids[0], ids[1]))
         };
         let better = with_guesses(&found, &as_the_ids_allow);
         if let Some(better) = better.filter(|better| fits(better)) {
             found = better;
         } else if !is_possible(&found) {
             // Ids that contradict each other were made up on one side, unless only the game can have given both.
-            let are_two =
-                |x: usize, y: usize| a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
             found = in_any_order(a.len(), found, |x, y| {
                 let can_be_one = is_alike(x, y) && !are_two(x, y);
                 worth(x, y).or(can_be_one.then_some(POSSIBLE))
             });
             if !fits(&found) {
-                found = with_guesses(&found, &guess).unwrap_or(found);
+                found = with_guesses(&found, &by_names).unwrap_or(found);
+            }
+            // An old spelling is all that is left to explain it.
+            if !is_possible(&found)
+                && let Some(better) = with_guesses(&found, &by_an_old_name)
+            {
+                (found, guess) = (better, &by_an_old_name);
             }
         }
     }

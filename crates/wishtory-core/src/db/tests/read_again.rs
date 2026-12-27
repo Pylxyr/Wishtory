@@ -36,7 +36,7 @@ fn without(_: i64) -> String {
 fn file(rows: &[Row], id: fn(i64) -> String) -> String {
     let row = |time: &str, id: String, name: &str| {
         let rank = match name {
-            "Jean" | "Brand New Hero" | "新しい英雄" => "5",
+            "Jean" | "Dandelion Knight" | "Brand New Hero" | "新しい英雄" => "5",
             "Diona" | "Favonius Sword" | "Brand New Blade" | "新しい刃" => "4",
             _ => "3",
         };
@@ -503,6 +503,51 @@ fn an_item_that_only_its_english_name_is_known_of_can_be_the_one_another_languag
     let saved = items_and_ends(&db);
     let heroes = saved.iter().filter(|(name, _)| name == "Brand New Hero");
     assert_eq!((saved.len(), heroes.count()), (11, 2), "{saved:?}");
+}
+
+#[test]
+fn an_old_name_of_a_known_item_adds_no_pull_where_its_second_is_full() {
+    // The app knows what Jean is called today in every language, and this is none of it.
+    const OLD: &str = "Dandelion Knight";
+    let folder = Folder::new("old-name-alone");
+    let db = folder.open();
+    uigf::tests::import(&db, &file(&[("04:05", 0, OLD)], without)).unwrap();
+    // The game says that she was the only one in this second. Its list goes on behind her, so it has all of it.
+    let earlier = stamped("1704308400000060100", "Slingshot", "2024-01-04 03:04:05");
+    let jean = Pull {
+        rank_type: 5,
+        item_type: "Character".into(),
+        ..stamped(&real(60_100).to_string(), "Jean", "2024-01-05 03:04:05")
+    };
+    let marks = SyncMarks::from([("301".to_owned(), jean.id.clone())]);
+    let [account] = super::file(UID, 8, vec![earlier, jean]);
+    db.save_download(&Download::of(&db, account, &marks))
+        .unwrap();
+    let saved = items_and_ends(&db);
+    assert_eq!(saved.len(), 3, "{saved:?}");
+    assert_eq!(saved[1], ("Jean".into(), "60100".into()));
+
+    // Two lists of ten that differ in this name, whichever comes first.
+    let ten = |hero: &'static str| {
+        let names = [
+            "Raven Bow",
+            "Raven Bow",
+            "Cool Steel",
+            "Cool Steel",
+            "Slingshot",
+            "Raven Bow",
+            hero,
+            "Cool Steel",
+            "Slingshot",
+            "Diona",
+        ];
+        file(&names.map(|name| ("04:05", 0, name)), without)
+    };
+    for names in [[OLD, "Jean"], ["Jean", OLD]] {
+        let rows = names_and_marks("old-name-of-ten", &names.map(ten));
+        assert_eq!(rows.len(), 10, "{rows:?}");
+        assert_eq!(rows[6], ("Jean".into(), false), "{rows:?}");
+    }
 }
 
 /// The names of the rows of that ten-pull after these files, and whether each is marked. Each file is read twice.
