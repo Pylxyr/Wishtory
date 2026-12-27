@@ -297,7 +297,7 @@ fn read(db: &Db, banners: &BannerSet, root: &Fields<'_, 6>) -> Result<ReadFile, 
     let info = root.get("info").ok_or_else(|| {
         AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
     })?;
-    let info = &info.fields(&ABOUT);
+    let info = &info.fields(&ABOUT).checked()?;
     let mut reader = FileReader {
         db,
         banners,
@@ -311,7 +311,7 @@ fn read(db: &Db, banners: &BannerSet, root: &Fields<'_, 6>) -> Result<ReadFile, 
         reader.file.summary.format = format!("UIGF {version}");
         for game in Game::ALL {
             for account in ReadFile::accounts_of(root.get(game.as_str()))? {
-                let account = &account.fields(&ABOUT);
+                let account = &account.fields(&ABOUT).checked()?;
                 found |= reader.account(game, account, account.get("list"))?;
             }
         }
@@ -440,6 +440,12 @@ impl FileReader<'_> {
             return Ok(true);
         }
         let names = self.db.names();
+        if game == Game::Nap {
+            // Zenless looks these up before the full rows are read.
+            for row in rows {
+                row.fields(&["rank_type", "name", "item_id"]).checked()?;
+            }
+        }
         let stated = stated_zone(meta);
         let of_the_server = server_zone(self.db, game, &uid)?;
         let file_zone = stated.unwrap_or(of_the_server);
@@ -791,7 +797,7 @@ impl RowReader<'_> {
     fn read_all(&self, rows: &[Part<'_>], text: &mut TextCount) -> Result<Rows, AppError> {
         let mut read = Rows::default();
         for row in rows {
-            match self.read(&row.fields(&ROW)) {
+            match self.read(&row.fields(&ROW).checked()?) {
                 Ok(row) => {
                     text.count(&row.pull)?;
                     read.list.push(row);

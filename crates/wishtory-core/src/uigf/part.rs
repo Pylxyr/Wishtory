@@ -2,6 +2,7 @@
 //! fill two gigabytes, and even a large honest history a multiple of its own size. Here a part of the file is only the
 //! place where it stands in the text, and is read when somebody asks for what is in it.
 
+use crate::error::AppError;
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
@@ -19,6 +20,26 @@ impl<'a> Part<'a> {
     pub fn of_file(text: &'a str) -> Result<Self, serde_json::Error> {
         serde_json::from_str::<Sound>(text)?;
         Ok(Self(text.trim_ascii_start()))
+    }
+
+    /// A single field can otherwise fill the memory before the total for the file is checked:
+    /// a name is copied, split into words, looked up in the catalog and compared with other names.
+    /// Allow 1 MiB even for one word. Lists and other objects are read separately.
+    pub fn check_scalar(self) -> Result<(), AppError> {
+        if self.0.starts_with('"') {
+            Self::check_size(self.0)?;
+        }
+        Ok(())
+    }
+
+    pub fn check_size(text: &str) -> Result<(), AppError> {
+        if text.len() > 1024 * 1024 {
+            return Err(AppError::Format(
+                "one field is too large to be part of a wish history. Export the file again."
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn is_object(self) -> bool {
@@ -87,6 +108,13 @@ pub struct Fields<'a, const N: usize> {
 }
 
 impl<'a, const N: usize> Fields<'a, N> {
+    pub fn checked(self) -> Result<Self, AppError> {
+        for part in self.parts.iter().flatten() {
+            part.check_scalar()?;
+        }
+        Ok(self)
+    }
+
     pub fn get(&self, name: &str) -> Option<Part<'a>> {
         let at = self.names.iter().position(|known| *known == name);
         debug_assert!(at.is_some(), "{name} was not asked for");

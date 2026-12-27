@@ -66,6 +66,12 @@ impl<'a> Backup<'a> {
         if fields.len() > most {
             return Err(too_many_accounts());
         }
+        for (name, part) in &fields {
+            Part::check_size(name)?;
+            if name != "accounts" {
+                part.check_scalar()?;
+            }
+        }
         Ok(Self(fields))
     }
 
@@ -84,14 +90,25 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     let mut file = ReadFile::default();
     file.summary.format = "Paimon.moe local data".into();
     // The first account has no name in front of its keys; the others do.
+    let listed = root
+        .0
+        .get("accounts")
+        .and_then(|part| part.string())
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
     let mut accounts = vec![String::new()];
-    accounts.extend(
-        root.text("accounts")
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty() && *name != "main")
-            .map(|name| format!("{name}-")),
-    );
+    for name in listed.split(',').map(str::trim) {
+        if name.is_empty() || name == "main" || !seen.insert(name) {
+            continue;
+        }
+        if accounts.len() == MAX_ACCOUNTS {
+            return Err(too_many_accounts());
+        }
+        Part::check_size(name)?;
+        accounts.push(format!("{name}-"));
+    }
+    drop(seen);
+    drop(listed);
     let mut found = false;
     for prefix in accounts {
         let uid = root.text(&format!("{prefix}{UID}"));
@@ -139,7 +156,9 @@ fn rows_of<'a>(
         let rows = file.rows_of(list)?;
         wishes.push((
             collection,
-            rows.iter().map(|row| row.fields(&ROW)).collect(),
+            rows.iter()
+                .map(|row| row.fields(&ROW).checked())
+                .collect::<Result<_, _>>()?,
         ));
     }
     // Paimon.moe writes the oldest first, also where all pulls are of one second and nothing else shows it. A backup

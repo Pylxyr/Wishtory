@@ -28,9 +28,19 @@ fn decode_text(bytes: Vec<u8>) -> Result<String, AppError> {
         }
     };
     let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| unit(*pair));
-    Ok(char::decode_utf16(units)
-        .map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect())
+    let letters =
+        char::decode_utf16(units).map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER));
+    // A UTF-16 file can grow by half in UTF-8. Reserve exactly what it needs, with the same
+    // budget as an import that was UTF-8 already.
+    let size: usize = letters.clone().map(char::len_utf8).sum();
+    if size as u64 > MAX_IMPORT_BYTES {
+        return Err(AppError::Format(
+            "the decoded file is larger than 128 MB".into(),
+        ));
+    }
+    let mut text = String::with_capacity(size);
+    text.extend(letters);
+    Ok(text)
 }
 
 /// Reads a user-selected import file, never more than `max` bytes. The limit is applied to the

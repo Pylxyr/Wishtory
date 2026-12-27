@@ -21,8 +21,15 @@ const FILE: &str = "WISHTORY_TEST_FILE";
 const HISTORY: &str = "WISHTORY_TEST_HISTORY";
 
 const UID: &str = "800000001";
-/// As large as a file may be.
-const FULL: usize = 128 * 1024 * 1024;
+/// Repeat the same cases at the earlier limit with WISHTORY_TEST_64 set.
+fn full() -> usize {
+    let mib = if env::var_os("WISHTORY_TEST_64").is_some() {
+        64
+    } else {
+        128
+    };
+    mib * 1024 * 1024
+}
 /// As many pulls as a file may list.
 const MOST_PULLS: usize = 200_000;
 const MOST_SECONDS: f64 = 10.0;
@@ -36,6 +43,22 @@ const V4: &str = r#"{"info":{"version":"v4.2"},"#;
 
 /// Writes a file.
 type Writer = Box<dyn Fn(&mut dyn Write) + Sync>;
+
+/// Hold the same number of pulls while testing the cost of the entire file.
+fn padded(write: Writer) -> Writer {
+    Box::new(move |file| {
+        let mut rows = Vec::new();
+        write(&mut rows);
+        file.write_all(&rows).unwrap();
+        let spaces = [b' '; 16 * 1024];
+        let mut padding = full() - rows.len();
+        while padding > 0 {
+            let count = padding.min(spaces.len());
+            file.write_all(&spaces[..count]).unwrap();
+            padding -= count;
+        }
+    })
+}
 
 /// `start`, then as many parts with commas between them as fit, then `end`.
 fn filled(start: &str, part: impl Fn(usize) -> String + Sync + 'static, end: &str) -> Writer {
@@ -51,6 +74,7 @@ fn up_to(
 ) -> Writer {
     let (start, end) = (start.to_owned(), end.to_owned());
     Box::new(move |file| {
+        let limit = full();
         let mut size = start.len() + end.len();
         file.write_all(start.as_bytes()).unwrap();
         for n in 0..most {
@@ -59,7 +83,7 @@ fn up_to(
                 part.insert(0, ',');
             }
             size += part.len();
-            if size > FULL {
+            if size > limit {
                 break;
             }
             file.write_all(part.as_bytes()).unwrap();
@@ -236,17 +260,17 @@ fn cases() -> Vec<Case> {
         case(
             "Paimon.moe, items nobody knows",
             "",
-            up_to(
+            padded(up_to(
                 MOST_PULLS,
                 &wishes("standard"),
                 |n| wish(n, &format!("new_{n}"), 1),
                 "]}}",
-            ),
+            )),
         ),
         case(
             "Paimon.moe, counters that reach back",
             "",
-            up_to(
+            padded(up_to(
                 MOST_PULLS,
                 &wishes("standard"),
                 |n| {
@@ -261,7 +285,7 @@ fn cases() -> Vec<Case> {
                     )
                 },
                 "]}}",
-            ),
+            )),
         ),
         saved(case(
             "UIGF, one UID a million times",
