@@ -19,6 +19,7 @@ use std::{
 /// Where [`read_one`] finds its file, and the history it is read into.
 const FILE: &str = "WISHTORY_TEST_FILE";
 const HISTORY: &str = "WISHTORY_TEST_HISTORY";
+const ROUND_TRIP: &str = "WISHTORY_TEST_ACCOUNTS";
 
 const UID: &str = "800000001";
 /// Repeat the same cases at the earlier limit with `WISHTORY_TEST_64` set.
@@ -378,8 +379,37 @@ async fn read_one() {
     let banners = BannerStore::open(Path::new(&history).parent().unwrap());
     let before = most_memory();
     let started = Instant::now();
-    let read = ops::import_file(&db, &banners, file.into_string().unwrap()).await;
+    let path = file.into_string().unwrap();
+    let read = ops::import_file(&db, &banners, path.clone()).await;
     let seconds = started.elapsed().as_secs_f64();
+    let count: usize = env::var(ROUND_TRIP).unwrap().parse().unwrap();
+    if let Ok(read) = &read
+        && count > 0
+    {
+        let check = || {
+            let accounts = db.list_accounts().unwrap();
+            assert_eq!(accounts.len(), count);
+            for (n, game) in Game::ALL.into_iter().cycle().take(count).enumerate() {
+                let uid = format!("{}", 800_000_001 + n);
+                let account = accounts
+                    .iter()
+                    .find(|a| a.game == game && a.uid == uid)
+                    .unwrap();
+                assert_eq!(account.pull_count, i64::try_from(HONEST).unwrap());
+            }
+        };
+        assert_eq!(
+            (read.accounts, read.added, read.skipped),
+            (count, count * HONEST, 0)
+        );
+        check();
+        let again = ops::import_file(&db, &banners, path).await.unwrap();
+        assert_eq!((again.added, again.safety_copy_id), (0, None));
+        check();
+        db.undo_import(read.safety_copy_id.as_deref().unwrap())
+            .unwrap();
+        assert!(db.list_accounts().unwrap().is_empty());
+    }
     let more = most_memory() - before;
     let said = match read {
         Ok(read) => format!(
@@ -394,7 +424,7 @@ async fn read_one() {
 }
 
 /// Reads one file in a process of its own. Returns the line for the table and whether all is well.
-fn measure(folder: &Path, at: usize, case: &Case) -> (String, bool) {
+fn measure(folder: &Path, at: usize, case: &Case, round_trip: usize) -> (String, bool) {
     let folder = folder.join(at.to_string());
     std::fs::create_dir(&folder).unwrap();
     let (file, history) = (folder.join("file.json"), folder.join("wishtory.db"));
@@ -413,6 +443,7 @@ fn measure(folder: &Path, at: usize, case: &Case) -> (String, bool) {
         .arg("uigf::tests::limits::read_one")
         .env(FILE, &file)
         .env(HISTORY, &history)
+        .env(ROUND_TRIP, round_trip.to_string())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -431,7 +462,10 @@ fn measure(folder: &Path, at: usize, case: &Case) -> (String, bool) {
     let seconds: f64 = parts.next().unwrap().parse().unwrap();
     let memory: u64 = parts.next().unwrap().parse().unwrap();
     let said = parts.next().unwrap();
-    let is_well = seconds < MOST_SECONDS && memory < MOST_MEMORY && said.contains(case.says);
+    // The ten-second limit is for the adversarial fixtures. Large exports run twice plus undo.
+    let is_well = (round_trip > 0 || seconds < MOST_SECONDS)
+        && memory < MOST_MEMORY
+        && said.contains(case.says);
     let line = format!(
         "| {} | {size} MB | {seconds:.2} s | {} MB | {said} |{}",
         case.name,
@@ -456,13 +490,44 @@ fn made_up_files_neither_fill_the_memory_nor_keep_the_app_busy() {
                     let Some((at, case)) = next.lock().unwrap().next() else {
                         return;
                     };
-                    let (line, is_well) = measure(&folder, at, case);
+                    let (line, is_well) = measure(&folder, at, case, 0);
                     println!("{line}");
                     lines.lock().unwrap().push(is_well);
                 }
             });
         }
     });
+    // Keep the exporter itself out of the measured process, and run these larger exports alone.
+    for (count, name, says) in [
+        (5, "five accounts", "250000 new"),
+        (8, "over 128 MiB", "400000 new"),
+    ] {
+        let case = Case {
+            name,
+            says,
+            is_saved: false,
+            write: Box::new(move |file| {
+                let db = temp_db("full-accounts");
+                for (n, game) in Game::ALL.into_iter().cycle().take(count).enumerate() {
+                    let uid = format!("{}", 800_000_001 + n);
+                    let mut pulls = many_pulls(game, HONEST);
+                    for pull in &mut pulls {
+                        pull.uid.clone_from(&uid);
+                    }
+                    assert_eq!(db.merge(game.as_str(), &uid, 8, &pulls).unwrap(), HONEST);
+                }
+                let (text, summary) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+                assert_eq!(summary.pulls, count * HONEST);
+                if count == 8 {
+                    assert!(text.len() > 128 * 1024 * 1024);
+                }
+                file.write_all(text.as_bytes()).unwrap();
+            }),
+        };
+        let (line, is_well) = measure(&folder, cases.len() + count, &case, count);
+        println!("{line}");
+        lines.lock().unwrap().push(is_well);
+    }
     let _ = std::fs::remove_dir_all(&folder);
     assert!(
         lines

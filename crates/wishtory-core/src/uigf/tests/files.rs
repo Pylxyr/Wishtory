@@ -1389,3 +1389,66 @@ fn a_list_repeated_in_full_does_not_double_its_identical_weapons() {
     .to_string();
     assert_eq!(import(&db, &paimon).unwrap().added, 4);
 }
+
+#[test]
+fn a_late_refusal_preserves_the_previous_import_and_its_undo() {
+    let db = temp_db("late-refusal");
+    let good = row("1", "Jean", 5, SECOND);
+    let previous = import(&db, &file_of("other", UID, &json!([good]))).unwrap();
+    let before = db.list_safety_copies().len();
+    let bad = json!({
+        "info":{"version":"v4.2","export_app":"Wishtory"},
+        "hk4e":[{"uid":"800000002","list":[good]}],
+        "nap":[{"uid":"800000003","list":[row("2",&"x".repeat(1024*1024),3,SECOND)]}]
+    })
+    .to_string();
+    assert!(import(&db, &bad).is_err());
+    assert_eq!(db.list_accounts().unwrap().len(), 1);
+    assert_eq!(names(&db, UID), ["Jean"]);
+    assert_eq!(db.list_safety_copies().len(), before);
+    db.undo_import(previous.safety_copy_id.as_deref().unwrap())
+        .unwrap();
+    assert!(db.list_accounts().unwrap().is_empty());
+}
+
+#[test]
+fn indexed_entries_can_precede_the_header_and_recur_on_another_clock() {
+    let db = temp_db("indexed-groups");
+    let banners = BannerSet::bundled();
+    let read = |file: &str| {
+        super::super::import_large(&db, &banners, std::io::Cursor::new(file.as_bytes()))
+    };
+    let file = r#"{"hk4e": [
+        {"uid":"800000009", "list":[{"name":"Jean", "gacha_type":"301", "time":"2024-01-01 13:00:00"}]},
+        {"uid":"800000008", "list":[{"name":"Amber","gacha_type":"301","time":"2024-01-01 13:00:00"}]},
+        {"uid":800000009, "timezone":7, "list":[{"name":"Cool Steel","gacha_type":"301","time":"2024-01-01 13:00:00"}]}
+    ],"info":{"version":"v4.2","export_app":"Another tool"}}"#;
+    let saved = read(file).unwrap();
+    assert_eq!((saved.accounts, saved.added), (2, 3));
+    assert_eq!(names(&db, UID), ["Jean", "Cool Steel"]);
+    assert_eq!(
+        db.pulls_for("hk4e", UID).unwrap()[1].time,
+        "2024-01-01 14:00:00"
+    );
+    assert_eq!(read(file).unwrap().added, 0);
+    db.undo_import(saved.safety_copy_id.as_deref().unwrap())
+        .unwrap();
+    for bad in [
+        format!("{file}[]"),
+        file.replace("Another tool", r"\ud800"),
+        file.replace("],\"info\"", "],\"hk4e\":[],\"info\""),
+    ] {
+        assert!(read(&bad).is_err());
+        assert!(db.list_accounts().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn an_indexing_error_does_not_quote_the_value_where_it_expected_accounts() {
+    let db = temp_db("indexed-error");
+    let banners = BannerSet::bundled();
+    let file = r#"{"hk4e":"private description"}"#;
+    let error = super::super::import_large(&db, &banners, std::io::Cursor::new(file.as_bytes()))
+        .unwrap_err();
+    assert!(!error.to_string().contains("private description"));
+}

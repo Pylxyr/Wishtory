@@ -1,5 +1,7 @@
 //! Reading UIGF and SRGF files.
 
+pub(super) mod large;
+
 use super::{
     APP_NAME, ImportSummary, Impossible, Possible, coverage,
     export::{
@@ -14,8 +16,8 @@ use crate::{
     catalog::BannerSet,
     clock,
     db::{
-        AccountPulls, Answer, Checked, Copies, Db, FileAccount, Joined, Nickname, Note, OldRow,
-        Said, SavedAccount, Spelled, Stretch, Twice, are_all_pulls, check_the_number,
+        AccountPulls, Answer, Checked, Copies, Db, FileAccount, FileWriter, Joined, Nickname, Note,
+        OldRow, Said, SavedAccount, Spelled, Stretch, Twice, are_all_pulls, check_the_number,
         copies_under_another_name, settle,
     },
     error::AppError,
@@ -74,8 +76,7 @@ const ROW: [&str; 17] = [
     "wishtory_pull",
 ];
 
-/// More pulls than anybody has: three accounts with 50,000 each are 150,000. So many of them, with everything that is
-/// worked out about them, fit into the memory a file may take.
+/// The number of rows held at once. UIGF v4 releases each account after its merge.
 const MAX_PULLS: usize = 200_000;
 
 /// Twice the text that the pulls of a real file have. It is in memory several times while they are saved.
@@ -88,22 +89,6 @@ pub fn too_many_accounts() -> AppError {
     AppError::Format("it lists more than 1,000 accounts; that cannot be a wish history".into())
 }
 
-/// Understands a file of any supported format, and saves nothing yet.
-pub(super) fn read_file(
-    db: &Db,
-    banners: &BannerSet,
-    text: &str,
-) -> Result<(ReadFile, Vec<Nickname>), AppError> {
-    let root = Part::of_file(text.trim_start_matches('\u{feff}'))?;
-    let parts = root.fields(&FILE);
-    let file = if paimon::is_backup(root) {
-        paimon::read(db, banners, root)?
-    } else {
-        read(db, banners, &parts)?
-    };
-    Ok((file, nicknames_in(parts.get(BACKUP_SECTION))))
-}
-
 /// Reads a history file of any supported format and saves its pulls.
 pub fn import(
     db: &Db,
@@ -111,7 +96,33 @@ pub fn import(
     text: impl Into<String>,
 ) -> Result<ImportSummary, AppError> {
     let text = text.into();
-    let (file, nicknames) = read_file(db, banners, &text)?;
+    let root = Part::of_file(text.trim_start_matches('\u{feff}'))?;
+    let parts = root.fields(&FILE);
+    let nicknames = nicknames_in(parts.get(BACKUP_SECTION));
+    let file = if paimon::is_backup(root) {
+        paimon::read(db, banners, root)?
+    } else {
+        let info = parts.get("info").ok_or_else(|| {
+            AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
+        })?.fields(&ABOUT).checked()?;
+        if version_of(&info).is_some() {
+            return import_v4(db, banners, &info, &nicknames, |reader, writer| {
+                let mut found = false;
+                for game in Game::ALL {
+                    let mut entries = Vec::new();
+                    for account in ReadFile::accounts_of(parts.get(game.as_str()))? {
+                        let account = account.fields(&ABOUT).checked()?;
+                        entries.push((account.text("uid"), (account, account.get("list"))));
+                    }
+                    for (uid, entries) in grouped(entries) {
+                        found |= reader.save_group(writer, game, uid, &entries)?;
+                    }
+                }
+                Ok(found)
+            });
+        }
+        read_older(db, banners, &parts, &info)?
+    };
     drop(text); // as large as the file, and everything is read
     let mut summary = file.summary;
     let heads: Vec<Head> = file.accounts.iter().map(Head::of).collect();
@@ -128,7 +139,8 @@ pub fn import(
             let nobody_knows = db.items_without_rarity(from.game, &from.uid)?;
             summary.without_rarity(&nobody_knows, &from.uid);
             if !saved.added.is_empty() {
-                say_what_nothing_shows(db, banners, from, &saved.added, &mut summary)?;
+                let account = db.load(from.game, &from.uid)?;
+                say_what_nothing_shows(db, account, banners, from, &saved.added, &mut summary);
             }
         }
         Ok(())
@@ -180,15 +192,14 @@ pub(super) fn after_saving(
 /// refresh, or a file from somewhere else.
 fn say_what_nothing_shows(
     db: &Db,
+    account: Option<SavedAccount>,
     banners: &BannerSet,
     from: &Head,
     added: &[String],
     summary: &mut ImportSummary,
-) -> Result<(), AppError> {
+) {
     let (game, uid) = (from.game, from.uid.as_str());
-    let Some(account) = db.load(game, uid)? else {
-        return Ok(());
-    };
+    let Some(account) = account else { return };
     let added: HashSet<&str> = added.iter().map(String::as_str).collect();
     let names = db.names();
     let data = GameData {
@@ -215,7 +226,6 @@ fn say_what_nothing_shows(
         };
         summary.maybe_of_a_rerun(uid, analysis.pulls.iter().filter(can_be_a_rerun).count());
     }
-    Ok(())
 }
 
 /// A file that was understood but not saved yet.
@@ -294,33 +304,46 @@ impl ReadFile {
     }
 }
 
-fn read(db: &Db, banners: &BannerSet, root: &Fields<'_, 6>) -> Result<ReadFile, AppError> {
-    let info = root.get("info").ok_or_else(|| {
-        AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
+fn version_of<'a>(info: &About<'a>) -> Option<std::borrow::Cow<'a, str>> {
+    info.get("version")
+        .and_then(Part::string)
+        .filter(|v| v.starts_with("v4"))
+}
+
+fn import_v4(
+    db: &Db,
+    banners: &BannerSet,
+    info: &About<'_>,
+    nicknames: &[Nickname],
+    run: impl FnOnce(&mut FileReader<'_>, &mut FileWriter<'_>) -> Result<bool, AppError>,
+) -> Result<ImportSummary, AppError> {
+    let version = version_of(info).ok_or_else(|| {
+        AppError::Format(
+            "a file this large must be a UIGF v4 history. Export it again as UIGF v4.".into(),
+        )
     })?;
-    let info = &info.fields(&ABOUT).checked()?;
-    let mut reader = FileReader {
-        db,
-        banners,
-        ours: info.text("export_app") == APP_NAME,
-        possible: Possible::new(db, &db.names(), written_at(info))?,
-        file: ReadFile::default(),
-    };
-    let mut found = false;
-    let word = |key: &str| info.get(key).and_then(Part::string);
-    if let Some(version) = word("version").filter(|v| v.starts_with("v4")) {
-        reader.file.summary.format = format!("UIGF {version}");
-        for game in Game::ALL {
-            let mut entries = Vec::new();
-            for account in ReadFile::accounts_of(root.get(game.as_str()))? {
-                let account = account.fields(&ABOUT).checked()?;
-                entries.push((account.text("uid"), (account, account.get("list"))));
-            }
-            for (uid, entries) in grouped(entries) {
-                found |= reader.account(game, uid, &entries)?;
-            }
+    let mut reader = FileReader::new(db, banners, info)?;
+    reader.file.summary.format = format!("UIGF {version}");
+    let ((), undo) = db.write_file(nicknames, |writer| {
+        if !run(&mut reader, writer)? {
+            return Err(AppError::Format("it contains no wish history".into()));
         }
-    } else if let Some(version) = word("srgf_version") {
+        Ok(())
+    })?;
+    reader.file.summary.safety_copy_id = undo;
+    Ok(reader.file.summary)
+}
+
+fn read_older(
+    db: &Db,
+    banners: &BannerSet,
+    root: &Fields<'_, 6>,
+    info: &About<'_>,
+) -> Result<ReadFile, AppError> {
+    let mut reader = FileReader::new(db, banners, info)?;
+    let found;
+    let word = |key: &str| info.get(key).and_then(Part::string);
+    if let Some(version) = word("srgf_version") {
         reader.file.summary.format = format!("SRGF {version}");
         found = reader.account(Game::Hkrpg, info.text("uid"), &[(*info, root.get("list"))])?;
     } else if let Some(version) = word("uigf_version") {
@@ -458,7 +481,58 @@ struct FileReader<'a> {
     file: ReadFile,
 }
 
-impl FileReader<'_> {
+impl<'a> FileReader<'a> {
+    fn new(db: &'a Db, banners: &'a BannerSet, info: &About<'_>) -> Result<Self, AppError> {
+        Ok(Self {
+            db,
+            banners,
+            ours: info.text("export_app") == APP_NAME,
+            possible: Possible::new(db, &db.names(), written_at(info))?,
+            file: ReadFile::default(),
+        })
+    }
+
+    /// While the transaction is open, the writer can see its own changes. Look up the remarks
+    /// then so neither the account nor the ids it added are held through the rest of the file.
+    fn save_group(
+        &mut self,
+        writer: &mut FileWriter<'_>,
+        game: Game,
+        uid: String,
+        entries: &[Entry<'_>],
+    ) -> Result<bool, AppError> {
+        let found = self.account(game, uid, entries)?;
+        let Some(account) = self.file.accounts.pop() else {
+            return Ok(found);
+        };
+        let from = Head::of(&account);
+        let saved = writer.save(account)?;
+        self.file.rows = 0;
+        self.file.text = 0;
+        let summary = &mut self.file.summary;
+        summary.saved(&from.uid, &saved);
+        let mut look = || -> Result<(), AppError> {
+            let unknown = writer.items_without_rarity(game, &from.uid)?;
+            summary.without_rarity(&unknown, &from.uid);
+            if !saved.added.is_empty() {
+                let account = writer.load(game, &from.uid)?;
+                say_what_nothing_shows(
+                    self.db,
+                    account,
+                    self.banners,
+                    &from,
+                    &saved.added,
+                    summary,
+                );
+            }
+            Ok(())
+        };
+        if let Err(e) = look() {
+            wlog!(Level::Warn, "import: could not read the remarks: {e}");
+        }
+        Ok(found)
+    }
+
     /// Read the entries for one UID together, retaining the settings of each list.
     fn account(
         &mut self,

@@ -11,6 +11,7 @@ pub(crate) mod tests;
 
 pub use export::{export, export_backup, is_counted};
 pub use import::import;
+pub(crate) use import::large::{WINDOW as MAX_IMPORT_BYTES, import_large};
 
 use crate::{
     analysis::Proof,

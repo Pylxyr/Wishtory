@@ -158,6 +158,35 @@ pub struct SavedFile {
     pub safety_copy_id: Option<String>,
 }
 
+/// The single write transaction of an import. Each account can be released before reading
+/// the next one. Lookups through this handle include the changes made by the current import.
+pub(crate) struct FileWriter<'a> {
+    tx: &'a rusqlite::Transaction<'a>,
+    names: &'a Names,
+    generation: u64,
+    added: usize,
+}
+
+impl FileWriter<'_> {
+    pub fn save(&mut self, account: FileAccount) -> Result<Saved, AppError> {
+        let saved = merge_file::save_file(self.tx, self.names, account)?;
+        self.added += saved.added.len();
+        Ok(saved)
+    }
+
+    pub fn load(&self, game: Game, uid: &str) -> Result<Option<SavedAccount>, AppError> {
+        Db::load_in(self.tx, self.generation, game, uid)
+    }
+
+    pub fn items_without_rarity(
+        &self,
+        game: Game,
+        uid: &str,
+    ) -> Result<Vec<(Item, usize)>, AppError> {
+        Db::without_rarity_in(self.tx, game, uid)
+    }
+}
+
 /// What our own files say about a pull in fields of their own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(
@@ -572,14 +601,36 @@ impl Db {
         accounts: Vec<FileAccount>,
         nicknames: &[Nickname],
     ) -> Result<SavedFile, AppError> {
+        let (accounts, safety_copy_id) = self.write_file(nicknames, |writer| {
+            accounts
+                .into_iter()
+                .map(|account| writer.save(account))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        Ok(SavedFile {
+            accounts,
+            safety_copy_id,
+        })
+    }
+
+    /// A late error while reading an account rolls back every earlier one. Only the successful
+    /// transaction creates a single undo point, irrespective of the number of accounts.
+    pub(crate) fn write_file<T>(
+        &self,
+        nicknames: &[Nickname],
+        read: impl FnOnce(&mut FileWriter<'_>) -> Result<T, AppError>,
+    ) -> Result<(T, Option<String>), AppError> {
         let mut conn = self.conn();
         let names = self.names();
         let tx = conn.transaction()?;
         let before = safety::state(&tx)?;
-        let accounts: Vec<Saved> = accounts
-            .into_iter()
-            .map(|account| merge_file::save_file(&tx, &names, account))
-            .collect::<Result<_, _>>()?;
+        let mut writer = FileWriter {
+            tx: &tx,
+            names: &names,
+            generation: self.generation(),
+            added: 0,
+        };
+        let result = read(&mut writer)?;
         for Nickname {
             game,
             uid,
@@ -597,15 +648,11 @@ impl Db {
         let mut safety_copy_id = None;
         if safety::state(&tx)? != before {
             let copy = safety::create_before_commit(&self.path, SafetyReason::Import)?;
-            let added = accounts.iter().map(|saved| saved.added.len()).sum();
-            safety::note_import(&tx, &copy, added)?;
+            safety::note_import(&tx, &copy, writer.added)?;
             safety_copy_id = Some(copy);
         }
         tx.commit()?;
-        Ok(SavedFile {
-            accounts,
-            safety_copy_id,
-        })
+        Ok((result, safety_copy_id))
     }
 
     /// The same for pulls that come with nothing else. Returns the number that was not saved before.
@@ -811,6 +858,15 @@ impl Db {
         let mut conn = self.reader();
         // One transaction, so the revision is the one the pulls belong to.
         let tx = conn.transaction()?;
+        Self::load_in(&tx, generation, game, uid)
+    }
+
+    fn load_in(
+        tx: &Connection,
+        generation: u64,
+        game: Game,
+        uid: &str,
+    ) -> Result<Option<SavedAccount>, AppError> {
         let head: Option<(i64, i64, i32)> = tx
             .query_row(
                 "SELECT id, revision, timezone FROM accounts WHERE game = ?1 AND uid = ?2",
@@ -874,8 +930,8 @@ impl Db {
             timezone,
             items: known,
             pulls,
-            coverage: coverage::load(&tx, account)?,
-            answers: answers::load(&tx, account)?,
+            coverage: coverage::load(tx, account)?,
+            answers: answers::load(tx, account)?,
         }))
     }
 
@@ -980,7 +1036,14 @@ impl Db {
         game: Game,
         uid: &str,
     ) -> Result<Vec<(Item, usize)>, AppError> {
-        let conn = self.reader();
+        Self::without_rarity_in(&self.reader(), game, uid)
+    }
+
+    fn without_rarity_in(
+        conn: &Connection,
+        game: Game,
+        uid: &str,
+    ) -> Result<Vec<(Item, usize)>, AppError> {
         let account = conn
             .query_row(
                 "SELECT id FROM accounts WHERE game = ?1 AND uid = ?2",
@@ -988,7 +1051,7 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()?;
-        account.map_or(Ok(Vec::new()), |id| items::without_rarity(&conn, Some(id)))
+        account.map_or(Ok(Vec::new()), |id| items::without_rarity(conn, Some(id)))
     }
 
     /// What is known about some pulls that no format of other tools has a place for, by the ids of the pulls.

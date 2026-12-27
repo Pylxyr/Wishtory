@@ -1,20 +1,16 @@
 //! Reading a history from a file and writing one to it.
 
 use crate::{
-    catalog::{BannerSet, BannerStore, CatalogStore},
+    catalog::{BannerStore, CatalogStore},
     db::Db,
     discover,
     error::AppError,
     fsutil,
     logging::Level,
     models::Game,
-    uigf::{self, ExportFormat, ExportSummary, ImportSummary},
+    uigf::{self, ExportFormat, ExportSummary, ImportSummary, MAX_IMPORT_BYTES},
 };
 use std::path::{Path, PathBuf};
-
-/// Import files above this size are refused. Three accounts with 50,000 pulls each make up to 70 MB, because an export of
-/// ours has one line for every field.
-const MAX_IMPORT_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Decodes a user-selected file. Windows tools (PowerShell `Out-File`) often write UTF-16. Takes the bytes, because a large
 /// file must not be in memory twice.
@@ -46,9 +42,8 @@ fn decode_text(bytes: Vec<u8>) -> Result<String, AppError> {
 /// Reads a user-selected import file, never more than `max` bytes. The limit is applied to the
 /// bytes actually read, so a file that grows after the size check, or a device or pipe that
 /// reports no size, cannot exhaust memory.
-fn read_import_file(path: &str, max: u64) -> Result<Vec<u8>, AppError> {
+fn read_import_file(file: std::fs::File, max: u64) -> Result<Vec<u8>, AppError> {
     use std::io::Read;
-    let file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
     wlog!(Level::Debug, "import: reading a {size}-byte file");
     let too_big =
@@ -74,8 +69,14 @@ pub async fn import_file(
     let banners = banners.current();
     // File read, JSON parse and database merge can take a while: keep them off the async runtime.
     db.run_whole(move |db| {
-        let text = decode_text(read_import_file(&path, MAX_IMPORT_BYTES)?)?;
-        import(db, &banners, text)
+        let file = std::fs::File::open(path)?;
+        let meta = file.metadata()?;
+        if meta.is_file() && meta.len() > MAX_IMPORT_BYTES {
+            report(uigf::import_large(db, &banners, file))
+        } else {
+            let text = decode_text(read_import_file(file, MAX_IMPORT_BYTES)?)?;
+            report(uigf::import(db, &banners, text))
+        }
     })
     .await
 }
@@ -89,11 +90,12 @@ pub async fn import_text(
     text: String,
 ) -> Result<ImportSummary, AppError> {
     let banners = banners.current();
-    db.run_whole(move |db| import(db, &banners, text)).await
+    db.run_whole(move |db| report(uigf::import(db, &banners, text)))
+        .await
 }
 
-fn import(db: &Db, banners: &BannerSet, text: String) -> Result<ImportSummary, AppError> {
-    uigf::import(db, banners, text)
+fn report(result: Result<ImportSummary, AppError>) -> Result<ImportSummary, AppError> {
+    result
         .inspect(|r| {
             wlog!(
                 Level::Info,
@@ -225,9 +227,10 @@ mod tests {
             std::env::temp_dir().join(format!("wishtory-import-{}.json", std::process::id()));
         std::fs::write(&path, b"0123456789").unwrap();
         let path_str = path.to_string_lossy();
-        assert_eq!(read_import_file(&path_str, 10).unwrap(), b"0123456789");
-        assert!(read_import_file(&path_str, 9).is_err());
-        assert!(read_import_file("/definitely/not/here.json", 10).is_err());
+        let read = |path: &str, max| read_import_file(std::fs::File::open(path)?, max);
+        assert_eq!(read(&path_str, 10).unwrap(), b"0123456789");
+        assert!(read(&path_str, 9).is_err());
+        assert!(read("/definitely/not/here.json", 10).is_err());
         std::fs::remove_file(path).unwrap();
     }
 
