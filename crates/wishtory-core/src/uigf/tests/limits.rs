@@ -537,3 +537,30 @@ fn made_up_files_neither_fill_the_memory_nor_keep_the_app_busy() {
             .all(|is_well| is_well)
     );
 }
+
+#[test]
+#[ignore = "timing and memory, run by hand"]
+fn made_up_files_with_unknown_rarities() {
+    let folder = env::temp_dir().join(format!("wishtory-rarities-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let case = Case {
+        name: "UIGF, distinct items without rarity",
+        says: "200000 new, 0 skipped, 1 remarks",
+        is_saved: false,
+        write: padded(up_to(
+            MOST_PULLS,
+            &format!(r#"{V4}"hk4e":[{{"uid":"{UID}","list":["#),
+            |n| {
+                format!(
+                    r#"{{"time":"{}","gacha_type":"301","name":"New {n}"}}"#,
+                    second(n)
+                )
+            },
+            "]}]}",
+        )),
+    };
+    let (line, passed) = measure(&folder, 0, &case, 0);
+    println!("{line}");
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(passed);
+}

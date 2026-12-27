@@ -2,7 +2,7 @@
 //! fill two gigabytes, and even a large honest history a multiple of its own size. Here a part of the file is only the
 //! place where it stands in the text, and is read when somebody asks for what is in it.
 
-use crate::error::AppError;
+use crate::{error::AppError, nickname};
 use serde::{
     Deserialize, Deserializer,
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
@@ -13,6 +13,28 @@ use std::{borrow::Cow, fmt};
 /// Some value of a file, as it is written there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Part<'a>(&'a str);
+
+/// File text is optional. Reject a whole bad value before comparison, never splice
+/// together pieces of an id or turn half of a name into a different catalog item.
+/// Count characters, so names in any script have the same room. Paimon.moe uses
+/// "id" for an item key, and older Wishtory backups can have nonstandard UIDs.
+pub(super) fn clean<'a>(field: &str, raw: &'a str) -> &'a str {
+    let limit = match field {
+        "name" | "id" | "item_id" | "wishtory_item_id" => 256,
+        "uid" | "gacha_id" | "type" | "item_type" | "time" | "export_app" => 64,
+        "nickname" => nickname::MAX_NICKNAME_CHARS,
+        // Short codes, language tags, numbers, flags and version strings.
+        _ => 32,
+    };
+    if raw.len() > limit * 4 || raw.chars().count() > limit {
+        return "";
+    }
+    let text = raw.trim();
+    if (field == "uid" && raw != text) || !nickname::is_visible(raw) {
+        return "";
+    }
+    text
+}
 
 impl<'a> Part<'a> {
     /// Takes the text of a whole file, and refuses one that is not JSON to its end. Nothing in it has to be checked again
@@ -63,14 +85,20 @@ impl<'a> Part<'a> {
             .map(|t| t.0)
     }
 
-    /// A text without the space around it, or a number as text, because some tools write numbers. Empty for anything else.
-    pub fn text(self) -> String {
+    /// Some tools write numbers. Do not round a long integer through a float.
+    pub fn text(self, field: &str) -> String {
         if let Some(text) = self.string() {
-            return text.trim().to_owned();
+            return clean(field, &text).to_owned();
+        }
+        if self.0.bytes().all(|b| b.is_ascii_digit()) {
+            return clean(field, self.0).to_owned();
+        }
+        if field == "uid" {
+            return String::new();
         }
         let is_number = self.0.starts_with(|c: char| c == '-' || c.is_ascii_digit());
         let number = is_number.then(|| self.read::<Number>()).flatten();
-        number.map_or_default(|number| number.to_string())
+        number.map_or_default(|number| clean(field, &number.to_string()).to_owned())
     }
 
     /// Shows every field of an object in the order of the file. Anything else has none.
@@ -123,7 +151,7 @@ impl<'a, const N: usize> Fields<'a, N> {
 
     /// See [`Part::text`]. Empty when the field is not there.
     pub fn text(&self, name: &str) -> String {
-        self.get(name).map_or_default(Part::text)
+        self.get(name).map_or_default(|part| part.text(name))
     }
 }
 
@@ -263,7 +291,7 @@ mod tests {
         let count = |text: &str, most| {
             let (items, count) = Part::of_file(text).unwrap().items(most);
             (
-                items.iter().map(|item| item.text()).collect::<Vec<_>>(),
+                items.iter().map(|item| item.text("id")).collect::<Vec<_>>(),
                 count,
             )
         };

@@ -93,7 +93,7 @@ fn first<const N: usize>(list: Part<'_>) -> Option<[Part<'_>; N]> {
 }
 
 fn moment(text: Part<'_>, times: &RowReader<'_>) -> Option<i64> {
-    clock::parse(&times.time(&text.string()?)?)
+    clock::parse(&times.time(super::part::clean("time", &text.string()?))?)
 }
 
 /// Whether the file says for which times it is complete, which every version does that keeps each pull once.

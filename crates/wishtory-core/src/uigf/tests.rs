@@ -828,3 +828,4 @@ mod copies;
 mod files;
 mod limits;
 mod messages;
+mod text;

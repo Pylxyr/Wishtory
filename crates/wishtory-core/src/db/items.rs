@@ -50,9 +50,13 @@ pub fn without_rarity(
     }
     let mut found = Vec::new();
     for items in of_account.into_values() {
-        let nobody_knows =
-            |item: &Item| identity::rank_among(item, items.iter().map(|(item, _)| item)).is_none();
-        found.extend(items.iter().filter(|(item, _)| nobody_knows(item)).cloned());
+        let ranks = identity::ranks_of(items.iter().map(|(item, _)| item));
+        found.extend(
+            items
+                .into_iter()
+                .zip(ranks)
+                .filter_map(|(entry, rank)| rank.is_none().then_some(entry)),
+        );
     }
     Ok(found)
 }

@@ -255,10 +255,15 @@ pub fn nicknames_in(section: Option<Part<'_>>) -> Vec<Nickname> {
         })
         .collect();
     let known = read.into_iter().flatten().filter_map(|(game, uid, name)| {
+        let uid = super::part::clean("uid", &uid);
+        let name = super::part::clean("nickname", &name);
+        if uid.is_empty() || name.is_empty() {
+            return None;
+        }
         Some(Nickname {
             game: Game::parse(&game)?,
-            uid: uid.into_owned(),
-            nickname: name.into_owned(),
+            uid: uid.into(),
+            nickname: name.into(),
         })
     });
     known.collect()

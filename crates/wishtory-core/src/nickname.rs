@@ -78,6 +78,14 @@ pub(crate) fn visible(text: &str) -> String {
     chars.iter().enumerate().filter_map(shown).collect()
 }
 
+/// Most fields in a history are numbers or short codes. Check them without allocating.
+pub(crate) fn is_visible(text: &str) -> bool {
+    if text.is_ascii() {
+        return !text.bytes().any(|b| b.is_ascii_control());
+    }
+    visible(text) == text
+}
+
 /// Returns the nickname as it will be stored: trimmed, and empty when the person cleared it.
 ///
 /// # Errors
@@ -96,7 +104,7 @@ pub fn clean_nickname(raw: &str) -> Result<String, AppError> {
     if name.chars().count() > MAX_NICKNAME_CHARS {
         return Err(too_long());
     }
-    if visible(name) != name {
+    if !is_visible(name) {
         return Err(AppError::Message(
             "A nickname cannot contain control or invisible characters.".into(),
         ));

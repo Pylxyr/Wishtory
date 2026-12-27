@@ -36,7 +36,7 @@ use crate::{
     catalog::{BannerEntry, BannerSet},
     clock,
     db::{BEGINNING, Between, SavedAccount, SavedPull, Source, Stamp, Stretch, TEN},
-    identity::{Item, Names, rank_among},
+    identity::{Item, Names, rank_among, ranks_of},
     models::{Game, Kind, Pool, PoolSpec},
     odds::PoolOdds,
     rules::RuleSet,
@@ -800,7 +800,8 @@ impl Analysis {
         } = account;
         let items: Vec<ShownItem> = stored
             .iter()
-            .map(|item| show(game, item, rank_among(item, &stored), data.names))
+            .zip(ranks_of(stored.iter()))
+            .map(|(item, rank)| show(game, item, rank, data.names))
             .collect();
         let index = BannerIndex::new(&data.banners.banners, game, timezone);
         let judge = Judge::new(data.rules.game(game), &index, timezone);

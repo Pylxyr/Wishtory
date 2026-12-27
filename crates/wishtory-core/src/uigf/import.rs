@@ -304,6 +304,21 @@ impl ReadFile {
     }
 }
 
+/// The format is also written to the log. Even a damaged version can identify
+/// the format, but only a short dotted number belongs in the message.
+fn format_name(format: &str, version: &str, fallback: &str) -> String {
+    let version = super::part::clean("version", version);
+    let number = version.strip_prefix('v').unwrap_or(version);
+    if number
+        .split('.')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
+        format!("{format} {version}")
+    } else {
+        fallback.to_owned()
+    }
+}
+
 fn version_of<'a>(info: &About<'a>) -> Option<std::borrow::Cow<'a, str>> {
     info.get("version")
         .and_then(Part::string)
@@ -323,7 +338,7 @@ fn import_v4(
         )
     })?;
     let mut reader = FileReader::new(db, banners, info)?;
-    reader.file.summary.format = format!("UIGF {version}");
+    reader.file.summary.format = format_name("UIGF", &version, "UIGF v4");
     let ((), undo) = db.write_file(nicknames, |writer| {
         if !run(&mut reader, writer)? {
             return Err(AppError::Format("it contains no wish history".into()));
@@ -344,10 +359,10 @@ fn read_older(
     let found;
     let word = |key: &str| info.get(key).and_then(Part::string);
     if let Some(version) = word("srgf_version") {
-        reader.file.summary.format = format!("SRGF {version}");
+        reader.file.summary.format = format_name("SRGF", &version, "SRGF");
         found = reader.account(Game::Hkrpg, info.text("uid"), &[(*info, root.get("list"))])?;
     } else if let Some(version) = word("uigf_version") {
-        reader.file.summary.format = format!("UIGF {version}");
+        reader.file.summary.format = format_name("UIGF", &version, "UIGF");
         found = reader.account(Game::Hk4e, info.text("uid"), &[(*info, root.get("list"))])?;
     } else {
         return Err(AppError::Format(
@@ -372,7 +387,7 @@ pub fn stated_zone(meta: &About<'_>) -> Option<i32> {
         .get("timezone")
         .or_else(|| meta.get("region_time_zone"))?;
     hours
-        .text()
+        .text("timezone")
         .parse()
         .ok()
         .filter(|h| clock::ZONES.contains(h))
@@ -540,18 +555,19 @@ impl<'a> FileReader<'a> {
         uid: String,
         entries: &[Entry<'_>],
     ) -> Result<bool, AppError> {
-        if uid.is_empty() {
-            return Ok(false);
-        }
         // Versions before this rule saved accounts with other UIDs, and their backups must come back.
-        if !is_uid(&uid) && !self.ours {
+        if uid.is_empty() || (!is_uid(&uid) && !self.ours) {
+            let mut skipped = 0;
             for (_, list) in entries {
-                self.file.summary.skipped += self.file.rows_of(*list)?.len();
+                skipped += self.file.rows_of(*list)?.len();
             }
+            if skipped == 0 && uid.is_empty() {
+                return Ok(false);
+            }
+            self.file.summary.skipped += skipped;
             self.file.summary.warnings.push(format!(
-                "The {} account \"{}\" was left out: a UID has 8 to 10 digits.",
-                game.display(),
-                uid.chars().take(40).collect::<String>()
+                "{} for {} left out because the UID is missing or invalid. Check that it has 8 to 10 digits and export again.",
+                super::pulls(skipped), game.display()
             ));
             return Ok(true);
         }

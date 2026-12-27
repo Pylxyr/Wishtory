@@ -8,8 +8,8 @@ use super::{
         MAX_ACCOUNTS, ReadFile, TextCount, agreement, grouped, server_zone, too_many_accounts,
         what_is_saved,
     },
-    is_newest_first, normalize_lang,
-    part::{Fields, Part},
+    is_newest_first, item_examples, normalize_lang,
+    part::{Fields, Part, clean},
 };
 use crate::{
     catalog::BannerSet,
@@ -78,8 +78,8 @@ impl<'a> Backup<'a> {
         Ok(Self(fields))
     }
 
-    fn text(&self, key: &str) -> String {
-        self.0.get(key).copied().map_or_default(Part::text)
+    fn text(&self, key: &str, field: &str) -> String {
+        self.0.get(key).map_or_default(|part| part.text(field))
     }
 
     /// What is saved for one wish of an account.
@@ -115,7 +115,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
     let mut found = false;
     let mut aliases = Vec::new();
     for prefix in accounts {
-        let uid = root.text(&format!("{prefix}{UID}"));
+        let uid = root.text(&format!("{prefix}{UID}"), "uid");
         let holds_pulls = COLLECTIONS
             .iter()
             .any(|collection| root.wish(&prefix, collection).is_some());
@@ -125,7 +125,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
         found = true;
         if !is_uid(&uid) {
             let wishes = rows_of(&mut file, root, &prefix, &mut HashSet::new())?;
-            let who = prefix.trim_end_matches('-');
+            let who = clean("nickname", prefix.trim_end_matches('-'));
             file.summary.skipped += wishes.iter().map(|(_, rows)| rows.len()).sum::<usize>();
             file.summary.warnings.push(format!(
                 "The Paimon.moe account{} was left out: it has no valid UID. Set the UID in Paimon.moe, export again and import that file.",
@@ -135,7 +135,7 @@ pub fn read(db: &Db, banners: &BannerSet, root: Part<'_>) -> Result<ReadFile, Ap
         }
         aliases.push((uid, prefix));
     }
-    let lang = normalize_lang(&root.text("locale"));
+    let lang = normalize_lang(&root.text("locale", "lang"));
     for (uid, prefixes) in grouped(aliases) {
         // Each list has its own direction and pity counters, even for the same wish.
         let mut wishes = Vec::new();
@@ -204,7 +204,7 @@ struct Reading {
     unreadable: usize,
     /// The times of the pulls that are dated in the future.
     not_yet: Vec<String>,
-    unknown: Vec<String>,
+    unknown: String,
 }
 
 fn read_account(
@@ -259,13 +259,13 @@ fn read_account(
     summary.leave_out(
         read.unreadable,
         &uid,
-        "no item, or a time that cannot be read or cannot be right.",
+        "a time that cannot be read or cannot be right.",
     );
     summary.not_yet(&read.not_yet, &uid);
     if !read.unknown.is_empty() {
         summary.warnings.push(format!(
-            "The game catalog does not know {} yet. The pulls were saved with the rarity that fits the counters in the file, and get their picture once a catalog update knows them.",
-            read.unknown.join(", ")
+            "The game catalog does not know {} yet. Wishtory saved the pulls and estimated their rarity from the counters in the file.",
+            read.unknown
         ));
     }
     Ok(FileAccount {
@@ -295,12 +295,13 @@ fn read_pulls(
     let names = db.names();
     let mut read = Reading::default();
     let mut unknown = HashSet::new();
+    let mut examples = Vec::new();
     for ((_, types), rows) in wishes {
         let ranks = ranks(rows, &names);
         for (row, (rank, is_worked_out)) in rows.iter().zip(ranks) {
             let key = row.text("id");
             let time = clock::read_on(&row.text("time"), file_zone, zone);
-            let Some(time) = time.filter(|_| !key.is_empty()) else {
+            let Some(time) = time else {
                 read.unreadable += 1;
                 continue;
             };
@@ -324,9 +325,14 @@ fn read_pulls(
                 .map(|item| item.name.clone())
                 .or_else(|| paimon_items::lookup(&key).map(|(name, _, _)| name.to_owned()))
                 .unwrap_or_else(|| {
-                    let name = readable(&key);
-                    if unknown.insert(name.clone()) {
-                        read.unknown.push(name.clone());
+                    let name = clean("name", &readable(&key)).to_owned();
+                    let label = if name.is_empty() {
+                        "an item without a name"
+                    } else {
+                        &name
+                    };
+                    if unknown.insert(label.to_owned()) && examples.len() < super::NAMED_ITEMS {
+                        examples.push(label.to_owned());
                     }
                     name
                 });
@@ -358,6 +364,7 @@ fn read_pulls(
             read.pulls.push(pull);
         }
     }
+    read.unknown = item_examples(examples.iter().map(String::as_str), unknown.len());
     Ok(read)
 }
 

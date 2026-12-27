@@ -295,7 +295,53 @@ fn stated_id(item_id: &str) -> &str {
     }
 }
 
-/// How rare an item is. Where one source did not say it, another one of the same account can have.
+fn numeric(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Use the first ranked item of this account that matches by `same_item`.
+/// A numbered item can borrow a rank by name only from an item without a
+/// number. A match on the same number is already in the id index.
+pub(crate) fn ranks_of<'a>(items: impl Iterator<Item = &'a Item> + Clone) -> Vec<Option<u8>> {
+    if items.clone().all(|item| item.rank > 0) {
+        return items.map(|item| Some(item.rank)).collect();
+    }
+    let mut by_id = HashMap::new();
+    let mut by_name = HashMap::new();
+    for (at, item) in items.clone().enumerate().filter(|(_, item)| item.rank > 0) {
+        let found = (at, item.rank);
+        if !item.item_id.is_empty() {
+            by_id.entry(item.item_id.as_str()).or_insert(found);
+        }
+        let name = fold(&item.name);
+        if !name.is_empty() {
+            let (_, unnumbered) = by_name.entry(name).or_insert((found, None));
+            if !numeric(&item.item_id) {
+                unnumbered.get_or_insert(found);
+            }
+        }
+    }
+    items
+        .map(|item| {
+            if item.rank > 0 || (by_id.is_empty() && by_name.is_empty()) {
+                return (item.rank > 0).then_some(item.rank);
+            }
+            let id = by_id.get(item.item_id.as_str()).copied();
+            let name = by_name
+                .get(&fold(&item.name))
+                .and_then(|(first, unnumbered)| {
+                    if numeric(&item.item_id) {
+                        *unnumbered
+                    } else {
+                        Some(*first)
+                    }
+                });
+            id.into_iter().chain(name).min().map(|(_, rank)| rank)
+        })
+        .collect()
+}
+
+/// Resolve one item against a list. For the entire account use `ranks_of`.
 pub fn rank_among<'a>(item: &Item, others: impl IntoIterator<Item = &'a Item>) -> Option<u8> {
     if item.rank > 0 {
         return Some(item.rank);
@@ -317,7 +363,6 @@ pub fn same_item(a: &Item, b: &Item) -> bool {
 /// Whether nothing shows that two stored items are different ones. Only two numbers of the game do: a source can have a
 /// name of its own for an item the catalog does not know.
 pub fn can_be_one_item(a: &Item, b: &Item) -> bool {
-    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit());
     a.item_id == b.item_id || !numeric(&a.item_id) || !numeric(&b.item_id)
 }
 
@@ -327,6 +372,41 @@ mod tests {
 
     fn names() -> Names {
         Names::new(Arc::new(Catalog::bundled()))
+    }
+
+    #[test]
+    fn missing_rarities_use_the_first_compatible_id_or_name() {
+        let item = |id: &str, name: &str, rank| Item {
+            item_id: id.into(),
+            name: name.into(),
+            rank,
+            rank_from: RankFrom::File,
+            kind: String::new(),
+            lang: String::new(),
+        };
+        let items = [
+            item("11", "雪", 5),
+            item("key", "雪", 4),
+            item("12", "Snow", 3),
+            item("12", "雪", 0), // first compatible name precedes the matching id
+            item("13", "Snow", 0), // a different number rules out the name
+            item("", "雪", 0),
+            item("11", "", 0),
+            item("", "", 0),
+        ];
+        assert_eq!(
+            ranks_of(items.iter()),
+            [
+                Some(5),
+                Some(4),
+                Some(3),
+                Some(4),
+                None,
+                Some(5),
+                Some(5),
+                None
+            ]
+        );
     }
 
     fn id(game: Game, item_id: &str, name: &str, rank: u8) -> Option<String> {

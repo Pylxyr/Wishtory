@@ -116,6 +116,30 @@ impl Possible {
     }
 }
 
+const NAMED_ITEMS: usize = 3;
+
+/// Show a few distinct examples and how many other names the file had. Keep
+/// long names intact in the history and shorten them only here.
+fn item_examples<'a>(names: impl Iterator<Item = &'a str>, total: usize) -> String {
+    let examples: Vec<_> = names
+        .take(NAMED_ITEMS)
+        .map(|name| {
+            let mut chars = name.chars();
+            let mut shown: String = chars.by_ref().take(48).collect();
+            if chars.next().is_some() {
+                shown.push('…');
+            }
+            // An older saved name may predate the file checks.
+            crate::nickname::visible(&shown)
+        })
+        .collect();
+    let mut names = examples.join(", ");
+    if total > NAMED_ITEMS {
+        names = format!("{names} and {} more", total - NAMED_ITEMS);
+    }
+    names
+}
+
 impl ImportSummary {
     /// Counts pulls that are not saved, and says why.
     fn leave_out(&mut self, count: usize, uid: &str, why: &str) {
@@ -139,7 +163,6 @@ impl ImportSummary {
 
     /// Says of which items nobody knows yet how rare they are.
     fn without_rarity(&mut self, items: &[(Item, usize)], uid: &str) {
-        const NAMED: usize = 3;
         if items.is_empty() {
             return;
         }
@@ -154,12 +177,7 @@ impl ImportSummary {
             .collect();
         names.sort_unstable();
         names.dedup();
-        let others = names.len().saturating_sub(NAMED);
-        names.truncate(NAMED);
-        let mut names = names.join(", ");
-        if others > 0 {
-            names = format!("{names} and {others} more");
-        }
+        let names = item_examples(names.iter().copied(), names.len());
         self.warnings.push(format!(
             "{} of UID {uid} saved, but neither the file nor the game catalog says how rare the item is: {names}. The counters begin again after such a pull, until a refresh or a newer catalog says it.",
             pulls(count)
