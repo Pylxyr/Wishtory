@@ -74,6 +74,8 @@ let copies: T.SafetyCopy[] = [
 ];
 let notice: T.UpgradeNotice | null = options.upgraded
   ? { pulls_saved_twice: options.upgraded, pulls_maybe_twice: 0, pulls_brought_back: 0, pulls_without_rarity: 0, safety_copy_id: copies[1].id } : null;
+/** The last import, until something else is saved. */
+let imported: T.LastImport | null = null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
 const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
@@ -82,6 +84,7 @@ const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count,
 const keepCopy = (reason: T.SafetyCopy['reason']): string => {
   const copy = safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls());
   copies = [copy, ...copies].slice(0, 5);
+  imported = null;
   return copy.id;
 };
 
@@ -100,16 +103,19 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
   if (cancelled) return onEvent({ kind: 'cancelled' });
   // An ordinary refresh only adds pulls; before it removes some, the history is kept as it was.
   const safety_copy_id = world.repeats ? keepCopy('refresh') : null;
+  imported = null;
   onEvent({ kind: 'finished', summary: { ...world.refreshed(game).makeTenPull(), safety_copy_id } });
 }
 
-const handlers: Handlers = {
+export const handlers: Handlers = {
   window_ready: () => {},
   startup_error: () => {
     if (options.start === 'works' || sessionStorage.getItem('wishtory.mock.started')) return null;
     sessionStorage.setItem('wishtory.mock.started', '1'); // the next start in this window works
     return { code: 'database', message: DAMAGED };
   },
+  get_copy_for_damaged_history: () => (options.start === 'fails' ? copies[0] : null),
+  replace_damaged_history: () => {},
   game_meta: () => (Object.keys(pools) as T.GameId[]).map((game) => ({ game, pools: pools[game].map(({ key, label }) => ({ key, label })) })),
 
   list_accounts: () => world.accounts.map((a) => a.summary),
@@ -142,6 +148,9 @@ const handlers: Handlers = {
   dismiss_upgrade_notice: () => { notice = null; },
 
   get_pity: (args) => accountOf(args).analysis.pity(),
+  answer_gap: (args) => {
+    if (!accountOf(args).answerGap(args, args.missing)) refuse('Something has been saved meanwhile, and what is known about this time may have changed. Look at the counters again.');
+  },
   get_pool_stars: (args) => accountOf(args).analysis.stars(args.pool, args.rank),
   get_history: (args) => accountOf(args).analysis.history(),
   get_insights: (args) => accountOf(args).analysis.insights(),
@@ -191,7 +200,16 @@ const handlers: Handlers = {
   get_catalog_history: () => applied,
   set_catalog_auto_apply: ({ enabled }) => { status = { ...status, auto_apply: enabled }; return enabled; },
 
-  import_file: () => ({ format: 'UIGF v4.2', accounts: 1, added: 120, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id: keepCopy('import') }),
+  import_file: () => {
+    const safety_copy_id = keepCopy('import'), added = 120;
+    imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
+    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id };
+  },
+  get_last_import: () => imported,
+  undo_import: ({ id }) => {
+    if (imported?.safety_copy_id !== id) refuse('Something else has been saved since this import, so it cannot be undone on its own any more. The history from before it is among the safety copies in Settings.');
+    keepCopy('restore');
+  },
   // Paimon.moe does not know the newest items, so a file for it leaves their pulls out.
   export_file: ({ format, game, uid }) => {
     const pulls = world.accounts.filter((a) => (!game || a.game === game) && (!uid || a.uid === uid)).reduce((n, a) => n + a.summary.pull_count, 0);
@@ -204,7 +222,7 @@ const handlers: Handlers = {
     if ([...passphrase].length < 10) refuse('Choose a backup passphrase of at least 10 characters.');
     return (cloud = { ...cloud, state: 'ready', account: 'lumine@example.com', last_backup: backups[0]?.created ?? null, last_error: null });
   },
-  cloud_cancel_sign_in: () => {},
+  cloud_cancel: () => {},
   cloud_set_passphrase: ({ passphrase, startOver }) => {
     if (!startOver && passphrase.includes('wrong')) refuse('That passphrase does not open your newest backup.');
     return (cloud = { ...cloud, state: 'ready', last_error: null });

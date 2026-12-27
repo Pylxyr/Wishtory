@@ -38,7 +38,7 @@ The mock answers every command from the real catalog and a made-up history. Choo
 | `?start=fails` | A start that fails with the longest thing the Rust side can have to say; "Try again" works |
 | `?seed=3` | Other pulls; the same number always gives the same ones |
 | `?slow=1` | Late answers in the wrong order. Try every page with it |
-| `?cloud=ready`, `expired`, `passphrase_mismatch` | The state cloud backup starts in |
+| `?cloud=ready`, `expired`, `passphrase_mismatch`, `passphrase_undecided` | The state cloud backup starts in |
 | `?day=2026-09-01` | The day of the banner schedule that is today. On this one a rerun period is open, so Zenless has two pools more |
 | `?upgraded=120` | The notice about pulls that had been saved twice and were removed |
 | `?repeats=12` | The next refresh finds out that a file had added 12 pulls twice, and removes them |
@@ -49,6 +49,7 @@ A history does not always tell everything, and a page has to be right with all o
 | :--- | :--- |
 | A history from the first day on, with the next 5★ guaranteed | Genshin, Lumine |
 | A counter that is a minimum (`at_least`), and nobody knows if the next 5★ is guaranteed | Genshin, Aether, the weapon wish. The saved history begins in the middle of a run |
+| A time only the person knows about (`gaps`), which `answer_gap` settles for every pool | Genshin, Aether, any wish: before the first saved pull |
 | The first saved 5★ took "at least" so many, and has no result | Genshin, Aether, the character wish |
 | Soft pity | Star Rail, Stelle, the character warp |
 | Banners that run without a known end (`end` is `null`), two at once | Star Rail, any account, the collaboration warp |

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { PoolPity } from '../types.gen';
 import { runningAt, schedule } from '../../domain/banners';
 import { bannersFor, pools } from './game-data';
+import { invoke } from '.';
 import { readOptions } from './options';
 import { World } from './world';
 
@@ -51,6 +52,34 @@ test('each account shows the case the README names', () => {
 
   // No pull at all: nobody knows what was before.
   expect(accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity()[0]).toMatchObject({ total: 0, at_least: true, guaranteed: null });
+});
+
+test('only the person knows whether pulls are missing before the first saved one', () => {
+  const account = world().accounts.find((a) => a.nickname === 'Aether')!;
+  const weapon = () => account.analysis.pity().find((p) => p.pool === 'weapon')!;
+  const [gap] = weapon().gaps;
+  expect(gap.from).toBeNull();
+  expect(gap.missing).toBeNull();
+  expect(gap.to < account.pulls[0].time).toBe(true);
+  // "I made no pulls in that time": the first run begins with the first saved pull, in every pool.
+  expect(account.answerGap(gap, 'nothing')).toBe(true);
+  expect(weapon()).toMatchObject({ pity: 14, at_least: false, guaranteed: false, gaps: [{ ...gap, missing: 'nothing' }] });
+  expect(account.analysis.pity().some((p) => p.at_least)).toBe(false);
+  expect(account.answerGap(gap, null), 'taken back').toBe(true);
+  expect(weapon()).toMatchObject({ at_least: true, guaranteed: null, gaps: [gap] });
+  expect(account.answerGap({ ...gap, to: '2020-01-01 00:00:00' }, 'nothing'), 'nobody asked about this').toBe(false);
+  expect(world().accounts.filter((a) => a.nickname !== 'Aether').flatMap((a) => a.analysis.pity()).flatMap((p) => p.gaps)).toEqual([]);
+});
+
+test('an import can be undone until something else is saved', async () => {
+  const summary = (await invoke('import_file', undefined))!;
+  const last = await invoke('get_last_import', undefined);
+  expect(last).toMatchObject({ safety_copy_id: summary.safety_copy_id, added: summary.added });
+  await invoke('undo_import', { id: last!.safety_copy_id });
+  expect(await invoke('get_last_import', undefined)).toBeNull();
+  const again = (await invoke('import_file', undefined))!;
+  await invoke('refresh_from_game', { game: 'genshin', full: false, onEvent: { onmessage: () => {} } });
+  await expect(invoke('undo_import', { id: again.safety_copy_id! })).rejects.toMatchObject({ code: 'other' });
 });
 
 test('a banner opens in the hours of the server, and a version of Star Rail everywhere at once', () => {

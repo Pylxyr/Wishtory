@@ -125,7 +125,6 @@ fn main() {
             commands::cloud_sign_in,
             commands::cloud_set_passphrase,
             commands::cloud_cancel,
-            commands::cloud_cancel_sign_in,
             commands::cloud_sign_out,
             commands::cloud_set_auto_backup,
             commands::cloud_backup_now,

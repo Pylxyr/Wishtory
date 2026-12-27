@@ -471,12 +471,6 @@ pub async fn cloud_cancel(shell: State<'_, Shell>) -> Reply<()> {
     Ok(())
 }
 
-/// The same, under the name it had when only a sign-in could be stopped.
-#[tauri::command]
-pub async fn cloud_cancel_sign_in(shell: State<'_, Shell>) -> Reply<()> {
-    cloud_cancel(shell).await
-}
-
 /// Checks the passphrase against the newest backup and saves it. With `start_over` it begins a new set of backups
 /// instead; the old ones stay.
 #[tauri::command]

@@ -1,6 +1,6 @@
 // The accounts the mock knows, and what a refresh adds to them.
-import { toServerTime } from '../../domain/time';
-import type { Account, FetchSummary, GameId } from '../types.gen';
+import { toMoment, toServerTime } from '../../domain/time';
+import type { Account, FetchSummary, GameId, Gap, Missing } from '../types.gen';
 import { Analysis } from './analysis';
 import { bannersAround, isOpen, itemKind, pools } from './game-data';
 import type { MockOptions } from './options';
@@ -36,6 +36,8 @@ export class MockAccount {
   #pulls: MockPull[] | null = null;
   #analysis: Analysis | null = null;
   #count: number;
+  /** What the person has said about the time before the first saved pull. */
+  #before: Missing | null = null;
 
   constructor(private profile: Profile, private world: World) {
     this.nickname = profile.nickname;
@@ -53,7 +55,20 @@ export class MockAccount {
   }
   get analysis(): Analysis {
     const { banners, now } = this.world, here = toServerTime(now, this.profile.timezone);
-    return (this.#analysis ??= new Analysis(this.game, this.pulls, (pool) => isOpen(banners, this.game, pool, here), !this.profile.late));
+    return (this.#analysis ??= new Analysis(this.game, this.pulls, (pool) => isOpen(banners, this.game, pool, here), this.#gap));
+  }
+  /** Only a history that was saved from the middle on leaves a question: whether there were pulls before it. */
+  get #gap(): Gap | null {
+    if (!this.profile.late || !this.pulls.length) return null;
+    return { from: null, to: toServerTime(toMoment(this.pulls[0].time, 0) - 1000, 0), missing: this.#before };
+  }
+  /** Takes the answer about a time, and says whether anybody asked about it. */
+  answerGap({ from, to }: Pick<Gap, 'from' | 'to'>, missing: Missing | null): boolean {
+    const gap = this.#gap;
+    if (gap?.from !== from || gap.to !== to) return false;
+    this.#before = missing;
+    this.#analysis = null;
+    return true;
   }
 
   /** What a refresh brings: a ten-pull on the character banner with a 5★ in it, and with `?repeats=12` the end of 12 pulls a file had added twice. */

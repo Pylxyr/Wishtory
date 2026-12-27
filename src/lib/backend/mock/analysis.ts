@@ -33,11 +33,12 @@ export class Analysis {
   #insights: T.Insights | null = null;
 
   /**
-   * Every pool that is open now has a counter, pulled on or not, and so has one that is over but holds pulls. Without
-   * `fromStart` the first run began before the saved pulls, so its length and what is owed after it are not known.
+   * Every pool that is open now has a counter, pulled on or not, and so has one that is over but holds pulls. With a gap
+   * `before` them the first run began before the saved pulls, so its length and what is owed after it are not known,
+   * unless the person says that nothing is missing there.
    */
-  constructor(private game: T.GameId, private pulls: readonly MockPull[], openNow: (pool: T.PoolKey) => boolean, fromStart: boolean) {
-    const gaps = pulls.some((p) => p.afterGap);
+  constructor(private game: T.GameId, private pulls: readonly MockPull[], openNow: (pool: T.PoolKey) => boolean, private before: T.Gap | null) {
+    const fromStart = !before || before.missing === 'nothing', gaps = pulls.some((p) => p.afterGap);
     const pulledOn = new Set(pulls.map((p) => p.pool));
     this.#walks = pools[game].map((rules) => {
       const known = fromStart && pulls.length > 0 && (pulledOn.has(rules.key) || !gaps);
@@ -91,7 +92,7 @@ export class Analysis {
       four_pity: w.sinceFour, four_at_least: w.fourAtLeast, current_fours: w.currentFours, rates: w.rules.rates,
       guaranteed: w.owed, featured_odds: w.rules.odds,
       total: w.total, five_stars: w.fives.length, four_stars: w.fours.length,
-      ...this.#averageFive(w), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete, complete_to: this.pulls.at(-1)?.time ?? null, gaps: [],
+      ...this.#averageFive(w), avg_four_pity: this.#average(w.fours), incomplete: w.incomplete, complete_to: this.pulls.at(-1)?.time ?? null, gaps: this.before ? [this.before] : [],
       recent_fives: w.fives.slice(-50).reverse(), recent_fours: w.fours.slice(-20).reverse()
     }));
   }
