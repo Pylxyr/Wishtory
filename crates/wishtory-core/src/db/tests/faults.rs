@@ -11,8 +11,11 @@ use rusqlite::backup::Backup;
 const FILE: &str = r#"{"info":{"version":"v4.0"},"hk4e":[{"uid":"800000002","timezone":8,"list":[
     {"uigf_gacha_type":"301","gacha_type":"301","item_id":"10000003","time":"2024-01-01 00:00:00","id":"9"}]}]}"#;
 
+/// Its name, and what the work does.
+type Fault = (&'static str, fn(&Db));
+
 /// Where the code fails, with everything held that the real work holds there.
-const FAULTS: [(&str, fn(&Db)); 5] = [
+const FAULTS: [Fault; 5] = [
     ("nothing begun", |_| panic!("on purpose")),
     ("half saved", |db| {
         let mut conn = db.conn();
