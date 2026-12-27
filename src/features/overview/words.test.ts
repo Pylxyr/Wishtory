@@ -84,6 +84,12 @@ test('an answer can be taken back for as long as the counter stands on it', () =
     kind: 'told', gap: gap('something'), text: 'Pulls between Mar 3 and Sep 20 are missing, so only later ones are counted.', importHelps: true });
 });
 
+test('a time before the last 5★ is neither asked about nor named: this counter does not go back there', () => {
+  const recent_fives = [five('2026-10-01 10:00:00')], text = 'Only the pulls that are certain are counted, so you may be further.';
+  for (const answer of [null, 'something'] as const)
+    expect(missing({ at_least: true, gaps: [gap(answer)], recent_fives })).toEqual({ kind: 'told', gap: null, text, importHelps: false });
+});
+
 test('where the saved pulls themselves show that some are missing there is no question and no time', () => {
   const text = 'Some of your pulls here are missing, so only the ones after them are counted.';
   expect(missing({ at_least: true, incomplete: true })).toEqual({ kind: 'told', gap: null, text, importHelps: true });

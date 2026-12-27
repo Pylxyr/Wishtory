@@ -69,8 +69,10 @@ export type MissingPulls =
 export function missingPulls(pool: PoolPity, now: number): MissingPulls | null {
   if (pool.total === 0) return null;
   // The counter goes back to the newest time that is not answered with `nothing`, and across those that are.
-  const open = pool.gaps.filter((gap) => gap.missing !== 'nothing').at(-1), lastFive = pool.recent_fives[0]?.time ?? '';
-  const crossed = pool.gaps.filter((gap) => gap.missing === 'nothing' && gap.to > lastFive).at(-1) ?? null;
+  // It never goes back past the last 5★, so an older time does not touch it.
+  const lastFive = pool.recent_fives[0]?.time ?? '', since = pool.gaps.filter((gap) => gap.to > lastFive);
+  const open = since.filter((gap) => gap.missing !== 'nothing').at(-1);
+  const crossed = since.filter((gap) => gap.missing === 'nothing').at(-1) ?? null;
   if (!pool.at_least) return crossed && { kind: 'told', text: `You said you made no pulls ${gapWords(crossed, now)}.`, gap: crossed, importHelps: false };
   if (open) {
     const when = gapWords(open, now);
