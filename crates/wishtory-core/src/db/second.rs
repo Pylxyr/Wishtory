@@ -238,7 +238,12 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         let known = u32::from(a[x].is_known) + u32::from(b[y].is_known);
         POSSIBLE - 10 * (known + 1)
     };
-    let by_names = |x: usize, y: usize| can_be_two_names(&a[x], &b[y]).then(|| likely(x, y));
+    // A file can make the second look overfull. That never licenses a
+    // guess between two distinct records from separate server reads.
+    let by_names = |x: usize, y: usize| {
+        let records = a[x].origin == Origin::Record && b[y].origin == Origin::Record;
+        (!records && can_be_two_names(&a[x], &b[y])).then(|| likely(x, y))
+    };
     // Both can only be from the game, so they are two pulls.
     let are_two = |x: usize, y: usize| a[x].origin <= Origin::Game && b[y].origin <= Origin::Game;
     let by_an_old_name = |x: usize, y: usize| {
@@ -251,7 +256,9 @@ pub fn compare(saved: &Side<'_>, new: &Side<'_>, most: usize) -> Compared {
         let by_the_ids = || pair_as_the_game_has_them(a, b.len(), most, worth, guess);
         better.or_else(|| by_the_ids().filter(|_| new.is_sure))
     };
-    if !fits(&found) {
+    // The same limit as in_common: implausibly long lists do not justify
+    // trying every possible number of guesses to make the rows fit.
+    if !fits(&found) && a.len().max(b.len()) <= MOST_TO_COMPARE {
         // More than there can be. An item with two names explains it, and every id of the game is right then.
         let as_the_ids_allow = |x: usize, y: usize| {
             let ids = [&a[x], &b[y]].map(|row| (row.origin, row.id));

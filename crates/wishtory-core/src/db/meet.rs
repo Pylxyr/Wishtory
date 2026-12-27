@@ -451,6 +451,9 @@ impl Meeting<'_> {
         from: From,
         taken: &mut HashSet<String>,
     ) -> Met {
+        // A backup can carry proof to a new history. The word "proven" alone
+        // cannot settle a doubt already saved on this PC.
+        let restoring = saved.is_empty();
         let mut doubts = Doubts::of(&mut saved, &mut new);
         let (order, saved_is_sure) = stored::order_of(&saved);
         if !order.is_sorted() {
@@ -547,8 +550,14 @@ impl Meeting<'_> {
             && saved.len() == TEN
             && saved.iter().all(|placed| placed.origin <= Origin::Game)
             && has_them_more_than_once(&new.list, &saved);
-        let mut room =
-            MOST_IN_A_SECOND.saturating_sub(stays.iter().filter(|stays| **stays).count());
+        // The limit is for files only. A refresh advances its mark past every
+        // record here, so even a second filled by a file must take them all.
+        let mut room = match from {
+            From::File => {
+                MOST_IN_A_SECOND.saturating_sub(stays.iter().filter(|stays| **stays).count())
+            }
+            From::Game { .. } => new.list.len(),
+        };
         let mut takes_part = Vec::with_capacity(new.list.len());
         for (y, known) in saved_of.iter().enumerate() {
             if again.contains(&y) {
@@ -748,7 +757,7 @@ impl Meeting<'_> {
             _ => false,
         };
         let has_as_many = |list: &[Placed]| list.len() == pulls && are_proven(list);
-        met.are_proven = is_whole || has_as_many(&saved) || has_as_many(&new.list);
+        met.are_proven = is_whole || has_as_many(&saved) || (restoring && has_as_many(&new.list));
         let is_settled = is_complete || is_ruled_out || met.are_proven;
         let room = if is_settled {
             0
@@ -757,6 +766,11 @@ impl Meeting<'_> {
         };
         let listed = doubts.new.len();
         met.repeats += doubts.keep(room);
+        if from == From::File {
+            let room = MOST_IN_A_SECOND.saturating_sub(pulls + doubts.saved.len());
+            met.too_many += doubts.new.len().saturating_sub(room);
+            doubts.new.truncate(room);
+        }
         met.doubts = doubts.new.len();
         met.refused += if is_ruled_out { listed } else { 0 };
         let saved = doubts.saved.into_iter().map(|placed| (placed, false));
@@ -839,7 +853,8 @@ impl Meeting<'_> {
         } else if saved.row.source.is_official() {
             (after.row.item.rank, after.row.item.rank_from) = (here.rank, here.rank_from);
         }
-        if is_rerun_gacha_type(game.as_str(), &new.row.wish_type)
+        if !saved.row.source.is_official()
+            && is_rerun_gacha_type(game.as_str(), &new.row.wish_type)
             && shared_wish_type(game.as_str(), &saved.row.wish_type)
                 == shared_wish_type(game.as_str(), &new.row.wish_type)
         {
@@ -861,9 +876,10 @@ impl Meeting<'_> {
         if row.gacha_id.is_empty() {
             row.gacha_id.clone_from(&saved.gacha_id);
         }
-        // The ordinary channel's number never replaces a rerun channel's: other tools, and the server's own records,
-        // call both by the ordinary one.
-        if shared_wish_type(game, &saved.wish_type) == shared_wish_type(game, &record.wish_type)
+        // Two server lists may use the ordinary number for a rerun. Only a
+        // rerun the server itself named can overrule its ordinary number.
+        if saved.source.is_official()
+            && shared_wish_type(game, &saved.wish_type) == shared_wish_type(game, &record.wish_type)
             && is_rerun_gacha_type(game, &saved.wish_type)
             && !is_rerun_gacha_type(game, &record.wish_type)
         {
@@ -885,7 +901,6 @@ impl Meeting<'_> {
             (row.item.rank, row.item.rank_from) = (saved.item.rank, saved.item.rank_from);
         }
         row.source = saved.source.max(record.source);
-        row.count = saved.count;
         Placed {
             row,
             origin: Origin::Record,

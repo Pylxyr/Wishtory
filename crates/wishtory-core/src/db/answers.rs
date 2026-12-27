@@ -28,6 +28,10 @@ impl Between {
     pub fn begin(self) -> i64 {
         self.from.unwrap_or(BEGINNING)
     }
+
+    pub fn overlaps(self, from: i64, to: i64) -> bool {
+        self.begin() <= to && from <= self.to
+    }
 }
 
 /// What is missing in a time.

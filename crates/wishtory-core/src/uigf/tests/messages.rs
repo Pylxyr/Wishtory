@@ -224,6 +224,27 @@ fn pulls_that_may_be_of_a_rerun_channel_are_said() {
 }
 
 #[test]
+fn a_file_that_claims_a_rerun_cannot_overrule_the_game() {
+    let file = of_zenless("Wishtory", ["2026-08-25 12:00:00", "2026-08-25 13:00:00"]);
+    let mut file: Value = serde_json::from_str(&file).unwrap();
+    file["nap"][0]["wishtory_coverage"] = json!({});
+    file["nap"][0]["list"][0]["wishtory_gacha_type"] = "102".into();
+    let file = file.to_string();
+    for first in [true, false] {
+        let db = temp_db("claimed-channel");
+        if first {
+            import(&db, &file).unwrap();
+        }
+        from_the_game(&db, "2");
+        if !first {
+            import(&db, &file).unwrap();
+        }
+        assert_eq!(wish_types(&db, "nap", "1300000009"), ["2", "1"]);
+        assert_eq!(shown(&db), (Some(Outcome::Loss), Some(true)));
+    }
+}
+
+#[test]
 fn a_channel_the_game_has_named_stays_named_on_another_pc() {
     let named = (Some(Outcome::Loss), Some(true));
     let db = temp_db("channel-named");

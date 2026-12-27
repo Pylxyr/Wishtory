@@ -107,16 +107,14 @@ impl<'a> Reader<'a> {
         let mut doubts: BTreeMap<Second<'_>, Vec<usize>> = BTreeMap::new();
         for (at, pull) in from.account.pulls.iter().enumerate() {
             let pool = shared_wish_type(game.as_str(), &pull.gacha_type);
-            let second = seconds.entry((&pull.time, pool)).or_default();
-            if second.len() == MOST_IN_A_SECOND {
+            let key = (pull.time.as_str(), pool);
+            let second = seconds.entry(key).or_default();
+            if second.len() + doubts.get(&key).map_or(0, Vec::len) >= MOST_IN_A_SECOND {
                 done.too_many += 1;
                 continue;
             }
             if from.maybe_twice.contains(&at) {
-                doubts
-                    .entry((&pull.time, pool))
-                    .or_default()
-                    .push(rows.len());
+                doubts.entry(key).or_default().push(rows.len());
             } else {
                 second.push(rows.len());
             }

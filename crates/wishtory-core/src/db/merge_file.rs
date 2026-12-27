@@ -54,6 +54,17 @@ pub fn save_file(
     let records = rows.iter().filter(|row| row.source.is_official());
     let form = Form::of(owner).as_seen_in(records.map(|row| (row.id.as_str(), row.time.as_str())));
     let read = file_rows::read(owner, &form, names, &from);
+    // Protect answers as they stood before the import. A new pull can make
+    // one obsolete, but the same file cannot then answer in the person's place.
+    if !from.answers.is_empty() {
+        let answered = answers::load(tx, account)?;
+        from.answers.retain(|answer| {
+            let gap = answer.between;
+            !answered
+                .iter()
+                .any(|old| old.between.overlaps(gap.begin(), gap.to))
+        });
+    }
     let stretches = coverage::of_a_file(&from);
     // Everything about them is in `read` by now. Both together are what takes the most memory.
     from.account.pulls = Vec::new();
@@ -93,8 +104,12 @@ pub fn save_file(
     let mut changed = merge.save(seconds)?;
     let done = merge.done;
     changed |= answers::drop_the_wrong(tx, account, &done.added)?;
-    changed |= coverage::add_all(tx, account, &stretches)?;
-    changed |= answers::add_file(tx, account, &from.answers)?;
+    changed |= coverage::add_file(tx, account, &stretches)?;
+    // Carry answers with the pulls they came with. Re-reading the very
+    // same file must not reinstate an answer that fell or was taken back.
+    if !done.added.is_empty() {
+        changed |= answers::add_file(tx, account, &from.answers)?;
+    }
     if changed {
         stored::raise_revision(tx, account)?;
     }

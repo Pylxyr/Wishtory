@@ -145,6 +145,85 @@ fn who_says_that_pulls_are_missing_is_not_asked_again() {
 }
 
 #[test]
+fn a_file_cannot_override_an_answer_by_claiming_a_larger_interval() {
+    use serde_json::json;
+    let folder = Folder::new("answer-overlap");
+    let db = folder.open();
+    two_sources(&db, 35, 20);
+    let gap = between(&db);
+    let seen = db.stamp(Game::Hk4e, UID).unwrap().unwrap();
+    db.answer(seen, gap, Missing::Something).unwrap();
+    let before = db.answers(Game::Hk4e, UID).unwrap();
+    let counters = state(&db, Pool::Character);
+    let (from, to) = (clock::format(gap.begin() - 1), clock::format(gap.to + 1));
+    let file = json!({
+        "info":{"version":"v4.2","export_app":"Wishtory"},
+        "hk4e":[{"uid":UID,"timezone":8,
+            "list":[{"time":"2024-01-08 12:00:00","gacha_type":"302","name":"Slingshot","rank_type":3}],
+            "wishtory_coverage":{"301":[[from,to]]},
+            "wishtory_answers":[[clock::format(gap.begin()-1),clock::format(gap.to),"nothing",1]]
+        }]
+    });
+    let copy = uigf::import(&db, &BannerSet::bundled(), file.to_string())
+        .unwrap()
+        .safety_copy_id
+        .unwrap();
+    assert_eq!(db.answers(Game::Hk4e, UID).unwrap(), before);
+    assert_eq!(state(&db, Pool::Character), counters);
+    assert_eq!(said(&db, Pool::Character, Some(Missing::Something)), [gap]);
+    db.undo_import(&copy).unwrap();
+    assert_eq!(db.answers(Game::Hk4e, UID).unwrap(), before);
+    assert_eq!(state(&db, Pool::Character), counters);
+}
+
+#[test]
+fn repeating_the_pulls_around_a_gap_does_not_cancel_an_answer() {
+    let folder = Folder::new("answer-inferred");
+    let db = folder.open();
+    for date in ["2024-01-09", "2024-02-10"] {
+        save_file(&db, pulls("301", day(date), 1, &[]));
+    }
+    let gap = between(&db);
+    let seen = db.stamp(Game::Hk4e, UID).unwrap().unwrap();
+    db.answer(seen, gap, Missing::Something).unwrap();
+    let file = uigf::export_backup(&db, &crate::catalog::Catalog::bundled()).unwrap();
+    let mut file: serde_json::Value = serde_json::from_str(&file).unwrap();
+    file["hk4e"][0]["wishtory_coverage"] = serde_json::json!({});
+    let read = uigf::import(&db, &BannerSet::bundled(), file.to_string()).unwrap();
+    assert_eq!(read.added, 0);
+    assert_eq!(said(&db, Pool::Character, Some(Missing::Something)), [gap]);
+}
+
+#[test]
+fn a_file_that_disproves_an_answer_cannot_supply_its_replacement() {
+    let folder = Folder::new("answer-replaced");
+    let db = folder.open();
+    two_sources(&db, 35, 20);
+    let gap = between(&db);
+    say(&db, gap);
+    let file = serde_json::json!({
+        "info":{"version":"v4.2","export_app":"Wishtory"},
+        "hk4e":[{"uid":UID,"timezone":8,
+            "list":[{"time":"2025-01-02 12:00:00","gacha_type":"302","name":"Slingshot","rank_type":3}],
+            "wishtory_coverage":{},
+            "wishtory_answers":[[clock::format(gap.begin()),clock::format(gap.to),"something",1]]
+        }]
+    });
+    let copy = uigf::import(&db, &BannerSet::bundled(), file.to_string())
+        .unwrap()
+        .safety_copy_id
+        .unwrap();
+    assert_eq!(db.answers(Game::Hk4e, UID).unwrap(), []);
+    assert_eq!(between(&db), gap);
+    let again = uigf::import(&db, &BannerSet::bundled(), file.to_string()).unwrap();
+    assert_eq!(again.safety_copy_id, None);
+    assert_eq!(between(&db), gap);
+    db.undo_import(&copy).unwrap();
+    assert_eq!(answered(&db, Pool::Character), [gap]);
+    assert_eq!(state(&db, Pool::Character), (55, false, Some(true)));
+}
+
+#[test]
 fn an_answer_falls_when_a_pull_from_that_time_turns_up() {
     for name in ["file", "game"] {
         let folder = Folder::new(&format!("answer-falls-{name}"));

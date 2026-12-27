@@ -91,6 +91,7 @@ impl Stored {
             && self.seq == other.seq
             && self.wish_type == other.wish_type
             && self.gacha_id == other.gacha_id
+            && self.count == other.count
             && self.source == other.source
             && self.maybe_twice == other.maybe_twice
             && self.is_proven == other.is_proven

@@ -10,7 +10,7 @@
 //!
 //! Times are seconds on the account's server clock, like the times of its pulls.
 
-use super::{FileAccount, merge::Download, stored::Source};
+use super::{FileAccount, answers, merge::Download, stored::Source};
 use crate::{
     clock,
     error::AppError,
@@ -281,16 +281,38 @@ pub fn of_a_file(from: &FileAccount) -> Vec<Stretch> {
     between_pulls(from.account.game, &pulls)
 }
 
-pub fn add_all(
+/// A file cannot close a gap the person has answered for, even by listing
+/// the pulls on either side again. Keep the rest of each stretch. Answers
+/// disproved by a new pull have already been taken back.
+pub fn add_file(
     tx: &Transaction<'_>,
     account: i64,
     stretches: &[Stretch],
 ) -> Result<bool, AppError> {
-    let mut changed = false;
+    // A refresh can move the end past the newest pull without changing any
+    // counter. For a file even that write needs a revision and an undo.
+    let mut answered = answers::load(tx, account)?;
+    answered.sort_unstable_by_key(|a| a.between.begin());
+    let before = tx.total_changes();
     for stretch in stretches {
-        changed |= add(tx, account, stretch)?;
+        let mut part = stretch.clone();
+        for answer in &answered {
+            let gap = answer.between;
+            if gap.begin() > stretch.to {
+                break;
+            }
+            if part.from < gap.begin() {
+                part.to = gap.begin() - 1;
+                add(tx, account, &part)?;
+            }
+            part.from = part.from.max(gap.to.saturating_add(1));
+        }
+        if part.from <= stretch.to {
+            part.to = stretch.to;
+            add(tx, account, &part)?;
+        }
     }
-    Ok(changed)
+    Ok(tx.total_changes() != before)
 }
 
 /// For accounts moved to another clock together with their pulls. When only some of these were on it, nobody knows
