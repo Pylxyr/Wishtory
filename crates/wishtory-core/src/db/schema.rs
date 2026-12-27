@@ -22,7 +22,7 @@ use rusqlite::{
     types::{Value, ValueRef},
 };
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{BTreeSet, HashMap, HashSet, hash_map::Entry},
     sync::LazyLock,
 };
 
@@ -30,6 +30,9 @@ use std::{
 static BANNERS: LazyLock<BannerSet> = LazyLock::new(BannerSet::bundled);
 
 /// `PRAGMA user_version` of the tables below.
+///
+/// [`made_by`] knows a file by the words of its tables. Whoever changes a word of [`TABLES`] after a release raises this
+/// number and lets `made_by` know the tables of the one before, or its safety copies are refused.
 pub const VERSION: u32 = 6;
 
 // A pull is found by its place in time (the primary key, which is also how the table is laid out, so reading an
@@ -94,6 +97,78 @@ const TABLES: &str = "
 
 pub fn version(conn: &Connection) -> rusqlite::Result<u32> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+/// The tables of versions 0 to 5. The first of them had only two.
+const OLD_TABLES: [&str; 4] = ["accounts", "pulls", "pull_banners", "derived_state"];
+
+/// Who made the tables of a file, and everything else in it that is not a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MadeBy {
+    /// A version up to this one.
+    Wishtory,
+    /// A version after this one, which does not know what belongs to it.
+    Newer,
+    /// Somebody else, at least one part of it. Or it is no history at all.
+    Other,
+}
+
+/// One part of a file that is not a row: its type, its name, the table it belongs to and the SQL that makes it.
+type Part = (String, String, String, String);
+
+/// Every part but the counts that `ANALYZE` leaves, which any program may add and `SQLite` only plans with.
+fn parts(conn: &Connection) -> rusqlite::Result<BTreeSet<Part>> {
+    let mut query =
+        conn.prepare("SELECT type, name, tbl_name, IFNULL(sql, '') FROM sqlite_schema")?;
+    let parts = query.query_map([], |row| {
+        let sql: String = row.get(3)?;
+        // Only how it is written may differ.
+        let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, sql))
+    })?;
+    parts
+        .filter(|part| {
+            let is_count = |(_, _, _, sql): &Part| sql.starts_with("CREATE TABLE sqlite_stat");
+            !part.as_ref().is_ok_and(is_count)
+        })
+        .collect()
+}
+
+/// Whether versions 0 to 5 made this part. `SQLite` goes by the SQL of a part and not by its type, so both must fit. The
+/// tables are only read and then stay behind, and with them their indexes, so an index too many does not matter.
+fn is_old((kind, name, table, sql): &Part) -> bool {
+    let is_known = |name: &String| OLD_TABLES.contains(&name.as_str());
+    match kind.as_str() {
+        "table" => is_known(name) && sql.starts_with("CREATE TABLE "),
+        // The one of a primary key has no SQL.
+        "index" => {
+            is_known(table)
+                && (sql.is_empty()
+                    || sql.starts_with("CREATE INDEX ")
+                    || sql.starts_with("CREATE UNIQUE INDEX "))
+        }
+        _ => false,
+    }
+}
+
+/// Tells who made a file. This reads the list of its parts and none of them, so it comes before any other read of a
+/// file from outside. One of this version takes the place of the history as it is and must have the very same parts.
+pub fn made_by(conn: &Connection) -> rusqlite::Result<MadeBy> {
+    let parts = parts(conn)?;
+    let is_ours = match version(conn)? {
+        VERSION => {
+            let present = Connection::open_in_memory()?;
+            present.execute_batch(TABLES)?;
+            parts == self::parts(&present)?
+        }
+        newer if newer > VERSION => return Ok(MadeBy::Newer),
+        _ => parts.iter().all(is_old) && parts.iter().any(|(_, name, ..)| name == "pulls"),
+    };
+    Ok(if is_ours {
+        MadeBy::Wishtory
+    } else {
+        MadeBy::Other
+    })
 }
 
 /// Whether the file holds a history from before version 6.

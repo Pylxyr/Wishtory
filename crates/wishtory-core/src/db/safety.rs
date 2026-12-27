@@ -11,7 +11,10 @@
 //! * the newest one made before another was brought back, so that looking through the copies pushes none of them out,
 //! * and every other one until a newer copy has each of its pulls. However many that leaves: nothing else has those pulls.
 
-use super::{items, schema};
+use super::{
+    connect, items,
+    schema::{self, MadeBy},
+};
 use crate::{clock, error::AppError, identity::Names, logging::Level};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension,
@@ -215,9 +218,12 @@ fn parse_id(id: &str) -> Option<Name> {
     })
 }
 
-/// `None` for a file that is no history or cannot be read.
+/// `None` for a file that cannot be read, that is no history, or that has a part Wishtory never made.
 fn pulls_in(copy: &Path) -> Option<u32> {
-    let conn = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    let conn = connect::open_to_read(copy).ok()?;
+    if schema::made_by(&conn).ok()? == MadeBy::Other {
+        return None;
+    }
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).ok();
     // The history of an older version does not say which pulls may be there twice.
     count("SELECT COUNT(*) FROM pulls WHERE NOT maybe_twice")
@@ -327,13 +333,37 @@ pub fn is_sound(conn: &Connection) -> Option<bool> {
     }
 }
 
+/// Refuses a copy that cannot take the place of the history. To be called before anything else reads it.
+pub fn check(copy: &Connection) -> Result<(), AppError> {
+    let damaged = || {
+        AppError::Message(
+            "This safety copy is damaged and cannot be brought back. Nothing was changed. Choose another one."
+                .into(),
+        )
+    };
+    match schema::made_by(copy) {
+        Ok(MadeBy::Wishtory) => {}
+        Ok(MadeBy::Newer) => return schema::check_not_newer(copy),
+        Ok(MadeBy::Other) => {
+            return Err(AppError::Message(
+                "Another program has changed this safety copy, or it is not one of Wishtory's: it holds something Wishtory never writes, or lacks something it always does. Nothing was changed. Choose another one."
+                    .into(),
+            ));
+        }
+        Err(e) if is_damage(&e) => return Err(damaged()),
+        Err(e) => return Err(e.into()),
+    }
+    if is_sound(copy) == Some(true) {
+        Ok(())
+    } else {
+        Err(damaged())
+    }
+}
+
 /// The newest copy that can be brought back and holds pulls. The one from before the very first import has none.
 pub fn newest_sound(folder: &Path) -> Option<SafetyCopy> {
     let can_be_brought_back = |copy: &SafetyCopy| {
-        Connection::open_with_flags(file(folder, &copy.id), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .is_ok_and(|conn| {
-                is_sound(&conn) == Some(true) && schema::check_not_newer(&conn).is_ok()
-            })
+        connect::open_to_read(&file(folder, &copy.id)).is_ok_and(|conn| check(&conn).is_ok())
     };
     list(folder)
         .into_iter()
@@ -364,7 +394,8 @@ fn already_copied(conn: &Connection, folder: &Path) -> Option<String> {
     };
     list(folder)
         .into_iter()
-        .filter(|copy| copy.reason == SafetyReason::Upgrade)
+        // One without a number of pulls has something in it that must not be read.
+        .filter(|copy| copy.reason == SafetyReason::Upgrade && copy.pulls.is_some())
         // One that cannot be compared is not the same.
         .find(|copy| is_same(copy).unwrap_or(false))
         .map(|copy| copy.id)
@@ -391,8 +422,7 @@ fn holds_all_of(folder: &Path, newer: &SafetyCopy, older: &SafetyCopy) -> bool {
         return needs == 0;
     }
     let compare = || -> rusqlite::Result<bool> {
-        let conn =
-            Connection::open_with_flags(file(folder, &newer.id), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let conn = connect::open_to_read(&file(folder, &newer.id))?;
         conn.execute(
             "ATTACH DATABASE ?1 AS older",
             [file(folder, &older.id).to_string_lossy()],
@@ -495,7 +525,7 @@ pub fn create(
 /// The same for a change that is being made in a transaction: another connection still sees what was there before it.
 /// Only what really changes something needs a copy, and that is not known earlier.
 pub fn create_before_commit(database: &Path, reason: SafetyReason) -> Result<String, AppError> {
-    let before = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let before = connect::open_to_read(database)?;
     before.execute_batch("PRAGMA busy_timeout = 5000;")?;
     create(&before, &folder(database), reason, None)
 }
@@ -538,14 +568,11 @@ fn bring_back(
 ) -> Result<(), AppError> {
     std::fs::copy(file(folder, id), working)?;
     // A copy made before an upgrade is brought to the present tables first; the kept file stays as it was.
-    let mut copy = Connection::open_with_flags(working, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    if is_sound(&copy) != Some(true) {
-        return Err(AppError::Message(
-            "This safety copy is damaged and cannot be brought back. Nothing was changed.".into(),
-        ));
-    }
-    schema::check_not_newer(&copy)?;
+    let mut copy = connect::open(working, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    check(&copy)?;
     schema::upgrade(&mut copy, names, None)?;
+    // Whatever the upgrade made of it: only the tables of this version may take the place of the history.
+    check(&copy)?;
     // The kept file is the copy of what this changes.
     items::identify(&mut copy, names, || Ok(()))?;
     keep_present(conn, folder, id)?;

@@ -5,6 +5,7 @@
 
 mod answers;
 mod clocks;
+mod connect;
 mod coverage;
 mod file_rows;
 mod items;
@@ -384,7 +385,7 @@ impl Db {
         way_back::finish(path)?;
         let names = Arc::new(Names::new(catalog));
         safety::clean_up(&safety::folder(path));
-        let mut conn = Connection::open(path)?;
+        let mut conn = connect::open(path, OpenFlags::default())?;
         conn.execute_batch("PRAGMA busy_timeout = 5000;")?;
         // The first reads find out whether the file is a database at all. Nothing is written before it is known that
         // it is sound and that this version understands it.
@@ -412,10 +413,8 @@ impl Db {
         })?;
         let mut readers = Vec::with_capacity(READERS);
         for _ in 0..READERS {
-            let reader = Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )?;
+            let read_only = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let reader = connect::open(path, read_only)?;
             reader.execute_batch("PRAGMA busy_timeout = 5000;")?;
             readers.push(Mutex::new(reader));
         }

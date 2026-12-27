@@ -289,7 +289,7 @@ fn merge_many_is_all_or_nothing() {
     );
     // A failure in a later block must leave earlier blocks of the batch unsaved.
     db.conn()
-        .execute_batch("CREATE TRIGGER fail_4 BEFORE INSERT ON pulls WHEN NEW.id = '4' BEGIN SELECT RAISE(ABORT, 'nope'); END;")
+        .execute_batch("CREATE TEMP TRIGGER fail_4 BEFORE INSERT ON main.pulls WHEN NEW.id = '4' BEGIN SELECT RAISE(ABORT, 'nope'); END;")
         .unwrap();
     assert!(
         db.merge_many(&[block(Game::Nap, "3", "3"), block(Game::Nap, "4", "4")])
@@ -1503,6 +1503,7 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
 }
 
 mod at_once;
+mod foreign;
 mod gap_answers;
 mod gaps;
 mod random;

@@ -10,11 +10,10 @@
 //!    the new file takes that name in one step. Whoever opens the history next does this first when it was not done.
 
 use super::{
+    connect,
     safety::{self, SafetyCopy, beside, copy_to_the_disk, remove_unfinished},
-    schema,
 };
 use crate::error::AppError;
-use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 /// What `SQLite` puts beside a file and reads into it later.
@@ -34,8 +33,7 @@ fn unfinished(history: &Path) -> PathBuf {
 pub fn is_damaged(history: &Path) -> bool {
     let is_there = history.metadata().is_ok_and(|file| file.len() > 0);
     is_there
-        && Connection::open_with_flags(history, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .is_ok_and(|conn| safety::is_sound(&conn) == Some(false))
+        && connect::open_to_read(history).is_ok_and(|conn| safety::is_sound(&conn) == Some(false))
 }
 
 /// The copy that can take the place of a damaged history. `None` for one that can be read, and where no copy helps.
@@ -75,13 +73,7 @@ pub fn write_new(history: &Path, id: &str) -> Result<(), AppError> {
     let working = unfinished(history);
     remove_unfinished(&working);
     copy_to_the_disk(&safety::file(&folder, id), &working)?;
-    let conn = Connection::open_with_flags(&working, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    if safety::is_sound(&conn) != Some(true) {
-        return Err(AppError::Message(
-            "This safety copy is damaged too, so nothing was changed.".into(),
-        ));
-    }
-    schema::check_not_newer(&conn)
+    safety::check(&connect::open_to_read(&working)?)
 }
 
 pub fn keep_the_old(history: &Path) -> Result<(), AppError> {
