@@ -8,7 +8,7 @@ mod paimon;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use export::{export, export_backup};
+pub use export::{export, export_backup, is_counted};
 pub use import::import;
 
 use crate::{

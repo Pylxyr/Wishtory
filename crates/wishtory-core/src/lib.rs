@@ -3,10 +3,10 @@
 // * Game files are accessed READ-ONLY, and only from Rust (discover.rs, authkey.rs).
 // * We never attach to / inject into / talk to the game process.
 // * We never write to game folders, never set proxies, never require admin rights.
-// * Network traffic is the official HoYoverse history API (fetch.rs), the signed catalog, banner
-//   list and pity rules (catalog.rs, rules.rs), a version check of this project's GitHub releases
-//   (update.rs) and, from the app (not this crate), item pictures from enka.network and Paimon.moe's
-//   GitHub repository. None of them is sent an account or wish data.
+// * All network traffic goes through one client (net/): the official HoYoverse history API (fetch.rs), the
+//   signed game catalog (catalog/), a version check of this project's GitHub releases (update.rs) and item
+//   pictures from enka.network and Paimon.moe's GitHub repository (art.rs), which are then kept on this PC.
+//   None of them is sent an account or wish data. The page in the window reaches no server itself.
 // * Cloud backup (cloud/) is OFF until the person signs in to Google. Then, and only then, wish
 //   history is uploaded, encrypted on this PC with the person's passphrase, to the hidden app-data
 //   folder of their own Google Drive. The Google sign-in and passphrase are kept in the operating
@@ -23,6 +23,7 @@ pub mod logging;
 pub mod about;
 pub mod analysis;
 pub mod app;
+pub mod art;
 pub mod authkey;
 pub mod banners;
 pub mod catalog;
@@ -43,8 +44,10 @@ pub mod nickname;
 pub mod odds;
 pub mod ops;
 pub mod paimon_items;
+pub mod place;
 pub mod pull_id;
 pub mod rules;
+pub mod schedule;
 pub mod settings;
 pub mod uigf;
 pub mod update;

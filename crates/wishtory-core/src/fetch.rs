@@ -1,6 +1,6 @@
 //! History download. The pasted or extracted link is only used to read parameters; requests always go to the official
-//! API base chosen below (never to a host from the input), so the authkey cannot be redirected elsewhere (redirects
-//! are disabled as well).
+//! API base chosen below (never to a host from the input), so the authkey cannot be redirected elsewhere (the client
+//! follows no redirect of these hosts either).
 
 use crate::{
     clock,
@@ -8,6 +8,7 @@ use crate::{
     error::AppError,
     logging::Level,
     models::{Game, PoolSpec, Pull, is_uid, shared_wish_type},
+    net::{Backoff, Cause, Failure, Http, Limits, NetError, Pause, http, retry},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +20,8 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 const PAGE_SIZE: usize = 20;
+/// A page is about 8 KB.
+const PAGE_LIMITS: Limits = Limits::new(1024 * 1024, Duration::from_secs(20));
 /// Hard stop per banner (100 000 pulls). Protects against a server that never ends the list.
 const MAX_PAGES: u32 = 5_000;
 /// Names are asked for in English whatever language the game runs in, so that every record says the same about an
@@ -345,24 +348,36 @@ impl Link {
     }
 }
 
+/// Whether `fetch_all` would take this link.
+pub fn is_history_link(game: Game, text: &str) -> bool {
+    Link::parse(game, text).is_ok()
+}
+
+/// The address the history behind a link is asked for at.
+pub fn server_of(game: Game, link: &str) -> Option<&'static str> {
+    Link::parse(game, link)
+        .ok()
+        .map(|link| api_base(game, link.cn))
+}
+
 /// Where the history is asked for.
 struct Server {
-    client: reqwest::Client,
+    /// It never follows a redirect of these hosts: the authkey must not go anywhere else.
+    http: Http,
     base: String,
     /// Between two requests, to be polite to the API.
     pause: Duration,
+    backoff: Backoff,
 }
 
 impl Server {
-    fn official(game: Game, cn: bool) -> Result<Self, AppError> {
-        Ok(Self {
-            client: crate::net::client_builder()
-                .timeout(Duration::from_secs(20))
-                .redirect(reqwest::redirect::Policy::none()) // the authkey must never follow a redirect
-                .build()?,
+    fn official(game: Game, cn: bool) -> Self {
+        Self {
+            http: http().clone(),
             base: api_base(game, cn).into(),
             pause: Duration::from_millis(400),
-        })
+            backoff: Backoff::HISTORY,
+        }
     }
 }
 
@@ -387,7 +402,7 @@ pub async fn fetch_all(
         return Err(AppError::Cancelled); // before any request
     }
     let link = Link::parse(game, history_url)?;
-    let server = Server::official(game, link.cn)?;
+    let server = Server::official(game, link.cn);
     read_until_cancelled(&server, game, &link, report, known, cancel).await
 }
 
@@ -407,19 +422,19 @@ async fn read_until_cancelled(
 
 /// The wishes that could not be read to their end, by the reason.
 #[derive(Default)]
-struct Failures(Vec<Failure>);
+struct Failures(Vec<Unread>);
 
-struct Failure {
+struct Unread {
     error: AppError,
     missing: Vec<&'static PoolSpec>,
     in_part: Vec<&'static PoolSpec>,
 }
 
 impl Failures {
-    fn add(&mut self, error: AppError) -> &mut Failure {
-        let is_last = |last: &Failure| last.error.to_string() == error.to_string();
+    fn add(&mut self, error: AppError) -> &mut Unread {
+        let is_last = |last: &Unread| last.error.to_string() == error.to_string();
         if !self.0.last().is_some_and(is_last) {
-            self.0.push(Failure {
+            self.0.push(Unread {
                 error,
                 missing: Vec::new(),
                 in_part: Vec::new(),
@@ -430,7 +445,7 @@ impl Failures {
     }
 
     /// Why this wish is missing, or a part of it.
-    fn of(&mut self, channel: &str) -> Option<&mut Failure> {
+    fn of(&mut self, channel: &str) -> Option<&mut Unread> {
         let is_it = |wish: &&PoolSpec| wish.wish_types[0] == channel;
         self.0
             .iter_mut()
@@ -520,6 +535,13 @@ async fn read_all(
     let mut failures = Failures::default();
     // Whether the server answered when the wish before this one was read.
     let mut is_there = false;
+    // After a wish that failed the next one is given up on sooner: a server in trouble would otherwise be waited for as
+    // long for every single one.
+    let sooner = Backoff {
+        tries: Backoff::BACKGROUND.tries,
+        ..server.backoff
+    };
+    let mut backoff = server.backoff;
     let pools = game.pools();
     for (done, pool) in pools.iter().enumerate() {
         let channel = pool.wish_types[0];
@@ -534,10 +556,15 @@ async fn read_all(
             name: pool.name,
             index: done,
             before: readings.iter().map(|r| r.channel.pulls.len()).sum(),
+            backoff,
         };
         source.say(&step, "starting", 0);
         let mut read = fetch_channel(&source, channel, &step, &mut answers).await;
         let pulls = read.pulls.len();
+        backoff = match read.end {
+            End::Error(_) => sooner,
+            _ => server.backoff,
+        };
         // The other wishes are still read: one the server cannot answer for would keep them out every time.
         let no_use = if let Some(error) = read.end.take_error() {
             wlog!(
@@ -747,12 +774,13 @@ fn unreadable_note(count: usize) -> Option<String> {
     }
 }
 
-/// The wish being read, for status lines.
+/// The wish being read.
 struct Step {
     name: &'static str,
     index: usize,
     /// Pulls read in the wishes before it.
     before: usize,
+    backoff: Backoff,
 }
 
 impl Source<'_> {
@@ -840,7 +868,7 @@ async fn fetch_channel(
     for page in 1..=MAX_PAGES {
         let so_far = read.pulls.len();
         let say = |message: &str| source.say(step, message, so_far);
-        let asked = request_page(source, channel, (page, &end_id), &say);
+        let asked = request_page(source, channel, (page, &end_id), step.backoff, &say);
         let Page {
             list,
             timezone,
@@ -1010,94 +1038,74 @@ struct Page {
     sent: Option<i64>,
 }
 
+/// One page. A connection that broke off or a busy server is asked again: giving up loses what was read of this wish.
 async fn request_page(
     source: &Source<'_>,
     channel: &str,
     cursor: (u32, &str),
+    backoff: Backoff,
     say: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<Page, AppError> {
     let (page, end_id) = cursor;
-    let mut net_attempts = 0u32;
-    let mut rate_attempts = 0u32;
-    loop {
-        let mut q = source.link.common.clone();
-        q.extend(gacha_params(
-            source.game,
-            channel,
-            source.link.base_type.as_deref(),
-        ));
-        q.push(("page", page.to_string()));
-        q.push(("size", PAGE_SIZE.to_string()));
-        q.push(("end_id", end_id.to_string()));
+    let mut query = source.link.common.clone();
+    query.extend(gacha_params(
+        source.game,
+        channel,
+        source.link.base_type.as_deref(),
+    ));
+    query.push(("page", page.to_string()));
+    query.push(("size", PAGE_SIZE.to_string()));
+    query.push(("end_id", end_id.to_string()));
 
-        let server = source.server;
-        let resp = match server.client.get(&server.base).query(&q).send().await {
-            Ok(r) if r.status().is_server_error() && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "the server had a problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Ok(r) if r.status().is_server_error() => {
-                return Err(AppError::Api(format!(
-                    "the history server answered with HTTP {}",
-                    r.status().as_u16()
-                )));
-            }
-            Ok(r) if r.status().as_u16() == 429 && rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-                continue;
-            }
-            Ok(r) if r.status().as_u16() == 429 => return Err(AppError::RateLimited),
-            Ok(r) => r,
-            Err(e) if (e.is_timeout() || e.is_connect()) && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "connection problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Err(e) => return Err(e.into()),
+    let server = source.server;
+    let waiting = |pause: &Pause| {
+        let because = match pause.because.cause {
+            Cause::Status(429) => "the server asked Wishtory to slow down",
+            Cause::Status(_) => "the server had a problem",
+            _ => "connection problem",
         };
-        let sent = resp.headers().get(reqwest::header::DATE);
-        let sent = sent.and_then(|date| clock::from_http(date.to_str().ok()?));
-        let body: Resp = resp.json().await.map_err(|_| {
-            AppError::Network("the server sent a response Wishtory could not read".into())
-        })?;
-        match body.retcode {
-            0 => {
-                let d = body
-                    .data
-                    .ok_or_else(|| AppError::Api("the answer had no history in it".into()))?;
-                return Ok(Page {
-                    list: d.list,
-                    timezone: d.region_time_zone,
-                    sent,
-                });
-            }
-            c if looks_like_auth_error(c, &body.message) => return Err(AppError::AuthExpired),
-            -110 if rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-            }
-            -110 => return Err(AppError::RateLimited),
-            c => {
-                let detail = source.link.quote(&body.message);
-                let detail = detail.as_deref().unwrap_or("no details given");
-                return Err(AppError::Api(format!(
-                    "{detail} (code {c}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
-                )));
-            }
+        say(&format!(
+            "{because}, trying again in {} s ({} of {})…",
+            pause.wait.as_secs().max(1),
+            pause.next_try,
+            pause.tries
+        ));
+    };
+    // Stopped from outside: the whole download is dropped.
+    retry(backoff, &CancellationToken::new(), waiting, || async {
+        let request = server.http.get(&server.base)?.query(&query);
+        let reply = server.http.exchange(request, PAGE_LIMITS).await?;
+        if !reply.is_success() {
+            return Err(reply.refused().into());
+        }
+        let sent = reply.sent;
+        read_page(reply.json()?, sent, source.link)
+    })
+    .await
+}
+
+fn read_page(body: Resp, sent: Option<i64>, link: &Link) -> Result<Page, Failure<AppError>> {
+    match body.retcode {
+        0 => match body.data {
+            Some(data) => Ok(Page {
+                list: data.list,
+                timezone: data.region_time_zone,
+                sent,
+            }),
+            None => Err(Failure::Final(AppError::Api(
+                "the answer had no history in it".into(),
+            ))),
+        },
+        code if looks_like_auth_error(code, &body.message) => {
+            Err(Failure::Final(AppError::AuthExpired))
+        }
+        -110 => Err(NetError::slow_down(None).into()),
+        code => {
+            let detail = link.quote(&body.message);
+            let detail = detail.as_deref().unwrap_or("no details given");
+            Err(Failure::Final(AppError::Api(format!(
+                "{detail} (code {code}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
+            ))))
         }
     }
 }

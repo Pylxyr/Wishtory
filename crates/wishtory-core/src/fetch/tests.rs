@@ -1,5 +1,8 @@
 use super::*;
-use crate::db::Download;
+use crate::{
+    db::Download,
+    net::testserver::{Answer, TestServer},
+};
 use std::sync::{Arc, Mutex};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -282,6 +285,20 @@ fn a_link_has_to_be_of_hoyoverse_of_this_game_and_with_a_key() {
 
 // ---- Whole downloads, from a history server on this PC ----
 
+impl Server {
+    fn for_tests(base: String) -> Self {
+        Self {
+            http: Http::for_tests(),
+            base,
+            pause: Duration::ZERO,
+            backoff: Backoff {
+                first: Duration::from_millis(1),
+                ..Backoff::HISTORY
+            },
+        }
+    }
+}
+
 /// One pull of the pretend server: wish type, id, name.
 type Record = (&'static str, u64, &'static str);
 
@@ -407,16 +424,7 @@ async fn serve(pretend: Pretend) -> (Server, Arc<Mutex<Pretend>>) {
             let _ = stream.write_all((head + &body).as_bytes()).await;
         }
     });
-    let server = Server {
-        client: crate::net::client_builder()
-            .https_only(false)
-            .no_proxy()
-            .build()
-            .unwrap(),
-        base,
-        pause: Duration::ZERO,
-    };
-    (server, shared)
+    (Server::for_tests(base), shared)
 }
 
 const LINK: &str =
@@ -962,4 +970,88 @@ async fn progress_names_the_wish_and_counts_across_all_of_them() {
     let last = lines.last().unwrap();
     assert_eq!((last.pool_index, last.pulls), (4, 6));
     assert!(lines.is_sorted_by_key(|p| (p.pool_index, p.pulls)));
+}
+
+// ---- A bad connection ----
+
+/// A history server that gets into trouble: `trouble` is asked first, with the number of requests before this one.
+async fn troubled(
+    records: Vec<Record>,
+    trouble: impl Fn(usize) -> Option<Answer> + Send + Sync + 'static,
+) -> (Server, TestServer) {
+    let pretend = Mutex::new(Pretend {
+        records,
+        ..Pretend::default()
+    });
+    let running = TestServer::start(move |seen, before| {
+        trouble(before).unwrap_or_else(|| {
+            let (_, query) = seen.target.split_once('?').unwrap();
+            Answer::ok(answer(&mut pretend.lock().unwrap(), query))
+        })
+    })
+    .await;
+    (Server::for_tests(format!("{}/", running.url)), running)
+}
+
+#[tokio::test]
+async fn a_page_whose_connection_broke_off_is_asked_for_again() {
+    // Of the 45 pulls of one wish, the second page is cut short twice and then answered with an error of the server.
+    let (server, _running) = troubled(weapons(1..=45), |before| match before {
+        3 | 4 => Some(Answer::ok("{\"retcode\": 0, \"data\"").cut_after(5)),
+        5 => Some(Answer::new(502, "bad gateway")),
+        _ => None,
+    })
+    .await;
+    let done = read(&server, SyncMarks::new()).await.unwrap();
+    assert_eq!((done.pulls.len(), done.warning), (45, None));
+}
+
+#[tokio::test]
+async fn a_server_in_trouble_is_not_waited_for_as_long_for_every_wish() {
+    let (server, running) = troubled(vec![], |_| Some(Answer::new(502, "bad gateway"))).await;
+    let error = read(&server, SyncMarks::new()).await.err().unwrap();
+    assert!(error.to_string().contains("HTTP 502"), "{error}");
+    // Every wish is asked for: it may be the trouble of one alone.
+    assert_eq!(running.count(), 6 + 4 * 3);
+}
+
+#[tokio::test]
+async fn being_asked_to_slow_down_does_not_throw_away_what_was_read() {
+    let slow_down = r#"{"retcode": -110, "message": "visit too frequently", "data": null}"#;
+    let (server, running) = troubled(weapons(1..=45), move |before| match before {
+        // Both ways the servers say it, more often than twice.
+        3 | 4 | 6 => Some(Answer::ok(slow_down)),
+        5 => Some(Answer::new(429, "")),
+        _ => None,
+    })
+    .await;
+    let lines = Mutex::new(Vec::new());
+    let link = Link::parse(Game::Hk4e, LINK).unwrap();
+    let report = |message: String, _| lines.lock().unwrap().push(message);
+    let done = read_all(&server, Game::Hk4e, &link, &report, &|_, _| {
+        Known::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!((done.pulls.len(), done.warning), (45, None));
+    assert_eq!(
+        running.count(),
+        5 + 3 + 4,
+        "five wishes, three more pages (the last one is empty), four refusals"
+    );
+    let said = lines.into_inner().unwrap().join("\n");
+    assert!(said.contains("asked Wishtory to slow down"), "{said}");
+}
+
+#[tokio::test]
+async fn a_connection_that_stays_broken_ends_the_download_without_showing_the_link() {
+    let (server, running) = troubled(weapons(1..=5), |_| Some(Answer::ok("x").cut_after(0))).await;
+    let error = read(&server, SyncMarks::new()).await.err().unwrap();
+    assert!(matches!(error, AppError::Network(_)), "{error}");
+    let text = error.to_string();
+    assert!(
+        !text.contains("secretkey123") && !text.contains("http"),
+        "{text}"
+    );
+    assert_eq!(running.count(), 6);
 }

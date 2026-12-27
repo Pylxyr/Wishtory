@@ -4,7 +4,7 @@ use crate::{
     db::{AccountPulls, Download, SyncMarks},
     models::Pull,
 };
-use std::sync::Mutex;
+use std::{path::PathBuf, sync::Mutex};
 
 struct Folder(PathBuf);
 
@@ -489,4 +489,50 @@ async fn the_person_explains_a_gap_of_a_counter() {
         let error = say(None, to, nothing).await.unwrap_err().to_string();
         assert!(error.contains("saved meanwhile"), "{error}");
     }
+}
+
+#[tokio::test]
+async fn pulls_that_were_not_there_before_make_a_cloud_backup_due() {
+    let folder = Folder::new("backup-due");
+    let app = App::open(&folder.0).unwrap();
+    app.settings
+        .update_cloud(|c| c.account = Some("me@example.com".into()))
+        .unwrap();
+    let file = folder.0.join("history.json");
+    let uigf = serde_json::json!({
+        "info": {"export_timestamp": 0, "export_app": "x", "export_app_version": "1", "version": "v4.0"},
+        "hk4e": [{"uid": UID, "timezone": 8, "lang": "en-us", "list": [{
+            "uigf_gacha_type": "301", "gacha_type": "301", "item_id": "10000016", "count": "1",
+            "time": "2026-11-10 12:00:00", "name": "Diluc", "item_type": "Character", "rank_type": "5",
+            "id": "1700000000000000001"
+        }]}]
+    });
+    std::fs::write(&file, uigf.to_string()).unwrap();
+    let path = file.to_str().unwrap();
+    let due = || app.settings.cloud().pending;
+    assert!(!due());
+    assert_eq!(app.import_file(path.into()).await.unwrap().added, 1);
+    assert!(due());
+    // The same file again adds nothing.
+    app.settings.update_cloud(|c| c.pending = false).unwrap();
+    assert_eq!(app.import_file(path.into()).await.unwrap().added, 0);
+    assert!(!due());
+    // A safety copy that is brought back.
+    app.clear_all_history().await.unwrap();
+    let copies = app.list_safety_copies().await.unwrap();
+    app.restore_safety_copy(copies[0].id.clone()).await.unwrap();
+    assert!(due());
+}
+
+#[test]
+fn a_data_folder_that_cannot_be_used_is_named_with_what_to_do() {
+    let folder = Folder::new("no-folder");
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let in_the_way = folder.0.join("a-file");
+    std::fs::write(&in_the_way, "").unwrap();
+    let error = App::open(&in_the_way).err().unwrap().to_string();
+    assert!(
+        error.contains(in_the_way.to_str().unwrap()) && error.contains("start Wishtory again"),
+        "{error}"
+    );
 }

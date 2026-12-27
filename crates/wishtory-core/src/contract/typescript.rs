@@ -2,8 +2,8 @@
 //! `npm run types:check`, and every run of the tests, compares the file with the types.
 
 use crate::{
-    about, analysis, app, catalog, contract, db, error, fetch, impact, insights, models, odds,
-    ops::releases, uigf, update,
+    about, analysis, app, catalog, cloud, contract, db, error, fetch, impact, insights, models,
+    odds, ops::releases, uigf, update,
 };
 use std::{fmt::Write, path::Path};
 use ts_rs::{Config, TS};
@@ -95,8 +95,8 @@ fn contract() -> String {
             impact::Shown, impact::Reason, impact::AffectedPull, impact::AccountImpact, releases::CatalogReview,
             releases::ApplyResult, contract::CatalogHistoryEntry;
         "Import, export, backup":
-            uigf::ExportFormat, uigf::ExportSummary, uigf::ImportSummary, contract::CloudState, contract::CloudStatus,
-            contract::CloudBackup, db::SafetyCopy, db::LastImport, db::UpgradeNotice;
+            uigf::ExportFormat, uigf::ExportSummary, uigf::ImportSummary, cloud::CloudState, cloud::CloudStatus,
+            cloud::CloudBackup, db::SafetyCopy, db::LastImport, db::UpgradeNotice;
         "App":
             about::Credit, about::CreditGroup, about::About, update::AppUpdate, contract::LogLevel,
             contract::LogEntry, error::ErrorCode, error::ApiError;

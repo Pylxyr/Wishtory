@@ -386,7 +386,7 @@ export type CatalogCheck = {
   message: string | null,
 };
 
-/** How much a change can matter for saved pulls; the fixed rules are in the design document and are applied by `scripts/changelog.mjs`. Ordered from most to least important. */
+/** How much a change can matter for saved pulls, by the fixed rules of `scripts/changelog.mjs`. Ordered from most to least important. */
 export type ChangeSeverity = "major" | "minor" | "info";
 
 export type ChangeScope = "items" | "banners" | "rules";
@@ -530,28 +530,32 @@ export type ImportSummary = {
   safety_copy_id: string | null,
 };
 
-/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. */
-export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch";
+/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. `passphrase_undecided`: at sign-in another passphrase was typed than the one saved on this PC, and no backup could tell which is right; nothing is uploaded until the person chooses. `cloud_set_passphrase` with an empty passphrase keeps the saved one, with `start_over` it takes the new one. */
+export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch" | "passphrase_undecided";
 
+/** `account` is the address of the Google account, or null when signed out. */
 export type CloudStatus = {
-  /** False in builds made without a Google client id. */
+  /** False in builds made without a Google client ID. */
   available: boolean,
   state: CloudState,
   account: string | null,
   auto_backup: boolean,
+  /** When everything was last known to be backed up, RFC 3339. */
   last_backup: string | null,
   /** Why the last automatic backup failed; null after a success. */
   last_error: string | null,
 };
 
+/** One backup in Drive, as the interface shows it. */
 export type CloudBackup = {
   id: string,
+  /** When Drive stored it, RFC 3339. */
   created: string,
   size: number,
-  /** Name of the PC that made it, "" for backups made before devices were recorded. */
+  /** The name of the PC that made it; empty for backups that do not say. */
   device: string,
   this_device: boolean,
-  /** Pulls inside; null when it was not recorded. */
+  /** Pulls inside; null when it does not say. */
   pulls: number | null,
 };
 

@@ -7,7 +7,7 @@
 //! soft near 74) and are the least certain entry.
 
 use crate::{
-    catalog::{Feed, FeedStore, is_clock},
+    catalog::{Feed, FeedStore, is_clock, read_document, read_entries, read_rows},
     models::Game,
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,6 @@ pub type RulesStore = FeedStore<RuleSet>;
 
 /// One banner's pity mechanics.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct BannerRule {
     /// [`Pool::as_str`](crate::models::Pool::as_str): "character", "weapon", ...
     pub key: String,
@@ -41,7 +40,6 @@ pub struct BannerRule {
 /// Language-independent ids (and Paimon.moe slugs) plus English names, for records that carry no
 /// `item_id`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct ItemSet {
     #[serde(default)]
     pub ids: Vec<String>,
@@ -51,7 +49,6 @@ pub struct ItemSet {
 
 /// The permanent pool's 5★ items.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct StandardPool {
     pub character: ItemSet,
     /// Weapons, Light Cones or W-Engines.
@@ -61,7 +58,6 @@ pub struct StandardPool {
 /// A permanent-pool item that was also a rate-up item on an event banner. A pull inside the
 /// window (server-local dates, both inclusive) is the featured result, never a lost 50/50.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct FeaturedWindow {
     pub id: String,
     pub name: String,
@@ -72,36 +68,35 @@ pub struct FeaturedWindow {
 /// Zenless Custom Search lets players keep limited agents, and their signature W-Engines, in the
 /// off-banner pool from `from` (server-local time) onwards.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct CustomSearch {
     pub from: String,
+    #[serde(deserialize_with = "read_rows")]
     pub engines: Vec<EngineAgent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct EngineAgent {
     pub engine: String,
     pub agent: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct GameRules {
+    #[serde(deserialize_with = "read_rows")]
     pub banners: Vec<BannerRule>,
     pub standard: StandardPool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_rows")]
     pub featured_windows: Vec<FeaturedWindow>,
     #[serde(default)]
     pub custom_search: Option<CustomSearch>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct RuleSet {
     pub schema_version: u32,
     pub rules_version: u64,
     pub generated_at: String,
+    #[serde(deserialize_with = "read_entries")]
     games: BTreeMap<String, GameRules>,
 }
 
@@ -138,49 +133,34 @@ impl RuleSet {
     }
 
     pub fn parse_and_validate(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.is_empty() || bytes.len() > MAX_RULES_BYTES {
-            return Err("rules size is empty or exceeds 1 MiB".into());
-        }
-        let set: Self =
-            serde_json::from_slice(bytes).map_err(|e| format!("invalid rules JSON: {e}"))?;
-        if set.schema_version != 1 {
-            return Err("unsupported rules schema".into());
-        }
-        if set.rules_version == 0 || set.generated_at.trim().is_empty() {
-            return Err("rules version and generation time are required".into());
-        }
-        if set.games.len() != Game::ALL.len()
-            || Game::ALL
-                .iter()
-                .any(|g| !set.games.contains_key(g.as_str()))
-        {
-            return Err("rules must cover exactly the supported games".into());
-        }
+        let mut set: Self = read_document::<Self, _>(bytes)?;
+        // Rules of a game this version does not know are for a later one.
+        set.games
+            .retain(|name, _| Game::ALL.iter().any(|g| g.as_str() == name));
         for game in Game::ALL {
-            set.games[game.as_str()].validate(game)?;
+            set.games
+                .get_mut(game.as_str())
+                .ok_or_else(|| format!("the rules of {} are missing", game.as_str()))?
+                .validate(game)?;
         }
         Ok(set)
     }
 }
 
 impl GameRules {
-    fn validate(&self, game: Game) -> Result<(), String> {
-        if self.banners.is_empty() || self.banners.len() > 16 {
-            return Err("rules have an invalid banner count".into());
-        }
+    /// Leaves out the rows this version cannot use, and refuses rules that would not be complete without them.
+    fn validate(&mut self, game: Game) -> Result<(), String> {
         let mut keys = HashSet::new();
-        for b in &self.banners {
-            let odds_ok = b.odds.is_none_or(|o| (1..=99).contains(&o));
-            let soft_ok = b.soft.is_none_or(|s| s >= 1 && s < b.hard);
-            if !sane(&b.key, 32)
-                || !sane(&b.label, 80)
-                || !(1..=200).contains(&b.hard)
-                || !odds_ok
-                || !soft_ok
-                || !keys.insert(b.key.as_str())
-            {
-                return Err("rules contain an invalid or duplicate banner".into());
-            }
+        self.banners.retain(|b| {
+            sane(&b.key, 32)
+                && sane(&b.label, 80)
+                && (1..=200).contains(&b.hard)
+                && b.odds.is_none_or(|o| (1..=99).contains(&o))
+                && b.soft.is_none_or(|s| s >= 1 && s < b.hard)
+                && keys.insert(b.key.clone())
+        });
+        if self.banners.len() > 16 {
+            return Err("the rules name too many banners".into());
         }
         // Every pool this app can place a pull in needs its rule, or its pity would silently vanish
         // from the Pity page. (Keys the app does not know are fine: a newer release may add pools.)
@@ -188,7 +168,7 @@ impl GameRules {
             .pools()
             .iter()
             .map(|spec| spec.pool.as_str())
-            .find(|key| !keys.contains(key));
+            .find(|key| !keys.contains(*key));
         if let Some(key) = missing {
             return Err(format!(
                 "rules for {} lack the \"{key}\" banner",
@@ -203,35 +183,30 @@ impl GameRules {
                 return Err("rules contain an invalid permanent-pool list".into());
             }
         }
+        self.featured_windows.retain(|w| {
+            sane(&w.id, 80)
+                && sane(&w.name, 160)
+                && is_day(&w.from)
+                && is_day(&w.to)
+                && w.from <= w.to
+        });
         if self.featured_windows.len() > MAX_WINDOWS {
-            return Err("rules contain too many featured windows".into());
+            return Err("the rules contain too many featured windows".into());
         }
-        for w in &self.featured_windows {
-            if !sane(&w.id, 80)
-                || !sane(&w.name, 160)
-                || !is_day(&w.from)
-                || !is_day(&w.to)
-                || w.from > w.to
-            {
-                return Err("rules contain an invalid featured window".into());
+        if let Some(search) = &mut self.custom_search {
+            search
+                .engines
+                .retain(|e| sane(&e.engine, 80) && sane(&e.agent, 80));
+            if !is_clock(&search.from) || search.engines.len() > MAX_ITEMS_PER_SET {
+                return Err("the rules contain an invalid Custom Search entry".into());
             }
-        }
-        if let Some(search) = &self.custom_search
-            && (!is_clock(&search.from)
-                || search.engines.len() > MAX_ITEMS_PER_SET
-                || search
-                    .engines
-                    .iter()
-                    .any(|e| !sane(&e.engine, 80) || !sane(&e.agent, 80)))
-        {
-            return Err("rules contain an invalid Custom Search entry".into());
         }
         Ok(())
     }
 }
 
 impl Feed for RuleSet {
-    const LABEL: &'static str = "rules";
+    const LABEL: &'static str = "rule list";
     const ASSET: &'static str = "rules";
     const MAX_BYTES: usize = MAX_RULES_BYTES;
     fn bundled() -> Self {
@@ -286,7 +261,6 @@ mod tests {
             ("\"hard\": 80", "\"hard\": 0"),
             ("\"soft\": 74", "\"soft\": 99"),
             ("\"odds\": 50", "\"odds\": 100"),
-            ("\"from\": \"2020-09-28\"", "\"from\": \"2020-13-28\""),
             (
                 "\"from\": \"2026-07-28 00:00:00\"",
                 "\"from\": \"yesterday\"",
@@ -300,13 +274,25 @@ mod tests {
                 "accepted {to}"
             );
         }
-        let unknown = good.replacen(
-            "\"schema_version\": 1,",
-            "\"schema_version\": 1, \"extra\": 1,",
-            1,
-        );
-        assert!(RuleSet::parse_and_validate(unknown.as_bytes()).is_err());
         assert!(RuleSet::parse_and_validate(&vec![b' '; MAX_RULES_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn what_a_later_version_adds_does_not_cost_the_rules() {
+        let mut later: serde_json::Value = serde_json::from_str(&bundled_text()).unwrap();
+        later["made_by"] = "a later format".into();
+        later["games"]["bh3"] = serde_json::json!({"anything": 1});
+        let genshin = &mut later["games"]["hk4e"];
+        genshin["banners"][0]["shared_with"] = serde_json::json!(["x"]);
+        let windows = genshin["featured_windows"].as_array_mut().unwrap();
+        let known = windows.len();
+        windows.push(
+            serde_json::json!({"id": "1", "name": "x", "from": "2020-13-28", "to": "2021-01-01"}),
+        );
+        windows.push(serde_json::json!({"pool": "a row of another shape"}));
+        let rules = RuleSet::parse_and_validate(later.to_string().as_bytes()).unwrap();
+        assert_eq!(rules.game(Game::Hk4e).featured_windows.len(), known);
+        assert_eq!(rules, RuleSet::bundled());
     }
 
     #[test]

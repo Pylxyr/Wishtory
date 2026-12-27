@@ -2,14 +2,34 @@
 //! SAFETY: READ-ONLY. We only read the log files the game itself writes under
 //! %USERPROFILE%\AppData\LocalLow (on Linux: the same folder inside each Wine or Proton prefix)
 //! and inspect directory metadata. Nothing is written.
+//!
+//! Looking takes time: a Linux home folder is searched for prefixes, and up to a megabyte of every log is read. So
+//! what was found is remembered for a minute, which covers a visit to Settings followed by a refresh and an export.
 
 use crate::{
+    error::AppError,
     fsutil,
+    logging::Level,
     models::{DetectedPrefix, Game, GameInstall},
 };
 use regex::Regex;
-use std::sync::LazyLock;
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::{
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::{Duration, Instant, SystemTime},
+};
+
+/// How long the result of a search is used again.
+const REMEMBERED: Duration = Duration::from_mins(1);
+/// A game that was not found is looked for again after this: the person may just have started it for the first time.
+const NOT_FOUND_REMEMBERED: Duration = Duration::from_secs(3);
+/// Even a large home folder on a slow disk is searched in less than this.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// More prefixes than this are not listed in Settings.
+#[cfg(unix)]
+const MAX_PREFIXES_LISTED: usize = 50;
 
 /// Where a game writes its logs (`…/AppData/LocalLow`), and how to turn the Windows paths written
 /// inside those logs into real folders. Windows has one; Linux has one per Wine user per prefix.
@@ -52,13 +72,6 @@ fn sources() -> Vec<Source> {
 }
 
 #[cfg(unix)]
-fn sources() -> Vec<Source> {
-    sources_in(&crate::wine::all_prefixes(
-        &crate::settings::game_locations(),
-    ))
-}
-
-#[cfg(unix)]
 fn sources_in(prefixes: &[crate::wine::Prefix]) -> Vec<Source> {
     prefixes
         .iter()
@@ -72,11 +85,6 @@ fn sources_in(prefixes: &[crate::wine::Prefix]) -> Vec<Source> {
                 })
         })
         .collect()
-}
-
-#[cfg(not(any(windows, unix)))]
-fn sources() -> Vec<Source> {
-    vec![]
 }
 
 fn modified(p: &PathBuf) -> SystemTime {
@@ -193,73 +201,315 @@ fn data_dirs_in(sources: &[Source], game: Game) -> Vec<PathBuf> {
     dirs
 }
 
-pub fn find_data_dirs(game: Game) -> Vec<PathBuf> {
-    data_dirs_in(&sources(), game)
+// ---------------------------------------------------------------------------------------------
+// One search for everything
+// ---------------------------------------------------------------------------------------------
+
+/// What one search found.
+#[derive(Default)]
+struct Found {
+    /// The log files of each game, newest first, and the `*_Data` folders they name.
+    games: Vec<(Game, Vec<PathBuf>, Vec<PathBuf>)>,
+    /// The Wine and Proton prefixes, and which games have a log in each. Always empty on Windows.
+    prefixes: Vec<DetectedPrefix>,
+}
+
+impl Found {
+    fn data_dirs(&self, game: Game) -> &[PathBuf] {
+        self.games
+            .iter()
+            .find(|(g, _, _)| *g == game)
+            .map_or(&[], |(_, _, dirs)| dirs)
+    }
+}
+
+fn games_in(sources: &[Source]) -> Vec<(Game, Vec<PathBuf>, Vec<PathBuf>)> {
+    Game::ALL
+        .into_iter()
+        .map(|game| {
+            let logs = log_candidates(sources, game);
+            let logs = logs.into_iter().map(|(path, _)| path).collect();
+            (game, logs, data_dirs_in(sources, game))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn search(_: &[PathBuf]) -> Found {
+    Found {
+        games: games_in(&sources()),
+        prefixes: Vec::new(),
+    }
+}
+
+#[cfg(unix)]
+fn search(added: &[PathBuf]) -> Found {
+    found_in(&crate::wine::all_prefixes(added))
+}
+
+#[cfg(unix)]
+fn found_in(prefixes: &[crate::wine::Prefix]) -> Found {
+    let listed = prefixes.iter().take(MAX_PREFIXES_LISTED).map(|prefix| {
+        let sources = sources_in(std::slice::from_ref(prefix));
+        DetectedPrefix {
+            path: prefix.root.to_string_lossy().into_owned(),
+            games: Game::ALL
+                .into_iter()
+                .filter(|&game| !log_candidates(&sources, game).is_empty())
+                .collect(),
+        }
+    });
+    Found {
+        prefixes: listed.collect(),
+        games: games_in(&sources_in(prefixes)),
+    }
+}
+
+/// Searches that run in a thread of their own, and the last answer. A folder on a network drive that does not answer
+/// can hold a search up for minutes. Then whoever needs the answer is told, instead of everybody waiting with it.
+struct Searches<Q, A> {
+    state: Mutex<State<Q, A>>,
+    finished: Condvar,
+}
+
+struct State<Q, A> {
+    /// Oldest first.
+    running: Vec<Arc<Search<Q, A>>>,
+    /// The latest one that found something.
+    last: Option<Arc<Search<Q, A>>>,
+}
+
+struct Search<Q, A> {
+    question: Q,
+    started: Instant,
+    /// Empty while it runs; `None` when it broke.
+    answer: OnceLock<Option<Arc<A>>>,
+}
+
+impl<Q, A> Search<Q, A> {
+    fn found(&self) -> Option<Arc<A>> {
+        self.answer.get().cloned().flatten()
+    }
+}
+
+impl<Q: PartialEq + Send + Sync + 'static, A: Send + Sync + 'static> Searches<Q, A> {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(State {
+                running: Vec::new(),
+                last: None,
+            }),
+            finished: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State<Q, A>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The last answer when it is to the same question and not older than `max_age`; otherwise a new one. Whoever
+    /// asks during a search waits for it instead of starting another. `None` when it takes longer than `patience`: the
+    /// search goes on, and its answer is there for whoever asks later.
+    fn get(
+        &'static self,
+        question: Q,
+        max_age: Duration,
+        patience: Duration,
+        answer: impl FnOnce(&Q) -> A + Send + 'static,
+    ) -> Option<Arc<A>> {
+        let mut state = self.state();
+        let older = state.last.clone().filter(|s| s.question == question);
+        if let Some(known) = &older
+            && known.started.elapsed() < max_age
+        {
+            return known.found();
+        }
+        let same = state.running.iter().find(|s| s.question == question);
+        let search = if let Some(search) = same {
+            search.clone()
+        } else {
+            let search = Arc::new(Search {
+                question,
+                started: Instant::now(),
+                answer: OnceLock::new(),
+            });
+            let ours = search.clone();
+            std::thread::Builder::new()
+                .name("search for games".into())
+                .spawn(move || {
+                    // One that breaks must not leave the others waiting for it.
+                    let found = catch_unwind(AssertUnwindSafe(|| answer(&ours.question)));
+                    self.finish(&ours, found.ok().map(Arc::new));
+                })
+                .ok()?;
+            state.running.push(search.clone());
+            search
+        };
+        let left = patience.saturating_sub(search.started.elapsed());
+        let _state = self
+            .finished
+            .wait_timeout_while(state, left, |_| search.answer.get().is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        // An older answer to the same question is better than none.
+        search.found().or_else(|| older?.found())
+    }
+
+    fn finish(&self, search: &Arc<Search<Q, A>>, found: Option<Arc<A>>) {
+        let mut state = self.state();
+        state.running.retain(|s| !Arc::ptr_eq(s, search));
+        let newer = |last: &Arc<Search<Q, A>>| last.started > search.started;
+        if found.is_some() && !state.last.as_ref().is_some_and(newer) {
+            state.last = Some(search.clone());
+        }
+        let _ = search.answer.set(found);
+        drop(state);
+        self.finished.notify_all();
+    }
+}
+
+/// What is installed, not older than `max_age`, or `None` when the search does not come to an end. A change of the
+/// folders in Settings always starts a new one.
+fn found(max_age: Duration) -> Option<Arc<Found>> {
+    static SEARCHES: Searches<Vec<PathBuf>, Found> = Searches::new();
+    SEARCHES.get(
+        crate::settings::game_locations(),
+        max_age,
+        PATIENCE,
+        |added| search(added),
+    )
+}
+
+fn no_answer() -> AppError {
+    wlog!(
+        Level::Warn,
+        "search for games: no answer after {} seconds",
+        PATIENCE.as_secs()
+    );
+    AppError::Message(
+        "Looking for your games takes too long. A folder on a network or external drive may not be answering. Check \
+         that it is connected, then try again."
+            .into(),
+    )
+}
+
+/// The `*_Data` folders of every install of a game, the one played last first.
+pub fn find_data_dirs(game: Game) -> Result<Vec<PathBuf>, AppError> {
+    let known = found(REMEMBERED).ok_or_else(no_answer)?;
+    if !known.data_dirs(game).is_empty() {
+        return Ok(known.data_dirs(game).to_vec());
+    }
+    let again = found(NOT_FOUND_REMEMBERED).ok_or_else(no_answer)?;
+    Ok(again.data_dirs(game).to_vec())
 }
 
 /// Every discovered `*_Data` folder plus its parent (the install root that holds the game exe).
-/// Used only to refuse exports into a game folder.
+/// Used only to refuse exports into a game folder; none when the search does not come to an end.
 pub fn known_game_roots() -> Vec<PathBuf> {
-    let sources = sources();
     let mut roots = Vec::new();
-    for game in Game::ALL {
-        for dir in data_dirs_in(&sources, game) {
-            if let Some(parent) = dir.parent().filter(|p| p.file_name().is_some()) {
-                roots.push(parent.to_path_buf());
-            }
-            roots.push(dir);
+    let Some(found) = found(REMEMBERED) else {
+        return roots;
+    };
+    for dir in found.games.iter().flat_map(|(_, _, dirs)| dirs) {
+        if let Some(parent) = dir.parent().filter(|p| p.file_name().is_some()) {
+            roots.push(parent.to_path_buf());
         }
+        roots.push(dir.clone());
     }
     roots
 }
 
-pub fn discover_all() -> Vec<GameInstall> {
-    let sources = sources();
-    Game::ALL
+pub fn discover_all() -> Result<Vec<GameInstall>, AppError> {
+    let text = |path: &PathBuf| path.to_string_lossy().into_owned();
+    Ok(found(REMEMBERED)
+        .ok_or_else(no_answer)?
+        .games
         .iter()
-        .map(|&game| {
-            let logs = log_candidates(&sources, game);
-            GameInstall {
-                game,
-                found: !logs.is_empty(),
-                log_path: logs.first().map(|(p, _)| p.to_string_lossy().into_owned()),
-                data_dir: data_dirs_in(&sources, game)
-                    .into_iter()
-                    .next()
-                    .map(|p| p.to_string_lossy().into_owned()),
-            }
+        .map(|(game, logs, dirs)| GameInstall {
+            game: *game,
+            found: !logs.is_empty(),
+            log_path: logs.first().map(text),
+            data_dir: dirs.first().map(text),
         })
-        .collect()
+        .collect())
 }
 
-/// Wine and Proton prefixes found on this machine (Linux), and which games have a log in each.
-/// Shown in Settings so a missing game can be tracked down; always empty elsewhere.
-#[cfg(unix)]
+/// Wine and Proton prefixes found on this machine (Linux), and which games have a log in each. Shown in Settings so a
+/// missing game can be tracked down; always empty elsewhere. Settings must open even when the search does not come to
+/// an end: the folder to remove is listed there.
 pub fn detect_prefixes() -> Vec<DetectedPrefix> {
-    crate::wine::all_prefixes(&crate::settings::game_locations())
-        .into_iter()
-        .take(50)
-        .map(|prefix| {
-            let sources = sources_in(std::slice::from_ref(&prefix));
-            DetectedPrefix {
-                path: prefix.root.to_string_lossy().into_owned(),
-                games: Game::ALL
-                    .into_iter()
-                    .filter(|&game| !log_candidates(&sources, game).is_empty())
-                    .collect(),
-            }
-        })
-        .collect()
-}
-
-#[cfg(not(unix))]
-pub fn detect_prefixes() -> Vec<DetectedPrefix> {
-    vec![]
+    found(REMEMBERED).map_or_default(|found| found.prefixes.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Longer than any test takes.
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn a_result_is_used_again_until_it_is_old_or_the_question_changes() {
+        static SEARCHES: Searches<&str, usize> = Searches::new();
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let ask = |folder: &'static str, max_age| {
+            *SEARCHES
+                .get(folder, max_age, LONG, |_| {
+                    COUNT.fetch_add(1, Ordering::SeqCst) + 1
+                })
+                .unwrap()
+        };
+        assert_eq!(ask("a", REMEMBERED), 1);
+        assert_eq!(ask("a", REMEMBERED), 1);
+        assert_eq!(ask("b", REMEMBERED), 2, "the person added a folder");
+        assert_eq!(ask("b", Duration::ZERO), 3, "too old");
+        assert_eq!(ask("b", REMEMBERED), 3);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_answer_holds_nobody_up() {
+        static SEARCHES: Searches<&str, &str> = Searches::new();
+        static DRIVE: Mutex<()> = Mutex::new(());
+        let away = DRIVE.lock().unwrap();
+        let hung = |_: &&'static str| {
+            drop(DRIVE.lock());
+            "at last"
+        };
+        let short = Duration::from_millis(50);
+        let started = Instant::now();
+        assert!(SEARCHES.get("share", LONG, short, hung).is_none());
+        // Asking again neither waits again nor starts another search.
+        assert!(SEARCHES.get("share", LONG, short, hung).is_none());
+        assert_eq!(SEARCHES.state().running.len(), 1);
+        // The person takes the folder out: that search is another one.
+        let without = SEARCHES.get("no share", LONG, LONG, |_| "found").unwrap();
+        assert_eq!(*without, "found");
+        // An older answer is better than none.
+        let old = SEARCHES.get("no share", Duration::ZERO, short, hung);
+        assert_eq!(*old.unwrap(), "found");
+        assert!(started.elapsed() < LONG);
+        // When the drive is back, the search that still waited for it is the answer.
+        drop(away);
+        let found = SEARCHES.get("share", LONG, LONG, hung).unwrap();
+        assert_eq!(*found, "at last");
+        // A search that breaks is not waited for.
+        let broken = SEARCHES.get("broken", LONG, LONG, |_| -> &str { panic!("on purpose") });
+        assert!(broken.is_none());
+    }
+
+    #[test]
+    fn a_folder_on_another_computer_is_never_taken_from_a_log() {
+        // Only looking at it would sign in to that computer with the person's Windows account.
+        let re = data_dir_pattern(Game::Hk4e);
+        for path in [
+            r"\\host\share\GenshinImpact_Data",
+            "//host/share/GenshinImpact_Data",
+            r"\\?\UNC\host\share\GenshinImpact_Data",
+        ] {
+            let log = format!("Subsystems at {path}/UnitySubsystems\n");
+            assert_eq!(last_data_dir_in(&log, &re), None, "{path}");
+        }
+    }
 
     #[test]
     fn data_dir_names_are_recognised_case_insensitively() {
@@ -283,39 +533,12 @@ mod tests {
     mod linux {
         use super::*;
         use crate::wine::Prefix;
-        use std::fs;
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-
-        struct Scratch(PathBuf);
-        impl Scratch {
-            fn new() -> Self {
-                let n = SEQ.fetch_add(1, Ordering::Relaxed);
-                let dir = std::env::temp_dir()
-                    .join(format!("wishtory-discover-test-{}-{n}", std::process::id()));
-                fs::create_dir_all(&dir).unwrap();
-                Scratch(dir)
-            }
-            fn dir(&self, rel: &str) -> PathBuf {
-                let p = self.0.join(rel);
-                fs::create_dir_all(&p).unwrap();
-                p
-            }
-        }
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
+        use crate::{fsutil::testkit::Scratch, wine::tests::make_prefix};
 
         fn prefix(s: &Scratch, rel: &str) -> Prefix {
-            let root = s.dir(rel);
-            fs::create_dir_all(root.join("drive_c").join("users")).unwrap();
-            fs::create_dir_all(root.join("dosdevices")).unwrap();
-            std::os::unix::fs::symlink("../drive_c", root.join("dosdevices").join("c:")).unwrap();
-            std::os::unix::fs::symlink("/", root.join("dosdevices").join("z:")).unwrap();
-            Prefix { root }
+            let prefix = make_prefix(&s.dir(rel));
+            std::os::unix::fs::symlink("/", prefix.root.join("dosdevices").join("z:")).unwrap();
+            prefix
         }
 
         fn write_log(prefix: &Prefix, user: &str, folder: &str, file: &str, text: &str) {
@@ -331,7 +554,7 @@ mod tests {
 
         #[test]
         fn finds_a_game_installed_on_c_inside_a_prefix() {
-            let s = Scratch::new();
+            let s = Scratch::new("discover");
             let p = prefix(&s, "wine/genshin");
             let data = s.dir("wine/genshin/drive_c/Program Files/Genshin Impact/Genshin Impact game/GenshinImpact_Data");
             fs::create_dir_all(data.join("webCaches")).unwrap();
@@ -351,7 +574,7 @@ mod tests {
 
         #[test]
         fn finds_a_game_on_another_disk_through_z_and_forgives_case() {
-            let s = Scratch::new();
+            let s = Scratch::new("discover");
             let p = prefix(&s, "wine/hsr");
             let data = s.dir("games/Star Rail/Games/StarRail_Data");
             // The log spells every part of the path in lower case, and the data folder in upper case.
@@ -371,7 +594,7 @@ mod tests {
 
         #[test]
         fn a_log_that_names_a_missing_folder_gives_nothing() {
-            let s = Scratch::new();
+            let s = Scratch::new("discover");
             let p = prefix(&s, "wine/zzz");
             write_log(
                 &p,
@@ -385,7 +608,7 @@ mod tests {
 
         #[test]
         fn the_newest_log_across_prefixes_comes_first() {
-            let s = Scratch::new();
+            let s = Scratch::new("discover");
             let old = prefix(&s, "wine/old");
             let new = prefix(&s, "wine/new");
             let old_data = s.dir("wine/old/drive_c/Games/GenshinImpact_Data");
@@ -411,9 +634,29 @@ mod tests {
 
         #[test]
         fn prefixes_without_a_log_have_no_sources_and_no_games() {
-            let s = Scratch::new();
+            let s = Scratch::new("discover");
             let p = prefix(&s, "wine/empty");
             assert!(sources_in(&[p]).is_empty());
+        }
+
+        #[test]
+        fn one_search_answers_every_question() {
+            let s = Scratch::new("discover");
+            let genshin = prefix(&s, "wine/genshin");
+            let empty = prefix(&s, "wine/empty");
+            let data = s.dir("wine/genshin/drive_c/Games/GenshinImpact_Data");
+            write_log(
+                &genshin,
+                "u",
+                "miHoYo/Genshin Impact",
+                "Player.log",
+                "C:/Games/GenshinImpact_Data/x\n",
+            );
+            let found = found_in(&[genshin, empty]);
+            assert_eq!(found.data_dirs(Game::Hk4e), [data]);
+            assert!(found.data_dirs(Game::Nap).is_empty());
+            let prefixes: Vec<_> = found.prefixes.iter().map(|p| p.games.as_slice()).collect();
+            assert_eq!(prefixes, [&[Game::Hk4e][..], &[]]);
         }
     }
 }

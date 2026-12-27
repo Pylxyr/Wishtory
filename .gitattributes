@@ -11,3 +11,4 @@ PKGBUILD text eol=lf
 *.ico binary
 *.ttf binary
 *.icns binary
+*.wshb binary

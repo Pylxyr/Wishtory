@@ -2,9 +2,15 @@
 //! nothing is downloaded or installed, and no account or wish data is sent (the request carries
 //! the app name and version in its User-Agent, like every request this app makes to GitHub).
 
-use crate::{about::RELEASES, catalog::download_limited, error::AppError, logging::Level};
+use crate::{
+    about::RELEASES,
+    error::AppError,
+    logging::Level,
+    net::{Backoff, Cause, Http, Limits, NetError, http},
+};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 const RELEASES_API: &str = "https://api.github.com/repos/Pylxyr/Wishtory/releases?per_page=20";
 const MAX_RESPONSE_BYTES: usize = 1 << 20;
@@ -74,11 +80,14 @@ fn evaluate(current: &str, releases: Vec<Release>) -> Result<AppUpdate, AppError
 }
 
 pub async fn check_app_update() -> Result<AppUpdate, AppError> {
-    let bytes = download_limited(RELEASES_API, MAX_RESPONSE_BYTES)
-        .await
-        .map_err(|e| AppError::Message(format!("Could not reach GitHub ({e}).")))?;
-    let releases: Vec<Release> = serde_json::from_slice(&bytes)
-        .map_err(|_| AppError::Message("GitHub sent a response Wishtory could not read.".into()))?;
+    check_at(http(), RELEASES_API).await
+}
+
+async fn check_at(http: &Http, address: &str) -> Result<AppUpdate, AppError> {
+    let limits = Limits::new(MAX_RESPONSE_BYTES, Duration::from_secs(30));
+    let bytes = http.download(address, limits, Backoff::BACKGROUND).await?;
+    let releases: Vec<Release> =
+        serde_json::from_slice(&bytes).map_err(|_| NetError::new(Cause::Unreadable))?;
     let update = evaluate(env!("CARGO_PKG_VERSION"), releases)?;
     wlog!(
         Level::Debug,
@@ -93,6 +102,7 @@ pub async fn check_app_update() -> Result<AppUpdate, AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::testserver::{Answer, TestServer};
 
     fn release(tag: &str, prerelease: bool) -> Release {
         Release {
@@ -102,6 +112,28 @@ mod tests {
             prerelease,
             published_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn the_newest_release_is_read_from_the_answer() {
+        let list = format!(
+            r#"[{{"tag_name": "v99.0.0", "html_url": "{RELEASES}/tag/v99.0.0", "new_field": 1}},
+                {{"tag_name": "catalog-v1", "html_url": "{RELEASES}/tag/catalog-v1"}}]"#
+        );
+        let server = TestServer::start(move |seen, _| match seen.path() {
+            "/releases" => Answer::ok(list.clone()),
+            _ => Answer::ok("<html>a sign-in page of some hotel</html>"),
+        })
+        .await;
+        let check = |path: &str| {
+            let address = format!("{}{path}", server.url);
+            async move { check_at(&Http::for_tests(), &address).await }
+        };
+        assert_eq!(check("/releases").await.unwrap().latest, "99.0.0");
+        let Err(error) = check("/other").await else {
+            panic!("a page that is no list of releases was accepted");
+        };
+        assert!(!error.to_string().contains("127.0.0.1"), "{error}");
     }
 
     #[test]

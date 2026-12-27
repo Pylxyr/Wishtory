@@ -11,8 +11,8 @@ use crate::{
     analysis::GameData,
     catalog::{BannerStore, CatalogStore, ReleaseStore},
     clock,
-    cloud::Cloud,
-    contract::{BannerList, CatalogHistoryEntry, CloudBackup, CloudStatus, GameCatalog},
+    cloud::{Cloud, CloudBackup, CloudStatus},
+    contract::{BannerList, CatalogHistoryEntry, GameCatalog},
     db::{Between, Db, LastImport, Missing, OUT_OF_DATE, SafetyCopy, UpgradeNotice},
     discover,
     error::{ApiError, AppError},
@@ -26,28 +26,18 @@ use crate::{
         refresh::{Refresh, Refreshed},
         releases::{self, ApplyResult, CatalogCheck, CatalogCtx, CatalogReview, CatalogStatus},
     },
+    place::Place,
     rules::RulesStore,
-    settings::SettingsStore,
+    settings::{self, SettingsStore},
     uigf::{ExportFormat, ExportSummary, ImportSummary},
 };
 use analyses::Analyses;
 use running::Running;
 use serde::Serialize;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc, time::Duration};
 
-/// The identifier of Wishtory's data folder. It has not changed since the first release, so a person's
-/// saved history, cached catalog and settings are found again after every update.
-pub const APP_ID: &str = "app.wishtory.desktop";
-
-/// `%APPDATA%\app.wishtory.desktop` on Windows, `~/.local/share/app.wishtory.desktop` on Linux.
-pub fn default_data_dir() -> Result<PathBuf, AppError> {
-    dirs::data_dir()
-        .map(|d| d.join(APP_ID))
-        .ok_or_else(|| AppError::Io("Could not find a place to keep Wishtory's data.".into()))
-}
+/// How long a folder may take to say that it is there.
+const FOLDER_ANSWERS: Duration = Duration::from_secs(10);
 
 /// What a finished refresh did.
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +101,13 @@ pub struct App {
 /// The file of the saved history in the data folder.
 const HISTORY: &str = "wishtory.db";
 
+fn unusable(dir: &Path, e: &std::io::Error) -> AppError {
+    AppError::Io(format!(
+        "Wishtory cannot use the folder for your history, {} ({e}). Make sure it is a folder you can write to, then start Wishtory again.",
+        dir.display()
+    ))
+}
+
 /// Takes the exclusive lock on the data folder, or says that another copy of Wishtory has it. A file
 /// system that cannot lock (some network shares) is not a reason to refuse to start.
 fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
@@ -118,7 +115,8 @@ fn lock_data_dir(dir: &Path) -> Result<std::fs::File, AppError> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("wishtory.lock"))?;
+        .open(dir.join("wishtory.lock"))
+        .map_err(|e| unusable(dir, &e))?;
     match file.try_lock() {
         Err(std::fs::TryLockError::WouldBlock) => Err(AppError::Message(
             "Wishtory is already open. Close the other window first: two copies must not use the same data."
@@ -154,7 +152,7 @@ impl App {
 
     /// Opens Wishtory's data in `dir`, creating it when there is none.
     pub fn open(dir: &Path) -> Result<Self, AppError> {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| unusable(dir, &e))?;
         let instance_lock = lock_data_dir(dir)?;
         let feeds = ReleaseStore::open(dir);
         let db = Db::open_with(&dir.join(HISTORY), feeds.catalog.current())?;
@@ -165,7 +163,7 @@ impl App {
             banners: Arc::new(feeds.banners),
             rules: Arc::new(feeds.rules),
             settings: SettingsStore::open(dir),
-            cloud: Cloud::new(),
+            cloud: Cloud::new(&Place::of(dir)),
             analyses: Arc::default(),
             running: Running::default(),
             _instance_lock: instance_lock,
@@ -185,17 +183,17 @@ impl App {
     // ---- Games on this PC ----
 
     pub async fn discover_games(&self) -> Result<Vec<GameInstall>, AppError> {
-        self.db.run(|_| Ok(discover::discover_all())).await
+        self.db.run(|_| discover::discover_all()).await
     }
 
     /// Where games are searched for: the extra folders the person added and, on Linux, the Wine and
     /// Proton prefixes found automatically. `supported` is false on Windows.
     pub async fn game_locations(&self) -> Result<GameLocations, AppError> {
-        let locations = self.settings.game_locations();
+        let locations = self.settings.game_locations()?;
         self.db
             .run(|_| {
                 Ok(GameLocations {
-                    supported: cfg!(unix),
+                    supported: settings::LOCATIONS_SUPPORTED,
                     locations,
                     detected: discover::detect_prefixes(),
                 })
@@ -207,7 +205,16 @@ impl App {
         &self,
         locations: Vec<String>,
     ) -> Result<GameLocations, AppError> {
-        self.settings.set_game_locations(locations)?;
+        let new = self.settings.new_locations(&locations)?;
+        let looked = self.db.run(move |_| settings::must_be_folders(&new));
+        tokio::time::timeout(FOLDER_ANSWERS, looked)
+            .await
+            .map_err(|_| {
+                AppError::Message(
+                    "That folder does not answer. Check that its drive is connected, then add it again.".into(),
+                )
+            })??;
+        self.settings.set_game_locations(&locations)?;
         self.game_locations().await
     }
 
@@ -263,8 +270,16 @@ impl App {
         emit(last);
     }
 
+    /// New pulls are worth a cloud backup before tomorrow.
+    fn note_saved(&self, added: usize) {
+        if added > 0 {
+            self.cloud.history_changed(&self.settings);
+        }
+    }
+
     async fn summary(&self, done: Refreshed) -> FetchSummary {
         let added = done.added.len();
+        self.note_saved(added);
         // The pulls are saved whatever happens here, so a problem only costs the list of new 5★.
         let highlights = if added == 0 {
             Vec::new()
@@ -352,6 +367,12 @@ impl App {
         self.running.stop();
     }
 
+    /// The last cloud backup holds another history now, too.
+    fn history_was_replaced(&self) {
+        self.stop_reading_for_nothing();
+        self.cloud.history_changed(&self.settings);
+    }
+
     /// Newest first.
     pub async fn list_safety_copies(&self) -> Result<Vec<SafetyCopy>, AppError> {
         self.db.run(|db| Ok(db.list_safety_copies())).await
@@ -365,8 +386,9 @@ impl App {
                     .inspect(|()| wlog!(Level::Info, "brought back the safety copy {id}"))
                     .inspect_err(|e| wlog!(Level::Error, "the safety copy was not restored: {e}"))
             })
-            .await
-            .inspect(|()| self.stop_reading_for_nothing())
+            .await?;
+        self.history_was_replaced();
+        Ok(())
     }
 
     /// Shows the folder of the safety copies in the file manager. Every copy is a file named after its id.
@@ -379,15 +401,12 @@ impl App {
                             .into(),
                     )
                 })?;
-                folder
-                    .to_str()
-                    .and_then(|path| about::open_in_browser(path).ok())
-                    .ok_or_else(|| {
-                        AppError::Message(format!(
-                            "Wishtory could not open the folder. Your safety copies are in {}.",
-                            folder.display()
-                        ))
-                    })
+                about::open_folder(&folder).map_err(|e| {
+                    AppError::Message(format!(
+                        "Wishtory could not open the folder ({e}). Your safety copies are in {}.",
+                        folder.display()
+                    ))
+                })
             })
             .await
     }
@@ -565,7 +584,9 @@ impl App {
     // ---- Import and export ----
 
     pub async fn import_file(&self, path: String) -> Result<ImportSummary, AppError> {
-        ops::import_file(&self.db, &self.banners, path).await
+        let summary = ops::import_file(&self.db, &self.banners, path).await?;
+        self.note_saved(summary.added);
+        Ok(summary)
     }
 
     /// The last import, also one of a cloud backup, while it can be undone. That ends as soon as anything else is saved.
@@ -582,8 +603,9 @@ impl App {
                     .inspect(|()| wlog!(Level::Info, "undid an import with the safety copy {id}"))
                     .inspect_err(|e| wlog!(Level::Error, "the import was not undone: {e}"))
             })
-            .await
-            .inspect(|()| self.stop_reading_for_nothing())
+            .await?;
+        self.history_was_replaced();
+        Ok(())
     }
 
     /// `game` and `uid` select one account, or both `None` for everything.
@@ -600,54 +622,56 @@ impl App {
     // ---- Cloud backup: the person's own Google Drive, encrypted on this PC ----
 
     pub fn cloud_status(&self) -> CloudStatus {
-        self.cloud.status(&self.settings).into()
+        self.cloud.status(&self.settings)
     }
 
-    /// Opens Google's sign-in page in the browser and waits (up to five minutes) for the person to
-    /// finish. `passphrase` encrypts every backup and is kept in the system's credential store.
+    /// See [`Cloud::sign_in`].
     pub async fn cloud_sign_in(&self, passphrase: String) -> Result<CloudStatus, AppError> {
-        Ok(self.cloud.sign_in(&self.settings, passphrase).await?.into())
+        self.cloud.sign_in(&self.settings, passphrase).await
     }
 
-    /// Gives up a sign-in that is waiting for the browser.
-    pub fn cloud_cancel_sign_in(&self) {
-        self.cloud.cancel_sign_in();
+    /// See [`Cloud::cancel`].
+    pub fn cloud_cancel(&self) {
+        self.cloud.cancel();
+    }
+
+    /// See [`Cloud::set_passphrase`].
+    pub async fn cloud_set_passphrase(
+        &self,
+        passphrase: String,
+        start_over: bool,
+    ) -> Result<CloudStatus, AppError> {
+        self.cloud
+            .set_passphrase(&self.settings, passphrase, start_over)
+            .await
     }
 
     /// Disconnects from Google. `delete_backups` also deletes the backup files from Drive first.
     pub async fn cloud_sign_out(&self, delete_backups: bool) -> Result<CloudStatus, AppError> {
-        Ok(self
-            .cloud
-            .sign_out(&self.settings, delete_backups)
-            .await?
-            .into())
+        self.cloud.sign_out(&self.settings, delete_backups).await
     }
 
     pub fn cloud_set_auto_backup(&self, enabled: bool) -> Result<CloudStatus, AppError> {
-        Ok(self.cloud.set_auto_backup(&self.settings, enabled)?.into())
+        self.cloud.set_auto_backup(&self.settings, enabled)
     }
 
+    /// Returns the newest backup of this PC when it already holds exactly what is saved.
     pub async fn cloud_backup_now(&self) -> Result<CloudBackup, AppError> {
-        Ok(self
-            .cloud
+        self.cloud
             .backup_now(&self.db, &self.catalog, &self.settings)
-            .await?
-            .into())
+            .await
     }
 
-    /// The automatic backup: runs only if switched on and the last one is over a day old.
+    /// The automatic backup. See [`Cloud::backup_if_due`].
     pub async fn cloud_backup_if_due(&self) -> Result<Option<CloudBackup>, AppError> {
-        Ok(self
-            .cloud
+        self.cloud
             .backup_if_due(&self.db, &self.catalog, &self.settings)
-            .await?
-            .map(Into::into))
+            .await
     }
 
     /// Newest first.
     pub async fn cloud_list_backups(&self) -> Result<Vec<CloudBackup>, AppError> {
-        let backups = self.cloud.list_backups(&self.settings).await?;
-        Ok(backups.into_iter().map(Into::into).collect())
+        self.cloud.list_backups(&self.settings).await
     }
 
     /// Merges a backup into the saved history. `passphrase` is only for a backup made under a

@@ -24,7 +24,7 @@ pub enum AppError {
     #[error("The server returned an error: {0}")]
     Api(String),
     #[error(
-        "Network problem: {0}. Check your internet connection (and turn off any VPN or proxy that blocks HoYoverse), then click Refresh again."
+        "Network problem: {0}. Check your internet connection, and any VPN or proxy you use, then try again."
     )]
     Network(String),
     /// The message is already written for the person.
@@ -116,9 +116,9 @@ impl From<rusqlite::Error> for AppError {
 }
 impl From<reqwest::Error> for AppError {
     fn from(e: reqwest::Error) -> Self {
-        // reqwest includes the request URL in its display text; for history requests
-        // that URL contains the account's authkey, so never forward it to the UI.
-        Self::Network(e.without_url().to_string())
+        // Through `NetError`, which names the cause and leaves the address out: for history requests it
+        // contains the account's authkey.
+        crate::net::NetError::from(e).into()
     }
 }
 impl From<std::io::Error> for AppError {
@@ -141,9 +141,9 @@ mod tests {
     const KEY: &str = "secretkey123";
 
     async fn error_of(address: &str) -> reqwest::Error {
-        let client = crate::net::client_builder().build().unwrap();
+        let http = crate::net::Http::for_tests();
         let link = format!("{address}/log?authkey={KEY}&game_biz=hk4e_global");
-        client.get(link).send().await.unwrap_err()
+        http.get(&link).unwrap().send().await.unwrap_err()
     }
 
     #[tokio::test]

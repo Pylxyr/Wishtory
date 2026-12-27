@@ -5,19 +5,15 @@ use crate::{
     db::Db,
     discover,
     error::AppError,
+    fsutil,
     logging::Level,
     models::Game,
     uigf::{self, ExportFormat, ExportSummary, ImportSummary},
 };
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::path::{Path, PathBuf};
 
 /// Import files above this size are refused (a full multi-game UIGF file is a few MB at most).
 const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
-static EXPORT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Decodes a user-selected file. Windows tools (PowerShell `Out-File`) often write UTF-16.
 fn decode_text(bytes: &[u8]) -> Result<String, AppError> {
@@ -136,8 +132,12 @@ pub async fn export_file(
             .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
         let (json, summary) = uigf::export(db, format, game, uid.as_deref())
             .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
-        write_export(Path::new(&path), json.as_bytes())
-            .inspect_err(|e| wlog!(Level::Error, "export could not be saved: {e}"))?;
+        fsutil::write_atomic(Path::new(&path), json.as_bytes()).map_err(|e| {
+            wlog!(Level::Error, "export could not be saved: {e}");
+            AppError::Io(format!(
+                "The export could not be saved ({e}). Choose another folder and try again."
+            ))
+        })?;
         wlog!(
             Level::Info,
             "export written ({} bytes, {} pulls, {} left out)",
@@ -148,82 +148,6 @@ pub async fn export_file(
         Ok(summary)
     })
     .await
-}
-
-fn write_export(target: &Path, contents: &[u8]) -> Result<(), AppError> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let name = target
-        .file_name()
-        .ok_or_else(|| AppError::Io("Please choose a file name for the export.".into()))?;
-    let mut temp = None;
-    for _ in 0..16 {
-        let n = EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(
-            ".{}.wishtory-{}-{n}.tmp",
-            name.to_string_lossy(),
-            std::process::id()
-        ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            // The export holds account numbers and a full wish history: private to its owner until
-            // the owner shares it.
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&candidate) {
-            Ok(mut file) => {
-                let result = file.write_all(contents).and_then(|()| file.sync_all());
-                if let Err(e) = result {
-                    let _ = std::fs::remove_file(&candidate);
-                    return Err(e.into());
-                }
-                temp = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let temp =
-        temp.ok_or_else(|| AppError::Io("Could not create a temporary export file.".into()))?;
-    let result = replace_file(&temp, target);
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
-}
-
-#[cfg(windows)]
-fn replace_file(source: &Path, target: &Path) -> Result<(), AppError> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-    };
-    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let target: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-    // Same-volume rename atomically replaces an existing Windows export.
-    let ok = unsafe {
-        MoveFileExW(
-            source.as_ptr(),
-            target.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if ok == 0 {
-        Err(std::io::Error::last_os_error().into())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_file(source: &Path, target: &Path) -> Result<(), AppError> {
-    std::fs::rename(source, target).map_err(Into::into)
 }
 
 /// Backslash-separated, lower-case and with `.` / `..` resolved, so the comparison behaves the same
@@ -312,30 +236,5 @@ mod tests {
         le.extend("{}".encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(decode_text(&le).unwrap(), "{}");
         assert!(decode_text(&[0x80, 0x81]).is_err());
-    }
-
-    #[test]
-    fn export_replaces_an_existing_file_without_leaving_temp_files() {
-        let dir = std::env::temp_dir().join(format!("wishtory-export-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("existing.json");
-        std::fs::write(&target, b"old content").unwrap();
-        write_export(&target, b"new content").unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"new content");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_export_is_readable_by_its_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("wishtory-export-mode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("history.json");
-        write_export(&target, b"{}").unwrap();
-        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

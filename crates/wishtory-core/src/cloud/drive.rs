@@ -2,15 +2,52 @@
 //! (`spaces=appDataFolder`). That folder belongs to this app alone: it holds only Wishtory's own
 //! backup files and Wishtory cannot see anything else in the person's Drive.
 
-use crate::{cloud::oauth::random_token, error::AppError};
+use super::{device, oauth::random_token};
+use crate::{
+    error::AppError,
+    net::{
+        Backoff, CancellationToken, Failure, Http, Limits, NetError, Reply, RequestBuilder, retry,
+    },
+};
 use serde::Deserialize;
 use serde_json::json;
+use std::{collections::BTreeMap, time::Duration};
 
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
-const NAME_PREFIX: &str = "wishtory-backup-";
+/// The name of a new backup. It must not begin like an [`OLD_PREFIX`] one: releases up to 0.8.1 delete everything with
+/// that name except the newest five, whoever made it, and one PC may still run such a release.
+const NAME_PREFIX: &str = "wishtory-history-";
+/// The backups of those releases. They are listed and restored like the others.
+const OLD_PREFIX: &str = "wishtory-backup-";
 const NAME_SUFFIX: &str = ".wshb";
+/// Pages of 1,000 files.
 const MAX_LIST_PAGES: usize = 5;
+const FILE_FIELDS: &str = "id,name,size,createdTime,appProperties";
+
+/// A short question about files.
+const ANSWER: Limits = Limits::new(8 * 1024 * 1024, Duration::from_secs(60));
+/// Fetching a whole backup, also over a slow line. (A server that goes silent is given up on long before.)
+const DOWNLOAD: Duration = Duration::from_mins(15);
+
+/// Names of the properties a backup file carries. They are the only thing about a backup that is not encrypted.
+mod property {
+    pub const DEVICE: &str = "device";
+    pub const DEVICE_NAME: &str = "device_name";
+    pub const SET: &str = "set";
+    pub const PULLS: &str = "pulls";
+}
+
+/// What a backup file says about itself. Drive keeps it next to the encrypted file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// The random id of the PC that made it.
+    pub device: String,
+    pub device_name: String,
+    /// Counts up each time the person starts over with a new passphrase.
+    pub set: u32,
+    pub pulls: Option<u64>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupFile {
@@ -18,6 +55,15 @@ pub struct BackupFile {
     /// When Drive stored it, as RFC 3339 text.
     pub created: String,
     pub size: u64,
+    /// `None` for files of releases that did not say.
+    pub origin: Option<Origin>,
+}
+
+impl BackupFile {
+    /// The set of files without properties is the first one.
+    pub fn set(&self) -> u32 {
+        self.origin.as_ref().map_or(0, |o| o.set)
+    }
 }
 
 #[derive(Debug)]
@@ -32,8 +78,8 @@ impl From<AppError> for DriveError {
         Self::Failed(e)
     }
 }
-impl From<reqwest::Error> for DriveError {
-    fn from(e: reqwest::Error) -> Self {
+impl From<NetError> for DriveError {
+    fn from(e: NetError) -> Self {
         Self::Failed(e.into())
     }
 }
@@ -54,18 +100,34 @@ struct RawFile {
     size: Option<String>,
     #[serde(rename = "createdTime")]
     created_time: Option<String>,
+    #[serde(default, rename = "appProperties")]
+    properties: BTreeMap<String, String>,
 }
 
 impl RawFile {
     fn into_backup(self) -> Option<BackupFile> {
-        (self.name.starts_with(NAME_PREFIX) && self.name.ends_with(NAME_SUFFIX)).then(|| {
-            BackupFile {
-                id: self.id,
-                created: self.created_time.unwrap_or_default(),
-                size: self.size.and_then(|s| s.parse().ok()).unwrap_or(0),
-            }
+        let ours = [NAME_PREFIX, OLD_PREFIX]
+            .iter()
+            .any(|prefix| self.name.starts_with(prefix))
+            && self.name.ends_with(NAME_SUFFIX);
+        ours.then(|| BackupFile {
+            origin: read_origin(&self.properties),
+            id: self.id,
+            created: self.created_time.unwrap_or_default(),
+            size: self.size.and_then(|s| s.parse().ok()).unwrap_or(0),
         })
     }
+}
+
+/// `None` unless a PC and a set are named: such a file is nobody's and is never deleted.
+fn read_origin(properties: &BTreeMap<String, String>) -> Option<Origin> {
+    let get = |name| properties.get(name).map(String::as_str);
+    Some(Origin {
+        device: get(property::DEVICE).filter(|d| !d.is_empty())?.to_string(),
+        device_name: device::clean_name(get(property::DEVICE_NAME).unwrap_or_default()),
+        set: get(property::SET)?.parse().ok()?,
+        pulls: get(property::PULLS).and_then(|p| p.parse().ok()),
+    })
 }
 
 /// Backup file ids come from Drive and travel through the UI. Only the characters Drive uses are
@@ -77,33 +139,54 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// `wishtory-backup-20261109T041500Z.wshb`
-pub fn backup_name(now: chrono::DateTime<chrono::Utc>) -> String {
-    format!("{NAME_PREFIX}{}{NAME_SUFFIX}", now.format("%Y%m%dT%H%M%SZ"))
+/// `wishtory-history-20261109T041500Z.wshb`
+pub fn backup_name(now: jiff::Timestamp) -> String {
+    format!(
+        "{NAME_PREFIX}{}{NAME_SUFFIX}",
+        now.strftime("%Y%m%dT%H%M%SZ")
+    )
 }
 
 pub struct Drive {
-    http: reqwest::Client,
+    http: Http,
     api: String,
     upload: String,
+    backoff: Backoff,
 }
 
 impl Drive {
-    pub fn new(http: reqwest::Client) -> Self {
+    pub fn new(http: Http) -> Self {
         Self {
             http,
             api: API.into(),
             upload: UPLOAD.into(),
+            backoff: Backoff::BACKGROUND,
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn at(http: reqwest::Client, base: &str) -> Self {
+    pub(crate) fn at(base: &str, backoff: Backoff) -> Self {
         Self {
-            http,
+            http: Http::for_tests(),
             api: format!("{base}/drive/v3"),
             upload: format!("{base}/upload/drive/v3/files"),
+            backoff,
         }
+    }
+
+    /// Runs one request, trying again when the trouble is one that passes.
+    async fn run(
+        &self,
+        limits: Limits,
+        request: impl Fn() -> Result<RequestBuilder, NetError>,
+    ) -> Result<Reply, DriveError> {
+        retry(
+            self.backoff,
+            &CancellationToken::new(),
+            |_| {},
+            || async { judge(self.http.exchange(request()?, limits).await?) },
+        )
+        .await
     }
 
     /// The Google account's address, so the person can see which account is connected.
@@ -117,46 +200,43 @@ impl Drive {
             #[serde(rename = "emailAddress")]
             email: Option<String>,
         }
-        let response = self
-            .http
-            .get(format!("{}/about", self.api))
-            .query(&[("fields", "user(emailAddress)")])
-            .bearer_auth(token)
-            .send()
+        let url = format!("{}/about", self.api);
+        let reply = self
+            .run(ANSWER, || {
+                Ok(self
+                    .http
+                    .get(&url)?
+                    .query(&[("fields", "user(emailAddress)")])
+                    .bearer_auth(token))
+            })
             .await?;
-        let about: About = check(response)?.json().await?;
+        let about: About = reply.json()?;
         Ok(about.user.and_then(|u| u.email).unwrap_or_default())
     }
 
     /// Newest first.
     pub async fn list(&self, token: &str) -> Result<Vec<BackupFile>, DriveError> {
+        let url = format!("{}/files", self.api);
         let mut out = Vec::new();
         let mut page: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
             let mut query = vec![
                 ("spaces", "appDataFolder".to_string()),
-                (
-                    "q",
-                    format!("name contains '{NAME_PREFIX}' and trashed = false"),
-                ),
+                // The folder holds nothing but Wishtory's own files; their names are looked at here.
+                ("q", "trashed = false".into()),
                 ("orderBy", "createdTime desc".into()),
-                ("pageSize", "100".into()),
-                (
-                    "fields",
-                    "nextPageToken,files(id,name,size,createdTime)".into(),
-                ),
+                ("pageSize", "1000".into()),
+                ("fields", format!("nextPageToken,files({FILE_FIELDS})")),
             ];
             if let Some(p) = &page {
                 query.push(("pageToken", p.clone()));
             }
-            let response = self
-                .http
-                .get(format!("{}/files", self.api))
-                .query(&query)
-                .bearer_auth(token)
-                .send()
+            let reply = self
+                .run(ANSWER, || {
+                    Ok(self.http.get(&url)?.query(&query).bearer_auth(token))
+                })
                 .await?;
-            let list: FileList = check(response)?.json().await?;
+            let list: FileList = reply.json()?;
             out.extend(list.files.into_iter().filter_map(RawFile::into_backup));
             match list.next_page_token {
                 Some(next) => page = Some(next),
@@ -166,19 +246,31 @@ impl Drive {
         Ok(out)
     }
 
+    /// A connection that breaks after Drive stored the file means it is stored twice. That costs a little space,
+    /// while giving up would cost the backup.
     pub async fn upload(
         &self,
         token: &str,
         name: &str,
+        origin: &Origin,
         bytes: &[u8],
     ) -> Result<BackupFile, DriveError> {
         let boundary = format!("wishtory{}", random_token(18)?.replace(['-', '_'], "x"));
+        let mut properties = BTreeMap::from([
+            (property::DEVICE, origin.device.clone()),
+            (property::DEVICE_NAME, origin.device_name.clone()),
+            (property::SET, origin.set.to_string()),
+        ]);
+        if let Some(pulls) = origin.pulls {
+            properties.insert(property::PULLS, pulls.to_string());
+        }
         let metadata = json!({
             "name": name,
             "parents": ["appDataFolder"],
             "mimeType": "application/octet-stream",
+            "appProperties": properties,
         });
-        let mut body = Vec::with_capacity(bytes.len() + 512);
+        let mut body = Vec::with_capacity(bytes.len() + 1024);
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n\
@@ -188,25 +280,24 @@ impl Drive {
         );
         body.extend_from_slice(bytes);
         body.extend_from_slice(format!("\r\n--{boundary}--").as_bytes());
-        let response = self
-            .http
-            .post(&self.upload)
-            .query(&[
-                ("uploadType", "multipart"),
-                ("fields", "id,name,size,createdTime"),
-            ])
-            .bearer_auth(token)
-            .header(
-                reqwest::header::CONTENT_TYPE,
-                format!("multipart/related; boundary={boundary}"),
-            )
-            .body(body)
-            .send()
+        let reply = self
+            .run(Limits::upload(1 << 20, body.len()), || {
+                Ok(self
+                    .http
+                    .post(&self.upload)?
+                    .query(&[("uploadType", "multipart"), ("fields", FILE_FIELDS)])
+                    .bearer_auth(token)
+                    .header(
+                        reqwest::header::CONTENT_TYPE,
+                        format!("multipart/related; boundary={boundary}"),
+                    )
+                    .body(body.clone()))
+            })
             .await?;
-        let file: RawFile = check(response)?.json().await?;
+        let file: RawFile = reply.json()?;
         file.into_backup().ok_or_else(|| {
             DriveError::Failed(AppError::Api(
-                "Drive stored the backup under an unexpected name".into(),
+                "Google Drive stored the backup under an unexpected name".into(),
             ))
         })
     }
@@ -218,43 +309,31 @@ impl Drive {
         max_bytes: usize,
     ) -> Result<Vec<u8>, DriveError> {
         check_id(id)?;
-        let mut response = check(
-            self.http
-                .get(format!("{}/files/{id}", self.api))
-                .query(&[("alt", "media")])
-                .bearer_auth(token)
-                .send()
-                .await?,
-        )?;
-        if response
-            .content_length()
-            .is_some_and(|n| n > max_bytes as u64)
-        {
-            return Err(too_big());
+        let url = format!("{}/files/{id}", self.api);
+        let reply = self
+            .run(Limits::new(max_bytes, DOWNLOAD), || {
+                Ok(self
+                    .http
+                    .get(&url)?
+                    .query(&[("alt", "media")])
+                    .bearer_auth(token))
+            })
+            .await?;
+        if reply.is_missing() {
+            return Err(
+                AppError::Message("That backup no longer exists in your Drive.".into()).into(),
+            );
         }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            if bytes.len() + chunk.len() > max_bytes {
-                return Err(too_big());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
+        Ok(reply.body)
     }
 
+    /// Already gone is as good as deleted.
     pub async fn delete(&self, token: &str, id: &str) -> Result<(), DriveError> {
         check_id(id)?;
-        let response = self
-            .http
-            .delete(format!("{}/files/{id}", self.api))
-            .bearer_auth(token)
-            .send()
-            .await?;
-        // Already gone is as good as deleted.
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(());
-        }
-        check(response).map(|_| ())
+        let url = format!("{}/files/{id}", self.api);
+        self.run(ANSWER, || Ok(self.http.delete(&url)?.bearer_auth(token)))
+            .await
+            .map(|_| ())
     }
 }
 
@@ -266,45 +345,58 @@ fn check_id(id: &str) -> Result<(), DriveError> {
     }
 }
 
-fn too_big() -> DriveError {
-    AppError::Format(
-        "the backup file is larger than 64 MB, so it cannot be a Wishtory backup".into(),
-    )
-    .into()
+/// Sorts Drive's answers into: fine (or simply not there), worth another try, and final. Google's own text is not
+/// shown: it may repeat parts of the request.
+fn judge(reply: Reply) -> Result<Reply, Failure<DriveError>> {
+    if reply.is_success() || reply.is_missing() {
+        return Ok(reply);
+    }
+    let message = match (reply.status, forbidden_reason(&reply).as_deref()) {
+        (401, _) => return Err(Failure::Final(DriveError::Unauthorized)),
+        // Drive answers 403, not 429, to too many requests.
+        (403, Some("userRateLimitExceeded" | "rateLimitExceeded" | "sharingRateLimitExceeded")) => {
+            return Err(NetError::slow_down(reply.retry_after).into());
+        }
+        (403, Some("storageQuotaExceeded")) => {
+            "Your Google Drive storage is full. Free some space in Google Drive, then back up again."
+        }
+        (403, Some("insufficientPermissions" | "insufficientFilePermissions" | "forbidden")) => {
+            "Google Drive no longer lets Wishtory use its backup folder. Disconnect, then sign in to \
+             Google again."
+        }
+        (403, _) => "Google Drive refused the request. Try again later.",
+        _ => return Err(reply.refused().into()),
+    };
+    Err(Failure::Final(
+        AppError::Message(message.to_string()).into(),
+    ))
 }
 
-/// Turns Drive's HTTP errors into messages written for the person. Response bodies are not shown:
-/// they are Google's text, not ours, and may repeat parts of the request.
-fn check(response: reqwest::Response) -> Result<reqwest::Response, DriveError> {
-    use reqwest::StatusCode as S;
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    Err(match status {
-        S::UNAUTHORIZED => DriveError::Unauthorized,
-        S::FORBIDDEN => AppError::Message(
-            "Google Drive refused the request. Your Drive storage may be full, or access to \
-             Wishtory was changed in your Google account."
-                .into(),
-        )
-        .into(),
-        S::NOT_FOUND => {
-            AppError::Message("That backup no longer exists in your Drive.".into()).into()
-        }
-        S::TOO_MANY_REQUESTS => AppError::RateLimited.into(),
-        s => AppError::Api(format!("Google Drive returned {s}")).into(),
-    })
+/// The first reason in Drive's error body.
+fn forbidden_reason(reply: &Reply) -> Option<String> {
+    let body: serde_json::Value = serde_json::from_slice(&reply.body).ok()?;
+    Some(
+        body.pointer("/error/errors/0/reason")?
+            .as_str()?
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cloud::testutil::mock_once;
+    use crate::{
+        cloud::testutil::QUICK,
+        net::testserver::{Answer, TestServer},
+    };
 
-    fn drive_at(url: &str) -> Drive {
-        crate::net::install_tls();
-        Drive::at(reqwest::Client::new(), url)
+    fn origin() -> Origin {
+        Origin {
+            device: "PC-ONE".into(),
+            device_name: "furina-pc".into(),
+            set: 2,
+            pulls: Some(1234),
+        }
     }
 
     #[test]
@@ -325,102 +417,130 @@ mod tests {
 
     #[test]
     fn names_are_stable_and_sortable() {
-        let t = chrono::DateTime::parse_from_rfc3339("2026-11-09T04:15:00Z")
-            .unwrap()
-            .to_utc();
-        assert_eq!(backup_name(t), "wishtory-backup-20261109T041500Z.wshb");
+        let t = "2026-11-09T04:15:00Z".parse().unwrap();
+        assert_eq!(backup_name(t), "wishtory-history-20261109T041500Z.wshb");
     }
 
     #[tokio::test]
-    async fn lists_only_wishtory_backups_and_asks_for_the_app_folder() {
-        crate::net::install_tls();
-        let (url, seen) = mock_once(
-            200,
-            br#"{"files":[
-                {"id":"AAAAAAAAAA","name":"wishtory-backup-20261109T041500Z.wshb","size":"1234","createdTime":"2026-11-09T04:15:01.000Z"},
+    async fn lists_only_wishtory_backups_and_reads_what_they_say() {
+        let server = TestServer::start(|_, _| {
+            Answer::ok(
+                r#"{"files":[
+                {"id":"AAAAAAAAAA","name":"wishtory-history-20261109T041500Z.wshb","size":"1234","createdTime":"2026-11-09T04:15:01.000Z",
+                 "appProperties":{"device":"PC-ONE","device_name":"furina-pc\n","set":"2","pulls":"1234","later":"x"}},
+                {"id":"CCCCCCCCCC","name":"wishtory-backup-20261108T041500Z.wshb","size":"99","createdTime":"2026-11-08T04:15:01.000Z"},
+                {"id":"DDDDDDDDDD","name":"wishtory-backup-20261107T041500Z.wshb","appProperties":{"device":"PC-ONE","set":"many"}},
                 {"id":"BBBBBBBBBB","name":"something-else.txt","size":"5","createdTime":"2026-11-09T04:15:01.000Z"}]}"#,
-        )
+            )
+        })
         .await;
-        let list = drive_at(&url).list("TOKEN").await.unwrap();
-        assert_eq!(list.len(), 1);
+        let list = Drive::at(&server.url, QUICK).list("TOKEN").await.unwrap();
+        assert_eq!(list.len(), 3);
         assert_eq!((list[0].id.as_str(), list[0].size), ("AAAAAAAAAA", 1234));
-        let request = String::from_utf8(seen.await.unwrap()).unwrap();
-        assert!(request.contains("spaces=appDataFolder"));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer token")
-        );
+        assert_eq!(list[0].origin, Some(origin()));
+        assert_eq!((list[1].set(), &list[1].origin), (0, &None));
+        assert_eq!(list[2].origin, None, "an unreadable set belongs to nobody");
+        let request = &server.seen()[0];
+        assert_eq!(request.query("spaces").unwrap(), "appDataFolder");
+        assert_eq!(request.header("authorization"), Some("Bearer TOKEN"));
     }
 
     #[tokio::test]
     async fn uploads_into_the_app_folder_as_multipart() {
-        let (url, seen) = mock_once(
-            200,
-            br#"{"id":"CCCCCCCCCC","name":"wishtory-backup-20261109T041500Z.wshb","size":"3","createdTime":"2026-11-09T04:15:01.000Z"}"#,
-        )
+        let server = TestServer::start(|_, n| match n {
+            // The first try is cut off; the backup still arrives.
+            0 => Answer::ok("{}").cut_after(1),
+            _ => Answer::ok(
+                r#"{"id":"CCCCCCCCCC","name":"wishtory-backup-20261109T041500Z.wshb","size":"3","createdTime":"2026-11-09T04:15:01.000Z",
+                    "appProperties":{"device":"PC-ONE","device_name":"furina-pc","set":"2","pulls":"1234"}}"#,
+            ),
+        })
         .await;
-        let file = drive_at(&url)
-            .upload("T", "wishtory-backup-20261109T041500Z.wshb", &[1, 2, 3])
+        let file = Drive::at(&server.url, QUICK)
+            .upload(
+                "T",
+                "wishtory-backup-20261109T041500Z.wshb",
+                &origin(),
+                &[1, 2, 3],
+            )
             .await
             .unwrap();
-        assert_eq!(file.id, "CCCCCCCCCC");
-        let request = seen.await.unwrap();
-        let text = String::from_utf8_lossy(&request);
-        assert!(text.contains("multipart/related; boundary="));
-        assert!(text.contains(r#""parents":["appDataFolder"]"#));
-        assert!(request.windows(3).any(|w| w == [1, 2, 3]));
-    }
-
-    #[tokio::test]
-    async fn maps_http_errors_and_enforces_the_download_cap() {
-        let (url, _) = mock_once(401, b"{}").await;
-        assert!(matches!(
-            drive_at(&url).list("T").await,
-            Err(DriveError::Unauthorized)
-        ));
-
-        let (url, _) = mock_once(403, b"{}").await;
-        assert!(matches!(
-            drive_at(&url).list("T").await,
-            Err(DriveError::Failed(_))
-        ));
-
-        let (url, _) = mock_once(200, &[7u8; 100]).await;
+        assert_eq!((file.id.as_str(), file.set()), ("CCCCCCCCCC", 2));
+        let seen = server.seen();
+        assert_eq!(seen.len(), 2);
+        let request = &seen[1];
+        let text = String::from_utf8_lossy(&request.body);
         assert!(
-            drive_at(&url)
-                .download("T", "AAAAAAAAAA", 10)
-                .await
-                .is_err()
-        );
-        let (url, _) = mock_once(200, &[7u8; 100]).await;
-        assert_eq!(
-            drive_at(&url)
-                .download("T", "AAAAAAAAAA", 1000)
-                .await
+            request
+                .header("content-type")
                 .unwrap()
-                .len(),
-            100
+                .starts_with("multipart/related; boundary=")
         );
-
-        // An id that is not an id never reaches the network.
-        assert!(
-            drive_at("http://127.0.0.1:1")
-                .download("T", "../x", 10)
-                .await
-                .is_err()
-        );
-        assert!(
-            drive_at("http://127.0.0.1:1")
-                .delete("T", "a/b/c/d/e/f")
-                .await
-                .is_err()
-        );
+        assert!(text.contains(r#""parents":["appDataFolder"]"#), "{text}");
+        assert!(text.contains(r#""pulls":"1234""#), "{text}");
+        assert!(request.body.windows(3).any(|w| w == [1, 2, 3]));
     }
 
     #[tokio::test]
-    async fn deleting_something_already_gone_is_fine() {
-        let (url, _) = mock_once(404, b"{}").await;
-        assert!(drive_at(&url).delete("T", "AAAAAAAAAA").await.is_ok());
+    async fn a_refusal_says_why() {
+        let list = |status: u16, body: &'static str| async move {
+            let server = TestServer::start(move |_, _| Answer::new(status, body)).await;
+            let error = Drive::at(&server.url, QUICK).list("T").await.unwrap_err();
+            (error, server.count())
+        };
+        assert!(matches!(
+            list(401, "{}").await,
+            (DriveError::Unauthorized, 1)
+        ));
+        let reason = |r: &str| -> &'static str {
+            Box::leak(
+                format!(r#"{{"error":{{"code":403,"errors":[{{"reason":"{r}"}}]}}}}"#)
+                    .into_boxed_str(),
+            )
+        };
+        let text = |e: DriveError| match e {
+            DriveError::Failed(e) => e.to_string(),
+            DriveError::Unauthorized => panic!("not a token problem"),
+        };
+        let (full, asked) = list(403, reason("storageQuotaExceeded")).await;
+        assert!(text(full).contains("storage is full"));
+        assert_eq!(asked, 1);
+        // Too many requests is not a full Drive: it is tried again, and then says what it is.
+        let (busy, asked) = list(403, reason("userRateLimitExceeded")).await;
+        let busy = text(busy);
+        assert!(
+            busy.contains("slow down") && !busy.contains("storage"),
+            "{busy}"
+        );
+        assert_eq!(asked, 3);
+        for body in [reason("somethingNew"), "not json"] {
+            let (other, _) = list(403, body).await;
+            assert!(!text(other).contains("storage"));
+        }
+        let (broken, asked) = list(503, "").await;
+        assert!(text(broken).contains("503"));
+        assert_eq!(asked, 3);
+    }
+
+    #[tokio::test]
+    async fn downloads_are_capped_and_ids_checked() {
+        let server = TestServer::start(|_, _| Answer::ok(vec![7u8; 100])).await;
+        let drive = Drive::at(&server.url, QUICK);
+        assert!(drive.download("T", "AAAAAAAAAA", 10).await.is_err());
+        let whole = drive.download("T", "AAAAAAAAAA", 1000).await.unwrap();
+        assert_eq!(whole.len(), 100);
+        // An id that is not an id never reaches the network.
+        let before = server.count();
+        assert!(drive.download("T", "../x", 10).await.is_err());
+        assert!(drive.delete("T", "a/b/c/d/e/f").await.is_err());
+        assert_eq!(server.count(), before);
+    }
+
+    #[tokio::test]
+    async fn deleting_something_already_gone_is_fine_and_opening_it_is_not() {
+        let server = TestServer::start(|_, _| Answer::new(404, "{}")).await;
+        let drive = Drive::at(&server.url, QUICK);
+        assert!(drive.delete("T", "AAAAAAAAAA").await.is_ok());
+        assert!(drive.download("T", "AAAAAAAAAA", 10).await.is_err());
     }
 }

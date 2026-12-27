@@ -3,40 +3,89 @@
 // The rules live in `wishtory-core` (see the header of its lib.rs) and are the same for every UI:
 // game files are only read, never written; nothing attaches to the game; no account or wish data is
 // ever sent anywhere except, encrypted, to the person's own Google Drive when they switch backup on.
-// This shell only forwards calls from the window to `wishtory_core::app` and opens file dialogs.
+// This shell forwards calls from the window to `wishtory_core::app`, opens file dialogs, hands the window its
+// pictures (art.rs) and wakes the automatic backup (backup.rs). The page itself reaches no remote server: its content
+// policy (tauri.conf.json) keeps it from loading anything there, and window.rs keeps the window from going there and,
+// on Windows, the whole web view off the network.
 // -----------------------------------------------------------------------------
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod art;
+mod backup;
 mod commands;
+mod dialogs;
+mod window;
 
-use tauri::Manager;
-use wishtory_core::app::{App, default_data_dir};
+use std::env;
+use tauri::{Manager, async_runtime};
+use wishtory_core::{
+    art::ArtCache,
+    logging,
+    place::{APP_ID, Place},
+};
 
 /// `WebKitGTK`'s DMABUF renderer can leave the window blank on NVIDIA's proprietary driver (common on
 /// Wayland). Turn it off there, unless the person already chose a value themselves.
 #[cfg(target_os = "linux")]
 fn tune_webkit() {
     let nvidia = std::path::Path::new("/proc/driver/nvidia").exists();
-    if nvidia && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+    if nvidia && env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         // SAFETY: called first thing in `main`, before any thread exists.
-        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+        unsafe { env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 }
 
 fn main() {
     #[cfg(target_os = "linux")]
     tune_webkit();
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    window::cut_off(context.config_mut(), tauri::is_dev());
+    let place = Place::find();
+    if let Ok(place) = &place {
+        logging::record_crashes(place.data());
+        window::keep_apart(context.config_mut(), place);
+    }
+    let pictures = place.as_ref().map_or_else(
+        |_| env::temp_dir().join(APP_ID).join("pictures"),
+        Place::pictures,
+    );
     tauri::Builder::default()
+        // First, so that a second start ends before it opens anything.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::bring_to_front(app);
+        }))
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(window::remembered())
+                .build(),
+        )
+        .plugin(window::stay_on_the_page())
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("art", art::scheme(ArtCache::open(&pictures)))
+        .manage(commands::Shell::new(place))
+        .manage(backup::Changed::default())
         .setup(|app| {
-            // Opening can fail (for example a second copy is running). The window still starts and
-            // shows that message, instead of the app vanishing.
-            let opened = default_data_dir().and_then(|dir| App::open(&dir));
-            app.manage(commands::Shell::new(opened));
+            let app = app.handle().clone();
+            async_runtime::spawn(backup::keep_backed_up(app.clone()));
+            async_runtime::spawn({
+                let app = app.clone();
+                async move {
+                    // Opened while the window is still being made. Whoever asks next is told if it failed.
+                    let _ = app.state::<commands::Shell>().app().await;
+                }
+            });
+            async_runtime::spawn(async move {
+                tokio::time::sleep(window::SHOWN_AT_LATEST).await;
+                window::show(&app);
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::window_ready,
             commands::startup_error,
+            commands::get_copy_for_damaged_history,
+            commands::replace_damaged_history,
             commands::list_accounts,
             commands::set_account_nickname,
             commands::delete_account,
@@ -74,6 +123,8 @@ fn main() {
             commands::export_file,
             commands::cloud_status,
             commands::cloud_sign_in,
+            commands::cloud_set_passphrase,
+            commands::cloud_cancel,
             commands::cloud_cancel_sign_in,
             commands::cloud_sign_out,
             commands::cloud_set_auto_backup,
@@ -89,12 +140,14 @@ fn main() {
             commands::get_logs,
             commands::clear_logs,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Wishtory")
         .run(|app, event| {
             // The process ends without closing anything after this.
-            if matches!(event, tauri::RunEvent::Exit) {
-                app.state::<commands::Shell>().close();
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(app) = app.state::<commands::Shell>().opened()
+            {
+                app.close();
             }
         });
 }

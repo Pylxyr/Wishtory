@@ -355,3 +355,17 @@ fn a_staged_release_left_by_a_crash_is_picked_up_without_a_download() {
     assert_eq!(check.status, CheckStatus::Applied);
     assert_eq!(w.versions(), (2, 5, 6, 3));
 }
+
+#[test]
+fn a_change_this_version_cannot_read_is_not_applied_without_asking() {
+    let w = World::new("unknown-change", true);
+    let mut c = Catalog::bundled();
+    c.catalog_version = 5;
+    let mut r = RuleSet::bundled();
+    r.rules_version = 3;
+    // Nothing else about this release would need a person.
+    let release = envelopes_of(2, c, banners(6, "2026-01-20 17:59:59"), r);
+    w.source.publish(&with_an_unknown_change(&release));
+    assert_eq!(w.check(true).status, CheckStatus::NeedsReview);
+    assert_eq!(w.versions(), (1, 1, 1, 1));
+}

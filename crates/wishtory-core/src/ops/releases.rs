@@ -169,7 +169,7 @@ pub async fn status(ctx: &CatalogCtx) -> Result<CatalogStatus, AppError> {
 /// it would change no saved pull and the setting allows, it is applied; otherwise it waits for
 /// the person. `force` skips the once-a-day gate (the Check for updates button).
 pub async fn check(ctx: &CatalogCtx, force: bool) -> Result<CatalogCheck, AppError> {
-    check_with(ctx, &HttpSource, force).await
+    check_with(ctx, &HttpSource::published(), force).await
 }
 
 async fn check_with(
@@ -181,8 +181,7 @@ async fn check_with(
         .release
         .check(source, force)
         .await
-        .inspect_err(|e| wlog!(Level::Warn, "catalog check failed: {e}"))
-        .map_err(AppError::Message)?;
+        .inspect_err(|e| wlog!(Level::Warn, "catalog check failed: {e}"))?;
     wlog!(Level::Debug, "catalog check: {}", outcome.status());
     let mut check = CatalogCheck {
         status: outcome.status().into(),
@@ -212,13 +211,15 @@ async fn check_with(
 
 /// A major change to the pity rules (hard or soft pity, the 50/50 odds) changes what the Pity page
 /// tells a person about every account even when no saved pull is placed differently, so such a
-/// release always waits for a person, whatever the automatic-update setting says.
+/// release always waits for a person, whatever the automatic-update setting says. So does one with a change
+/// this version cannot read, since that may be such a change.
 fn changes_pity_rules(staged: &StagedRelease) -> bool {
-    staged
-        .manifest
-        .changes
-        .iter()
-        .any(|c| c.scope == ChangeScope::Rules && c.severity == Severity::Major)
+    let manifest = &staged.manifest;
+    manifest.unread_changes > 0
+        || manifest
+            .changes
+            .iter()
+            .any(|c| c.scope == ChangeScope::Rules && c.severity == Severity::Major)
 }
 
 /// Installs the staged release and looks again at the items the old catalog did not know. If any step fails the

@@ -6,7 +6,7 @@
 mod typescript;
 
 use crate::{
-    banners, catalog, clock, cloud, logging,
+    banners, catalog, clock, logging,
     models::{Game, Pool},
 };
 use serde::Serialize;
@@ -223,79 +223,6 @@ impl From<catalog::HistoryEntry> for CatalogHistoryEntry {
             affected_pulls: h.affected_pulls,
             changes_total: h.changes_total,
             changes: changes(&h.changes),
-        }
-    }
-}
-
-// ---- Cloud backup ----
-// The network and cloud work gives `cloud` these shapes itself. Until then the fields it does not know yet have the
-// value that means "not known".
-
-/// `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again.
-/// `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is
-/// settled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub enum CloudState {
-    SignedOut,
-    Ready,
-    Expired,
-    PassphraseMismatch,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CloudStatus {
-    /// False in builds made without a Google client id.
-    pub available: bool,
-    pub state: CloudState,
-    pub account: Option<String>,
-    pub auto_backup: bool,
-    pub last_backup: Option<String>,
-    /// Why the last automatic backup failed; null after a success.
-    pub last_error: Option<String>,
-}
-
-impl From<cloud::CloudStatus> for CloudStatus {
-    fn from(s: cloud::CloudStatus) -> Self {
-        Self {
-            available: s.available,
-            state: if s.signed_in {
-                CloudState::Ready
-            } else {
-                CloudState::SignedOut
-            },
-            account: s.account,
-            auto_backup: s.auto_backup,
-            last_backup: s.last_backup,
-            last_error: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct CloudBackup {
-    pub id: String,
-    pub created: String,
-    pub size: u64,
-    /// Name of the PC that made it, "" for backups made before devices were recorded.
-    pub device: String,
-    pub this_device: bool,
-    /// Pulls inside; null when it was not recorded.
-    pub pulls: Option<u64>,
-}
-
-impl From<cloud::BackupFile> for CloudBackup {
-    fn from(b: cloud::BackupFile) -> Self {
-        Self {
-            id: b.id,
-            created: b.created,
-            size: b.size,
-            device: String::new(),
-            this_device: false,
-            pulls: None,
         }
     }
 }

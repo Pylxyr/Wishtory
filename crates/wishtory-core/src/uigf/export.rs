@@ -21,6 +21,12 @@ pub const ID_IS_WHOLE: &str = "whole";
 pub const MAYBE_TWICE: &str = "maybe twice";
 pub const IS_PROVEN: &str = "proven";
 
+/// Whether a row of our own file counts as a pull, and is not one that may be another pull once more.
+pub fn is_counted(row: &Value) -> bool {
+    row.get("wishtory_pull")
+        .is_none_or(|said| said != MAYBE_TWICE)
+}
+
 /// Writes the chosen accounts (all when `game` and `uid` are `None`), and says what the file holds. Every format but
 /// UIGF v4 holds exactly one account.
 pub fn export(

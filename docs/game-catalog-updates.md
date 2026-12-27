@@ -80,11 +80,22 @@ Exclusive Rescreening and W-Engine Reverberation are separate Signal Search chan
 - **UIGF:** the standard lists only channels 1, 2, 3 and 5. Wishtory exports a rerun pull as 2 / 3 and adds a `wishtory_gacha_type` field that it reads back on import; other tools ignore the field and see ordinary channels.
 - A live fetch also corrects pulls that were imported as the ordinary channel (for example from another tool), because it reads them from the rerun channel.
 
+## What an app does with data it does not know
+
+Apps after 0.8.1 read the feeds leniently, because an app stays installed for longer than a game stays the same:
+
+- Unknown fields are ignored. An unknown element, path or specialty is kept as long as it is a plain lowercase word (`a` to `z`, `0` to `9`, `_`, `-`, at most 40 characters).
+- An item, banner or change that cannot be used (another game, a kind or pool the app does not know, a text that is too long, a date that does not exist) is left out, and the rest of the file is used. A file without a single usable row is refused.
+- A release with a change the app cannot read is never applied by itself. It waits for a review.
+- Every feed must carry its own counter (`catalog_version`, `banners_version`, `rules_version` or `manifest_version`) and none of the others. This is what stops one signed file from being served in the place of another.
+
+Apps up to 0.8.1 refuse the whole release instead. Until those are gone, a new element or path still needs an app release first.
+
 ## Pity rules
 
 `catalog/rules.json` holds what used to be tables in the Rust code: each banner's hard and soft pity and 50/50 odds, the permanent pool of every game (ids and English names), permanent-pool items that were also featured for a window of dates, and Zenless Custom Search. It is signed and published like the other feeds (`rules.envelope.json`, version `rules_version`), so a game change reaches users as a data update instead of an app release.
 
-- Edit it by hand in a PR. The app validates the whole file and ignores one that is malformed; unknown fields are rejected, so a new field needs an app release first.
+- Edit it by hand in a PR. The app validates the whole file and ignores one that is malformed. Apps up to 0.8.1 also reject unknown fields, so a new field has to wait until those are no longer in use (see "What an app does with data it does not know").
 - Soft pity values are community estimates; hard pity values are the in-game guarantees. The Chronicled Wish numbers follow secondary sources and are the least certain.
 - A featured window (`from` / `to`, server-local dates, inclusive) makes a pull of that item inside the window count as featured, never as a lost 50/50.
 - `custom_search.from` is the server-local time from which Custom Search applies; its `engines` map each W-Engine to its agent. An agent that Custom Search takes in has to be named there, or the result stays open when a lost search gives them.
@@ -96,7 +107,7 @@ Exclusive Rescreening and W-Engine Reverberation are separate Signal Search chan
 People see one **Game catalog**, labelled with the day its manifest was published (UTC), such as `2026.12.04`: the status bar and Settings show the date from the manifest's `generated_at`. The counters stay internal, because apps compare them to decide which release is newer and ignore any that is not higher, so they only ever go up and are never shown. Two releases on one day show the same label. Underneath, the three feeds above are unchanged (`catalog.envelope.json`, `banners.envelope.json`, `rules.envelope.json`, plus the legacy `catalog.json` and `banners.json` copies). A fourth signed asset, `manifest.envelope.json`, names the exact version of each (`components`) and carries the change log (`changes`). Its `manifest_version` is the counter apps compare; users see its `generated_at` day instead. Older apps ignore it.
 
 - **Publishing order.** `catalog-release.yml` signs everything, uploads the component feeds first (step "Publish component feeds") and the manifest last (step "Publish manifest"). A manifest is published when a component is newer than the one the published manifest names, or when none is published yet. `manifest_version` is the published one plus one (never below the number in `catalog/manifest.json`). Run the workflow manually with `force` to republish.
-- **When something is missing.** An app that sees a manifest whose component is missing, older or newer than named treats the release as not ready: it changes nothing and asks again later. If a run stops after the components but before the manifest, run the workflow again.
+- **When something is missing.** An app that sees a manifest whose component is missing, older or newer than named treats the release as not ready: it changes nothing and asks again within the hour (apps up to 0.8.1: the next day). If a run stops after the components but before the manifest, run the workflow again.
 - **Change log.** `scripts/changelog.mjs` compares the new feeds with the published ones and writes one entry per change with a severity: `major` (can change how saved pulls are read: banner removed or its dates, featured 5-stars or pool changed, a pity or 50/50 rule, the permanent pool or featured windows, an item's rarity), `minor` (small corrections: names, aliases, traits, `gacha_id`s added, 4-star lists) or `info` (new items and banners). The review PR description lists the generated entries, so you see what users will be told.
 - **Notes and overrides.** Add `catalog/changes.json` in the same PR: `{ "schema_version": 1, "notes": [{ "id": "banners:window:hk4e:<banner id>", "note": "Plain words for users.", "severity": "minor" }] }`. Ids are shown in the generated list's source (`node scripts/changelog.mjs --new <dir> --published <dir> --out <file> --summary <file>`); a note whose id is not in the release is ignored. Notes only apply when a manifest is built, so keep them in the PR that changes the data.
 - **Bundled manifest.** `catalog/manifest.json` names the bundled component versions and gives the lowest manifest version. `release.yml` stamps it with the published versions, like the feeds.
