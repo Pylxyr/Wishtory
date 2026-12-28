@@ -135,7 +135,9 @@ async function importHistory(onProgress?: ImportChannel): Promise<T.ImportSummar
     onProgress?.onmessage({ kind: 'saving', id, rows: 124 });
     const safety_copy_id = keepCopy('import').id, added = 120;
     imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
-    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id };
+    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, safety_copy_id, warnings: [
+      '4 pulls had no time.', '2 items are not in the game catalog yet and were saved by name.'
+    ] };
   } finally {
     importing = null;
   }

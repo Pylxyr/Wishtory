@@ -39,7 +39,7 @@ check('every page can be reached and shows itself', {}, async (page) => {
   await page.getByRole('tablist', { name: 'Banners of Genshin Impact' }).waitFor();
   await page.getByRole('button', { name: /^Open settings/ }).click();
   await becomes(() => heading(page).textContent(), 'Wishtory');
-  for (const [name, title = name] of [['Import and export'], ['Accounts'], ['Settings', 'Look'], ['About']]) {
+  for (const [name, title = name] of [['Import and export', 'Bring your history in'], ['Accounts'], ['Settings', 'Look'], ['About']]) {
     await tab(page, name).click();
     await becomes(() => page.locator('#page h2').first().textContent(), title);
   }
@@ -2102,6 +2102,111 @@ check('numbers count to the right end', { query: '?gallery' }, async (page) => {
   await becomes(() => number.textContent(), '61');
   await page.getByRole('button', { name: 'Count to another number' }).click();
   await becomes(() => number.textContent(), '1,234');
+});
+
+const transfer = { store: { 'wishtory.page': 'transfer' } };
+const chooseFile = (page) => page.getByRole('button', { name: 'Choose a file' }).click({ timeout: 4000 });
+
+check('file import survives navigation, cancellation keeps the result, and retry reloads the library', {
+  ...transfer, query: '?slow=1', still: true
+}, async (page) => {
+  const before = await calls(page, 'list_accounts');
+  await chooseFile(page);
+  const added = page.getByText('120 pulls added', { exact: true });
+  await added.waitFor();
+  await becomes(() => calls(page, 'list_accounts'), before + 1);
+  await chooseFile(page);
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await cancel.waitFor();
+  await tab(page, 'Accounts').click();
+  await page.getByRole('heading', { name: 'Accounts', exact: true }).waitFor();
+  await tab(page, 'Import and export').click();
+  await page.getByText(/60 rows read/).waitFor({ timeout: 2500 });
+  await cancel.click({ timeout: 1500 });
+  await page.locator('#page p').filter({ hasText: 'Import cancelled' }).waitFor();
+  assert.equal(await calls(page, 'list_accounts'), before + 1);
+  assert.equal(await added.isVisible(), true);
+  await chooseFile(page);
+  await tab(page, 'Accounts').click();
+  await becomes(() => calls(page, 'list_accounts'), before + 2);
+  await tab(page, 'Import and export').click();
+  await added.waitFor();
+  assert.equal(await calls(page, 'import_with_progress'), 3);
+});
+
+check('file import explains a failure and shows what actually saved after a late cancel', {
+  ...transfer, mock: () => {
+    let attempt = 0;
+    window.__wishtoryMock = {
+      import_with_progress: ({ onProgress }) => {
+        if (++attempt === 1) throw { code: 'format', message: 'This file is damaged. Export it again.' };
+        if (attempt === 3) return null; // dismissed the picker
+        onProgress.onmessage({ id: 7, kind: 'reading', bytes: 8192, rows: 0 });
+        return new Promise(resolve => {
+          window.saving = () => onProgress.onmessage({ id: 7, kind: 'saving', rows: 1 });
+          window.saved = () => resolve({ format: 'SRGF', accounts: 1, added: 1, skipped: 0, warnings: [], safety_copy_id: 'copy' });
+        });
+      },
+      cancel_import: () => { window.saving(); return false; }
+    };
+  }
+}, async (page) => {
+  await chooseFile(page);
+  await page.getByRole('alert').getByText('This file is damaged. Export it again.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText(/8 KB read/).waitFor();
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await cancel.click();
+  await page.getByRole('button', { name: 'Saving pulls' }).waitFor();
+  assert.equal(await cancel.count(), 0);
+  await page.evaluate(() => window.saved());
+  await page.getByText('1 pull added', { exact: true }).waitFor();
+  await chooseFile(page);
+  await becomes(() => calls(page, 'import_with_progress'), 3);
+  await page.getByRole('button', { name: 'Choose a file', disabled: false }).waitFor();
+  assert.equal(await page.getByText('1 pull added', { exact: true }).isVisible(), true);
+  assert.doesNotMatch(await page.locator('#page').getByRole('status').innerText(), /Import complete/);
+});
+
+check('file import shows untrusted warnings as text in the smallest window', {
+  ...transfer, width: 640, height: 480, mock: () => {
+    window.__wishtoryMock = { import_with_progress: () => ({
+      format: 'UIGF', accounts: 1, added: 0, skipped: 2, safety_copy_id: null,
+      warnings: ['<img src=x onerror=…>', 'W'.repeat(160), 'سيف التجربة 123', '2 pulls had no time.']
+    }) };
+  }
+}, async (page) => {
+  await chooseFile(page);
+  const panel = page.getByRole('region', { name: 'Bring your history in' });
+  await panel.getByText('2 pulls were left out.', { exact: true }).waitFor();
+  assert.deepEqual(await panel.getByRole('listitem').allTextContents(), ['<img src=x onerror=…>', 'W'.repeat(160), 'سيف التجربة 123', '2 pulls had no time.']);
+  assert.equal(await panel.locator('img').count(), 0);
+  assert.equal(await panel.getByText('سيف التجربة 123').evaluate(e => getComputedStyle(e).direction), 'rtl');
+  assert.equal(await panel.getByText('2 pulls had no time.').evaluate(e => getComputedStyle(e).direction), 'ltr');
+  assert.equal(await page.locator('#page').evaluate(e => e.scrollWidth <= e.clientWidth), true);
+  assert.doesNotMatch(await panel.getByRole('status').innerText(), /WWW|onerror/);
+  await panel.getByRole('button', { name: 'Choose a file' }).click();
+  await becomes(() => calls(page, 'import_with_progress'), 2);
+});
+
+check('file import keeps long lists of warnings manageable', {
+  ...transfer, width: 640, height: 480, mock: () => {
+    window.__wishtoryMock = { import_with_progress: () => ({
+      format: 'UIGF', accounts: 25, added: 25, skipped: 0, safety_copy_id: 'copy',
+      warnings: Array.from({ length: 25 }, (_, i) => `Missing rarity for item ${i + 1}.`)
+    }) };
+  }
+}, async (page) => {
+  await chooseFile(page);
+  const list = page.locator('#page').getByRole('listitem');
+  await list.first().waitFor();
+  assert.ok(await list.count() < 25);
+  const next = page.getByRole('button', { name: 'Next warnings' });
+  await next.click();
+  await next.click();
+  assert.equal(await list.last().textContent(), 'Missing rarity for item 25.');
+  await page.getByRole('button', { name: 'Previous warnings' }).click();
+  assert.equal(await list.first().textContent(), 'Missing rarity for item 11.');
 });
 
 await finish();
