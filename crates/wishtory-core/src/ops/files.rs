@@ -195,20 +195,29 @@ pub async fn export_file(
         );
         ensure_not_game_dir(&path, &roots)
             .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
-        let (json, summary) = uigf::export(db, format, game, uid.as_deref())
-            .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
-        fsutil::write_atomic(Path::new(&path), json.as_bytes())
-            .map_err(|e| save_error(Path::new(&path), &e))?;
-        wlog!(
-            Level::Info,
-            "export written ({} bytes, {} pulls, {} left out)",
-            json.len(),
-            summary.pulls,
-            summary.left_out
-        );
-        Ok(summary)
+        save_export(db, Path::new(&path), format, game, uid.as_deref())
     })
     .await
+}
+
+fn save_export(
+    db: &Db,
+    path: &Path,
+    format: ExportFormat,
+    game: Option<Game>,
+    uid: Option<&str>,
+) -> Result<ExportSummary, AppError> {
+    let (json, summary) = uigf::export(db, format, game, uid)
+        .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
+    fsutil::write_atomic(path, json.as_bytes()).map_err(|e| save_error(path, &e))?;
+    wlog!(
+        Level::Info,
+        "export written ({} bytes, {} pulls, {} left out)",
+        json.len(),
+        summary.pulls,
+        summary.left_out
+    );
+    Ok(summary)
 }
 
 fn save_error(path: &Path, error: &io::Error) -> AppError {
@@ -388,5 +397,31 @@ mod tests {
         drop(lock);
         assert_eq!(std::fs::read(path).unwrap(), b"old");
         assert_eq!(dir.names(), ["copy.json"]);
+    }
+
+    #[test]
+    fn an_unsafe_legacy_uid_cannot_replace_a_working_copy() {
+        let dir = fsutil::testkit::Scratch::new("unsafe-legacy");
+        let db = Db::open(&dir.join("history.db")).unwrap();
+        let path = dir.file("history.json", "old");
+        let uid = "x".repeat(65);
+        let pull = crate::models::Pull {
+            game: "hk4e".into(),
+            uid: uid.clone(),
+            id: "1".into(),
+            gacha_type: "301".into(),
+            item_id: "10000003".into(),
+            gacha_id: String::new(),
+            name: "Jean".into(),
+            time: "2024-01-05 03:04:05".into(),
+            rank_type: 5,
+            count: 1,
+            item_type: "Character".into(),
+            lang: "en-us".into(),
+        };
+        db.merge("hk4e", &uid, 8, &[pull]).unwrap();
+        let result = save_export(&db, &path, ExportFormat::Uigf4, None, None);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert!(result.unwrap_err().to_string().contains("UID"));
     }
 }

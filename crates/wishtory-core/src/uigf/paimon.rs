@@ -4,6 +4,7 @@
 
 use super::{
     ExportSummary, Impossible, Possible,
+    export::cannot_restore,
     import::{
         MAX_ACCOUNTS, ReadFile, TextCount, agreement, grouped, server_zone, too_many_accounts,
         what_is_saved,
@@ -20,7 +21,7 @@ use crate::{
     import_progress::{Control, Progress},
     models::{Account, Game, Kind, Pull, is_uid},
     paimon_items,
-    pull_id::Owner,
+    pull_id::{MOST_IN_A_SECOND, Owner},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -473,6 +474,11 @@ fn ranks(
 }
 
 pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppError> {
+    if !is_uid(&account.uid) {
+        return Err(AppError::Io(
+            "Paimon.moe needs an 8 to 10 digit UID. Export this account as UIGF v4 instead.".into(),
+        ));
+    }
     let names = db.names();
     let mut pulls = db.pulls_for(Game::Hk4e.as_str(), &account.uid)?;
     let mut summary = ExportSummary::default();
@@ -481,7 +487,6 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
     let notes = db.notes_for(Game::Hk4e, &account.uid)?;
     let all = pulls.len();
     pulls.retain(|pull| !notes.get(&pull.id).is_some_and(|note| note.maybe_twice));
-    summary.left_out += all - pulls.len();
     // Nor has it one for the clock: every reader takes the times for those of the server.
     let server = server_zone(db, Game::Hk4e, &account.uid)?;
     for pull in &mut pulls {
@@ -494,6 +499,7 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
     for (collection, types) in COLLECTIONS {
         let (mut legendary, mut rare) = (0u32, 0u32);
         let mut list = Vec::new();
+        let mut second = ("", 0);
         for pull in pulls
             .iter()
             .filter(|p| types.contains(&p.gacha_type.as_str()))
@@ -507,9 +513,18 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
             };
             let Some((key, kind)) = key_of(&names, pull) else {
                 // The counters above still count it, so the pity of the pulls around it stays right.
-                summary.left_out += 1;
                 continue;
             };
+            if key.is_empty() || clean("id", &key) != key {
+                continue;
+            }
+            if second.0 != pull.time {
+                second = (&pull.time, 0);
+            }
+            second.1 += 1;
+            if second.1 > MOST_IN_A_SECOND {
+                return Err(cannot_restore("one wish has over 500 pulls in one second"));
+            }
             list.push(json!({
                 "type": kind, "code": pull.gacha_type, "id": key, "time": pull.time, "pity": pity
             }));
@@ -522,13 +537,50 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
             );
         }
     }
+    // Also count wishes introduced after this format's last update.
+    summary.left_out = all - summary.pulls;
     if root.len() == 1 {
-        return Err(AppError::Format(
-            "there is nothing to export: none of the saved pulls is of an item Paimon.moe knows"
-                .into(),
-        ));
+        return Err(AppError::Format(format!(
+            "Paimon.moe cannot represent any of the {all} saved pulls. Try UIGF v4 to keep them all."
+        )));
     }
-    Ok((serde_json::to_string_pretty(&Value::Object(root))?, summary))
+    drop(pulls);
+    let text = serde_json::to_string_pretty(&Value::Object(root))?;
+    // Paimon.moe records a key instead of a name. Only its reader knows
+    // the retained text size after looking up names and expanding unknown keys.
+    if text.len() as u64 > super::MAX_IMPORT_BYTES
+        || !can_read(db, &text, &account.uid, server, summary.pulls).unwrap_or(false)
+    {
+        return Err(AppError::Io("This account exceeds the size or date limits of a Paimon.moe file. Keep your earlier copies and try UIGF v4.".into()));
+    }
+    Ok((text, summary))
+}
+
+fn can_read(
+    db: &Db,
+    text: &str,
+    uid: &str,
+    server: i32,
+    expected: usize,
+) -> Result<bool, AppError> {
+    let progress = Progress::default();
+    let root = Backup::of(Part::of_file(text)?)?;
+    let wishes = rows_of(
+        &mut ReadFile::new(&progress),
+        &root,
+        "",
+        &mut HashSet::new(),
+    )?;
+    let read = read_pulls(
+        db,
+        (&wishes, "en-us"),
+        uid,
+        (server, server),
+        Possible::at(&db.names(), std::iter::empty()),
+        &mut TextCount::default(),
+        &progress.control,
+    )?;
+    Ok(read.pulls.len() == expected)
 }
 
 /// Paimon.moe's key and kind of an item.

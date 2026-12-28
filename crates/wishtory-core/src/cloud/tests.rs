@@ -28,7 +28,9 @@ fn pull(n: u32) -> Pull {
         name: "Furina".into(),
         item_type: "Character".into(),
         rank_type: 5,
-        time: format!("2024-03-{:02} 10:{:02}:00", 1 + n / 60, n % 60),
+        time: crate::clock::format(
+            crate::clock::parse("2024-03-01 10:00:00").unwrap() + i64::from(n) * 60,
+        ),
         lang: "en-us".into(),
         count: 1,
     }
@@ -761,4 +763,27 @@ async fn without_a_google_client_id_nothing_runs() {
     assert!(pc.back_up().await.is_err());
     assert!(pc.back_up_if_due().await.unwrap().is_none());
     assert_eq!(google.requests(), 0);
+}
+
+#[tokio::test]
+async fn a_history_that_cannot_return_leaves_the_previous_backup_alone() {
+    let google = google().await;
+    let pc = Pc::signed_in(&google);
+    pc.save_pulls(1..3);
+    let first = pc.back_up().await.unwrap();
+    pc.db.merge("hk4e", "old-7 ", 8, &[pull(3)]).unwrap();
+    assert!(pc.back_up().await.is_err());
+    assert_eq!(uploads(&google), 1);
+    assert_eq!(stored(&google), std::slice::from_ref(&first.id));
+    let other = Pc::signed_in(&google);
+    assert_eq!(other.restore(&first.id, None).await.unwrap(), 2);
+}
+
+#[test]
+fn a_backup_has_to_fit_both_restore_limits() {
+    for limit in [vault::MAX_UNPACKED_BYTES, MAX_BACKUP_BYTES] {
+        check_backup_size(limit, limit).unwrap();
+        let message = check_backup_size(limit + 1, limit).unwrap_err().to_string();
+        assert!(message.contains("Export all history"), "{message}");
+    }
 }

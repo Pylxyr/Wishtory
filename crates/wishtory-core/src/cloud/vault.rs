@@ -34,7 +34,7 @@ const FORMAT_PLAIN: u8 = 1;
 /// The JSON is compressed, then encrypted. What is written.
 const FORMAT_DEFLATE: u8 = 2;
 /// A backup that unpacks to more than this is refused (a real history is a few megabytes).
-const MAX_UNPACKED_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const MAX_UNPACKED_BYTES: usize = 256 * 1024 * 1024;
 const DEFLATE_LEVEL: u8 = 6;
 const KDF_ARGON2ID: u8 = 1;
 const SALT_LEN: usize = 16;

@@ -823,6 +823,59 @@ fn an_empty_history_says_what_to_do_first() {
     assert!(text.contains("nothing to export yet"), "{text}");
 }
 
+#[test]
+fn a_legacy_uid_returns_intact_in_wishtory_but_is_not_a_paimon_account() {
+    let db = temp_db("legacy-uid");
+    for uid in ["old-7", "000000009"] {
+        db.merge("hk4e", uid, 8, &[pull("1", "301", 5)]).unwrap();
+    }
+    let copy = export_backup(&db, &Catalog::bundled()).unwrap();
+    let restored = temp_db("restored-legacy-uid");
+    let first = import(&restored, &copy).unwrap();
+    assert_eq!((first.added, first.skipped), (2, 0));
+    assert_eq!(import(&restored, &copy).unwrap().added, 0);
+    for uid in ["old-7", "000000009"] {
+        assert_eq!(files::names(&restored, uid), ["Jean"]);
+        assert!(export(&db, ExportFormat::Paimon, None, Some(uid)).is_err());
+    }
+}
+
+#[test]
+fn paimon_counts_wishes_it_has_no_place_for() {
+    let db = temp_db("unsupported-wish");
+    db.merge(
+        "hk4e",
+        "800000001",
+        8,
+        &[pull("1", "301", 5), pull("2", "999", 5)],
+    )
+    .unwrap();
+    let (_, summary) = export(&db, ExportFormat::Paimon, None, None).unwrap();
+    assert_eq!((summary.pulls, summary.left_out), (1, 1));
+}
+
+#[test]
+fn too_many_accounts_for_one_game_still_export_individually() {
+    let db = temp_db("export-accounts");
+    let accounts = (0..=1_000)
+        .map(|n| crate::db::AccountPulls {
+            game: Game::Hk4e,
+            uid: format!("{}", 800_000_001 + n),
+            tz: 8,
+            pulls: vec![pull("1", "301", 5)],
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(db.merge_many(&accounts).unwrap(), accounts.len());
+    assert!(export(&db, ExportFormat::Uigf4, None, None).is_err());
+    assert_eq!(
+        export(&db, ExportFormat::Uigf4, None, Some("800000001"))
+            .unwrap()
+            .1
+            .pulls,
+        1
+    );
+}
+
 mod claims;
 mod clocks;
 mod copies;

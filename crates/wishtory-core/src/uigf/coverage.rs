@@ -23,6 +23,17 @@ const MOST: usize = 500;
 /// made again when its text changed.
 const STEP: i64 = 30 * 86_400;
 
+/// The reader has room for one list of answers and one list per wish.
+pub(super) fn fits(stretches: &[Stretch], answers: &[Answer]) -> bool {
+    let mut counts = std::collections::HashMap::new();
+    answers.len() <= MOST
+        && stretches.iter().all(|stretch| {
+            let count = counts.entry(&stretch.wish_type).or_insert(0);
+            *count += 1;
+            *count <= MOST
+        })
+}
+
 /// Adds the field to an account. It is there even when there is nothing to say, because it also shows that the file is
 /// from a version that keeps every pull once.
 pub fn write(account: &mut Value, coverage: &[Stretch], pulls: &[Pull]) {

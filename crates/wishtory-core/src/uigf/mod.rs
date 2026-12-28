@@ -97,17 +97,20 @@ impl Possible {
     /// has certainly come: the one the game catalog was made at (every build brings one, and it is only replaced by a
     /// newer one), the ones the servers of the games have named, and the one the file says it was written at.
     fn new(db: &Db, names: &Names, written: Option<i64>) -> Result<Self, AppError> {
+        Ok(Self::at(
+            names,
+            written.into_iter().chain(db.newest_moment()?),
+        ))
+    }
+
+    fn at(names: &Names, known: impl Iterator<Item = i64>) -> Self {
         let made = clock::read(&names.catalog().generated_at, 0);
         let made = made.and_then(|time| clock::parse(&time));
-        let has_come = [made, db.newest_moment()?, written];
-        let now = has_come
-            .into_iter()
-            .flatten()
-            .fold(clock::utc_now(), i64::max);
+        let now = known.chain(made).fold(clock::utc_now(), i64::max);
         // The clocks of the servers differ, and so do those of two PCs.
-        Ok(Self {
-            latest: now + 2 * DAY,
-        })
+        Self {
+            latest: now.saturating_add(2 * DAY),
+        }
     }
 
     /// The first of the three games opened in September 2020.

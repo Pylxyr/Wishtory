@@ -64,6 +64,16 @@ use tokio::sync::{Mutex, MutexGuard};
 use vault::OpenError;
 use zeroize::Zeroizing;
 
+/// Check the actual sizes in both directions before an upload can displace an older backup.
+fn check_backup_size(bytes: usize, limit: usize) -> Result<(), AppError> {
+    if bytes > limit {
+        return Err(AppError::Io(
+            "This history is too large to restore from the cloud. Nothing was uploaded. Use Export all history to keep a local copy.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A backup file larger than this is refused (a full three-game history is a few MB at most).
 const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
 /// Without new pulls, the automatic backup looks again after this many seconds.
@@ -655,6 +665,7 @@ impl Cloud {
                     return Ok(None);
                 }
                 let text = Zeroizing::new(uigf::export_backup(db, &catalog)?);
+                check_backup_size(text.len(), vault::MAX_UNPACKED_BYTES)?;
                 let content = content::measure(&text)?;
                 Ok(Some((text, content)))
             })
@@ -685,6 +696,7 @@ impl Cloud {
 
         // Hashing the passphrase is deliberately slow and memory-hungry: not on the async runtime.
         let sealed = blocking(move || vault::seal(&passphrase, text.as_bytes())).await?;
+        check_backup_size(sealed.len(), MAX_BACKUP_BYTES)?;
         let name = drive::backup_name(jiff::Timestamp::now());
         let origin = Origin {
             device: device.clone(),

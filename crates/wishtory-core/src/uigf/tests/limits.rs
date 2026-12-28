@@ -564,3 +564,24 @@ fn made_up_files_with_unknown_rarities() {
     let _ = std::fs::remove_dir_all(&folder);
     assert!(passed);
 }
+
+#[test]
+#[ignore = "large single-account export and restore, run alone in release"]
+fn a_large_account_returns_whole_or_the_export_stops() {
+    let db = temp_db("largest-account");
+    let mut pulls = many_pulls(Game::Hk4e, MOST_PULLS + 1);
+    let extra = pulls.pop().unwrap();
+    assert_eq!(db.merge("hk4e", UID, 8, &pulls).unwrap(), MOST_PULLS);
+    drop(pulls);
+    let (copy, summary) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+    assert_eq!(summary.pulls, MOST_PULLS);
+    println!("{} bytes for {} pulls", copy.len(), summary.pulls);
+    let restored = temp_db("largest-restored");
+    let first = import(&restored, &copy).unwrap();
+    assert_eq!((first.added, first.skipped), (MOST_PULLS, 0));
+    assert_eq!(import(&restored, &copy).unwrap().added, 0);
+    assert_eq!(restored.list_accounts().unwrap()[0].pull_count, 200_000);
+    assert_eq!(db.merge("hk4e", UID, 8, &[extra]).unwrap(), 1);
+    assert!(export(&db, ExportFormat::Uigf4, None, None).is_err());
+    assert!(export_backup(&db, &Catalog::bundled()).is_err());
+}

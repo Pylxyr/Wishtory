@@ -58,6 +58,11 @@ fn a_file_cannot_use_up_the_places_the_server_needs() {
     db.undo_import(&copy).unwrap();
     assert!(db.list_accounts().unwrap().is_empty());
     import(&db, &file).unwrap();
+    let restored = temp_db("full-second");
+    let (text, _) = export(&db, ExportFormat::Uigf4, None, None).unwrap();
+    let first = import(&restored, &text).unwrap();
+    assert_eq!((first.added, first.skipped), (MOST_IN_A_SECOND, 0));
+    assert_eq!(import(&restored, &text).unwrap().added, 0);
     let known = Known::of(&db, (Game::Hk4e, UID), clock::parse(SECOND).unwrap(), false);
     assert!(known.marks.is_empty() && known.still_kept.is_empty());
 
@@ -85,6 +90,23 @@ fn a_file_cannot_use_up_the_places_the_server_needs() {
     }
     assert_eq!(db.sync_marks(Game::Hk4e, UID).unwrap(), marks);
     assert!(db.save_download(&download).unwrap().added.is_empty());
+    assert_eq!(saved.pulls.len(), MOST_IN_A_SECOND + 10);
+    for result in [
+        export(&db, ExportFormat::Uigf4, None, None).map(|copy| copy.0),
+        export(&db, ExportFormat::Uigf3, None, None).map(|copy| copy.0),
+        export(&db, ExportFormat::Paimon, None, None).map(|copy| copy.0),
+        export_backup(&db, &Catalog::bundled()),
+    ] {
+        match result {
+            Ok(copy) => {
+                let fresh = temp_db("overfull-second");
+                let first = import(&fresh, &copy).unwrap();
+                assert_eq!((first.added, first.skipped), (saved.pulls.len(), 0));
+                assert_eq!(import(&fresh, &copy).unwrap().added, 0);
+            }
+            Err(error) => assert!(error.to_string().contains("one second"), "{error}"),
+        }
+    }
 }
 
 #[test]

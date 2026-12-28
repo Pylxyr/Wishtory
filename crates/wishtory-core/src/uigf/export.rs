@@ -1,14 +1,21 @@
 //! Writing UIGF and SRGF files, and the nicknames a cloud backup carries on top.
 
-use super::{APP_NAME, ExportFormat, ExportSummary, coverage, normalize_lang, paimon, part::Part};
+use super::{
+    APP_NAME, ExportFormat, ExportSummary, MAX_IMPORT_BYTES, Possible, coverage,
+    import::{MAX_ACCOUNTS, MAX_PULLS, TextCount},
+    normalize_lang, paimon,
+    part::{Part, clean},
+};
 use crate::{
     catalog::Catalog,
     clock,
     db::{Db, Nickname, Note},
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, shared_wish_type},
+    pull_id::MOST_IN_A_SECOND,
 };
-use serde_json::{Map, Value, json};
+use serde::{Serialize, Serializer};
+use serde_json::{Value, json, value::RawValue};
 use std::collections::{BTreeMap, HashMap};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -49,7 +56,7 @@ pub fn export(
         ))),
     };
     match format {
-        ExportFormat::Uigf4 => uigf4(db, &accounts),
+        ExportFormat::Uigf4 => uigf4(db, &accounts, false),
         ExportFormat::Uigf3 => uigf3(db, only(Game::Hk4e, "UIGF v3")?),
         ExportFormat::Srgf1 => srgf1(db, only(Game::Hkrpg, "SRGF")?),
         ExportFormat::Paimon => paimon::write(db, only(Game::Hk4e, "A Paimon.moe file")?),
@@ -58,28 +65,125 @@ pub fn export(
 
 type Exported = Result<(String, ExportSummary), AppError>;
 
+/// An export is useful only if a fresh history can read it. Keep this independent
+/// of the name of the writer. Possible copies need a place in the file too.
+pub(super) fn cannot_restore(reason: &str) -> AppError {
+    AppError::Io(format!(
+        "Wishtory could not make a complete copy because {reason}. Keep the history on this PC and your earlier copies. You can still export other accounts separately."
+    ))
+}
+
+fn check_pulls(pulls: &[Pull], lang: &str, times: Possible) -> Result<(), AppError> {
+    if pulls.len() > MAX_PULLS {
+        return Err(cannot_restore("one account has over 200,000 pulls"));
+    }
+    let mut text = TextCount::default();
+    let mut counts = HashMap::new();
+    // pulls_for orders by time. Only the shared pools of this second need counters.
+    for second in pulls.chunk_by(|a, b| a.time == b.time) {
+        counts.clear();
+        for pull in second {
+            if times.check(&pull.time).is_err() {
+                return Err(cannot_restore("a pull has a date that cannot be restored"));
+            }
+            if pull.gacha_type.is_empty()
+                || [
+                    ("id", &pull.id),
+                    ("gacha_type", &pull.gacha_type),
+                    ("gacha_id", &pull.gacha_id),
+                    ("item_id", &pull.item_id),
+                    ("name", &pull.name),
+                    ("item_type", &pull.item_type),
+                    ("lang", &pull.lang),
+                ]
+                .into_iter()
+                .any(|(key, raw)| clean(key, raw) != raw)
+            {
+                return Err(cannot_restore(
+                    "a saved pull has a name or identifier that cannot be read back",
+                ));
+            }
+            let count = counts
+                .entry(shared_wish_type(&pull.game, &pull.gacha_type))
+                .or_insert(0);
+            *count += 1;
+            if *count > MOST_IN_A_SECOND {
+                return Err(cannot_restore("one wish has over 500 pulls in one second"));
+            }
+            // All normalized language tags have the same byte length, even
+            // when a row inherits the account language on the way back.
+            text.count_with_language(pull, lang)
+                .map_err(|_| cannot_restore("one account has over 40 MB of pull text"))?;
+        }
+    }
+    Ok(())
+}
+
+struct Rows {
+    game: Game,
+    lang: String,
+    pulls: Vec<Pull>,
+    notes: HashMap<String, Note>,
+}
+
+// Serialize one row at a time. Keeping a JSON tree of every account costs
+// several times the size of even a large multi-account export.
+impl Serialize for Rows {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.pulls.iter().map(|pull| {
+            let note = self.notes.get(&pull.id).copied().unwrap_or_default();
+            row(self.game, pull, &self.lang, note)
+        }))
+    }
+}
+
+#[derive(Serialize)]
+struct Entry {
+    #[serde(flatten)]
+    fields: Value,
+    list: Rows,
+}
+
 /// The pulls of an account as rows of a file, together with the fields that belong to all of them.
-fn rows_of(
-    db: &Db,
-    account: &Account,
-    summary: &mut ExportSummary,
-) -> Result<(Value, Value), AppError> {
+fn rows_of(db: &Db, account: &Account, summary: &mut ExportSummary) -> Result<Entry, AppError> {
+    if account.uid.is_empty() || clean("uid", &account.uid) != account.uid {
+        return Err(cannot_restore(
+            "a saved UID is too long or contains unsupported characters",
+        ));
+    }
+    if !clock::ZONES.contains(&account.timezone) {
+        return Err(cannot_restore("an account has an invalid time zone"));
+    }
+    let game = account.game;
+    let uid = &account.uid;
     // Read before the pulls: when a refresh finishes in between, the file promises too little and not too much.
-    let coverage = db.coverage(account.game, &account.uid)?;
-    let answers = db.answers(account.game, &account.uid)?;
-    let pulls = db.pulls_for(account.game.as_str(), &account.uid)?;
+    let coverage = db.coverage(game, uid)?;
+    let answers = db.answers(game, uid)?;
+    if !coverage::fits(&coverage, &answers) {
+        return Err(cannot_restore(
+            "one account has too many history gaps or answers",
+        ));
+    }
+    if account.pull_count > i64::try_from(MAX_PULLS).unwrap_or(i64::MAX) {
+        return Err(cannot_restore("one account has over 200,000 pulls"));
+    }
+    let pulls = db.pulls_for(game.as_str(), uid)?;
     let lang = lang_of(&pulls);
-    let mut fields = json!({ "uid": account.uid, "lang": lang });
+    check_pulls(&pulls, &lang, Possible::at(&db.names(), std::iter::empty()))?;
+    let mut fields = json!({ "uid": uid, "lang": lang });
     coverage::write(&mut fields, &coverage, &pulls);
     coverage::write_answers(&mut fields, &answers);
     summary.pulls += pulls.len();
-    let notes = db.notes_for(account.game, &account.uid)?;
-    let note_of = |pull: &Pull| notes.get(&pull.id).copied().unwrap_or_default();
-    let list: Vec<Value> = pulls
-        .iter()
-        .map(|pull| row(account.game, pull, &lang, note_of(pull)))
-        .collect();
-    Ok((fields, Value::Array(list)))
+    let notes = db.notes_for(game, uid)?;
+    Ok(Entry {
+        fields,
+        list: Rows {
+            game,
+            lang,
+            pulls,
+            notes,
+        },
+    })
 }
 
 /// Adds the fields of `more` to an object.
@@ -90,35 +194,84 @@ fn with(mut object: Value, more: Value) -> Value {
     object
 }
 
-fn uigf4(db: &Db, accounts: &[Account]) -> Exported {
+#[derive(Serialize)]
+struct History {
+    info: Value,
+    #[serde(flatten)]
+    games: BTreeMap<&'static str, Vec<Entry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wishtory: Option<Value>,
+}
+
+fn uigf4(db: &Db, accounts: &[Account], backup: bool) -> Exported {
     let mut summary = ExportSummary::default();
-    let mut root = Map::new();
-    root.insert(
-        "info".into(),
-        json!({
+    let mut games = BTreeMap::<_, Vec<Entry>>::new();
+    let mut nicknames = Vec::new();
+    for account in accounts {
+        let entries = games.entry(account.game.as_str()).or_default();
+        if entries.len() == MAX_ACCOUNTS {
+            return Err(AppError::Io("There are over 1,000 accounts for one game. Export the accounts separately so they can all be restored.".into()));
+        }
+        let mut entry = rows_of(db, account, &mut summary)?;
+        // A number, unless that would not be the same UID any more.
+        if let Ok(number) = account.uid.parse::<u64>()
+            && number.to_string() == account.uid
+        {
+            entry.fields["uid"] = Value::from(number);
+        }
+        entry.fields["timezone"] = Value::from(account.timezone);
+        entries.push(entry);
+        if backup && !account.nickname.is_empty() {
+            if nicknames.len() == MAX_BACKUP_NICKNAMES
+                || clean("nickname", &account.nickname) != account.nickname
+            {
+                return Err(AppError::Io("The backup cannot restore all the nicknames. Check for unsupported characters or more than 500 nicknames. Export all history to keep a copy of the pulls.".into()));
+            }
+            nicknames.push(json!({ "game": account.game.as_str(), "uid": account.uid, "nickname": account.nickname }));
+        }
+    }
+    let history = History {
+        info: json!({
             "export_timestamp": clock::utc_now(), "export_app": APP_NAME,
             "export_app_version": APP_VERSION, "version": UIGF_VERSION
         }),
-    );
-    let mut by_game = BTreeMap::<&str, Vec<Value>>::new();
-    for account in accounts {
-        let (fields, list) = rows_of(db, account, &mut summary)?;
-        // A number, unless that would not be the same UID any more.
-        let uid = account
-            .uid
-            .parse::<u64>()
-            .ok()
-            .filter(|number| number.to_string() == account.uid)
-            .map_or_else(|| Value::from(account.uid.clone()), Value::from);
-        by_game.entry(account.game.as_str()).or_default().push(with(
-            fields,
-            json!({ "uid": uid, "timezone": account.timezone, "list": list }),
-        ));
+        games,
+        wishtory: (!nicknames.is_empty()).then(|| json!({ "nicknames": nicknames })),
+    };
+    if !backup {
+        let text = serde_json::to_string_pretty(&history)?;
+        // A newline and four spaces separate the comma from the next account.
+        if !oversized_entry(&text, 5)? {
+            return Ok((text, summary));
+        }
     }
-    for (game, entries) in by_game {
-        root.insert(game.into(), Value::Array(entries));
+    // Leave room for the history rather than whitespace in the restore window.
+    let text = serde_json::to_string(&history)?;
+    if oversized_entry(&text, 0)? {
+        return Err(cannot_restore("one account takes over 128 MB"));
     }
-    Ok((serde_json::to_string_pretty(&Value::Object(root))?, summary))
+    Ok((text, summary))
+}
+
+/// Files larger than the ordinary window are indexed by account. Include
+/// the comma and whitespace before each entry in the indexed reader's budget.
+fn oversized_entry(text: &str, indent: u64) -> Result<bool, AppError> {
+    if text.len() as u64 <= MAX_IMPORT_BYTES {
+        return Ok(false);
+    }
+    let root: HashMap<&str, &RawValue> = serde_json::from_str(text)?;
+    for game in Game::ALL {
+        if let Some(list) = root.get(game.as_str()) {
+            let entries: Vec<&RawValue> = serde_json::from_str(list.get())?;
+            if entries
+                .iter()
+                .any(|entry| entry.get().len() as u64 + indent > MAX_IMPORT_BYTES)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn uigf3(db: &Db, account: &Account) -> Exported {
@@ -140,7 +293,7 @@ fn srgf1(db: &Db, account: &Account) -> Exported {
 
 fn one_account(db: &Db, account: &Account, format: Value) -> Exported {
     let mut summary = ExportSummary::default();
-    let (fields, list) = rows_of(db, account, &mut summary)?;
+    let Entry { fields, list } = rows_of(db, account, &mut summary)?;
     let info = with(
         with(fields, format),
         json!({
@@ -148,7 +301,18 @@ fn one_account(db: &Db, account: &Account, format: Value) -> Exported {
             "export_app": APP_NAME, "export_app_version": APP_VERSION
         }),
     );
-    let text = serde_json::to_string_pretty(&json!({ "info": info, "list": list }))?;
+    let file = Entry {
+        fields: json!({"info": info}),
+        list,
+    };
+    let mut text = serde_json::to_string_pretty(&file)?;
+    if text.len() as u64 > MAX_IMPORT_BYTES {
+        drop(text);
+        text = serde_json::to_string(&file)?;
+        if text.len() as u64 > MAX_IMPORT_BYTES {
+            return Err(cannot_restore("one account takes over 128 MB"));
+        }
+    }
     Ok((text, summary))
 }
 
@@ -228,19 +392,11 @@ const MAX_BACKUP_NICKNAMES: usize = 500;
 /// The UIGF v4 export plus a `wishtory` section holding the nicknames, for cloud backups. The catalog is the one the
 /// history was saved with, so the argument only remains for the callers in `cloud`.
 pub fn export_backup(db: &Db, _catalog: &Catalog) -> Result<String, AppError> {
-    let (text, _) = export(db, ExportFormat::Uigf4, None, None)?;
-    let nicknames: Vec<Value> = db
-        .list_accounts()?
-        .into_iter()
-        .filter(|a| !a.nickname.is_empty())
-        .map(|a| json!({ "game": a.game.as_str(), "uid": a.uid, "nickname": a.nickname }))
-        .collect();
-    if nicknames.is_empty() {
-        return Ok(text);
+    let accounts = db.list_accounts()?;
+    if accounts.is_empty() {
+        return Err(AppError::Io("There is no history to back up yet.".into()));
     }
-    let mut root: Map<String, Value> = serde_json::from_str(&text)?;
-    root.insert(BACKUP_SECTION.into(), json!({ "nicknames": nicknames }));
-    Ok(serde_json::to_string_pretty(&Value::Object(root))?)
+    uigf4(db, &accounts, true).map(|(text, _)| text)
 }
 
 /// The nicknames in the `wishtory` section of a backup. A file without one, or with something else in its place, has none.

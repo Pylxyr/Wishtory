@@ -78,7 +78,7 @@ const ROW: [&str; 17] = [
 ];
 
 /// The number of rows held at once. UIGF v4 releases each account after its merge.
-const MAX_PULLS: usize = 200_000;
+pub(super) const MAX_PULLS: usize = 200_000;
 
 /// Twice the text that the pulls of a real file have. It is in memory several times while they are saved.
 const MAX_TEXT: usize = 40 * 1024 * 1024;
@@ -259,11 +259,16 @@ pub struct ReadFile<'a> {
 }
 
 /// Counts the text of pulls while they are read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct TextCount(usize);
 
 impl TextCount {
     pub fn count(&mut self, pull: &Pull) -> Result<(), AppError> {
+        self.count_with_language(pull, &pull.lang)
+    }
+
+    /// A file can give all pulls the language of the account.
+    pub(super) fn count_with_language(&mut self, pull: &Pull, lang: &str) -> Result<(), AppError> {
         let texts = [
             &pull.id,
             &pull.game,
@@ -274,7 +279,7 @@ impl TextCount {
             &pull.name,
             &pull.item_type,
             &pull.time,
-            &pull.lang,
+            lang,
         ];
         self.0 += texts.iter().map(|text| text.len()).sum::<usize>();
         if self.0 > MAX_TEXT {
