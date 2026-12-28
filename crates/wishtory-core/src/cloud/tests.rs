@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod damaged;
 mod safety;
 
 const PASS: &str = "correct horse battery";

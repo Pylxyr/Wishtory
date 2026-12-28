@@ -226,15 +226,20 @@ fn uigf4_roundtrip_is_idempotent() {
     assert!(json.contains("\"uigf_gacha_type\": \"301\""));
 }
 
+const UIGF3: &str = r#"{"info":{"uid":"800000002","lang":"en-us","uigf_version":"v3.0","region_time_zone":-5},
+        "list":[{"gacha_type":"301","item_id":"1","count":"1","time":"2024-01-01 00:00:00","name":"X","item_type":"Weapon","rank_type":"4","id":"9","uigf_gacha_type":"301"}]}"#;
+const SRGF: &str = r#"{"info":{"uid":"100000001","lang":"en-us","region_time_zone":8,"srgf_version":"v1.0"},
+        "list":[{"gacha_id":"1","gacha_type":"11","item_id":"1","time":"2024-01-01 00:00:00","name":"Y","item_type":"Character","rank_type":"5","id":"7","count":"1"}]}"#;
+const UIGF2: &str = r#"{"info":{"uid":"800000009","lang":"en-us","export_timestamp":1700000000,
+        "export_app":"Paimon Wish Converter","export_app_version":"1.0.0","uigf_version":"v2.2"},
+        "list":[{"gacha_type":"400","uigf_gacha_type":"301","count":"1",
+        "time":"2024-01-05 03:04:05","name":"Jean","item_type":"Character","rank_type":"5","id":"1665723900010000001"}]}"#;
+
 #[test]
 fn imports_legacy_uigf3_and_srgf() {
     let db = temp_db("legacy");
-    let v3 = r#"{"info":{"uid":"800000002","lang":"en-us","uigf_version":"v3.0","region_time_zone":-5},
-        "list":[{"gacha_type":"301","item_id":"1","count":"1","time":"2024-01-01 00:00:00","name":"X","item_type":"Weapon","rank_type":"4","id":"9","uigf_gacha_type":"301"}]}"#;
-    assert_eq!(import(&db, v3).unwrap().added, 1);
-    let sr = r#"{"info":{"uid":"100000001","lang":"en-us","region_time_zone":8,"srgf_version":"v1.0"},
-        "list":[{"gacha_id":"1","gacha_type":"11","item_id":"1","time":"2024-01-01 00:00:00","name":"Y","item_type":"Character","rank_type":"5","id":"7","count":"1"}]}"#;
-    assert_eq!(import(&db, sr).unwrap().added, 1);
+    assert_eq!(import(&db, UIGF3).unwrap().added, 1);
+    assert_eq!(import(&db, SRGF).unwrap().added, 1);
     for bad in ["{\"info\":{}}", "{}", "x", r#"{"info":{"version":"v4.0"}}"#] {
         assert!(import(&db, bad).is_err(), "{bad}");
     }
@@ -250,11 +255,7 @@ fn imports_paimon_moe_uigf_v22_export_and_exports_compatible_v3() {
     // Shape emitted by Paimon.moe's published UIGF converter: a legacy `info` block
     // (`uigf_version`) and a flat list with string count/rank fields.
     let db = temp_db("paimon-v22");
-    let paimon = r#"{"info":{"uid":"800000009","lang":"en-us","export_timestamp":1700000000,
-        "export_app":"Paimon Wish Converter","export_app_version":"1.0.0","uigf_version":"v2.2"},
-        "list":[{"gacha_type":"400","uigf_gacha_type":"301","count":"1",
-        "time":"2024-01-05 03:04:05","name":"Jean","item_type":"Character","rank_type":"5","id":"1665723900010000001"}]}"#;
-    let imported = import(&db, paimon).unwrap();
+    let imported = import(&db, UIGF2).unwrap();
     assert_eq!((imported.accounts, imported.added), (1, 1));
     let pulls = db.pulls_for("hk4e", "800000009").unwrap();
     assert_eq!(
@@ -276,6 +277,26 @@ const PAIMON: &str = r#"{"wish-uid":"800000009","locale":"en-us",
     {"type":"character","code":"301","id":"amber","time":"2024-01-05 03:06:05","pity":3},
     {"type":"weapon","code":"301","id":"cool_steel","time":"2024-01-05 03:07:05","pity":1},
     {"type":"character","code":"301","id":"albedo","time":"2024-01-05 03:07:05","pity":3}]}}"#;
+
+/// The same samples the format-specific tests read, plus a multi-game export.
+pub(crate) fn samples() -> [(&'static str, String); 6] {
+    let db = temp_db("damage-source");
+    for file in [UIGF3, SRGF] {
+        import(&db, file).unwrap();
+    }
+    let row = files::row("1", "Cool Steel", 3, files::SECOND);
+    [
+        ("UIGF2", UIGF2.into()),
+        ("UIGF3", UIGF3.into()),
+        ("UIGF4", files::file_of("other", files::UID, &json!([row]))),
+        ("SRGF", SRGF.into()),
+        ("Paimon", PAIMON.into()),
+        (
+            "Wishtory",
+            export(&db, ExportFormat::Uigf4, None, None).unwrap().0,
+        ),
+    ]
+}
 
 #[test]
 fn imports_native_paimon_backup_and_roundtrips_the_wish_collections() {

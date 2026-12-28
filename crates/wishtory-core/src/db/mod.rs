@@ -18,7 +18,7 @@ mod schema;
 mod second;
 mod stored;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod way_back;
 
 pub use answers::{Answer, BEGINNING, Between, Missing, OUT_OF_DATE};

@@ -18,7 +18,7 @@
 //! same history on another PC.
 
 mod sources;
-mod world;
+pub(super) mod world;
 
 use super::*;
 use crate::{

@@ -358,11 +358,33 @@ pub fn check(copy: &Connection) -> Result<(), AppError> {
         Err(e) if is_damage(&e) => return Err(damaged()),
         Err(e) => return Err(e.into()),
     }
-    if is_sound(copy) == Some(true) {
-        Ok(())
-    } else {
-        Err(damaged())
+    if !intact(copy).unwrap_or(false) {
+        return Err(damaged());
     }
+    Ok(())
+}
+
+/// A damaged index can hide an entire account from lookup even when every
+/// page passes `quick_check`. Check indexes as well before replacing a history.
+fn intact(copy: &Connection) -> rusqlite::Result<bool> {
+    let result: String = copy.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    if result != "ok" {
+        return Ok(false);
+    }
+    if schema::version(copy)? < schema::VERSION {
+        // The upgrade reconstructs accounts for old pulls and creates these links.
+        return Ok(true);
+    }
+    // SQLite checks neither foreign keys nor the game of the referenced
+    // item above. A pull without its account or its game's item is invisible.
+    if copy.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Ok(false);
+    }
+    let mut wrong_game = copy.prepare(
+        "SELECT 1 FROM pulls p JOIN accounts a ON a.id = p.account_id
+         JOIN items i ON i.id = p.item WHERE i.game <> a.game",
+    )?;
+    Ok(!wrong_game.exists([])?)
 }
 
 /// The newest copy that can be brought back and holds pulls. The one from before the very first import has none.
@@ -654,9 +676,10 @@ fn bring_back(
     // A copy made before an upgrade is brought to the present tables first; the kept file stays as it was.
     let mut copy = connect::open(working, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     check(&copy)?;
-    schema::upgrade(&mut copy, names, None)?;
-    // Whatever the upgrade made of it: only the tables of this version may take the place of the history.
-    check(&copy)?;
+    if schema::version(&copy)? < schema::VERSION {
+        schema::upgrade(&mut copy, names, None)?;
+        check(&copy)?;
+    }
     // The kept file is the copy of what this changes.
     items::identify(&mut copy, names, || Ok(()))?;
     keep_present(conn, folder, id)?;

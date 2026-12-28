@@ -1504,6 +1504,23 @@ fn nothing_is_deleted_when_no_safety_copy_can_be_made() {
     assert_eq!(ids(&db, "hk4e", "1"), ["1"]);
 }
 
+pub(crate) use {foreign::everything, random::world::Random, safety_copies::save};
+
+/// A nickname, download marks, coverage, a gap answer and an import that can still be undone.
+pub(crate) fn earlier_history(db: &Db) {
+    let day = gaps::day("2025-01-01");
+    gaps::refresh(db, day + 600, gaps::pulls("301", day, 3, &[]), &gaps::ALL);
+    db.set_nickname(Game::Hk4e, gaps::UID, "Traveler").unwrap();
+    let stamp = db.stamp(Game::Hk4e, gaps::UID).unwrap().unwrap();
+    let before = Between {
+        from: None,
+        to: day - 181 * 86_400,
+    };
+    db.answer(stamp, before, Missing::Nothing).unwrap();
+    let [account] = file("700000009", 8, vec![pull("1", "Slingshot")]);
+    db.save_file(vec![FileAccount::of(account)], &[]).unwrap();
+}
+
 mod at_once;
 mod faults;
 mod foreign;
