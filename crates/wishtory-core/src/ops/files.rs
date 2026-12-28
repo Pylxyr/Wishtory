@@ -197,12 +197,8 @@ pub async fn export_file(
             .inspect_err(|e| wlog!(Level::Warn, "export refused: {e}"))?;
         let (json, summary) = uigf::export(db, format, game, uid.as_deref())
             .inspect_err(|e| wlog!(Level::Warn, "export failed: {e}"))?;
-        fsutil::write_atomic(Path::new(&path), json.as_bytes()).map_err(|e| {
-            wlog!(Level::Error, "export could not be saved: {e}");
-            AppError::Io(format!(
-                "The export could not be saved ({e}). Choose another folder and try again."
-            ))
-        })?;
+        fsutil::write_atomic(Path::new(&path), json.as_bytes())
+            .map_err(|e| save_error(Path::new(&path), &e))?;
         wlog!(
             Level::Info,
             "export written ({} bytes, {} pulls, {} left out)",
@@ -213,6 +209,41 @@ pub async fn export_file(
         Ok(summary)
     })
     .await
+}
+
+fn save_error(path: &Path, error: &io::Error) -> AppError {
+    use io::ErrorKind;
+    wlog!(Level::Error, "export could not be saved: {error}");
+    let advice = match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+            "There is not enough space for the export. Free up space or choose another drive."
+        }
+        ErrorKind::NotFound | ErrorKind::NotADirectory => {
+            "The folder is no longer available. Reconnect the drive or choose another folder."
+        }
+        ErrorKind::ReadOnlyFilesystem => {
+            "The drive is read-only. Choose a folder on another drive."
+        }
+        ErrorKind::PermissionDenied
+            if path.metadata().is_ok_and(|m| m.permissions().readonly()) =>
+        {
+            "The file is read-only. Save the export under a different name."
+        }
+        // Windows can report access denied as well as a sharing violation on rename.
+        #[cfg(windows)]
+        _ if matches!(error.raw_os_error(), Some(32 | 33)) => {
+            "Another program is using this file. Close it or save the export under a different name."
+        }
+        ErrorKind::PermissionDenied => {
+            "The file may be open or you may not have permission to save here. Close the file or choose another folder."
+        }
+        _ => {
+            return AppError::Io(format!(
+                "The export could not be saved ({error}). Choose another name or folder and try again."
+            ));
+        }
+    };
+    AppError::Io(advice.into())
 }
 
 /// Backslash-separated, lower-case and with `.` / `..` resolved, so the comparison behaves the same
@@ -309,5 +340,53 @@ mod tests {
         let be = vec![0xFE, 0xFF, 0xD8, 0x3C, 0xDF, 0x1F, 0xD8, 0x00, 0x00];
         assert_eq!(decode_text(be).unwrap(), "\u{1F31F}\u{FFFD}");
         assert!(decode_text(vec![0x80, 0x81]).is_err());
+    }
+
+    fn expect_failed_save(path: &Path, why: &str) {
+        let error = fsutil::write_atomic(path, b"new").unwrap_err();
+        let message = save_error(path, &error).to_string();
+        assert!(message.contains(why), "{message}");
+    }
+
+    #[test]
+    fn export_explains_a_missing_folder_and_a_full_drive() {
+        let dir = fsutil::testkit::Scratch::new("missing-folder");
+        expect_failed_save(&dir.join("gone/copy.json"), "folder is no longer available");
+        assert!(dir.names().is_empty());
+        let message = save_error(&dir, &io::ErrorKind::StorageFull.into()).to_string();
+        assert!(message.contains("Free up space"), "{message}");
+    }
+
+    #[test]
+    fn export_respects_read_only_copies() {
+        let dir = fsutil::testkit::Scratch::new("readonly");
+        let path = dir.file("copy.json", "old");
+        let original = path.metadata().unwrap().permissions();
+        let mut protected = original.clone();
+        protected.set_readonly(true);
+        std::fs::set_permissions(&path, protected).unwrap();
+        let error = fsutil::write_atomic(&path, b"new").unwrap_err();
+        let message = save_error(&path, &error).to_string();
+        std::fs::set_permissions(&path, original).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"old");
+        assert_eq!(dir.names(), ["copy.json"]);
+        assert!(message.contains("read-only"), "{message}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_explains_how_to_release_a_locked_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = fsutil::testkit::Scratch::new("locked");
+        let path = dir.file("copy.json", "old");
+        let lock = std::fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        expect_failed_save(&path, "Close");
+        drop(lock);
+        assert_eq!(std::fs::read(path).unwrap(), b"old");
+        assert_eq!(dir.names(), ["copy.json"]);
     }
 }

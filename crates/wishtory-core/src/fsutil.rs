@@ -50,39 +50,58 @@ pub fn write_replaceable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn replace(path: &Path, bytes: &[u8], flush: bool) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let mut name = path
-        .file_name()
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .to_os_string();
-    name.push(format!(
-        ".tmp-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = path.with_file_name(name);
-    let written = (|| {
-        // Left by an earlier process that had the same number and was stopped half-way.
-        let _ = fs::remove_file(&tmp);
-        // `create_new` never follows a link somebody else put there.
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut out = options.open(&tmp)?;
-        out.write_all(bytes)?;
-        if flush {
-            out.sync_all()?;
+    replace_with(path, &SEQ, flush.then_some(fs::File::sync_all), |out| {
+        out.write_all(bytes)
+    })
+}
+
+fn replace_with(
+    path: &Path,
+    sequence: &AtomicU64,
+    flush: Option<fn(&fs::File) -> io::Result<()>>,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let target = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    // Unix allows replacing a read-only file in a writable directory.
+    #[cfg(unix)]
+    if path
+        .metadata()
+        .is_ok_and(|meta| meta.permissions().readonly())
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+
+    // A process number can come back. An occupied name belongs to somebody else,
+    // even if it looks exactly like one of our interrupted saves.
+    let mut retries = 32;
+    let (tmp, mut out) = loop {
+        let mut name = target.to_os_string();
+        name.push(format!(
+            ".tmp-{}-{}",
+            std::process::id(),
+            sequence.fetch_add(1, Ordering::Relaxed)
+        ));
+        let tmp = path.with_file_name(name);
+        match options.open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && retries > 0 => retries -= 1,
+            Err(e) => return Err(e),
         }
-        drop(out);
-        fs::rename(&tmp, path)
-    })();
+    };
+    let written = write(&mut out).and_then(|()| flush.map_or(Ok(()), |sync| sync(&out)));
+    drop(out);
+    let written = written.and_then(|()| fs::rename(&tmp, path));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     // The rename itself is only safe from a power cut once the folder is on the disk too. Windows has no such call
     // and does not need it.
     #[cfg(unix)]
-    if flush
+    if flush.is_some()
         && written.is_ok()
         && let Some(folder) = path.parent()
         && let Ok(folder) = fs::File::open(folder)
@@ -217,5 +236,42 @@ mod tests {
         fs::create_dir_all(folder.join("inside")).unwrap();
         assert!(write_atomic(&folder, b"three").is_err());
         assert_eq!(dir.names(), ["folder", "settings.json"]);
+    }
+
+    #[test]
+    fn an_occupied_temporary_name_never_costs_someone_else_their_file() {
+        let dir = Scratch::new("occupied");
+        let path = dir.file("copy.json", "old");
+        let other = dir.file(
+            &format!("copy.json.tmp-{}-0", std::process::id()),
+            "someone else's",
+        );
+        replace_with(&path, &AtomicU64::new(0), Some(fs::File::sync_all), |out| {
+            out.write_all(b"new")
+        })
+        .unwrap();
+        assert_eq!(fs::read(other).unwrap(), b"someone else's");
+        assert_eq!(fs::read(path).unwrap(), b"new");
+        assert_eq!(dir.names().len(), 2);
+    }
+
+    #[test]
+    fn full_disk_during_write_or_flush_leaves_the_old_copy() {
+        let dir = Scratch::new("disk-full");
+        let path = dir.file("copy.json", "old");
+        for full_at_flush in [false, true] {
+            let sync = |_: &fs::File| Err(io::ErrorKind::StorageFull.into());
+            let error = replace_with(&path, &AtomicU64::new(0), Some(sync), |out| {
+                out.write_all(b"part")?;
+                if !full_at_flush {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                out.write_all(b" two")
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+            assert_eq!(fs::read(&path).unwrap(), b"old");
+            assert_eq!(dir.names(), ["copy.json"]);
+        }
     }
 }
