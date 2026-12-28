@@ -50,6 +50,14 @@ export class MockAccount {
   }
   get game() { return this.profile.game; }
   get uid() { return this.profile.uid; }
+  /** Refresh replaces the pull array, so a copy can share it without playing a history nobody has opened. */
+  copy(): MockAccount {
+    const saved = new MockAccount(this.profile, this.world);
+    saved.nickname = this.nickname;
+    saved.#pulls = this.#pulls;
+    saved.#said = new Map(this.#said);
+    return saved;
+  }
   get summary(): Account {
     const { game, uid, timezone } = this.profile;
     return { game, uid, nickname: this.nickname, timezone, pull_count: this.#pulls?.length ?? this.#count };

@@ -69,7 +69,7 @@ type Exported = Result<(String, ExportSummary), AppError>;
 /// of the name of the writer. Possible copies need a place in the file too.
 pub(super) fn cannot_restore(reason: &str) -> AppError {
     AppError::Io(format!(
-        "Wishtory could not make a complete copy because {reason}. Keep the history on this PC and your earlier copies. You can still export other accounts separately."
+        "Wishtory could not make a complete copy because {reason}. Choose “Make a safety copy” to keep all accounts and nicknames on this PC. You can still export other accounts separately."
     ))
 }
 
@@ -210,7 +210,7 @@ fn uigf4(db: &Db, accounts: &[Account], backup: bool) -> Exported {
     for account in accounts {
         let entries = games.entry(account.game.as_str()).or_default();
         if entries.len() == MAX_ACCOUNTS {
-            return Err(AppError::Io("There are over 1,000 accounts for one game. Export the accounts separately so they can all be restored.".into()));
+            return Err(cannot_restore("there are over 1,000 accounts for one game"));
         }
         let mut entry = rows_of(db, account, &mut summary)?;
         // A number, unless that would not be the same UID any more.
@@ -225,7 +225,7 @@ fn uigf4(db: &Db, accounts: &[Account], backup: bool) -> Exported {
             if nicknames.len() == MAX_BACKUP_NICKNAMES
                 || clean("nickname", &account.nickname) != account.nickname
             {
-                return Err(AppError::Io("The backup cannot restore all the nicknames. Check for unsupported characters or more than 500 nicknames. Export all history to keep a copy of the pulls.".into()));
+                return Err(AppError::Io("The backup cannot restore all the nicknames. Check for unsupported characters or more than 500 nicknames. Choose “Make a safety copy” to keep all accounts and nicknames on this PC.".into()));
             }
             nicknames.push(json!({ "game": account.game.as_str(), "uid": account.uid, "nickname": account.nickname }));
         }

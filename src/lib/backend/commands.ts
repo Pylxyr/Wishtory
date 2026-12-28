@@ -22,6 +22,7 @@ export interface Commands {
   set_account_nickname: { args: Of & { nickname: string }; result: void };
   delete_account: { args: Of; result: void };
   clear_all_history: { args: void; result: number };
+  create_safety_copy: { args: void; result: T.SafetyCopy };
   list_safety_copies: { args: void; result: T.SafetyCopy[] };
   restore_safety_copy: { args: { id: string }; result: void };
   open_safety_folder: { args: void; result: void };

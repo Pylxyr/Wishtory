@@ -104,9 +104,15 @@ fn a_file_cannot_use_up_the_places_the_server_needs() {
                 assert_eq!((first.added, first.skipped), (saved.pulls.len(), 0));
                 assert_eq!(import(&fresh, &copy).unwrap().added, 0);
             }
-            Err(error) => assert!(error.to_string().contains("one second"), "{error}"),
+            Err(error) => {
+                let message = error.to_string();
+                assert!(message.contains("one second"), "{error}");
+                assert!(message.contains("Make a safety copy"), "{error}");
+            }
         }
     }
+    restore_all_pulls(&db, UID, MOST_IN_A_SECOND + 10);
+    assert_eq!(db.sync_marks(Game::Hk4e, UID).unwrap(), marks);
 }
 
 #[test]

@@ -108,6 +108,115 @@ fn count(db: &Db) -> i64 {
 }
 
 #[test]
+fn manual_copies_leave_every_row_copy_and_undo_in_place() {
+    let folder = Folder::new("manual");
+    let db = folder.open();
+    assert!(db.create_safety_copy().is_err());
+    // The oldest copy no longer has a reserved place, but is the only one with this pull.
+    for n in 0..6 {
+        save(&db, n, 1);
+        db.clear_all_history().unwrap();
+    }
+    save(&db, 10, 1);
+    db.set_nickname(Game::Hk4e, "1", "First").unwrap();
+    db.merge("hkrpg", "2", -5, &pulls(8, 2)).unwrap();
+    db.set_nickname(Game::Hkrpg, "2", "Second").unwrap();
+    let id = import(&db, 0, 1).unwrap();
+    let undo = db.last_import().unwrap();
+    let before = foreign::everything(&db);
+    let earlier = db.list_safety_copies();
+    assert_eq!(earlier.len(), 7);
+    let first = db.create_safety_copy().unwrap();
+    let second = db.create_safety_copy().unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!((first.reason, first.pulls), (SafetyReason::Manual, Some(4)));
+    assert_eq!(
+        first.size,
+        copy_file(&folder, &first).metadata().unwrap().len()
+    );
+    assert!(first.size > 0);
+    let now = db.list_safety_copies();
+    assert_eq!(now.len(), earlier.len() + 2);
+    for old in earlier {
+        assert!(now.iter().any(|c| c.id == old.id));
+    }
+    assert_eq!(foreign::everything(&db), before);
+    drop(db);
+    let db = folder.open();
+    assert_eq!(db.last_import(), Some(undo));
+    db.undo_import(&id).unwrap();
+    assert_eq!(count(&db), 3);
+    for n in 20..28 {
+        import(&db, n, 1).unwrap();
+    }
+    for saved in [first, second] {
+        let listed = db.list_safety_copies();
+        let copy = listed.iter().find(|c| c.id == saved.id).unwrap();
+        assert_eq!((copy.reason, copy.pulls), (SafetyReason::Manual, Some(4)));
+        db.restore_safety_copy(&copy.id).unwrap();
+        let accounts = db.list_accounts().unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert_eq!(
+            (accounts[0].nickname.as_str(), accounts[0].pull_count),
+            ("First", 2)
+        );
+        assert_eq!(
+            (accounts[1].nickname.as_str(), accounts[1].pull_count),
+            ("Second", 2)
+        );
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn a_manual_copy_leaves_a_colliding_work_file_alone() {
+    let folder = Folder::new("manual-collision");
+    let db = folder.open();
+    save(&db, 0, 1);
+    let backups = folder.0.join("backups");
+    std::fs::create_dir(&backups).unwrap();
+    // Windows opens the same file with either spelling. Cover the next seconds as well
+    // so a tick during the test does not take the collision away.
+    let now = clock::utc_now();
+    let files = (now..now + 10)
+        .map(|second| {
+            let stamp = clock::format(second)
+                .replace(['-', ':'], "")
+                .replace(' ', "T");
+            backups.join(format!("Wishtory-{stamp}Z-manual.part"))
+        })
+        .collect::<Vec<_>>();
+    for file in &files {
+        std::fs::write(file, "kept").unwrap();
+    }
+    db.create_safety_copy().unwrap();
+    for file in files {
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "kept");
+    }
+}
+
+#[test]
+fn a_manual_copy_that_would_fail_restore_is_never_offered() {
+    let folder = Folder::new("manual-invalid");
+    let db = folder.open();
+    let undo = import(&db, 0, 3).unwrap();
+    db.conn()
+        .execute_batch("CREATE TABLE foreign_part (x INTEGER)")
+        .unwrap();
+    let before = foreign::everything(&db);
+    let error = db.create_safety_copy().unwrap_err();
+    assert!(error.to_string().contains("could not verify"), "{error}");
+    assert_eq!(foreign::everything(&db), before);
+    assert_eq!(db.last_import().unwrap().safety_copy_id, undo);
+    assert_eq!(
+        std::fs::read_dir(db.safety_folder().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn an_import_can_be_undone_as_long_as_nothing_else_was_saved() {
     let folder = Folder::new("undo");
     let db = folder.open();

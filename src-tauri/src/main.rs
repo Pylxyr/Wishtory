@@ -90,6 +90,7 @@ fn main() {
             commands::set_account_nickname,
             commands::delete_account,
             commands::clear_all_history,
+            commands::create_safety_copy,
             commands::list_safety_copies,
             commands::restore_safety_copy,
             commands::open_safety_folder,

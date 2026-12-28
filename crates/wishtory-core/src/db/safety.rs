@@ -1,8 +1,9 @@
-//! Copies of the whole history, made before anything that cannot be undone. They lie in `backups` beside the
+//! Copies of the whole history, made on request or before a change. They lie in `backups` beside the
 //! database, and any of them can be brought back.
 //!
 //! What is kept:
 //!
+//! * every copy the person asked for,
 //! * every copy made before an upgrade: it is the only history nobody has converted yet, and the only file an older
 //!   Wishtory can still read,
 //! * the newest five made before something was deleted, the newest five made before an import, and the newest five made
@@ -35,11 +36,12 @@ const RESTORING: &str = "restoring.part";
 /// What the name of a damaged history that is kept begins with.
 const DAMAGED: &str = "damaged-";
 
-/// What was about to happen when a copy was made.
+/// Why a copy was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum SafetyReason {
+    Manual,
     Upgrade,
     Clear,
     DeleteAccount,
@@ -53,7 +55,8 @@ pub enum SafetyReason {
 }
 
 impl SafetyReason {
-    const ALL: [SafetyReason; 7] = [
+    const ALL: [SafetyReason; 8] = [
+        SafetyReason::Manual,
         SafetyReason::Upgrade,
         SafetyReason::Clear,
         SafetyReason::DeleteAccount,
@@ -65,6 +68,7 @@ impl SafetyReason {
 
     fn as_str(self) -> &'static str {
         match self {
+            SafetyReason::Manual => "manual",
             SafetyReason::Upgrade => "upgrade",
             SafetyReason::Clear => "clear",
             SafetyReason::DeleteAccount => "delete_account",
@@ -76,7 +80,7 @@ impl SafetyReason {
     }
 }
 
-/// A copy of the database the app made on its own before it changed something.
+/// A local copy of the whole history, including account nicknames.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SafetyCopy {
@@ -218,6 +222,8 @@ fn parse_id(id: &str) -> Option<Name> {
     })
 }
 
+const COUNT_PULLS: &str = "SELECT COUNT(*) FROM pulls WHERE NOT maybe_twice";
+
 /// `None` for a file that cannot be read, that is no history, or that has a part Wishtory never made.
 fn pulls_in(copy: &Path) -> Option<u32> {
     let conn = connect::open_to_read(copy).ok()?;
@@ -226,8 +232,7 @@ fn pulls_in(copy: &Path) -> Option<u32> {
     }
     let count = |sql: &str| conn.query_row(sql, [], |r| r.get(0)).ok();
     // The history of an older version does not say which pulls may be there twice.
-    count("SELECT COUNT(*) FROM pulls WHERE NOT maybe_twice")
-        .or_else(|| count("SELECT COUNT(*) FROM pulls"))
+    count(COUNT_PULLS).or_else(|| count("SELECT COUNT(*) FROM pulls"))
 }
 
 /// Newest first.
@@ -403,9 +408,9 @@ fn already_copied(conn: &Connection, folder: &Path) -> Option<String> {
 
 /// Which copies share their places, and how many places they have. `None` for those that always stay.
 fn places(reason: SafetyReason) -> Option<(SafetyReason, usize)> {
-    use SafetyReason::{Catalog, Clear, DeleteAccount, Import, Refresh, Restore, Upgrade};
+    use SafetyReason::{Catalog, Clear, DeleteAccount, Import, Manual, Refresh, Restore, Upgrade};
     match reason {
-        Upgrade => None,
+        Manual | Upgrade => None,
         Restore => Some((Restore, 1)),
         Clear | DeleteAccount => Some((Clear, KEEP)),
         Import => Some((Import, KEEP)),
@@ -466,6 +471,8 @@ fn thin_out(folder: &Path, made: &str, spare: Option<&str>) {
         let has_lost_its_place = *count == places + 1;
         let is_in_another = copies[..at]
             .iter()
+            // A manual copy may leave the folder at any time. Never rely on it to retire another.
+            .filter(|newer| newer.reason != SafetyReason::Manual)
             .filter(|newer| has_lost_its_place || newer.id == made)
             .any(|newer| holds_all_of(folder, newer, copy));
         if is_in_another {
@@ -485,20 +492,66 @@ pub fn create(
     reason: SafetyReason,
     spare: Option<&str>,
 ) -> Result<String, AppError> {
-    let failed = |e: &dyn std::fmt::Display| {
-        AppError::Io(format!(
-            "Wishtory could not make a safety copy of your history first, so nothing was changed ({e}). Check that the disk has free space, then try again."
-        ))
-    };
     if reason == SafetyReason::Upgrade
         && let Some(same) = already_copied(conn, folder)
     {
         return Ok(same);
     }
+    let id = write_copy(conn, folder, reason, |_, id| Ok(id))?;
+    thin_out(folder, &id, spare);
+    Ok(id)
+}
+
+/// A request to keep this history never retires another copy, even if it holds the same pulls.
+pub fn create_manual(conn: &Connection, folder: &Path) -> Result<SafetyCopy, AppError> {
+    let empty: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM accounts)", [], |r| {
+        r.get(0)
+    })?;
+    if empty {
+        return Err(AppError::Message(
+            "There is no history to copy yet. Refresh a game or import a file first.".into(),
+        ));
+    }
+    write_copy(conn, folder, SafetyReason::Manual, |path, id| {
+        verified_copy(path, id).ok_or_else(|| {
+            AppError::Io(
+                "Wishtory could not verify that the new safety copy can be restored. Your history and earlier copies are unchanged. Keep them and try again.".into(),
+            )
+        })
+    })
+}
+
+fn verified_copy(path: &Path, id: String) -> Option<SafetyCopy> {
+    let name = parse_id(&id)?;
+    let copy = connect::open_to_read(path).ok()?;
+    check(&copy).ok()?;
+    let pulls = copy.query_row(COUNT_PULLS, [], |r| r.get(0)).ok()?;
+    Some(SafetyCopy {
+        id,
+        created: name.created,
+        size: path.metadata().ok()?.len(),
+        pulls: Some(pulls),
+        reason: name.reason,
+    })
+}
+
+/// Called with the writer held. Inspect the finished database under its temporary name so
+/// a failure never leaves a copy in the list, even briefly.
+fn write_copy<T>(
+    conn: &Connection,
+    folder: &Path,
+    reason: SafetyReason,
+    inspect: impl FnOnce(&Path, String) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let failed = |e: &dyn std::fmt::Display| {
+        AppError::Io(format!(
+            "Wishtory could not make a safety copy of your history, so nothing was changed ({e}). Check that the disk has free space, then try again."
+        ))
+    };
     std::fs::create_dir_all(folder).map_err(|e| failed(&e))?;
     let stamp = stamp();
     let of_this_second = format!("{PREFIX}{stamp}-");
-    let number = std::fs::read_dir(folder)
+    let mut number = std::fs::read_dir(folder)
         .map_err(|e| failed(&e))?
         .flatten()
         .filter_map(|entry| {
@@ -506,20 +559,51 @@ pub fn create(
             let is_of_this = name.starts_with(&of_this_second);
             is_of_this.then(|| parse_id(&name)).flatten()
         })
-        .map(|name| name.number + 1)
-        .max();
+        .map(|name| name.number)
+        .max()
+        .unwrap_or(0);
     let first = of_this_second + reason.as_str();
-    let id = number.map_or_else(|| first.clone(), |number| format!("{first}-{number}"));
-    let path = file(folder, &id);
-    // Written under another name first, so a copy that was cut short is never listed as one.
-    let unfinished = folder.join(format!("{id}.part"));
-    remove_unfinished(&unfinished);
+    // A spelling the list ignores can still open the same file on Windows. Never clean
+    // up an occupied name. VACUUM INTO accepts the empty file we reserve here.
+    let (id, path, unfinished) = 'next: loop {
+        number = number.checked_add(1).ok_or_else(|| {
+            AppError::Io(
+                "The safety copy name is already in use. Wait a second and try again.".into(),
+            )
+        })?;
+        let id = if number == 1 {
+            first.clone()
+        } else {
+            format!("{first}-{number}")
+        };
+        let path = file(folder, &id);
+        let unfinished = folder.join(format!("{id}.part"));
+        for name in [&path, &unfinished] {
+            for more in ["", "-journal", "-wal", "-shm"] {
+                if beside(name, more).try_exists().map_err(|e| failed(&e))? {
+                    continue 'next;
+                }
+            }
+        }
+        let mut reserve = std::fs::OpenOptions::new();
+        reserve.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut reserve, 0o600);
+        match reserve.open(&unfinished) {
+            Ok(_) => break (id, path, unfinished),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(failed(&e)),
+        }
+    };
     conn.execute("VACUUM INTO ?1", [unfinished.to_string_lossy()])
         .map_err(|e| if is_damage(&e) { e.into() } else { failed(&e) })
-        .and_then(|_| std::fs::rename(&unfinished, &path).map_err(|e| failed(&e)))
-        .inspect_err(|_| remove_unfinished(&unfinished))?;
-    thin_out(folder, &id, spare);
-    Ok(id)
+        .and_then(|_| inspect(&unfinished, id))
+        .and_then(|result| {
+            std::fs::rename(&unfinished, &path).map_err(|e| failed(&e))?;
+            sync_folder(&path);
+            Ok(result)
+        })
+        .inspect_err(|_| remove_unfinished(&unfinished))
 }
 
 /// The same for a change that is being made in a transaction: another connection still sees what was there before it.

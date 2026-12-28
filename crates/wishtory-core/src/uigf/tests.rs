@@ -39,6 +39,36 @@ fn temp_db(name: &str) -> TempDb {
     temp_db_with(name, Arc::new(Catalog::bundled()))
 }
 
+/// One account too large to bring back from JSON. Compare even the rows left out of the counters.
+fn restore_all_pulls(db: &Db, uid: &str, expected: usize) {
+    let game = Game::Hk4e;
+    db.set_nickname(game, uid, "旅人").unwrap();
+    let saved = db.load(game, uid).unwrap().unwrap();
+    assert_eq!(saved.pulls.len(), expected);
+    let counted = saved.pulls.iter().filter(|p| !p.maybe_twice).count();
+    let copy = db.create_safety_copy().unwrap();
+    assert_eq!(copy.pulls, Some(u32::try_from(counted).unwrap()));
+    assert_eq!(db.clear_all_history().unwrap(), expected);
+    db.restore_safety_copy(&copy.id).unwrap();
+    let accounts = db.list_accounts().unwrap();
+    assert_eq!(accounts.len(), 1);
+    let account = &accounts[0];
+    assert_eq!(
+        (account.game, account.uid.as_str(), account.timezone),
+        (game, uid, 8)
+    );
+    assert_eq!(account.nickname, "旅人");
+    assert_eq!(account.pull_count, i64::try_from(counted).unwrap());
+    let restored = db.load(game, uid).unwrap().unwrap();
+    assert_eq!(restored.pulls.len(), expected);
+    for (old, new) in saved.pulls.iter().zip(&restored.pulls) {
+        assert_eq!(old.id, new.id);
+        assert_eq!(old.time, new.time);
+        assert_eq!((old.source, old.maybe_twice), (new.source, new.maybe_twice));
+        assert_eq!(saved.items[old.item], restored.items[new.item]);
+    }
+}
+
 fn temp_db_with(name: &str, catalog: Arc<Catalog>) -> TempDb {
     let folder = std::env::temp_dir().join(format!("wishtory-uigf-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);

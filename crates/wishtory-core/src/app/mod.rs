@@ -386,6 +386,11 @@ impl App {
         self.cloud.history_changed(&self.settings);
     }
 
+    /// Keeps all accounts on this PC, without changing Undo import or scheduling a cloud backup.
+    pub async fn create_safety_copy(&self) -> Result<SafetyCopy, AppError> {
+        answered(self.db.run_whole(Db::create_safety_copy)).await
+    }
+
     /// Newest first.
     pub async fn list_safety_copies(&self) -> Result<Vec<SafetyCopy>, AppError> {
         self.db.run(|db| Ok(db.list_safety_copies())).await

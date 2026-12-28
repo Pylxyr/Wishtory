@@ -584,4 +584,5 @@ fn a_large_account_returns_whole_or_the_export_stops() {
     assert_eq!(db.merge("hk4e", UID, 8, &[extra]).unwrap(), 1);
     assert!(export(&db, ExportFormat::Uigf4, None, None).is_err());
     assert!(export_backup(&db, &Catalog::bundled()).is_err());
+    restore_all_pulls(&db, UID, MOST_PULLS + 1);
 }

@@ -34,6 +34,8 @@ export const backend = {
   deleteAccount: (game: GameId, uid: string) => call('delete_account', { game, uid }),
   /** Answers how many pulls were deleted. */
   clearAllHistory: () => call('clear_all_history'),
+  /** Keeps all accounts and nicknames on this PC. Manual copies stay through automatic rotation. */
+  createSafetyCopy: () => call('create_safety_copy'),
   listSafetyCopies: () => call('list_safety_copies'),
   restoreSafetyCopy: (id: string) => call('restore_safety_copy', { id }),
   /** Shows the folder of the safety copies in the file manager. Every copy is a file named after its id. */

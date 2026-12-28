@@ -1109,10 +1109,16 @@ impl Db {
 
     // ---- Safety copies ----
 
+    /// Keeps the current history without changing it or the last import. Share the writer
+    /// with automatic copies and restores so the snapshot and its name belong together.
+    pub fn create_safety_copy(&self) -> Result<SafetyCopy, AppError> {
+        safety::create_manual(&self.conn(), &safety::folder(&self.path))
+    }
+
     /// Newest first. The copy made before the very first import has nothing in it and is not among them.
     pub fn list_safety_copies(&self) -> Vec<SafetyCopy> {
         let mut copies = safety::list(&safety::folder(&self.path));
-        copies.retain(|copy| copy.pulls != Some(0));
+        copies.retain(|copy| copy.reason == SafetyReason::Manual || copy.pulls != Some(0));
         copies
     }
 

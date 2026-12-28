@@ -571,7 +571,7 @@ export type CloudBackup = {
   pulls: number | null,
 };
 
-/** A copy of the database the app made on its own before it changed something. */
+/** A local copy of the whole history, including account nicknames. */
 export type SafetyCopy = {
   id: string,
   /** UTC, like `2026-12-22T09:36:00Z`. */
@@ -579,7 +579,7 @@ export type SafetyCopy = {
   size: number,
   /** How many pulls are in it; null when the file cannot be read, which means it is damaged. */
   pulls: number | null,
-  reason: "upgrade" | "clear" | "delete_account" | "restore" | "import" | "refresh" | "catalog",
+  reason: "manual" | "upgrade" | "clear" | "delete_account" | "restore" | "import" | "refresh" | "catalog",
 };
 
 /** An import that can be undone: nothing has been saved since. */

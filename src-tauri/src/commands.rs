@@ -149,6 +149,11 @@ pub async fn clear_all_history(shell: State<'_, Shell>) -> Reply<usize> {
 }
 
 #[tauri::command]
+pub async fn create_safety_copy(shell: State<'_, Shell>) -> Reply<SafetyCopy> {
+    Ok(shell.app().await?.create_safety_copy().await?)
+}
+
+#[tauri::command]
 pub async fn list_safety_copies(shell: State<'_, Shell>) -> Reply<Vec<SafetyCopy>> {
     Ok(shell.app().await?.list_safety_copies().await?)
 }

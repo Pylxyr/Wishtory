@@ -82,12 +82,22 @@ let logs: T.LogEntry[] = [];
 let cancelled = false;
 const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
 
-/** Keeps the history as it is now and answers the id of the copy. */
-const keepCopy = (reason: T.SafetyCopy['reason']): string => {
+const manual = new Map<string, World['accounts']>();
+let copyNumber = 1;
+
+/** A second request in the same second gets a new file name. */
+const keepCopy = (reason: T.SafetyCopy['reason']): T.SafetyCopy => {
   const copy = safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls());
-  copies = [copy, ...copies].slice(0, 5);
-  imported = null;
-  return copy.id;
+  if (copies.some(c => c.created === copy.created)) copy.id += `-${++copyNumber}`;
+  copies = [copy, ...copies];
+  if (reason === 'manual') {
+    manual.set(copy.id, world.accounts.map(account => account.copy()));
+  } else {
+    let automatic = 0;
+    copies = copies.filter(c => c.reason === 'manual' || ++automatic <= 5);
+    imported = null;
+  }
+  return copy;
 };
 
 /** The history link is checked but never repeated, logged or kept, like in the core. */
@@ -104,7 +114,7 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
   }
   if (cancelled) return onEvent({ kind: 'cancelled' });
   // An ordinary refresh only adds pulls; before it removes some, the history is kept as it was.
-  const safety_copy_id = world.repeats ? keepCopy('refresh') : null;
+  const safety_copy_id = world.repeats ? keepCopy('refresh').id : null;
   imported = null;
   onEvent({ kind: 'finished', summary: { ...world.refreshed(game).makeTenPull(), safety_copy_id } });
 }
@@ -123,7 +133,7 @@ async function importHistory(onProgress?: ImportChannel): Promise<T.ImportSummar
     }
     importing.state = 'saving';
     onProgress?.onmessage({ kind: 'saving', id, rows: 124 });
-    const safety_copy_id = keepCopy('import'), added = 120;
+    const safety_copy_id = keepCopy('import').id, added = 120;
     imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
     return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'], safety_copy_id };
   } finally {
@@ -160,12 +170,16 @@ export const handlers: Handlers = {
     world.accounts = [];
     return pulls;
   },
+  create_safety_copy: () => {
+    if (!world.accounts.length) refuse('There is no history to copy yet. Refresh a game or import a file first.');
+    return keepCopy('manual');
+  },
   list_safety_copies: () => copies,
   restore_safety_copy: ({ id }) => {
     const copy = copies.find((c) => c.id === id) ?? refuse('That safety copy no longer exists.', 'file');
     if (copy.pulls === null) refuse('That safety copy is damaged and cannot be read. Choose another one.', 'file');
     keepCopy('restore');
-    world.accounts = new World({ ...options, accounts: 'some' }).accounts;
+    world.accounts = manual.get(id)?.map(account => account.copy()) ?? new World({ ...options, accounts: 'some' }).accounts;
   },
   open_safety_folder: () => {},
   get_upgrade_notice: () => notice,
