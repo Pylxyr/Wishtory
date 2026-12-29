@@ -28,6 +28,8 @@
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(false);
+  /** Without a picture the game's emblem stands behind the letter, where there is room for both. On a smaller one it would only hide the letter. */
+  const emblem = $derived(url === null && size >= 2.75);
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
   /** Which picture it is is settled when it is asked for: it can come when this place is gone, and nothing here can say it then. */
   const awaits = (asked: string): Attachment<HTMLImageElement> => (img) => {
@@ -44,8 +46,8 @@
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}
     <span class="initial">
-      {#if url}{name.trim().charAt(0).toUpperCase()}
-      {:else}<ArtEmblem game={game ?? session.game} letter={name.trim().charAt(0).toUpperCase()} />{/if}
+      {#if emblem}<ArtEmblem game={game ?? session.game} letter={name.trim().charAt(0).toUpperCase()} />
+      {:else}{name.trim().charAt(0).toUpperCase()}{/if}
     </span>
   {/if}
   {#if url}
