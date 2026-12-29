@@ -228,3 +228,53 @@ fn a_history_that_can_be_read_is_never_replaced() {
     go_back(&folder.file(), &copy.id).unwrap_err();
     assert_eq!(ids(&folder.open(), "hk4e", "1").len(), 20);
 }
+
+#[test]
+fn recovery_skips_unusable_legacy_copies_and_rechecks_the_choice() {
+    let folder = Folder::new("back-legacy");
+    let path = folder.file();
+    let db = folder.open();
+    save(&db, 0, 2);
+    let good = db.create_safety_copy().unwrap();
+    let backups = db.safety_folder().unwrap();
+    drop(db);
+    let broken = b"history damaged on disk";
+    std::fs::write(&path, broken).unwrap();
+    let old = |id: &str, tables: &str| {
+        let copy = Connection::open(safety::file(&backups, id)).unwrap();
+        copy.execute_batch("PRAGMA user_version = 5;").unwrap();
+        copy.execute_batch(tables).unwrap();
+    };
+    let incomplete = "wishtory-20990103T000000Z-upgrade";
+    old(
+        incomplete,
+        "CREATE TABLE pulls(id, game, uid);
+         INSERT INTO pulls VALUES('1', 'hk4e', '600000001');",
+    );
+    // The required fields exist but the upgrade cannot create its own index.
+    let collision = "wishtory-20990102T000000Z-upgrade";
+    let lean = "CREATE TABLE pulls(id, game, uid, gacha_type, rank_type, time);
+                INSERT INTO pulls VALUES('1', 'hk4e', '600000001', '301', 5, '2024-01-05 03:04:05');";
+    old(
+        collision,
+        &format!("{lean} CREATE INDEX pulls_by_id ON pulls (id);"),
+    );
+    assert_eq!(newest_copy(&path).unwrap().id, good.id);
+    for id in [incomplete, collision] {
+        assert!(go_back(&path, id).is_err(), "{id}");
+        assert_eq!(std::fs::read(&path).unwrap(), broken);
+    }
+    let legacy = "wishtory-20990101T000000Z-upgrade";
+    old(legacy, lean);
+    let chosen = newest_copy(&path).unwrap();
+    assert_eq!(chosen.id, legacy);
+    go_back(&path, &chosen.id).unwrap();
+    let db = folder.open();
+    assert_eq!(db.pulls_for("hk4e", "600000001").unwrap().len(), 1);
+    assert_eq!(
+        schema::version(&Connection::open(safety::file(&backups, legacy)).unwrap()).unwrap(),
+        5
+    );
+    db.restore_safety_copy(&good.id).unwrap();
+    assert_eq!(ids(&db, "hk4e", "1").len(), 2);
+}

@@ -16,7 +16,7 @@ use super::{
     connect, items,
     schema::{self, MadeBy},
 };
-use crate::{clock, error::AppError, identity::Names, logging::Level};
+use crate::{catalog::Catalog, clock, error::AppError, identity::Names, logging::Level};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension,
     backup::{Backup, StepResult},
@@ -26,6 +26,7 @@ use serde::Serialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, LazyLock},
 };
 
 const KEEP: usize = 5;
@@ -387,14 +388,52 @@ fn intact(copy: &Connection) -> rusqlite::Result<bool> {
     Ok(!wrong_game.exists([])?)
 }
 
-/// The newest copy that can be brought back and holds pulls. The one from before the very first import has none.
+/// Do all work that may fail on a private database before replacing the history.
+/// During recovery the original copy serves as the pre-upgrade safety copy.
+fn prepare(copy: &mut Connection, names: &Names, original: Option<&str>) -> Result<(), AppError> {
+    check(copy)?;
+    if schema::version(copy)? < schema::VERSION {
+        schema::upgrade(copy, names, original).map_err(|_| AppError::Message(
+            "Wishtory could not upgrade this safety copy. Nothing was changed. Choose another one.".into(),
+        ))?;
+        check(copy)?;
+    }
+    items::identify(copy, names, || Ok(()))?;
+    Ok(())
+}
+
+pub fn prepare_recovery(copy: &mut Connection, id: &str) -> Result<u32, AppError> {
+    static NAMES: LazyLock<Names> = LazyLock::new(|| Names::new(Arc::new(Catalog::bundled())));
+    prepare(copy, &NAMES, Some(id))?;
+    let count = copy.query_row(COUNT_PULLS, [], |row| row.get(0))?;
+    if count == 0 {
+        return Err(AppError::Message(
+            "This safety copy has no counted pulls. Nothing was changed. Choose another one."
+                .into(),
+        ));
+    }
+    Ok(count)
+}
+
+/// Try the actual upgrade in a private temporary database. An apparently
+/// complete old schema may still fail while its tables are converted.
+fn try_recovery(path: &Path, id: &str) -> Option<u32> {
+    let source = connect::open_to_read(path).ok()?;
+    let mut trial = connect::open(Path::new(""), OpenFlags::default()).ok()?;
+    let result = Backup::new(&source, &mut trial).ok()?.step(-1).ok()?;
+    if !matches!(result, StepResult::Done) {
+        return None;
+    }
+    prepare_recovery(&mut trial, id).ok()
+}
+
+/// The newest usable copy, with its counted pulls after the upgrade.
 pub fn newest_sound(folder: &Path) -> Option<SafetyCopy> {
-    let can_be_brought_back = |copy: &SafetyCopy| {
-        connect::open_to_read(&file(folder, &copy.id)).is_ok_and(|conn| check(&conn).is_ok())
-    };
-    list(folder)
-        .into_iter()
-        .find(|copy| copy.pulls.is_some_and(|pulls| pulls > 0) && can_be_brought_back(copy))
+    list(folder).into_iter().find_map(|mut copy| {
+        copy.pulls.filter(|count| *count > 0)?;
+        copy.pulls = Some(try_recovery(&file(folder, &copy.id), &copy.id)?);
+        Some(copy)
+    })
 }
 
 /// A copy made before an upgrade that holds this very history. An upgrade that was cut short starts again from the
@@ -675,13 +714,7 @@ fn bring_back(
     std::fs::copy(file(folder, id), working)?;
     // A copy made before an upgrade is brought to the present tables first; the kept file stays as it was.
     let mut copy = connect::open(working, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    check(&copy)?;
-    if schema::version(&copy)? < schema::VERSION {
-        schema::upgrade(&mut copy, names, None)?;
-        check(&copy)?;
-    }
-    // The kept file is the copy of what this changes.
-    items::identify(&mut copy, names, || Ok(()))?;
+    prepare(&mut copy, names, None)?;
     keep_present(conn, folder, id)?;
     // Pulls that were there twice are settled again by the upgrade. The person was told when it happened first, so
     // the notice stays as it is: still there, or dismissed.

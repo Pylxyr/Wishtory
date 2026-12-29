@@ -73,7 +73,17 @@ pub fn write_new(history: &Path, id: &str) -> Result<(), AppError> {
     let working = unfinished(history);
     remove_unfinished(&working);
     copy_to_the_disk(&safety::file(&folder, id), &working)?;
-    safety::check(&connect::open_to_read(&working)?)
+    let mut copy = connect::open(&working, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    safety::prepare_recovery(&mut copy, id)?;
+    // Only the database itself will be renamed. Finish any upgrade writes
+    // here, even when the old database used a separate write-ahead log.
+    copy.execute_batch("PRAGMA journal_mode = DELETE;")?;
+    drop(copy);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(working)?
+        .sync_all()?;
+    Ok(())
 }
 
 pub fn keep_the_old(history: &Path) -> Result<(), AppError> {

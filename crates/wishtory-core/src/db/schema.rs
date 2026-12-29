@@ -162,7 +162,20 @@ pub fn made_by(conn: &Connection) -> rusqlite::Result<MadeBy> {
             parts == self::parts(&present)?
         }
         newer if newer > VERSION => return Ok(MadeBy::Newer),
-        _ => parts.iter().all(is_old) && parts.iter().any(|(_, name, ..)| name == "pulls"),
+        _ => {
+            // The upgrade can supply a missing account, but needs the key of
+            // each account that is present and these six fields of every pull.
+            if !parts.iter().all(is_old) {
+                return Ok(MadeBy::Other);
+            }
+            let pulls = columns(conn, "pulls")?;
+            let accounts = columns(conn, "accounts")?;
+            ["id", "game", "uid", "gacha_type", "rank_type", "time"]
+                .iter()
+                .all(|field| pulls.contains(*field))
+                && (!parts.iter().any(|(_, name, ..)| name == "accounts")
+                    || (accounts.contains("game") && accounts.contains("uid")))
+        }
     };
     Ok(if is_ours {
         MadeBy::Wishtory
@@ -234,10 +247,10 @@ pub fn upgrade(
     Ok(())
 }
 
-fn columns(tx: &Transaction, table: &str) -> Result<HashSet<String>, AppError> {
+fn columns(tx: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
     let mut query = tx.prepare("SELECT name FROM pragma_table_info(?1)")?;
     let names = query.query_map([table], |row| row.get(0))?;
-    Ok(names.collect::<Result<_, _>>()?)
+    names.collect()
 }
 
 /// `column` when the old table has it, else nothing in its place.
