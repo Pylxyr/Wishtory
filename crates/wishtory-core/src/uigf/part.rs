@@ -70,11 +70,16 @@ impl<'a> Part<'a> {
     pub fn check_size(text: &str) -> Result<(), AppError> {
         if text.len() > 1024 * 1024 {
             return Err(AppError::Format(
-                "one field is too large to be part of a wish history. Export the file again."
+                "one field is too large to be part of a wish history. Nothing was changed. Export the file again."
                     .into(),
             ));
         }
         Ok(())
+    }
+
+    pub fn list(part: Option<Self>) -> Result<Self, AppError> {
+        part.filter(|value| value.0.starts_with('['))
+            .ok_or(AppError::DAMAGED_HISTORY)
     }
 
     pub fn is_object(self) -> bool {
@@ -119,15 +124,35 @@ impl<'a> Part<'a> {
         self.visit(EachField(see));
     }
 
-    /// The fields with these names. Of one that is there more than once the last counts, as in every other reader.
+    /// History containers must be unambiguous. Optional values of individual pulls
+    /// keep their previous last-value behaviour.
+    pub fn history<const N: usize>(
+        self,
+        names: &'static [&'static str; N],
+    ) -> Result<Fields<'a, N>, AppError> {
+        if !self.is_object() {
+            return Err(AppError::DAMAGED_HISTORY);
+        }
+        let (fields, repeated) = self.select(names);
+        if repeated {
+            return Err(AppError::DAMAGED_HISTORY);
+        }
+        fields.checked()
+    }
+
     pub fn fields<const N: usize>(self, names: &'static [&'static str; N]) -> Fields<'a, N> {
+        self.select(names).0
+    }
+
+    fn select<const N: usize>(self, names: &'static [&'static str; N]) -> (Fields<'a, N>, bool) {
         let mut parts = [None; N];
+        let mut repeated = false;
         self.each_field(|name, part| {
             if let Some(at) = names.iter().position(|known| *known == name) {
-                parts[at] = Some(part);
+                repeated |= parts[at].replace(part).is_some();
             }
         });
-        Fields { names, parts }
+        (Fields { names, parts }, repeated)
     }
 
     /// The first items of a list, at most so many, and how many it has. Anything else has none.

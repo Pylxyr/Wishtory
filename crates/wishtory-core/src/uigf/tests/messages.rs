@@ -288,3 +288,126 @@ fn a_channel_the_game_has_named_stays_named_on_another_pc() {
         assert_eq!(shown(&db), (None, None), "{at}");
     }
 }
+
+#[test]
+fn a_history_container_must_be_unambiguous_and_complete() {
+    let db = temp_db("bad-lists");
+    let saved = import(&db, &file_of("other", UID, &json!(an_hour_apart(1, None)))).unwrap();
+    let banners = BannerSet::bundled();
+    let first = r#"{"uid":"800000001","list":[{"time":"2024-01-01 01:00:00","gacha_type":"301"}]}"#;
+    for sections in [
+        format!(
+            r#""hk4e":[{first}],"hk4e":[{}]"#,
+            first.replace("800000001", "800000002")
+        ),
+        format!(r#""hk4e":[{first}],"nap":false"#),
+        format!(r#""hk4e":[{first}],"nap":[{{"uid":"800000002","list":false}}]"#),
+        format!(r#""hk4e":[{first}],"nap":[{{"uid":"800000002"}}]"#),
+        format!(r#""hk4e":[{first}],"nap":[{{"uid":"800000002","list":[],"list":[]}}]"#),
+        format!(r#""hk4e":[{first}],"info":{{"version":"v4.2"}}"#),
+    ] {
+        let file = format!(r#"{{"info":{{"version":"v4.2"}},{sections}}}"#);
+        for result in [
+            import(&db, &file),
+            import_large(&db, &banners, std::io::Cursor::new(file.as_bytes())),
+        ] {
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("Nothing was changed"), "{message}");
+            assert_eq!(db.list_accounts().unwrap().len(), 1);
+        }
+    }
+    db.undo_import(saved.safety_copy_id.as_deref().unwrap())
+        .unwrap();
+    assert!(db.list_accounts().unwrap().is_empty());
+}
+
+#[test]
+fn other_formats_do_not_hide_unreadable_lists() {
+    let db = temp_db("older-lists");
+    for file in [
+        r#"{"info":{"uigf_version":"v3.0","uid":"800000001"},"list":[],"list":[]}"#,
+        r#"{"info":{"srgf_version":"v1.0","uid":"800000001"},"list":false}"#,
+        r#"{"wish-uid":"800000001","wish-counter-standard":{"pulls":null}}"#,
+        r#"{"wish-uid":"800000001","wish-counter-standard":{"pulls":[],"pulls":[]}}"#,
+        r#"{"wish-uid":"800000001","wish-counter-standard":{},"wish-counter-standard":{"pulls":[]}}"#,
+    ] {
+        assert!(import(&db, file).is_err(), "{file}");
+    }
+}
+
+#[test]
+fn damaged_and_unsupported_files_explain_how_to_try_again() {
+    let db = temp_db("file-guidance");
+    let cut = r#"{"info":"#;
+    for result in [
+        import(&db, cut),
+        import_large(&db, &BannerSet::bundled(), std::io::Cursor::new(cut)),
+    ] {
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "This file is damaged or was cut off. Nothing was changed. Export it again from the other app."
+        );
+    }
+    for text in ["{}", r#"{"info":{"version":"unknown"}}"#] {
+        let message = import(&db, text).unwrap_err().to_string();
+        assert!(
+            message.contains("UIGF, SRGF or Paimon.moe")
+                && message.contains("Nothing was changed")
+                && message.contains("Export"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_history_is_distinct_from_one_already_saved() {
+    let db = temp_db("empty-or-saved");
+    let empty = import(&db, &file_of("other", UID, &json!([]))).unwrap();
+    assert_eq!((empty.accounts, empty.added, empty.skipped), (0, 0, 0));
+    assert!(empty.warnings.iter().any(|s| s.contains("no pulls")));
+    let file = file_of("other", UID, &json!(an_hour_apart(1, None)));
+    assert_eq!(import(&db, &file).unwrap().added, 1);
+    let again = import(&db, &file).unwrap();
+    assert_eq!((again.accounts, again.added, again.skipped), (1, 0, 0));
+    assert!(again.warnings.is_empty() && again.safety_copy_id.is_none());
+}
+
+#[test]
+fn a_repeated_paimon_list_has_a_count_and_a_reason() {
+    let db = temp_db("repeated-wishes");
+    let file = r#"{"accounts":"main,a","wish-uid":"800000001","a-wish-uid":"800000001",
+        "wish-counter-standard":{"pulls":[{"time":"2024-01-01 01:00:00","id":"jean"}]},
+        "a-wish-counter-standard":{"pulls":[{"time":"2024-01-01 01:00:00","id":"jean"}]}}"#;
+    let result = import(&db, file).unwrap();
+    assert_eq!((result.added, result.skipped), (1, 1));
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|message| message.contains("1 pull") && message.contains("repeats"))
+    );
+}
+
+#[test]
+fn a_damaged_list_is_not_an_empty_account() {
+    let db = temp_db("list-type");
+    let file = r#"{"info":{"version":"v4.2"},"hk4e":[{"uid":"800000001","list":false}]}"#;
+    assert!(import(&db, file).is_err());
+    assert!(import_large(&db, &BannerSet::bundled(), std::io::Cursor::new(file)).is_err());
+}
+
+#[test]
+fn an_oversized_indexed_section_explains_the_limit() {
+    let db = temp_db("index-limit");
+    let file = format!(
+        r#"{{"info":{{"version":"v4.2"}},"hk4e":[{}]}}"#,
+        vec![r#"{"uid":"800000001","list":[]}"#; 1001].join(",")
+    );
+    let message = import_large(&db, &BannerSet::bundled(), std::io::Cursor::new(file))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("1,000 accounts") && message.contains("Nothing was changed"),
+        "{message}"
+    );
+}

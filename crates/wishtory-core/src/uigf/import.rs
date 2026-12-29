@@ -87,7 +87,10 @@ const MAX_TEXT: usize = 40 * 1024 * 1024;
 pub const MAX_ACCOUNTS: usize = 1_000;
 
 pub fn too_many_accounts() -> AppError {
-    AppError::Format("it lists more than 1,000 accounts; that cannot be a wish history".into())
+    AppError::Format(
+        "it lists more than 1,000 accounts. Nothing was changed. Export fewer accounts at a time."
+            .into(),
+    )
 }
 
 /// Reads a history file of any supported format and saves its pulls.
@@ -105,18 +108,33 @@ pub(crate) fn read_text(
     text: String,
     progress: &Progress,
 ) -> Result<ImportSummary, AppError> {
-    let root = Part::checked_file(text.trim_start_matches('\u{feff}'), Some(&progress.control))?;
+    let root = Part::checked_file(text.trim_start_matches('\u{feff}'), Some(&progress.control));
     progress.control.check()?;
-    let parts = root.fields(&FILE);
+    let root = root.map_err(|_| AppError::DAMAGED_HISTORY)?;
+    if !root.is_object() {
+        return Err(AppError::UNSUPPORTED_HISTORY);
+    }
+    let parts = root.history(&FILE)?;
     progress.control.check()?;
     let nicknames = nicknames_in(parts.get(BACKUP_SECTION));
+    let has_games = Game::ALL
+        .iter()
+        .any(|game| parts.get(game.as_str()).is_some());
+    let has_list = parts.get("list").is_some();
     let file = if paimon::is_backup(root) {
+        if has_games || has_list {
+            return Err(AppError::DAMAGED_HISTORY);
+        }
         paimon::read(db, banners, root, progress)?
     } else {
-        let info = parts.get("info").ok_or_else(|| {
-            AppError::Format("it has no \"info\" part, so it is not a UIGF or SRGF file. Export it again from the other app, as UIGF".into())
-        })?.fields(&ABOUT).checked()?;
+        let info = parts
+            .get("info")
+            .ok_or(AppError::UNSUPPORTED_HISTORY)?
+            .history(&ABOUT)?;
         if version_of(&info).is_some() {
+            if has_list {
+                return Err(AppError::DAMAGED_HISTORY);
+            }
             return import_v4(
                 db,
                 banners,
@@ -124,21 +142,23 @@ pub(crate) fn read_text(
                 &nicknames,
                 progress,
                 |reader, writer| {
-                    let mut found = false;
                     for game in Game::ALL {
                         let mut entries = Vec::new();
                         for account in ReadFile::accounts_of(parts.get(game.as_str()))? {
                             progress.control.check()?;
-                            let account = account.fields(&ABOUT).checked()?;
+                            let account = account.history(&ABOUT)?;
                             entries.push((account.text("uid"), (account, account.get("list"))));
                         }
                         for (uid, entries) in grouped(entries) {
-                            found |= reader.save_group(writer, game, uid, &entries)?;
+                            reader.save_group(writer, game, uid, &entries)?;
                         }
                     }
-                    Ok(found)
+                    Ok(has_games)
                 },
             );
+        }
+        if has_games {
+            return Err(AppError::DAMAGED_HISTORY);
         }
         read_older(db, banners, &parts, &info, progress)?
     };
@@ -164,7 +184,14 @@ pub(crate) fn read_text(
         }
         Ok(())
     });
-    Ok(summary)
+    Ok(finished(summary))
+}
+
+fn finished(mut summary: ImportSummary) -> ImportSummary {
+    if summary.accounts == 0 && summary.skipped == 0 {
+        summary.warnings.push("This file has no pulls. Check the account and date range in the other app, then export again.".into());
+    }
+    summary
 }
 
 /// What is still asked about an account of a file when its pulls are saved.
@@ -284,7 +311,7 @@ impl TextCount {
         self.0 += texts.iter().map(|text| text.len()).sum::<usize>();
         if self.0 > MAX_TEXT {
             return Err(AppError::Format(
-                "the names and numbers in it are far longer than those of a wish history".into(),
+                "the names and numbers in it are far longer than those of a wish history. Nothing was changed. Export a shorter date range.".into(),
             ));
         }
         Ok(())
@@ -306,11 +333,11 @@ impl<'p> ReadFile<'p> {
     pub fn rows_of<'a>(&mut self, list: Option<Part<'a>>) -> Result<Vec<Part<'a>>, AppError> {
         let room = MAX_PULLS - self.rows;
         self.progress.control.check()?;
-        let (rows, count) = list.map_or_default(|list| list.pull_rows(room, self.progress));
+        let (rows, count) = Part::list(list)?.pull_rows(room, self.progress);
         self.progress.control.check()?;
         if count > room {
             return Err(AppError::Format(
-                "it lists more than 200,000 pulls; that cannot be a wish history".into(),
+                "it lists more than 200,000 pulls. Nothing was changed. Export a shorter date range.".into(),
             ));
         }
         self.rows += count;
@@ -324,7 +351,10 @@ impl<'p> ReadFile<'p> {
 
     /// The accounts of a game.
     fn accounts_of(list: Option<Part<'_>>) -> Result<Vec<Part<'_>>, AppError> {
-        let (accounts, count) = list.map_or_default(|list| list.items(MAX_ACCOUNTS));
+        let Some(list) = list else {
+            return Ok(Vec::new());
+        };
+        let (accounts, count) = Part::list(Some(list))?.items(MAX_ACCOUNTS);
         if count > MAX_ACCOUNTS {
             return Err(too_many_accounts());
         }
@@ -376,19 +406,19 @@ fn import_v4(
 ) -> Result<ImportSummary, AppError> {
     let version = version_of(info).ok_or_else(|| {
         AppError::Format(
-            "a file this large must be a UIGF v4 history. Export it again as UIGF v4.".into(),
+            "a file this large must be a UIGF v4 history. Nothing was changed. Export it again as UIGF v4.".into(),
         )
     })?;
     let mut reader = FileReader::new(db, banners, info, progress)?;
     reader.file.summary.format = format_name("UIGF", &version, "UIGF v4");
     let ((), undo) = db.write_file(nicknames, progress, |writer| {
         if !run(&mut reader, writer)? {
-            return Err(AppError::Format("it contains no wish history".into()));
+            return Err(AppError::NO_HISTORY);
         }
         Ok(())
     })?;
     reader.file.summary.safety_copy_id = undo;
-    Ok(reader.file.summary)
+    Ok(finished(reader.file.summary))
 }
 
 fn read_older<'a>(
@@ -408,12 +438,10 @@ fn read_older<'a>(
         reader.file.summary.format = format_name("UIGF", &version, "UIGF");
         found = reader.account(Game::Hk4e, info.text("uid"), &[(*info, root.get("list"))])?;
     } else {
-        return Err(AppError::Format(
-            "its format is not one Wishtory knows. It reads UIGF v2 to v4, SRGF v1 and Paimon.moe backups".into(),
-        ));
+        return Err(AppError::UNSUPPORTED_HISTORY);
     }
     if !found {
-        return Err(AppError::Format("it contains no wish history".into()));
+        return Err(AppError::NO_HISTORY);
     }
     Ok(reader.file)
 }
@@ -557,10 +585,10 @@ impl<'a> FileReader<'a> {
         game: Game,
         uid: String,
         entries: &[Entry<'_>],
-    ) -> Result<bool, AppError> {
-        let found = self.account(game, uid, entries)?;
+    ) -> Result<(), AppError> {
+        self.account(game, uid, entries)?;
         let Some(account) = self.file.accounts.pop() else {
-            return Ok(found);
+            return Ok(());
         };
         let from = Head::of(&account);
         let saved = writer.save(account)?;
@@ -589,7 +617,7 @@ impl<'a> FileReader<'a> {
         if let Err(e) = look() {
             wlog!(Level::Warn, "import: could not read the remarks: {e}");
         }
-        Ok(found)
+        Ok(())
     }
 
     /// Read the entries for one UID together, retaining the settings of each list.

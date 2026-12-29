@@ -23,8 +23,7 @@ fn decode_text(bytes: Vec<u8>, control: &Control) -> Result<String, AppError> {
         Some([0xFF, 0xFE]) => u16::from_le_bytes,
         Some([0xFE, 0xFF]) => u16::from_be_bytes,
         _ => {
-            return String::from_utf8(bytes)
-                .map_err(|_| AppError::Format("the file is not UTF-8 or UTF-16 text".into()));
+            return String::from_utf8(bytes).map_err(|_| AppError::DAMAGED_HISTORY);
         }
     };
     let units = bytes[2..].as_chunks::<2>().0.iter().map(|pair| unit(*pair));
@@ -41,7 +40,7 @@ fn decode_text(bytes: Vec<u8>, control: &Control) -> Result<String, AppError> {
     }
     if size as u64 > MAX_IMPORT_BYTES {
         return Err(AppError::Format(
-            "the decoded file is larger than 128 MB".into(),
+            "the decoded file is larger than 128 MB. Nothing was changed. Export again as UTF-8 UIGF v4.".into(),
         ));
     }
     let mut text = String::with_capacity(size);
@@ -59,8 +58,12 @@ fn decode_text(bytes: Vec<u8>, control: &Control) -> Result<String, AppError> {
 /// reports no size, cannot exhaust memory.
 fn read_import_file(file: impl Read, size: u64, max: u64) -> Result<Vec<u8>, AppError> {
     wlog!(Level::Debug, "import: reading a {size}-byte file");
-    let too_big =
-        || AppError::Format("the file is larger than 128 MB; that cannot be a wish history".into());
+    let too_big = || {
+        AppError::Format(
+            "the file is larger than 128 MB. Nothing was changed. Export again as UTF-8 UIGF v4."
+                .into(),
+        )
+    };
     if size > max {
         return Err(too_big());
     }
@@ -348,7 +351,12 @@ mod tests {
         assert_eq!(decode_text(le).unwrap(), "{}");
         let be = vec![0xFE, 0xFF, 0xD8, 0x3C, 0xDF, 0x1F, 0xD8, 0x00, 0x00];
         assert_eq!(decode_text(be).unwrap(), "\u{1F31F}\u{FFFD}");
-        assert!(decode_text(vec![0x80, 0x81]).is_err());
+        assert!(
+            decode_text(vec![0x80, 0x81])
+                .unwrap_err()
+                .to_string()
+                .contains("Nothing was changed")
+        );
     }
 
     fn expect_failed_save(path: &Path, why: &str) {

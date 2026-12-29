@@ -34,6 +34,9 @@ pub enum AppError {
     Io(String),
     #[error("Unsupported or invalid file: {0}")]
     Format(String),
+    /// A complete explanation of why the history file could not be read.
+    #[error("{0}")]
+    HistoryFile(&'static str),
     /// A mistake in the code of the app, which `last-crash.txt` tells about. What the code said is not for the person, and
     /// may hold parts of a file. The text says what became of the history, where that is known; see
     /// [`AppError::HISTORY_IS_WHOLE`].
@@ -51,6 +54,16 @@ pub enum AppError {
 }
 
 impl AppError {
+    pub const DAMAGED_HISTORY: Self = Self::HistoryFile(
+        "This file is damaged or was cut off. Nothing was changed. Export it again from the other app.",
+    );
+    pub const UNSUPPORTED_HISTORY: Self = Self::HistoryFile(
+        "This is not a UIGF, SRGF or Paimon.moe file. Nothing was changed. In the other app, choose Export and select UIGF, SRGF or a Paimon.moe backup.",
+    );
+    pub const NO_HISTORY: Self = Self::HistoryFile(
+        "This file contains no wish history. Nothing was changed. In the other app, choose Export and include your pulls.",
+    );
+
     /// For a [`AppError::Fault`] in work that changes the history in one step or not at all.
     pub const HISTORY_IS_WHOLE: &str = " Your saved history is as it was before.";
 }
@@ -93,7 +106,7 @@ impl From<AppError> for ApiError {
             AppError::Network(_) => ErrorCode::Network,
             AppError::Db(_) => ErrorCode::Database,
             AppError::Io(_) => ErrorCode::File,
-            AppError::Format(_) => ErrorCode::Format,
+            AppError::Format(_) | AppError::HistoryFile(_) => ErrorCode::Format,
             AppError::Fault(_) | AppError::Cancelled | AppError::Message(_) => ErrorCode::Other,
         };
         Self {

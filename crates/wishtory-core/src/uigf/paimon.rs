@@ -45,8 +45,12 @@ type RowFields<'a> = Fields<'a, 5>;
 
 pub fn is_backup(root: Part<'_>) -> bool {
     let mut is_one = false;
-    root.each_field(|key, _| is_one |= key == UID || key.starts_with(COUNTER));
+    root.each_field(|key, _| is_one |= is_backup_key(&key));
     is_one
+}
+
+pub(super) fn is_backup_key(key: &str) -> bool {
+    key == UID || key.starts_with(COUNTER)
 }
 
 /// The fields of a backup that say something about pulls. Paimon.moe keeps all of its own data beside them.
@@ -56,6 +60,7 @@ impl<'a> Backup<'a> {
     fn of(root: Part<'a>) -> Result<Self, AppError> {
         let most = MAX_ACCOUNTS * (1 + COLLECTIONS.len());
         let mut fields = HashMap::new();
+        let mut repeated = false;
         root.each_field(|key, part| {
             let is_wanted = key == "accounts"
                 || key == "locale"
@@ -65,9 +70,12 @@ impl<'a> Backup<'a> {
                     before.is_some_and(|before| before.ends_with(COUNTER))
                 });
             if is_wanted && fields.len() <= most {
-                fields.insert(key, part);
+                repeated |= fields.insert(key, part).is_some();
             }
         });
+        if repeated {
+            return Err(AppError::DAMAGED_HISTORY);
+        }
         if fields.len() > most {
             return Err(too_many_accounts());
         }
@@ -104,7 +112,8 @@ pub fn read<'a>(
     let listed = root
         .0
         .get("accounts")
-        .and_then(|part| part.string())
+        .map(|part| part.string().ok_or(AppError::DAMAGED_HISTORY))
+        .transpose()?
         .unwrap_or_default();
     let mut seen = HashSet::new();
     let mut accounts = vec![String::new()];
@@ -167,7 +176,7 @@ pub fn read<'a>(
         file.keep(account, text);
     }
     if !found {
-        return Err(AppError::Format("it contains no wish history".into()));
+        return Err(AppError::NO_HISTORY);
     }
     Ok(file)
 }
@@ -184,11 +193,17 @@ fn rows_of<'a>(
 ) -> Result<Vec<RowsOfAWish<'a>>, AppError> {
     let mut wishes: Vec<RowsOfAWish<'_>> = Vec::new();
     for collection in &COLLECTIONS {
-        let wish = root.wish(prefix, collection);
-        let list = wish.and_then(|wish| wish.fields(&["pulls"]).get("pulls"));
+        let Some(wish) = root.wish(prefix, collection) else {
+            continue;
+        };
+        let list = wish.history(&["pulls"])?.get("pulls");
         let rows = file.rows_of(list)?;
         if list.is_some_and(|list| !seen.insert((collection.0, list))) {
-            file.summary.skipped += rows.len();
+            file.summary.leave_out(
+                rows.len(),
+                &root.text(&format!("{prefix}{UID}"), "uid"),
+                "the Paimon.moe backup repeats the same wish list under another account name.",
+            );
             continue;
         }
         wishes.push((

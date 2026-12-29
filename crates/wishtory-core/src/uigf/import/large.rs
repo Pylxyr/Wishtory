@@ -46,9 +46,16 @@ struct Budget<'a> {
     position: Cell<u64>,
     end: Cell<u64>,
     uid_bytes: Cell<u64>,
+    // Keep our own explanation apart from parser errors that may quote private data.
+    refusal: Cell<Option<AppError>>,
 }
 
 impl Budget<'_> {
+    fn refuse<E: Error>(&self, reason: AppError) -> E {
+        self.refusal.set(Some(reason));
+        E::custom("cannot read this history")
+    }
+
     fn allow(&self, bytes: u64) {
         self.end.set(self.position.get() + bytes);
     }
@@ -61,6 +68,9 @@ impl<R: Read> Read for Limited<'_, R> {
         let at = self.1.position.get();
         let left = self.1.end.get().saturating_sub(at);
         if left == 0 {
+            self.1.refusal.set(Some(AppError::HistoryFile(
+                "One part of this file is too large. Nothing was changed. Export a shorter date range as UIGF v4.",
+            )));
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "one part of the file is too large. Export the history again as UIGF v4.",
@@ -97,20 +107,16 @@ impl<'de> Visitor<'de> for Accounts<'_> {
                 break;
             };
             if entries.len() == MAX_ACCOUNTS {
-                return Err(A::Error::custom(
-                    "it lists more than 1,000 accounts for one game",
-                ));
+                return Err(self.0.refuse(super::too_many_accounts()));
             }
             let text = raw.get();
             let part = Part::checked_file(text, self.0.control).map_err(A::Error::custom)?;
-            if !part.is_object() {
-                return Err(A::Error::custom("an account entry is not an object"));
-            }
-            let about = part.fields(&ABOUT).checked().map_err(A::Error::custom)?;
+            let about = part.history(&ABOUT).map_err(A::Error::custom)?;
+            Part::list(about.get("list")).map_err(A::Error::custom)?;
             let uid = about.text("uid");
             let uid_bytes = self.0.uid_bytes.get() + uid.len() as u64;
             if uid_bytes > HEADER {
-                return Err(A::Error::custom("the account numbers take too much space"));
+                return Err(self.0.refuse(AppError::HistoryFile("The account numbers take too much space. Nothing was changed. Export fewer accounts at a time.")));
             }
             self.0.uid_bytes.set(uid_bytes);
             // An object ends at its closing brace. No following delimiter belongs to it.
@@ -144,6 +150,13 @@ impl<'de> Visitor<'de> for &Budget<'_> {
                 break;
             };
             self.allow(HEADER);
+            if key == "list"
+                || super::paimon::is_backup_key(&key)
+                || (key == "info" && index.info.is_some())
+                || (key == BACKUP_SECTION && index.backup.is_some())
+            {
+                return Err(A::Error::custom(AppError::DAMAGED_HISTORY));
+            }
             if let Some(game) = Game::parse(&key) {
                 // A duplicate section would otherwise hide the accounts of the first one.
                 if index.games.contains_key(&game) {
@@ -159,9 +172,9 @@ impl<'de> Visitor<'de> for &Budget<'_> {
                 Part::checked_file(raw.get(), self.control).map_err(A::Error::custom)?;
                 other += self.position.get() - start;
                 if other > WINDOW {
-                    return Err(A::Error::custom(
-                        "too much data outside the lists of accounts",
-                    ));
+                    return Err(self.refuse(AppError::HistoryFile(
+                        "There is too much data outside the lists of accounts. Nothing was changed. Export the history again as UIGF v4.",
+                    )));
                 }
                 match key.as_str() {
                     "info" => index.info = Some(raw),
@@ -198,21 +211,25 @@ pub(crate) fn read_large(
     let mut decoder = serde_json::Deserializer::from_reader(Limited(&mut source, &budget));
     // A serde type error quotes the unexpected value. It can contain private text,
     // and import errors are shown to the person and written to the log.
-    let mut index = decoder.deserialize_map(&budget).map_err(|error| {
-        if error.is_data() {
-            AppError::Format("this large file does not have the expected UIGF v4 account lists. Nothing was changed. Export it again as UIGF v4.".into())
+    let index = decoder.deserialize_map(&budget).and_then(|index| {
+        decoder.end()?;
+        Ok(index)
+    });
+    progress.control.check()?;
+    let mut index = index.map_err(|error| {
+        budget.refusal.take().unwrap_or_else(|| if error.is_io() {
+            AppError::HistoryFile("This file could not be read. Nothing was changed. Check that the file is still available and try again.")
         } else {
-            AppError::from(error)
-        }
+            AppError::DAMAGED_HISTORY
+        })
     })?;
-    decoder.end()?;
     progress.report()?;
     let info = index.info.ok_or_else(|| {
         AppError::Format(
-            "a file this large must be a UIGF v4 history. Export it again as UIGF v4.".into(),
+            "a file this large must be a UIGF v4 history. Nothing was changed. Export it again as UIGF v4.".into(),
         )
     })?;
-    let info = Part::of_file(info.get())?.fields(&ABOUT).checked()?;
+    let info = Part::of_file(info.get())?.history(&ABOUT)?;
     let backup = index
         .backup
         .as_ref()
@@ -226,7 +243,7 @@ pub(crate) fn read_large(
         &nicknames,
         progress,
         |reader, writer| {
-            let mut found = false;
+            let found = !index.games.is_empty();
             for game in Game::ALL {
                 for (uid, locations) in grouped(index.games.remove(&game).unwrap_or_default()) {
                     progress.control.check()?;
@@ -235,7 +252,7 @@ pub(crate) fn read_large(
                     for location in locations {
                         room = room.checked_sub(location.bytes as u64).ok_or_else(|| {
                             AppError::Format(
-                                "one account takes more than 128 MB. Nothing was changed.".into(),
+                                "one account takes more than 128 MB. Nothing was changed. Export a shorter date range.".into(),
                             )
                         })?;
                         source.seek(SeekFrom::Start(location.start))?;
@@ -243,7 +260,7 @@ pub(crate) fn read_large(
                         source.read_exact(&mut bytes)?;
                         if digest(&SHA256, &bytes).as_ref() != location.checksum.as_ref() {
                             return Err(AppError::Format(
-                                "the file changed while it was being read. Try again.".into(),
+                                "the file changed while it was being read. Nothing was changed. Try again.".into(),
                             ));
                         }
                         texts.push(
@@ -254,12 +271,12 @@ pub(crate) fn read_large(
                     }
                     let mut entries = Vec::with_capacity(texts.len());
                     for text in &texts {
-                        let account = Part::checked_file(text, budget.control)?
-                            .fields(&ABOUT)
-                            .checked()?;
+                        let account = Part::checked_file(text, budget.control)
+                            .map_err(|_| AppError::DAMAGED_HISTORY)?
+                            .history(&ABOUT)?;
                         entries.push((account, account.get("list")));
                     }
-                    found |= reader.save_group(writer, game, uid, &entries)?;
+                    reader.save_group(writer, game, uid, &entries)?;
                 }
             }
             Ok(found)
