@@ -99,7 +99,7 @@
     faceAt(chosen ? faces.indexOf(chosen) : -1)?.focus({ preventScroll: true });
   }
   function onopened(e: KeyboardEvent) {
-    if (!covered || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open], :popover-open:not([role=tooltip])')) return;
+    if (!covered || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open], :is([popover=auto], [role=menu]):popover-open')) return;
     if (e.key === 'Escape') { e.preventDefault(); void shut(); }
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (step && chosen) bring(faces.indexOf(chosen) + step, e);
@@ -204,7 +204,8 @@
   h3 { margin-bottom: var(--space-3); color: var(--text); font: var(--display-weight) var(--size-h3) / 1.2 var(--font-display); }
   .shelf {
     --size: 4.25rem; --gap: var(--space-3); --on: var(--gap); --corner: var(--radius-control);
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr)); gap: var(--space-4) var(--gap);
+    display: grid; align-items: start; /* a button that is stretched puts what is in it in its middle */
+    grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr)); gap: var(--space-4) var(--gap);
     clip-path: inset(-1rem -0.375rem -1rem -1rem); /* where every ledge ends */
   }
   .shelf + .shelf { margin-top: var(--space-5); }

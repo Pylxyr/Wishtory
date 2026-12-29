@@ -100,7 +100,7 @@ All come from `lib/state`. Read them directly in a template or `$derived`; there
 | `prefs`: choices that last | `prefs.mode = 'dark'`, `bind:checked={prefs.motion}`, `prefs.poolOf[session.game] = pool`, `prefs.pullsToSpend[accountKey(account)] = 140` |
 | `toasts`: short messages | `toasts.ok('Nickname saved.', { about: 'nickname' })`, `catch (e) { toasts.error(e, { about: 'nickname' }); }` |
 | `theme`: the colours in use, where CSS cannot reach | `theme.colours.accent`, `theme.dark` |
-| `scenery`: what the backdrop takes from the page | `$effect(() => scenery.stage(ids))` lights the scene in the colours of who is on stage. Its warmth follows `library.pool` by itself |
+| `scenery`: what the backdrop takes from the page | `$effect(() => scenery.stage(ids))` lights the scene in the colours of who is on stage. A page that only borrows it calls `const lent = scenery.lend()`, then `lent(ids)`, and the colours from before come back when it closes. Its warmth follows `library.pool` by itself |
 | `pictures`: which picture addresses work | `pictures.best(artUrls(item))`, then tell it `loaded(url)` or `failed(url)` |
 
 `library` asks for a field when it is first read and answers `null` until it is there. It keeps answers under the account they belong to, so a page never has to check whether an answer is still wanted:
@@ -175,7 +175,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <TextField label="Passphrase" type="password" bind:value={passphrase} />        <!-- brings the button that shows what is typed -->
 <NumberField label="Copies" max={7} bind:value={copies} />                      <!-- a whole number, or null while it is empty; `slider={180}` -->
 <PullsSaved />                                                                  <!-- the same for the pulls the open account could make now -->
-<ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it -->
+<ItemIcon id={star.item_id} name={star.name} rank={5} />             <!-- finds its own picture; `alone` where no name is next to it; `size="place"` fills the width of its place -->
 <ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, "14+" for at least 14, for a row of the last ones -->
 <Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known yet" -->
 <Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
@@ -236,14 +236,14 @@ Menu, tabs, tooltip, dialog and messages bring their keyboard handling and give 
 
 ## How a page is laid out
 
-The shell gives a page the space under the bar, with the gutter around it, and scrolls it when it is longer. The page draws its own content and nothing of the frame. A page is built anew for every game and account, so its own variables start fresh; what should survive belongs in `prefs` (lasting) or in `session.historyFilter` (until the window closes). Scroll places are remembered by themselves.
+The shell gives a page the space under the bar, with the gutter around it, and scrolls it when it is longer. The page draws its own content and nothing of the frame. A page is built anew for every game and account, so its own variables start fresh; what should survive belongs in `prefs` (lasting) or in `session.historyFilter` and `session.collectionFilter` (until the window closes). Scroll places are remembered by themselves.
 
 - `height: 100%` on the root of a page is exactly what is left below the bar and the messages, so a page can be one screen that never scrolls. Where that is too low for it, it scrolls. A page gets 34 by 22 `rem` in the smallest window, 52 by 26 in a quarter of a 1080p screen, 70 by 35 at 1280 by 640, 110 by 60 at 1080p and 140 by 77 in 4K.
 - A page that is one long list does the same and lets a `VirtualList` fill the rest, so only the list scrolls. A header row belongs in the list's `header`.
 - A row that leaves a `VirtualList` is used again for another index, so everything in it is read from the index in a `$derived`. What must not pass from one thing to the next, such as a button somebody is on, goes in a `{#key}`.
 - `session.account` is `null` when a game has no account yet: say so with an `EmptyState` and offer the first refresh.
 - People share pictures of the pages of a game, so those say `session.accountName` ("Lumine", or "Account 2" without a nickname) and never a UID. The UID stands in the account menu and on Accounts.
-- History's search is a `TextField` with `type="search"`; Ctrl+F finds it by that.
+- The search of History and of Collection is a `TextField` with `type="search"`; Ctrl+F finds it by that. From a page without one it opens History.
 
 ### Every window from 640 by 480 to 5120 by 1440
 
@@ -269,7 +269,7 @@ Each page has one shape, and keeps it while it is empty, loading or broken:
 | :--- | :--- |
 | Overview | Dashboard, with stages in place of number cards |
 | History | List |
-| Collection | List, shown as a wall of faces; an item opens a side panel |
+| Collection | A wall of shelves beside a stage with the chosen one. In an upright window the stage is above the wall, in a small one it opens over it |
 | Insights | Charts and what they mean |
 | Import and export | Form |
 | Accounts | List, renamed in place |

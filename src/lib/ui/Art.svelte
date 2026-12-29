@@ -58,12 +58,13 @@
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
   let shown = $state.raw<{ url: string; who: string; atOnce: boolean } | null>(null);
   const waits = $derived(shown?.who !== who);
-  const quick = (url: string) => atHand(url) || (artShape(url) === 'small' && pictures.seen(url));
-  const asked = $derived(walk === 'passes' && wanted && !quick(wanted) ? null : wanted);
   /** It is taking longer than a person should look at the wrong one, or at nothing. */
   let late = $state(false);
 
   const face = $derived(walk ? pictures.best(iconUrls(item)) : null);
+  /** Both can be one file, as for a Light Cone: then the page has it already. */
+  const quick = $derived(wanted !== null && (atHand(wanted) || (wanted === face && pictures.seen(wanted))));
+  const asked = $derived(walk === 'passes' && !quick ? null : wanted);
   /** The small picture, while the large one is not there and nobody else is to stand here any more. */
   const standIn = $derived(waits && face !== wanted && (late || walk === 'passes') && face && pictures.seen(face) ? face : null);
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
