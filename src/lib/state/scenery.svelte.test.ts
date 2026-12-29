@@ -67,6 +67,25 @@ describe('the light of the scene', () => {
     expect(scenery.hues).toBeNull();
   });
 
+  it('is lent to a page for as long as it is open, and then has the colours again that it had before', async () => {
+    const [a, b] = people();
+    page(() => [a.id]);
+    await answer(a.id, hue(0.1), hue(0.2));
+    let ids = $state([b.id]);
+    const close = $effect.root(() => { const lent = scenery.lend(); $effect(() => lent(ids)); });
+    flushSync();
+    expect(scenery.hues, 'until the new ones are known').toEqual([hue(0.1), hue(0.2)]);
+    await answer(b.id, hue(0.3), hue(0.4));
+    expect(scenery.hues).toEqual([hue(0.3), hue(0.4)]);
+    ids = [people()[2].id];
+    flushSync();
+    expect(scenery.hues, 'the last ones stay until then').toEqual([hue(0.3), hue(0.4)]);
+    close();
+    expect(scenery.hues).toEqual([hue(0.1), hue(0.2)]);
+    await answer(people()[2].id, hue(0.5), hue(0.6));
+    expect(scenery.hues, 'a late answer changes nothing').toEqual([hue(0.1), hue(0.2)]);
+  });
+
   it('is as warm as the pool that is looked at, not always the characters’', async () => {
     void library.pity;
     await vi.waitFor(() => expect(library.pity).not.toBeNull());

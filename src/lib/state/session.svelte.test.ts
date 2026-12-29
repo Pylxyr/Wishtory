@@ -44,12 +44,12 @@ describe('session', () => {
     expect(session.timezone).toBe(1);
   });
 
-  it('keeps History filters per game', async () => {
-    session.historyFilter.query = 'furina';
+  it.each(['historyFilter', 'collectionFilter'] as const)('keeps the filters of a page per game: %s', async (filter) => {
+    session[filter].query = 'furina';
     await session.openGame('star_rail');
-    expect(session.historyFilter.query).toBe('');
+    expect(session[filter].query).toBe('');
     await session.openGame('genshin');
-    expect(session.historyFilter.query).toBe('furina');
+    expect(session[filter].query).toBe('furina');
   });
 
   it('opens where it was left, also under the names used in 0.8', async () => {

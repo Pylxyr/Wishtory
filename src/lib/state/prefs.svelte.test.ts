@@ -18,8 +18,8 @@ describe('saved preferences', () => {
   });
 
   it('replace only what is damaged or unknown', () => {
-    const got = parsePrefs(JSON.stringify({ mode: 'purple', themeId: 7, motion: 'yes', lastRefresh: [1], historyRank: 'five', somethingNew: 1 }));
-    expect(got).toMatchObject({ mode: 'system', themeId: 'game', motion: true, lastRefresh: {}, historyRank: 'five' });
+    const got = parsePrefs(JSON.stringify({ mode: 'purple', themeId: 7, motion: 'yes', lastRefresh: [1], historyRank: 'five', collectionSort: 'rank', somethingNew: 1 }));
+    expect(got).toMatchObject({ mode: 'system', themeId: 'game', motion: true, lastRefresh: {}, historyRank: 'five', collectionSort: 'newest' });
     expect(got).not.toHaveProperty('somethingNew');
   });
 

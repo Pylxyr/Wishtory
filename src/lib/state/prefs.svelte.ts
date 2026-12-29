@@ -1,4 +1,5 @@
 import type { AppUpdate, GameId, PoolKey } from '../backend/types.gen';
+import type { CollectionChoice } from '../domain/collection';
 import { FOLLOW_GAME } from '../domain/themes';
 import { readStored, writeStored } from './storage';
 
@@ -13,6 +14,8 @@ export interface Prefs {
   motion: boolean;
   /** Which pulls History lists: only 5★, 4★ and up, or everything. */
   historyRank: 'five' | 'four' | 'all';
+  /** What comes first on the wall of Collection. */
+  collectionSort: CollectionChoice['sort'];
   /** The account last chosen in each game. */
   accountOf: Partial<Record<GameId, string>>;
   /** The pool last looked at in each game. Check that the game still has it. */
@@ -30,7 +33,7 @@ export interface Prefs {
 }
 
 const DEFAULTS: Prefs = {
-  mode: 'system', themeId: FOLLOW_GAME, motion: true, historyRank: 'four',
+  mode: 'system', themeId: FOLLOW_GAME, motion: true, historyRank: 'four', collectionSort: 'newest',
   accountOf: {}, poolOf: {}, pullsToSpend: {}, lastRefresh: {}, appUpdateCheckedAt: 0, appUpdate: null, reviewNoticeFor: 0, aliases: {}
 };
 
@@ -42,7 +45,7 @@ const oneOf = (...words: readonly unknown[]): Fits => (v) => words.includes(v);
 const isUpdate: Fits = (v) => isRecord(v) && isText(v.current) && isText(v.latest) && isText(v.url) && isText(v.published_at) && isYesNo(v.available) && isYesNo(v.prerelease);
 
 /** What a value has to be where its type alone does not say it. Anything else in the storage is ignored. */
-const VALUES: Partial<Record<keyof Prefs, Fits>> = { mode: oneOf('system', 'dark', 'light'), historyRank: oneOf('five', 'four', 'all'), appUpdate: isUpdate };
+const VALUES: Partial<Record<keyof Prefs, Fits>> = { mode: oneOf('system', 'dark', 'light'), historyRank: oneOf('five', 'four', 'all'), collectionSort: oneOf('newest', 'copies', 'name'), appUpdate: isUpdate };
 /** What each entry of a record has to be; a damaged one is dropped by itself. */
 const ENTRIES: Partial<Record<keyof Prefs, Fits>> = {
   accountOf: isText, poolOf: isText, aliases: isText,

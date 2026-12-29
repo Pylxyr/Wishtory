@@ -1,4 +1,5 @@
 import type { Account, GameId, PoolKey } from '../backend/types.gen';
+import type { CollectionChoice } from '../domain/collection';
 import { GAMES, INFO, type GameInfo } from '../domain/games';
 import { accountName } from '../domain/nickname';
 import { isForward, isGamePage, isPage, type GamePage, type PageId } from '../domain/pages';
@@ -23,6 +24,10 @@ function savedPage(): PageId {
 export interface HistoryFilter { pool: PoolKey | null; query: string; tossed: boolean }
 const noFilter = (): HistoryFilter => ({ pool: null, query: '', tossed: false });
 
+/** What Collection leaves out, and whom somebody has brought onto its stage, by account. How it is sorted is a lasting choice, in `prefs`. */
+export interface CollectionFilter extends Omit<CollectionChoice, 'sort'> { onStage: Record<string, string> }
+const wholeWall = (): CollectionFilter => ({ kind: 'all', rank: 'all', query: '', onStage: {} });
+
 /** Where the person is: which game, page and account. Changing one plays a view transition. */
 class Session {
   #game = $state<GameId>(savedGame());
@@ -38,6 +43,7 @@ class Session {
   #lastGamePage: GamePage = isGamePage(this.#page) ? this.#page : 'overview';
   #visit = $state(0);
   #historyFilters = $state<Record<GameId, HistoryFilter>>({ genshin: noFilter(), star_rail: noFilter(), zenless: noFilter() });
+  #collectionFilters = $state<Record<GameId, CollectionFilter>>({ genshin: wholeWall(), star_rail: wholeWall(), zenless: wholeWall() });
 
   get game(): GameId { return this.#game; }
   get page(): PageId { return this.#page; }
@@ -69,6 +75,8 @@ class Session {
 
   /** History's filters for the open game. Assign its fields directly; they last until the window closes. */
   get historyFilter(): HistoryFilter { return this.#historyFilters[this.#game]; }
+  /** The same for Collection. */
+  get collectionFilter(): CollectionFilter { return this.#collectionFilters[this.#game]; }
 
   /** Opens a game on the page it was last looked at. Resolves when the page shows it. */
   openGame(game: GameId): Promise<void> { return this.#go(game === this.#goal.game ? 'back' : 'game', game, this.#lastGamePage); }

@@ -1,0 +1,46 @@
+import { describe, expect, test } from 'vitest';
+import type { CollectionChoice } from '../../lib/domain/collection';
+import { INFO } from '../../lib/domain/games';
+import { costWords, copyWords, narrowed, nothingWords, shelfWords } from './words';
+
+const choice = (more: Partial<CollectionChoice> = {}): CollectionChoice => ({ kind: 'all', rank: 'all', sort: 'newest', query: '', ...more });
+
+test('a shelf says how many hang there, and of how many when some are left out', () => {
+  expect(shelfWords('5★', 17, 17)).toBe('5★, 17 of them');
+  expect(shelfWords('S-Rank', 1, 1)).toBe('S-Rank, only one');
+  expect(shelfWords('5★', 1, 17)).toBe('5★, 1 of 17');
+});
+
+test('nothing found names every filter that is on', () => {
+  expect(nothingWords(INFO.genshin, choice({ kind: 'weapon', query: ' qi ' }))).toBe('No weapon named “qi”');
+  expect(nothingWords(INFO.star_rail, choice({ kind: 'weapon', rank: 5 }))).toBe('No 5★ Light Cone yet');
+  expect(nothingWords(INFO.zenless, choice({ kind: 'bangboo', rank: 4, query: 'x' }))).toBe('No A-Rank Bangboo named “x”');
+  expect(nothingWords(INFO.zenless, choice({ rank: 5, query: 'x' }))).toBe('No S-Rank named “x”');
+  expect(nothingWords(INFO.genshin, choice({ query: 'x' }))).toBe('Nobody and nothing named “x”');
+  expect([choice(), choice({ sort: 'name' }), choice({ query: ' ' }), choice({ rank: 5 }), choice({ query: 'x' })].map(narrowed)).toEqual([false, false, false, true, true]);
+});
+
+describe('what it cost', () => {
+  const day = (time: string) => ({ time: `${time} 12:00:00` });
+  const three = [day('2026-12-03'), day('2026-05-12'), day('2025-01-20')];
+  test('is one sum, for one copy or all of them', () => {
+    expect(costWords({ kind: 'known', pulls: 214 }, three)).toEqual({ sum: '214 pulls', rest: 'for 3 copies' });
+    expect(costWords({ kind: 'known', pulls: 1 }, three.slice(0, 1))).toEqual({ sum: '1 pull', rest: '' });
+    expect(costWords({ kind: 'minimum', pulls: 74 }, three.slice(0, 1))).toEqual({ sum: 'At least 74 pulls', rest: '' });
+  });
+  test('and where that is not known, which copy it is not known of', () => {
+    const words = (which: number[], came = three) => costWords({ kind: 'unknown', which }, came);
+    expect(words([2])).toEqual({ sum: null, rest: 'What the first one cost is not known' });
+    expect(words([1]).rest).toBe('What the one from May 12, 2026 cost is not known');
+    expect(words([0, 2]).rest).toBe('What 2 of the 3 cost is not known');
+    expect(words([0, 1, 2]).rest).toBe('What they cost is not known');
+    expect(words([0], three.slice(0, 1)).rest).toBe('What it cost is not known');
+  });
+});
+
+test('copies in the words of each game, with those that are to spare', () => {
+  expect(copyWords('genshin', 'character', 3)).toBe('Constellation 2');
+  expect(copyWords('star_rail', 'weapon', 7)).toBe('Superimposition 5, and 2 more');
+  expect(copyWords('zenless', 'bangboo', 1)).toBe('One copy');
+  expect(copyWords('zenless', 'bangboo', 3)).toBe('3 copies');
+});
