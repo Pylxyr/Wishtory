@@ -19,6 +19,10 @@ interface Walk {
   atLeast: boolean; fourAtLeast: boolean;
   /** Pulls are missing somewhere in the pool. */
   incomplete: boolean;
+  /** Between which saved pulls they are missing for certain. */
+  holes: { from: string; to: string }[];
+  /** The first saved pull may not have been the first one made. */
+  startsLate: boolean;
   /** Whether the next 5★ is guaranteed; null when nobody can know. */
   owed: boolean | null;
   /** The decided 5★ in their order, without the lost ones of which nobody knows whether they were owed: those are only counted. */
@@ -49,7 +53,7 @@ export class Analysis {
     this.#walks = pools[game].map((rules) => {
       const known = fromStart && pulls.length > 0 && (pulledOn.has(rules.key) || isWhole);
       return {
-        rules, total: 0, until: '', fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], atLeast: !known, fourAtLeast: !known, incomplete: false,
+        rules, total: 0, until: '', fives: [], fours: [], sinceFive: 0, sinceFour: 0, currentFours: [], atLeast: !known, fourAtLeast: !known, incomplete: false, holes: [], startsLate: !known,
         owed: known && rules.odds != null ? false : null, record: [], leftOut: 0, whole: known ? { pulls: 0, fives: 0 } : null, longest: { pulls: 0, fives: 0 }
       };
     });
@@ -70,6 +74,7 @@ export class Analysis {
   }
 
   #count(w: Walk, { item, lost, time, afterGap }: MockPull): T.FiveStar | T.FourStar | null {
+    if (afterGap) w.holes.push({ from: w.until, to: time });
     if (afterGap || this.#crossesAGap(w, time)) this.#breakOff(w);
     w.until = time;
     w.total++; w.sinceFive++; w.sinceFour++;
@@ -121,7 +126,7 @@ export class Analysis {
     return (this.#history ??= this.#buildHistory());
   }
   #buildHistory(): T.HistoryTable {
-    const table: T.HistoryTable = { items: [], banners: [], id: [], time: [], item: [], banner: [], pity: [], pity_at_least: [], outcome: [], maybe_twice: [] };
+    const table: T.HistoryTable = { items: [], banners: [], id: [], time: [], item: [], banner: [], pity: [], pity_at_least: [], outcome: [], maybe_twice: [], holes: [], starts_late: [] };
     const place = new Map<string, number>();
     /** The index of a distinct item or banner, added to its list the first time it is met. */
     const indexIn = <V,>(list: V[], key: string, make: () => V) => {
@@ -136,6 +141,13 @@ export class Analysis {
       table.item.push(indexIn(table.items, `item|${item.id || item.name}`, () => ({ item_id: item.id, name: item.name, kind: itemKind(item), rank: item.rarity, rank_is_known: true })));
       table.banner.push(indexIn(table.banners, `banner|${pool}|${banner}`, () => ({ pool, pool_label: shortPoolLabel(this.game, pool), name: banner })));
     }
+    for (const { rules: { key: pool }, total, holes, startsLate } of this.#walks) {
+      if (startsLate && total) table.starts_late.push(pool);
+      for (const { from, to } of holes) {
+        table.holes.push({ pool, pool_label: shortPoolLabel(this.game, pool), from, to, before: table.time.findLastIndex((time) => time >= to) + 1 });
+      }
+    }
+    table.holes.sort((a, b) => a.before - b.before);
     return table;
   }
 

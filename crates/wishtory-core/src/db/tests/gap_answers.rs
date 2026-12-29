@@ -5,7 +5,13 @@ use super::{
     gaps::{ALL, UID, day, pulls, refresh, run, run_of, save_file, state},
     *,
 };
-use crate::{analysis::Gap, catalog::BannerSet, models::Pool, uigf};
+use crate::{
+    analysis::{Analysis, GameData, Gap},
+    catalog::BannerSet,
+    models::Pool,
+    rules::RuleSet,
+    uigf,
+};
 
 fn said(db: &Db, pool: Pool, missing: Option<Missing>) -> Vec<Between> {
     let gaps = run(db, pool).gaps.into_iter();
@@ -366,6 +372,103 @@ fn nobody_is_asked_about_a_record_that_could_not_be_read() {
     let gaps = asked(&db, Pool::Character);
     assert_eq!(gaps.len(), 1);
     assert_eq!(gaps[0].from, None);
+}
+
+/// Where the history says that pulls are missing: the wish, how many pulls stand above the line, and between which
+/// moments they were made.
+fn lines(db: &Db) -> Vec<(Pool, u32, Option<i64>, Option<i64>)> {
+    let data = GameData {
+        names: &db.names(),
+        banners: &BannerSet::bundled(),
+        rules: &RuleSet::bundled(),
+    };
+    let account = db.load(Game::Hk4e, UID).unwrap().unwrap();
+    let moment = |time: Option<String>| time.map(|time| clock::parse(&time).unwrap());
+    let holes = Analysis::new(account, data).history().holes.into_iter();
+    holes
+        .map(|hole| (hole.pool, hole.before, moment(hole.from), moment(hole.to)))
+        .collect()
+}
+
+#[test]
+fn a_time_nobody_is_asked_about_has_a_line_only_in_the_wish_that_shows_the_hole() {
+    // 85 and 10 without a 5★. What was between them is known from the end of the file on, up to the day from which the
+    // game has everything.
+    let folder = Folder::new("line-proof");
+    let db = folder.open();
+    two_sources(&db, 85, 10);
+    let end = day("2024-01-10") + 60 * 90;
+    let kept_from = day("2026-06-20") - 180 * 86_400;
+    let hole = (Pool::Character, 10, Some(end), Some(kept_from));
+    assert_eq!(lines(&db), [hole]);
+    // Where the person can answer, nothing is said for certain. Nor when they have.
+    let folder = Folder::new("line-asked");
+    let db = folder.open();
+    two_sources(&db, 35, 20);
+    assert_eq!(lines(&db), []);
+    say(&db, between(&db));
+    assert_eq!(lines(&db), []);
+    // Once the pulls speak against what they said, the line is there.
+    let more = pulls("301", day("2026-06-10"), 60, &[]);
+    refresh(&db, day("2026-06-21"), more, &ALL);
+    let end = day("2024-01-10") + 60 * 40;
+    let hole = (Pool::Character, 60, Some(end), Some(kept_from));
+    assert_eq!(lines(&db), [hole]);
+}
+
+#[test]
+fn what_a_hole_beside_a_time_between_sources_explains_is_not_said_of_that_time() {
+    // Eight 3★ at the end of the file, and ten at the beginning of what the game has. These ten show a hole among
+    // themselves, and with it there need not be one before them.
+    let folder = Folder::new("line-beside");
+    let db = folder.open();
+    save_file(&db, pulls("301", day("2024-01-10"), 18, &[]));
+    let mut late = pulls("301", day("2026-06-10"), 12, &[]);
+    (late[9].name, late[9].rank_type) = ("Cool Steel".into(), 3);
+    refresh(&db, day("2026-06-20"), late, &ALL);
+    let first = day("2026-06-10") + 60;
+    let hole = (Pool::Character, 3, Some(first), Some(first + 60 * 9));
+    assert_eq!(lines(&db), [hole]);
+}
+
+#[test]
+fn a_record_that_could_not_be_read_has_a_line_in_its_place() {
+    let lines_with = |name: &str, unread: i64, ten: Option<usize>| {
+        let folder = Folder::new(name);
+        let db = folder.open();
+        let mut list = pulls("301", day("2026-06-10"), 20, &[]);
+        if let Some(count) = ten {
+            let of_ten = &mut list[10..10 + count];
+            let time = clock::format(unread);
+            for pull in of_ten {
+                pull.time.clone_from(&time);
+            }
+        }
+        let [account] = file(UID, 8, list);
+        let download = Download {
+            gaps: vec![("301".into(), unread)],
+            read_at: day("2026-06-20") - 8 * 3_600,
+            ..Download::of(&db, account, &SyncMarks::new())
+        };
+        db.save_download(&download).unwrap();
+        lines(&db)
+    };
+    let minute = |n: i64| day("2026-06-10") + 60 * n;
+    let of = |above: u32, from: i64, to: Option<i64>| (Pool::Character, above, Some(from), to);
+    // Its own second is known.
+    let at = minute(10) + 30;
+    assert_eq!(lines_with("record", at, None), [of(10, at, Some(at))]);
+    // It has the second of the pull it was listed beside: before that one or after it.
+    let beside = of(9, minute(10), Some(minute(12)));
+    assert_eq!(lines_with("record-beside", minute(11), None), [beside]);
+    let newest = of(0, minute(19), None);
+    assert_eq!(lines_with("record-newest", minute(20), None), [newest]);
+    // It was one of a ten-pull, which lacks it. That is one line, not two.
+    let one_of_ten = of(10, minute(11), Some(minute(11)));
+    assert_eq!(
+        lines_with("record-of-ten", minute(11), Some(9)),
+        [one_of_ten]
+    );
 }
 
 /// The history as one of our own files, read by another PC.

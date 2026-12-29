@@ -6,8 +6,10 @@
 //! the games allow, or two lost 5★ in a row.
 //!
 //! Before the first day of a wish nothing can be missing, so that time counts like an answer that nobody has to give.
+//!
+//! Where pulls are missing for certain, the app says so instead: [`MissingPulls`].
 
-use super::{PoolRun, Second, Start, Step};
+use super::{Hole, PoolRun, Second, Start, Step};
 use crate::{
     clock,
     db::{Answer, BEGINNING, Between, Missing, Stretch},
@@ -23,6 +25,26 @@ pub struct Gap {
     pub between: Between,
     /// What they have said, when nothing speaks against it.
     pub missing: Option<Missing>,
+}
+
+/// Pulls that were made and are not saved, for certain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingPulls {
+    /// They were made between these two moments, both included. `None` where no saved pull is on that side.
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    /// A list of the pulls says so right before those from this moment on.
+    pub place: i64,
+}
+
+impl MissingPulls {
+    fn between(from: i64, to: i64) -> Self {
+        Self {
+            from: Some(from),
+            to: Some(to),
+            place: to,
+        }
+    }
 }
 
 /// What the counters of a pool are worked out from.
@@ -109,39 +131,106 @@ impl Counted {
         let near = before.saturating_sub(1)..(up_to + 1).min(self.steps.len());
         self.steps[near]
             .iter()
-            .any(|step| step.second == Second::HasAHole)
+            .any(|step| step.second.breaks_the_run())
     }
 
-    /// Whether the last of these answers cannot be true for this pool.
-    fn refutes(&self, answers: &[Between], start: Start) -> bool {
+    /// The holes that show that the last of these answers cannot be true for this pool.
+    fn against(&self, answers: &[Between], start: Start) -> Vec<Hole> {
         let Some((this, others)) = answers.split_last() else {
-            return false;
+            return Vec::new();
         };
         let is_before = |step: &Step| step.at.is_some_and(|at| at <= this.to);
         if !self.steps.first().is_some_and(is_before) || holds(&self.joined(others), *this) {
-            return false; // no row of pulls reaches across it, or a source has that time
+            return Vec::new(); // no row of pulls reaches across it, or a source has that time
         }
         let mut joined = self.joined(answers).into_iter();
         let Some(stretch) = joined.find(|s| holds(std::slice::from_ref(s), *this)) else {
-            return false;
+            return Vec::new();
         };
         // At both ends of the stretch the counters begin again, so the other pulls do not matter.
         let ends = stretch.from..=stretch.to;
         let is_in = |step: &&Step| step.at.is_some_and(|at| ends.contains(&at));
         let steps: Vec<Step> = self.steps.iter().filter(is_in).copied().collect();
-        let run = self.empty.clone().over(vec![stretch], &steps, start);
-        let at = |pull: usize| steps.iter().find(|step| step.pull == pull)?.at;
-        run.holes.iter().any(|hole| {
-            at(hole.from).is_none_or(|from| from <= this.to)
-                && at(hole.pull).is_none_or(|to| this.begin() <= to)
+        let mut run = self.empty.clone().over(vec![stretch], &steps, start);
+        run.holes.retain(|hole| {
+            self.moment(hole.from).is_none_or(|from| from <= this.to)
+                && self.moment(hole.pull).is_none_or(|to| this.begin() <= to)
+        });
+        run.holes
+    }
+
+    /// When a pull of this pool was made.
+    fn moment(&self, pull: usize) -> Option<i64> {
+        let step = self.steps.binary_search_by_key(&pull, |step| step.pull);
+        self.steps[step.ok()?].at
+    }
+
+    /// Where pulls are missing for certain, oldest first. `run` is the whole of the pool, with these answers, and `unasked`
+    /// has the times between its stretches that nobody is asked about.
+    fn missing(
+        &self,
+        run: &PoolRun,
+        answers: &[Between],
+        unasked: &[Between],
+        start: Start,
+    ) -> Vec<MissingPulls> {
+        let ends = |hole: &Hole| Some((self.moment(hole.from)?, self.moment(hole.pull)?));
+        let seconds = self.steps.chunk_by(|a, b| a.at == b.at);
+        let lacking = seconds.filter(|second| second[0].second == Second::HasAHole);
+        let lacking = lacking.filter_map(|second| second[0].at.map(|at| (at, at)));
+        let shown = lacking.chain(run.holes.iter().filter_map(ends));
+        let mut missing: Vec<MissingPulls> = shown
+            .map(|(from, to)| MissingPulls::between(from, to))
+            .collect();
+        for time in unasked {
+            if time.from == Some(time.to) {
+                missing.extend(self.beside_a_record(time.to));
+                continue;
+            }
+            let holes = self.against(&[answers, &[*time]].concat(), start);
+            // One that is on one side of the time can be all there is.
+            let is_known = |hole: &&Hole| {
+                let mut known = run.holes.iter();
+                known.any(|known| known.from < hole.pull && hole.from < known.pull)
+            };
+            // The sources have everything around the time, so it is in there.
+            let inside = holes.iter().filter(|hole| !is_known(hole)).filter_map(ends);
+            missing.extend(inside.map(|(from, to)| {
+                let from = from.max(time.begin().saturating_sub(1));
+                MissingPulls::between(from, to.min(time.to.saturating_add(1)))
+            }));
+        }
+        missing.sort_by_key(|missing| missing.place);
+        missing
+    }
+
+    /// The pull of a record that could not be read. When its time could not be read either, it has the time of the one it
+    /// was listed beside, and then it was made before that one or after it.
+    fn beside_a_record(&self, at: i64) -> Option<MissingPulls> {
+        let first = self.steps.partition_point(|step| step.at < Some(at));
+        let behind = self.steps.partition_point(|step| step.at <= Some(at));
+        let beside = &self.steps[first..behind];
+        if beside.is_empty() {
+            return Some(MissingPulls::between(at, at));
+        }
+        // It was one of a ten-pull, which shows it.
+        if beside[0].second == Second::HasAHole {
+            return None;
+        }
+        Some(MissingPulls {
+            from: self.steps[..first].last().and_then(|step| step.at),
+            to: self.steps.get(behind).and_then(|step| step.at),
+            place: at + 1,
         })
     }
 }
 
 /// The counters of every pool, each with its gaps.
 pub(super) fn count(pools: &[Counted], said: &[Answer], start: Start) -> Vec<PoolRun> {
-    let is_refuted =
-        |answers: &[Between]| pools.iter().any(|counted| counted.refutes(answers, start));
+    let is_refuted = |answers: &[Between]| {
+        let mut pools = pools.iter();
+        pools.any(|counted| !counted.against(answers, start).is_empty())
+    };
     let mut answers: Vec<Between> = Vec::with_capacity(said.len() + 1);
     let says_nothing = |answer: &&Answer| answer.missing == Missing::Nothing;
     for answer in said.iter().filter(says_nothing) {
@@ -176,17 +265,18 @@ pub(super) fn count(pools: &[Counted], said: &[Answer], start: Start) -> Vec<Poo
             from: Some(pair[0].to + 1),
             to: pair[1].from - 1,
         });
-        let open = before
-            .into_iter()
-            .chain(later)
-            .filter(|gap| gap.to.saturating_sub(gap.begin()) >= A_RECORD)
-            .filter(|gap| !counted.has_a_hole_at(*gap) && can_be_asked(*gap))
-            .map(|between| Gap {
-                between,
-                missing: (said.iter())
-                    .find(|answer| answer.between == between)
-                    .map(|answer| answer.missing),
+        let (open, unasked): (Vec<Between>, Vec<Between>) =
+            before.into_iter().chain(later).partition(|gap| {
+                gap.to.saturating_sub(gap.begin()) >= A_RECORD
+                    && !counted.has_a_hole_at(*gap)
+                    && can_be_asked(*gap)
             });
+        let open = open.into_iter().map(|between| Gap {
+            between,
+            missing: (said.iter())
+                .find(|answer| answer.between == between)
+                .map(|answer| answer.missing),
+        });
         let mut gaps: Vec<Gap> = answered.chain(open).collect();
         gaps.sort_by_key(|gap| gap.between.begin());
         let mut run = counted
@@ -194,6 +284,7 @@ pub(super) fn count(pools: &[Counted], said: &[Answer], start: Start) -> Vec<Poo
             .clone()
             .over(joined.clone(), &counted.steps, start);
         run.gaps = gaps;
+        run.missing = counted.missing(&run, &answers, &unasked, start);
         run
     });
     runs.collect()

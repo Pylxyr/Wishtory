@@ -12,6 +12,7 @@
 //! * The pulls of a second are in the order they were made in.
 //! * No stretch of time is called complete in which a pull is missing.
 //! * What the app says for certain about a counter, a result or a guarantee is what really happened.
+//! * Where it says that pulls are missing, one was made in that time that is not saved.
 //! * The same file once more changes nothing, and nothing touches the other account.
 //!
 //! After one complete file and one refresh, everything is known, no source has anything to add, and our own file is the
@@ -1070,6 +1071,22 @@ impl<'a> Play<'a> {
         let newest = made[seen[seen.len() - 1]].at;
         for run in &analysis.pools {
             let wish_type = world.game.spec(run.pool).unwrap().wish_types[0];
+            for said in &run.missing {
+                let is_in = |m: &Made| {
+                    said.from.is_none_or(|from| from <= m.at) && said.to.is_none_or(|to| m.at <= to)
+                };
+                let is_missing = |m: &&Made| {
+                    is_in(m) && world.list_of(m.wish) == wish_type && !known.seen.contains(&m.id)
+                };
+                if made.iter().find(is_missing).is_none() {
+                    let time = |at: Option<i64>| at.map(clock::format);
+                    let (from, to) = (time(said.from), time(said.to));
+                    return broken(
+                        "a pull is missing where the app says so",
+                        format!("{:?} from {from:?} to {to:?}", run.pool),
+                    );
+                }
+            }
             let of_pool = |at: &&usize| world.list_of(made[**at].wish) == wish_type;
             let last = seen.iter().rfind(of_pool);
             // Up to the last pull of the pool that is saved. Without one, up to the last look at the pool.

@@ -68,11 +68,13 @@ export const pools = Object.fromEntries(GAMES.map((game) => [game, rulesOf(game)
 
 const SHORT: Record<PoolKey, string> = {
   character: 'Character', weapon: 'Weapon', standard: 'Standard', chronicled: 'Chronicled', beginner: "Beginners'",
-  collab: 'Collaboration', collab_weapon: 'Collaboration Light Cone', bangboo: 'Bangboo', rescreening: 'Rescreening', reverberation: 'Reverberation'
+  collab: 'Collab Character', collab_weapon: 'Collab Light Cone', bangboo: 'Bangboo', rescreening: 'Rescreening', reverberation: 'Reverberation'
+};
+const SHORT_IN: Record<GameId, Partial<typeof SHORT>> = {
+  genshin: {}, star_rail: { weapon: 'Light Cone', standard: 'Stellar', beginner: 'Departure' }, zenless: { character: 'Exclusive', weapon: 'W-Engine' }
 };
 /** The pool's name where there is little room, such as a table column. */
-export const shortPoolLabel = (game: GameId, pool: PoolKey): string =>
-  pool === 'weapon' && game !== 'genshin' ? (game === 'star_rail' ? 'Light Cone' : 'W-Engine') : SHORT[pool];
+export const shortPoolLabel = (game: GameId, pool: PoolKey): string => SHORT_IN[game][pool] ?? SHORT[pool];
 
 /** Whether the 5★ of a pool are characters. */
 export const givesCharacters = (pool: PoolKey): boolean => !['weapon', 'collab_weapon', 'reverberation', 'bangboo'].includes(pool);

@@ -23,6 +23,9 @@
 //! * A hole can show long after it: at the ninetieth pull without a 5★, at the thirteenth without a 4★, or at a lost 5★
 //!   when the one before it was lost as well. It may then be anywhere since the last of these, so what came in between is
 //!   no longer certain either.
+//! * So there are two kinds of places where a counter begins again because of missing pulls. Where only the person can know
+//!   whether some are missing, the app asks. Where something shows it, it says so, with the time the hole can be in; see
+//!   [`MissingPulls`].
 //! * A pull of which nobody knows the rarity can have been a 5★ or a 4★, so the counters start again behind it. Nothing is
 //!   missing there.
 //! * A featured 5★ is a won 50/50 or a guaranteed one. Which of the two is known only when the 5★ before it is. One
@@ -42,7 +45,7 @@ use crate::{
     rules::RuleSet,
 };
 use gaps::Counted;
-pub use gaps::Gap;
+pub use gaps::{Gap, MissingPulls};
 use parts::Parts;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -171,8 +174,11 @@ enum Second {
     /// One pull, ten, or as many as the game says there were.
     #[default]
     Whole,
-    /// Others are missing, and nobody knows before which of them. Or copies are there, and a 5★ can be one of them.
+    /// A part of a ten-pull. The others are missing, and nobody knows before which of these.
     HasAHole,
+    /// Others can be missing: these are a part of a ten-pull, or some are copies. Or copies are there for certain, and a 5★
+    /// can be one of them.
+    CanHaveAHole,
     /// Ten pulls, but not in which order.
     Shuffled(Shuffled),
     /// The same, and nobody knows how rare one of them is.
@@ -210,7 +216,8 @@ impl Second {
             is_complete: bool,
             is_shuffled: bool,
             of_unknown_rarity: usize,
-            has_doubts: bool,
+            /// Not in `count`.
+            doubtful: usize,
         }
         let mut seconds: HashMap<(&str, Pool), Rows> = HashMap::new();
         for (at, pull) in pulls.iter().enumerate() {
@@ -219,7 +226,7 @@ impl Second {
             };
             let rows = seconds.entry((&pull.time, pool)).or_default();
             if pull.maybe_twice {
-                rows.has_doubts = true;
+                rows.doubtful += 1;
                 continue;
             }
             rows.count += 1;
@@ -241,10 +248,11 @@ impl Second {
             rows.seen += 1;
             of_each.push(match rows.count {
                 _ if rows.is_complete => Self::Whole,
-                2..TEN => Self::HasAHole,
+                count @ 2..TEN if count + rows.doubtful < TEN => Self::HasAHole,
+                2..TEN => Self::CanHaveAHole,
                 // Listed twice, or two pulls of a ten-pull.
-                1 if rows.has_doubts => Self::HasAHole,
-                count if count > TEN && rows.fives > 1 => Self::HasAHole,
+                1 if rows.doubtful > 0 => Self::CanHaveAHole,
+                count if count > TEN && rows.fives > 1 => Self::CanHaveAHole,
                 count if count > TEN || (count == TEN && rows.is_shuffled) => {
                     if rows.of_unknown_rarity > 0 {
                         of_each.push(Self::Unclear);
@@ -262,6 +270,11 @@ impl Second {
             });
         }
         of_each
+    }
+
+    /// Whether the counters begin again at each of its pulls and behind them.
+    fn breaks_the_run(self) -> bool {
+        matches!(self, Self::HasAHole | Self::CanHaveAHole)
     }
 }
 
@@ -357,6 +370,13 @@ impl Covered {
     }
 }
 
+/// Whether the first saved pull of a pool is known to be the first one made in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Beginning {
+    Saved,
+    Unknown,
+}
+
 /// One pity counter from its first saved pull to its last.
 #[derive(Debug, Clone)]
 pub struct PoolRun {
@@ -383,8 +403,11 @@ pub struct PoolRun {
     /// The counters may be higher: the run began before the first saved pull, or pulls of it are missing.
     pub at_least: bool,
     pub four_at_least: bool,
-    /// Where the saved pulls themselves show that others are missing, oldest first.
+    pub beginning: Beginning,
+    /// Which saved pulls cannot have followed each other, oldest first.
     pub holes: Vec<Hole>,
+    /// Every place where pulls are missing for certain, whatever shows it, oldest first. Nobody is asked about these.
+    pub missing: Vec<MissingPulls>,
     /// Where nobody but the person knows whether some are missing, and where they have said that none is. Oldest first.
     pub gaps: Vec<Gap>,
     /// What averages and luck are measured on.
@@ -443,7 +466,9 @@ impl PoolRun {
             incomplete: false,
             at_least: true,
             four_at_least: true,
+            beginning: Beginning::Unknown,
             holes: Vec::new(),
+            missing: Vec::new(),
             gaps: Vec::new(),
             five_parts: Parts::default(),
             four_parts: Parts::default(),
@@ -523,6 +548,7 @@ impl PoolRun {
     /// Before the first pull, or for a pool without any (`first` is `None`).
     fn begin(&mut self, first: Option<i64>, start: Start) {
         if start.is_followed_to(first, &self.covered.stretches) {
+            self.beginning = Beginning::Saved;
             self.at_least = false;
             self.four_at_least = false;
             self.five_parts.begin();
@@ -642,7 +668,7 @@ impl PoolRun {
         if self.total == 0 {
             self.begin(at, start);
         }
-        let has_a_hole = [self.second, second].contains(&Second::HasAHole);
+        let has_a_hole = self.second.breaks_the_run() || second.breaks_the_run();
         self.leave_the_last_second(second);
         if (self.covered.crosses_a_gap(at) && self.total > 0) || has_a_hole {
             self.break_off();

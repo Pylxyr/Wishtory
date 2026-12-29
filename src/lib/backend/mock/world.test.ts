@@ -50,6 +50,19 @@ test('each account shows the case the README names', () => {
   const { luck, total } = of('Wise').insights().pools.find((p) => p.pool === 'weapon')!;
   expect(luck!.pulls, 'luck is measured on one side of the gap').toBeLessThan(total);
 
+  // Each has its place in the history, between the two saved pulls of its pool where a counter begins again. No other account has one.
+  const table = of('Wise').history();
+  expect(table.holes.map((hole) => hole.pool)).toEqual(['character', 'weapon']);
+  for (const { pool, pool_label, before, from, to } of table.holes) {
+    const own = table.time.flatMap((time, i) => (table.banners[table.banner[i]].pool === pool ? [{ time, i }] : []));
+    expect(table.banners.find((b) => b.pool === pool)!.pool_label).toBe(pool_label);
+    expect(own.findLast(({ i }) => i < before)!.time).toBe(to);
+    expect(own.find(({ i }) => i >= before)!.time).toBe(from);
+  }
+  expect(accounts.filter((a) => a.nickname !== 'Wise').flatMap((a) => a.analysis.history().holes)).toEqual([]);
+  expect(table.starts_late).toEqual([]);
+  expect(of('Aether').history().starts_late).toEqual(['character', 'weapon', 'standard']);
+
   // No pull at all: nobody knows what was before.
   expect(accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity()[0]).toMatchObject({ total: 0, at_least: true, guaranteed: null });
 });

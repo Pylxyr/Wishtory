@@ -1,17 +1,21 @@
 // What the list says in words.
+import type { HistoryHole } from '../../lib/backend/types.gen';
 import type { Counter } from '../../lib/domain/dial';
 import { groupDigits, plural } from '../../lib/domain/format';
 import { aRank, type GameInfo } from '../../lib/domain/games';
-import type { Gap, HistoryChoice, HistorySummary } from '../../lib/domain/history';
+import type { HistoryChoice, HistorySummary } from '../../lib/domain/history';
 import { pullsTaken } from '../../lib/domain/pity';
 import { dateLabel, dayLabel } from '../../lib/domain/time';
 
 /** "Some Character pulls made between Mar 3 and May 9, 2026 are missing here." */
-export function gapWords({ label, older, newer }: Pick<Gap, 'label' | 'older' | 'newer'>): string {
-  if (newer === null) return `Some ${label} pulls made after ${dateLabel(older)} are missing here.`;
-  if (newer.slice(0, 10) === older.slice(0, 10)) return `Some ${label} pulls made on ${dateLabel(newer)} are missing here.`;
-  const from = older.slice(0, 4) === newer.slice(0, 4) ? dayLabel(older) : dateLabel(older);
-  return `Some ${label} pulls made between ${from} and ${dateLabel(newer)} are missing here.`;
+export function holeWords({ pool_label, from, to }: Pick<HistoryHole, 'pool_label' | 'from' | 'to'>): string {
+  return `Some ${pool_label} pulls ${madeWhen(from, to)}are missing here.`;
+}
+function madeWhen(from: string | null, to: string | null): string {
+  if (from === null) return to === null ? '' : `made before ${dateLabel(to)} `;
+  if (to === null) return `made after ${dateLabel(from)} `;
+  if (from.slice(0, 10) === to.slice(0, 10)) return `made on ${dateLabel(to)} `;
+  return `made between ${from.slice(0, 4) === to.slice(0, 4) ? dayLabel(from) : dateLabel(from)} and ${dateLabel(to)} `;
 }
 
 /** How long ago the last 5★ or 4★ of a pool was, by its pulls; `seen` is whether one is saved at all. */

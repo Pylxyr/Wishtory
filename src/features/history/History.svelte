@@ -14,7 +14,7 @@
   import Months from './Months.svelte';
   import Pools from './Pools.svelte';
   import PullRow from './PullRow.svelte';
-  import { gapWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
+  import { holeWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
 
   const filter = session.historyFilter, { r5, r4 } = session.info;
 
@@ -128,7 +128,7 @@
                 {#if kind === ROW.question}
                   {const gap = $derived(index.questions[layout.refs[r]].gap)}
                   {#key gap.from + '|' + gap.to}<GapRow {gap} />{/key}
-                {:else if kind === ROW.gap}<p class="missing">{gapWords(index.gaps[layout.refs[r]])}</p>
+                {:else if kind === ROW.hole}<p class="missing">{holeWords(index.table.holes[layout.refs[r]])}</p>
                 {:else if kind === ROW.start}<p class="missing">Your saved pulls begin here. Earlier pulls may be missing.</p>
                 {:else}<PullRow {index} i={layout.refs[r]} {pools} {tight} />{/if}
               </div>

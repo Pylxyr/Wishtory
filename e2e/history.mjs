@@ -113,12 +113,54 @@ check('possible repeats and unknown ranks', async (page) => {
   window.__wishtoryMock = { get_history: () => ({
     id: ['a', 'b', 'c'], time: ['2026-01-01 12:01:00', '2026-01-01 12:00:00', '2026-01-01 12:00:00'],
     item: [0, 1, 2], banner: [0, 0, 0], pity: [11, null, null], outcome: [null, null, null],
-    pity_at_least: [0], maybe_twice: [2], banners: [{ pool: 'character', pool_label: 'Character', name: null }],
+    pity_at_least: [0], maybe_twice: [2], holes: [], starts_late: [], banners: [{ pool: 'character', pool_label: 'Character', name: null }],
     items: ['Bennett', 'A new item', 'Furina'].map((name, i) => ({
       name, item_id: '', rank: [4, 3, 5][i], rank_is_known: i !== 1, kind: 'character'
     }))
   }) };
 } });
+
+/** What every row says, without its day, from the top. */
+const rowsOf = (page) => list(page).evaluate((box) => [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')]
+  .sort((a, b) => a.ariaPosInSet - b.ariaPosInSet).map((row) => (row.querySelector('.missing') ?? row.querySelector('.name') ?? row).textContent.trim()));
+const shows = async (page, rows) => {
+  for (let i = 0; i < 60 && JSON.stringify(await rowsOf(page)) !== JSON.stringify(rows); i++) await sleep(50);
+  assert.deepEqual(await rowsOf(page), rows);
+};
+
+const PULLS = [['Hu Tao', 0, '2026-05-02 09:00:00'], ['Homa', 1, '2026-05-01 10:00:00'], ['Bennett', 0, '2026-03-09 12:00:00'], ['Xiangling', 0, '2025-12-30 08:00:00'],
+  ['Rust', 1, '2025-12-29 08:00:00'], ['Favonius Lance', 1, '2025-12-29 08:00:00'], ['Fischl', 0, '2025-12-01 08:00:00']];
+check('every kind of missing pulls has its line, once and in its place', async (page) => {
+  await list(page).waitFor();
+  const newest = 'Some Character pulls made after May 2, 2026 are missing here.', range = 'Some Character pulls made between Dec 30, 2025 and Mar 9, 2026 are missing here.';
+  const second = 'Some Weapon pulls made on Dec 29, 2025 are missing here.', start = 'Your saved pulls begin here. Earlier pulls may be missing.';
+  await shows(page, [newest, 'Hu Tao', 'Homa', range, 'Bennett', 'Xiangling', second, 'Rust', 'Favonius Lance', 'Fischl', start]);
+  await shoot(page, 'holes');
+  await page.getByRole('radio', { name: /Weapon/ }).check({ force: true });
+  await shows(page, ['Homa', second, 'Rust', 'Favonius Lance']);
+  await page.getByRole('radio', { name: /Character/ }).check({ force: true });
+  await shows(page, [newest, 'Hu Tao', range, 'Bennett', 'Xiangling', 'Fischl', start]);
+  // Between the results of a search it would say nothing.
+  await find(page).fill('hu tao');
+  await shows(page, ['Hu Tao']);
+}, { prefs: { historyRank: 'all' }, init: `window.__wishtoryMock = { get_history: () => { const pulls = ${JSON.stringify(PULLS)}; return {
+  id: pulls.map((_, i) => String(i)), time: pulls.map((p) => p[2]), item: pulls.map((_, i) => i), banner: pulls.map((p) => p[1]),
+  pity: pulls.map(() => 1), outcome: pulls.map(() => null), pity_at_least: [], maybe_twice: [], starts_late: ['character'],
+  banners: [{ pool: 'character', pool_label: 'Character', name: null }, { pool: 'weapon', pool_label: 'Weapon', name: null }],
+  items: pulls.map(([name]) => ({ name, item_id: '', rank: 4, rank_is_known: true, kind: 'character' })),
+  holes: [['character', 'Character', pulls[0][2], null, 0], ['character', 'Character', pulls[3][2], pulls[2][2], 2], ['weapon', 'Weapon', pulls[4][2], pulls[4][2], 4]]
+    .map(([pool, pool_label, from, to, before]) => ({ pool, pool_label, from, to, before }))
+}; } };` });
+
+check('a counter that is a minimum goes back to the line about the missing pulls', async (page) => {
+  await list(page).waitFor();
+  await page.getByRole('radio', { name: /Exclusive/ }).check({ force: true });
+  await list(page).getByText(/^Some Exclusive pulls made .* are missing here\.$/).waitFor();
+  const rows = await rowsOf(page), above = rows.findIndex((row) => row.startsWith('Some Exclusive'));
+  assert.equal(above, await page.evaluate(async () => (await import('/src/lib/state/index.ts')).library.pity.find((p) => p.pool === 'character').pity));
+  assert.equal(rows.filter((row) => row.includes('missing')).length, 1);
+  await shoot(page, 'hole-between');
+}, { game: 'zenless', prefs: { historyRank: 'all', accountOf: { zenless: '1500864209' } }, height: 1080 });
 
 for (const game of ['genshin', 'star_rail', 'zenless']) check(`every pool and rank can be read in a small window: ${game}`, async (page) => {
   await list(page).waitFor();

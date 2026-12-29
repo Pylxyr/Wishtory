@@ -55,8 +55,8 @@ A history does not always tell everything, and a page has to be right with all o
 | Banners that run without a known end (`end` is `null`), two at once | Star Rail, any account, the collaboration warp |
 | An account without a nickname and without a pull | Star Rail, the second one |
 | Items that are not in the catalog yet, so without an id and a picture | Zenless, Belle, the Bangboo channel |
-| Pulls missing since the last 5★, which the saved ones show themselves, so nobody is asked (`incomplete` and `at_least`, no `gaps`): the plan starts from the pulls after them | Zenless, Wise, the exclusive channel |
-| Pulls missing long ago (`incomplete` alone): only averages, luck and one 5★ show it | Zenless, Wise, the W-Engine channel |
+| Pulls missing since the last 5★, which the saved ones show themselves, so nobody is asked (`incomplete` and `at_least`, no `gaps`) and History has a line there (`holes`): the plan starts from the pulls after them | Zenless, Wise, the exclusive channel |
+| Pulls missing long ago (`incomplete` alone): only averages, luck, one 5★ and the line in History show it | Zenless, Wise, the W-Engine channel |
 | Safety copies: one with only 10 pulls, and one that cannot be read (`pulls` is `null`) | Accounts or Settings, the third and the last copy |
 | An export that leaves pulls out | Import and export, the Paimon.moe format: 3 are left out. Any other leaves out none |
 
@@ -149,6 +149,7 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 - `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
 - `at_least` means that a number is a minimum, and it always says so. In a history the rows in `pity_at_least` are the ones. A pool with a `total` of 0 has it too, but there is nothing to say "at least" about.
 - `incomplete` means that pulls are missing somewhere in the pool, or may be: also in a gap that nobody has spoken about. It stays true until a source or an answer closes the time, and it names none, so a page does not either. Whether the open run is affected is `at_least`.
+- Where pulls are missing is what the core says, and no page works it out from the counters: they also begin again where nothing is missing. `holes` of a history are the places where it is certain, each with the time it can be in and the pull its line stands above. `gaps` of a pool are the times only the person knows about. No place is in both. `starts_late` names the pools whose first saved pull may not be the first one made.
 - Luck names what it was measured on: "based on 110 pulls", from `luck.pulls`.
 
 ## Primitives

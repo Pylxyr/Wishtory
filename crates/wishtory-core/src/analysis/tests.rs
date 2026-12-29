@@ -1157,3 +1157,127 @@ fn one_pull_of_unknown_rarity_leaves_a_ten_pull_in_no_order_open() {
     assert_eq!(of(true), (10, 5, false));
     assert_eq!(of(false), (1, 1, true));
 }
+
+// ---- Where the history says that pulls are missing ----
+
+/// Every line about missing pulls: how many pulls of the list stand above it, and from which minute to which they were
+/// made.
+fn lines(a: &Analysis) -> Vec<(u32, String, String)> {
+    let minute = |time: Option<String>| time.unwrap()[11..16].to_owned();
+    let holes = a.history().holes.into_iter();
+    holes
+        .map(|hole| (hole.before, minute(hole.from), minute(hole.to)))
+        .collect()
+}
+
+fn line(above: u32, from: &str, to: &str) -> (u32, String, String) {
+    (above, from.into(), to.into())
+}
+
+#[test]
+fn pulls_that_cannot_follow_each_other_have_a_line_with_all_the_time_the_hole_can_be_in() {
+    // A 4★ is certain in every ten.
+    let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+    rows.extend([("301", 3, "b"); 9]);
+    assert_eq!(lines(&of_rows(Game::Hk4e, &rows)), []);
+    rows.extend([("301", 3, "b"); 3]);
+    let tenth = line(3, "00:02", "00:11");
+    assert_eq!(lines(&of_rows(Game::Hk4e, &rows)), [tenth]);
+    // Thirteen pulls after a 4★ and no other, with a 5★ among them: before that one or after it.
+    let mut rows = vec![("301", 5, JEAN), ("301", 4, "a")];
+    rows.extend([("301", 3, "b"); 7]);
+    rows.push(("301", 5, LIMITED));
+    rows.extend([("301", 3, "b"); 6]);
+    let thirteenth = line(2, "00:02", "00:14");
+    assert_eq!(lines(&of_rows(Game::Hk4e, &rows)), [thirteenth]);
+    // The ninetieth without a 5★.
+    let mut pulls = vec![pull(Game::Hk4e, "301", 0, 5, JEAN)];
+    pulls.extend(plain(Game::Hk4e, "301", 1, 95));
+    let ninetieth = line(6, "00:01", "01:30");
+    assert_eq!(lines(&read(Game::Hk4e, &pulls)), [ninetieth]);
+    // Two lost ones in a row. Pulls of another wish between them and after them only move the line.
+    let mut rows = vec![("301", 5, JEAN)];
+    rows.extend([("302", 3, "a"); 4]);
+    rows.extend([("301", 5, JEAN), ("302", 3, "a"), ("301", 3, "a")]);
+    let a = of_rows(Game::Hk4e, &rows);
+    assert_eq!(lines(&a), [line(3, "00:00", "00:05")]);
+    let hole = a.history().holes.remove(0);
+    assert_eq!(
+        (hole.pool, hole.pool_label.as_str()),
+        (Pool::Character, "Character")
+    );
+}
+
+#[test]
+fn a_line_about_missing_pulls_never_stands_inside_a_whole_ten_pull() {
+    // The tenth 3★ in a row is the ninth of a ten-pull that has all ten: the hole is before them.
+    let mut rows = vec![(0, 5, JEAN), (1, 3, "a")];
+    rows.extend([(2, 3, "a"); 9]);
+    rows.extend([(2, 4, "b"), (3, 3, "a")]);
+    let a = of_seconds(&rows, |_, _| ());
+    assert_eq!(lines(&a), [line(11, "00:01", "00:02")]);
+    // The same between two ten-pulls of which nobody knows the order.
+    let a = lost_ones_in_shuffled_tens(None, 2);
+    assert_eq!(lines(&a), [line(12, "00:01", "00:02")]);
+}
+
+#[test]
+fn a_second_that_lacks_some_of_its_ten_has_one_line_of_its_own() {
+    let mut rows = vec![(0, 5, JEAN)];
+    rows.extend([
+        (1, 3, "a"),
+        (1, 4, "b"),
+        (1, 3, "a"),
+        (2, 3, "a"),
+        (2, 5, JEAN),
+    ]);
+    rows.push((3, 3, "a"));
+    let a = of_seconds(&rows, |_, pull| pull.source = Source::File);
+    let both = [line(3, "00:02", "00:02"), line(6, "00:01", "00:01")];
+    assert_eq!(lines(&a), both);
+    // The game itself knows how many there were.
+    assert_eq!(lines(&of_seconds(&rows[..5], |_, _| ())), []);
+    // More rows than ten, and no 4★: some are copies, and the 4★ is missing in that very second.
+    let mut rows = vec![(0, 5, JEAN)];
+    rows.extend([(1, 3, "a"); 12]);
+    let a = of_seconds(&rows, |_, pull| pull.source = Source::File);
+    assert_eq!(lines(&a), [line(12, "00:01", "00:01")]);
+}
+
+#[test]
+fn no_line_stands_where_only_the_counters_begin_again() {
+    // A ten-pull in an unknown order.
+    assert_eq!(lines(&lost_ones_in_shuffled_tens(Some(LIMITED), 1)), []);
+    // A pull of unknown rarity.
+    let mut rows = vec![("301", 5, JEAN), ("301", 4, "a"), ("301", 0, "new")];
+    rows.extend([("301", 3, "b"); 9]);
+    assert_eq!(lines(&of_rows(Game::Hk4e, &rows)), []);
+    // Copies in a ten-pull, and one of its two 5★ can be one.
+    let mut rows = vec![(0, 3, "a"), (1, 5, JEAN), (1, 5, JEAN), (1, 4, "b")];
+    rows.extend([(1, 3, "a"); 8]);
+    let copies = of_seconds(&rows, |_, pull| pull.source = Source::File);
+    assert_eq!(lines(&copies), []);
+    // One pull listed twice, or two of a ten-pull.
+    let doubtful = |rows: &[(usize, u8, &str)], from: usize| {
+        lines(&of_seconds(rows, |at, pull| {
+            (pull.source, pull.maybe_twice) = (Source::File, at >= from);
+        }))
+    };
+    assert_eq!(doubtful(&[(0, 3, "a"), (1, 3, "a"), (1, 3, "a")], 2), []);
+    // Five that may be there twice are five of a ten-pull or all ten. Four can only be a part.
+    let rows = |count: usize| [vec![(0, 3, "a")], vec![(1, 3, "a"); count]].concat();
+    assert_eq!(doubtful(&rows(10), 6), []);
+    assert_eq!(doubtful(&rows(8), 5), [line(8, "00:01", "00:01")]);
+}
+
+#[test]
+fn a_pool_starts_late_when_its_first_saved_pull_may_not_be_the_first_one() {
+    let late = |rows: &[Row<'_>]| of_rows(Game::Hk4e, rows).history().starts_late;
+    let since = [("302", 3, "a"), ("301", 3, "a")];
+    assert_eq!(late(&since), [Pool::Character, Pool::Weapon]);
+    // A hole in the first run does not change that.
+    let hole = [vec![("301", 3, "a"); 12], vec![("301", 5, JEAN)]].concat();
+    assert_eq!(late(&hole), [Pool::Character]);
+    // All of the beginners' pulls prove the first day.
+    assert_eq!(late(&[&poor("100", 20)[..], &since].concat()), []);
+}

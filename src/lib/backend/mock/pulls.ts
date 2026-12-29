@@ -97,7 +97,9 @@ export function playHistory(
     const list = ranks(rules, size, plan.open, gap, random);
     const last = list.lastIndexOf(5);
     const dealer = new Dealer(game, rules, banners, random);
-    const made = moments(size, from, to, random);
+    const made = moments(size, from, to, random), torn = made[gap];
+    // No pull can be missing inside a ten-pull that has all ten, so where the gap falls into one, its pulls were made one by one.
+    if (gap > 0 && made[gap - 1] === torn) made.forEach((t, k) => { if (t === torn) made[k] += (k - gap) * 60_000; });
     if (silence && i === 0 && size > plan.open) cut = made[size - (plan.open >> 1)];
     return made.map((t, k) => ({
       ...dealer.deal(toServerTime(t < cut ? t - SILENCE : t, timezone), list[k], k !== last || rules.odds == null ? undefined : plan.guaranteed ? 'lost' : 'featured'),

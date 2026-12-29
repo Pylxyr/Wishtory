@@ -137,6 +137,18 @@ export type HistoryBanner = {
   name: string | null,
 };
 
+/** A place where pulls of a pool are missing for certain. Nobody has to be asked: the saved ones cannot have followed each other, a second has only some of its ten, or the game listed a record that could not be read. None of these places is in `PoolPity.gaps`, and none is where a counter begins again although nothing is missing. */
+export type HistoryHole = {
+  pool: PoolKey,
+  /** Like `pool_label` of a banner. */
+  pool_label: string,
+  /** The missing pulls were made between these two moments, both included, server time. Both are the same when it was in that second. null: no saved pull of the pool is on that side, so any time before `to` or after `from`. */
+  from: string | null,
+  to: string | null,
+  /** Position of the pull that the line about them stands above in a list, newest first. It is the number of all pulls when the line comes after the last one. */
+  before: number,
+};
+
 /** The history as columns: one entry per pull at the same index of every array, newest first. */
 export type HistoryTable = {
   /** Each distinct item and banner once; `item` and `banner` below are indexes into these. */
@@ -153,6 +165,10 @@ export type HistoryTable = {
   outcome: Array<PullOutcome | null>,
   /** The positions of the pulls that may be another one of their second once more, in rising order. Of these ten-pulls no source has all ten, so nobody can tell. They are in no number, and `pity` and `outcome` say nothing for them. */
   maybe_twice: Array<number>,
+  /** Where pulls are missing for certain, newest first, so `before` is in rising order. */
+  holes: Array<HistoryHole>,
+  /** The pools whose first saved pull may not have been the first one made. Where `PoolPity.gaps` has the time before it, the question about that says so already. */
+  starts_late: Array<PoolKey>,
 };
 
 // ---- Insights ----

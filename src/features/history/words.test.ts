@@ -1,13 +1,15 @@
 import { expect, test } from 'vitest';
 import type { HistoryChoice, HistorySummary } from '../../lib/domain/history';
-import { gapWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
+import { holeWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
 
-test('says where pulls are missing, as exactly as it is known', () => {
-  const gap = (older: string, newer: string | null) => gapWords({ label: 'Character', older: `${older} 10:00:00`, newer: newer && `${newer} 10:00:00` });
-  expect(gap('2026-03-03', '2026-05-09')).toBe('Some Character pulls made between Mar 3 and May 9, 2026 are missing here.');
-  expect(gap('2025-12-20', '2026-01-09')).toBe('Some Character pulls made between Dec 20, 2025 and Jan 9, 2026 are missing here.');
-  expect(gap('2026-03-03', '2026-03-03')).toBe('Some Character pulls made on Mar 3, 2026 are missing here.');
-  expect(gap('2026-03-03', null)).toBe('Some Character pulls made after Mar 3, 2026 are missing here.');
+test('says when the missing pulls were made, as exactly as it is known', () => {
+  const words = (from: string | null, to: string | null) => holeWords({ pool_label: 'Character', from: from && `${from} 10:00:00`, to: to && `${to} 10:00:00` });
+  expect(words('2026-03-03', '2026-05-09')).toBe('Some Character pulls made between Mar 3 and May 9, 2026 are missing here.');
+  expect(words('2025-12-20', '2026-01-09')).toBe('Some Character pulls made between Dec 20, 2025 and Jan 9, 2026 are missing here.');
+  expect(words('2026-03-03', '2026-03-03')).toBe('Some Character pulls made on Mar 3, 2026 are missing here.');
+  expect(words('2026-03-03', null)).toBe('Some Character pulls made after Mar 3, 2026 are missing here.');
+  expect(words(null, '2026-03-03')).toBe('Some Character pulls made before Mar 3, 2026 are missing here.');
+  expect(words(null, null)).toBe('Some Character pulls are missing here.');
 });
 
 test('names every filter that is on when nothing is left', () => {

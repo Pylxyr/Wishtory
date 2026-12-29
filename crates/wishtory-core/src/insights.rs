@@ -2,7 +2,7 @@
 //! `src/lib/backend/types.gen.ts`.
 
 use crate::{
-    analysis::{self, Analysis, Outcome, PoolRun, ShownItem, Star},
+    analysis::{self, Analysis, Beginning, MissingPulls, Outcome, PoolRun, ShownItem, Star},
     clock,
     db::Missing,
     error::AppError,
@@ -162,6 +162,24 @@ pub struct HistoryBanner {
     pub name: Option<String>,
 }
 
+/// A place where pulls of a pool are missing for certain. Nobody has to be asked: the saved ones cannot have followed each
+/// other, a second has only some of its ten, or the game listed a record that could not be read. None of these places is in
+/// `PoolPity.gaps`, and none is where a counter begins again although nothing is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct HistoryHole {
+    pub pool: Pool,
+    /// Like `pool_label` of a banner.
+    pub pool_label: String,
+    /// The missing pulls were made between these two moments, both included, server time. Both are the same when it was in
+    /// that second. null: no saved pull of the pool is on that side, so any time before `to` or after `from`.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// Position of the pull that the line about them stands above in a list, newest first. It is the number of all pulls
+    /// when the line comes after the last one.
+    pub before: u32,
+}
+
 /// The history as columns: one entry per pull at the same index of every array, newest first.
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -182,6 +200,11 @@ pub struct HistoryTable {
     /// The positions of the pulls that may be another one of their second once more, in rising order. Of these ten-pulls
     /// no source has all ten, so nobody can tell. They are in no number, and `pity` and `outcome` say nothing for them.
     pub maybe_twice: Vec<u32>,
+    /// Where pulls are missing for certain, newest first, so `before` is in rising order.
+    pub holes: Vec<HistoryHole>,
+    /// The pools whose first saved pull may not have been the first one made. Where `PoolPity.gaps` has the time before it,
+    /// the question about that says so already.
+    pub starts_late: Vec<Pool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -481,7 +504,34 @@ impl Analysis {
             table.pity.push(pull.pity);
             table.outcome.push(pull.outcome);
         }
+        table.holes = self.holes();
+        let starts_late = |run: &&PoolRun| run.beginning == Beginning::Unknown && run.total > 0;
+        let late = self.pools.iter().filter(starts_late);
+        table.starts_late = late.map(|run| run.pool).collect();
         table
+    }
+
+    /// Where pulls are missing for certain, newest first.
+    fn holes(&self) -> Vec<HistoryHole> {
+        let of_pool = |run: &PoolRun| {
+            let (pool, spec) = (run.pool, self.game.spec(run.pool));
+            let label = spec.map_or(pool.as_str(), |spec| spec.short);
+            let hole = move |missing: &MissingPulls| {
+                let place = clock::format(missing.place);
+                let older = self.pulls.partition_point(|pull| pull.time < place);
+                HistoryHole {
+                    pool,
+                    pool_label: label.to_owned(),
+                    from: missing.from.map(clock::format),
+                    to: missing.to.map(clock::format),
+                    before: small(self.pulls.len() - older),
+                }
+            };
+            run.missing.iter().map(hole).collect::<Vec<_>>()
+        };
+        let mut holes: Vec<HistoryHole> = self.pools.iter().flat_map(of_pool).collect();
+        holes.sort_by_key(|hole| hole.before);
+        holes
     }
 
     /// `now` (UTC) decides which pools are listed; see [`Analysis::pools_at`].
