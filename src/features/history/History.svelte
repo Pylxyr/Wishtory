@@ -4,24 +4,27 @@
   import { counterOf } from '../../lib/domain/dial';
   import { groupDigits, plural } from '../../lib/domain/format';
   import { indexHistory, layOut, ROW, type HistoryChoice } from '../../lib/domain/history';
-  import { pullsTaken } from '../../lib/domain/pity';
+  import { shortPool } from '../../lib/domain/games';
   import { lastUpTo } from '../../lib/domain/rising';
   import { dateLabel } from '../../lib/domain/time';
   import { library, prefs, rem, session, toasts } from '../../lib/state';
-  import { Button, Choice, EmptyState, IconButton, NoPulls, Panel, SelectField, Skeleton, TextField, VirtualList } from '../../lib/ui';
+  import { Button, Choice, EmptyState, IconButton, NoPulls, Panel, Ranked, SelectField, Skeleton, TextField, VirtualList } from '../../lib/ui';
   import { copyText, historyCsv } from './csv';
   import GapRow from './GapRow.svelte';
   import Months from './Months.svelte';
   import Pools from './Pools.svelte';
   import PullRow from './PullRow.svelte';
-  import { gapWords, narrowed, nothingWords } from './words';
+  import { gapWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
 
   const filter = session.historyFilter, { r5, r4 } = session.info;
 
   const pools = $derived(library.pity ?? []);
   const index = $derived(library.history && indexHistory(library.history, pools));
+  /** The Beginners' Wish and the Departure Warp have pulls to look back at, and no counter. */
+  const uncounted = $derived(index?.uncounted.map((p) => ({ ...p, label: `${p.label} ${session.info.wish}` })) ?? []);
   const chosen = $derived(pools.find((p) => p.pool === filter.pool));
-  const choice = $derived<HistoryChoice>({ ranks: prefs.historyRank, tossed: filter.tossed, pool: chosen?.pool ?? null, query: filter.query });
+  const chosenPool = $derived(chosen ?? uncounted.find((p) => p.pool === filter.pool));
+  const choice = $derived<HistoryChoice>({ ranks: prefs.historyRank, tossed: filter.tossed, pool: chosenPool?.pool ?? null, query: filter.query });
   const layout = $derived(index && layOut(index, choice));
   const total = $derived(index ? index.table.id.length - index.doubtful.size : session.account?.pull_count ?? 0);
 
@@ -34,6 +37,8 @@
     toTop();
   }
   function choosePool(pool: PoolKey | null) { filter.pool = pool; toTop(); }
+  /** The pool's name in a select, which has little room in a small window. */
+  const brief = (label: string) => shortPool(label).replace('Collaboration', 'Collab');
   function clear() { Object.assign(filter, { pool: null, query: '', tossed: false }); }
 
   let width = $state(0), listWidth = $state(0);
@@ -46,13 +51,14 @@
     if (!index || !layout) return 2.75;
     const { kinds, refs, opens } = layout, { item, items } = index.table, { doubtful } = index;
     const width = listWidth / rem.px;
-    const letters = Math.max(8, (width - (tight ? 15 : 36)) / 0.62);
-    const long = items.map((i) => i.name.length > letters);
+    // What the column of names has. A letter of the text is 0.55 rem at most on average, one of a display face 0.62.
+    const names = tight ? width - 16.5 : width - 27.5 - Math.max(8, (width - 27.5) / 3);
+    const long = items.map((i) => i.name.length * (i.rank === 5 ? 0.62 : 0.55) > names);
     const five = tight ? (width < 30 ? 6.25 : 4.5) : 4.75, line = tight ? 4.75 : 3.25;
     return (r: number): number => {
       const kind = kinds[r];
       if (kind === ROW.five) return five + (long[item[refs[r]]] ? 1.5 : 0);
-      if (kind === ROW.question) return tight ? 7.5 : 6;
+      if (kind === ROW.question) return width < 30 ? 7.5 : width < 56 ? 5.25 : line;
       if (kind < ROW.three) return line;
       if (long[item[refs[r]]]) return tight ? 4.5 : 3.75;
       if (tight && (width < 30 || !items[item[refs[r]]].rank_is_known || doubtful.has(refs[r]))) return 4;
@@ -86,28 +92,34 @@
   <NoPulls>Every pull will be listed here by day, with the pulls each {r5} took and whether you won it.</NoPulls>
 {:else}
   <div class={['history', { roomy }]} bind:clientWidth={width}>
-    <div class="pools"><Pools {pools} {total} bind:value={() => choice.pool, choosePool} /></div>
+    <div class="pools"><Pools {pools} {uncounted} {total} bind:value={() => choice.pool, choosePool} /></div>
 
     <div class="tools">
-      <TextField class="search" label="Search" type="search" placeholder="Name or banner" bind:value={() => filter.query, (query) => { filter.query = query; toTop(); }} />
-      <div class="pool"><SelectField label="Pool" options={[{ value: '', label: 'All pools' }, ...pools.map((p) => ({ value: p.pool as string, label: p.label }))]}
+      <TextField class="search" label="Name or banner" type="search" bind:value={() => filter.query, (query) => { filter.query = query; toTop(); }} />
+      <div class="pool"><SelectField label="Pool" options={[{ value: '', label: 'All pools' }, ...[...pools, ...uncounted].map((p) => ({ value: p.pool as string, label: brief(p.label) }))]}
         bind:value={() => choice.pool ?? '', (id) => choosePool((id || null) as PoolKey | null)} /></div>
       <div class="show-wide"><Choice label="Show" options={SHOW} bind:value={() => show, showOnly} /></div>
       <div class="show-narrow"><SelectField label="Show" options={SHOW.map(({ id, label }) => ({ value: id, label }))} bind:value={() => show, showOnly} /></div>
       <div class="count muted small">
         {#if chosen?.total}
-          {const { pity, atLeast } = $derived(counterOf(chosen))}
-          <span class="counters">{[pity !== null && `${pullsTaken(pity, atLeast)} since the last ${r5}`, `${pullsTaken(chosen.four_pity, chosen.four_at_least)} since the last ${r4}`].filter(Boolean).join(', ')}</span>
+          {const five = $derived(sinceWords(r5, counterOf(chosen), chosen.five_stars > 0))}
+          {const four = $derived(sinceWords(r4, counterOf({ pity: chosen.four_pity, at_least: chosen.four_at_least, total: chosen.total }), chosen.four_stars > 0))}
+          <span class="counters"><Ranked text={`${five}, ${four}`} /></span>
         {/if}
-        <span role="status">{#if layout}{groupDigits(layout.shown)} of {plural(total, 'pull')}{/if}</span>
+        <span role="status">{#if layout}{groupDigits(layout.shown)} of {plural(layout.saved, 'pull')}{/if}</span>
         <IconButton icon="copy" label="Copy these pulls as CSV" disabled={!layout?.listed} onclick={copy} />
       </div>
     </div>
 
-    <div class="list" bind:clientWidth={listWidth}>
+    <div class={['list', { tight }]} bind:clientWidth={listWidth}>
       {#if index && layout?.listed}
         <Panel flush class="frame">
           <VirtualList label="Pulls" count={layout.kinds.length} {height} groups={layout.dayRows} remember="history|{session.view}" bind:top bind:this={list}>
+            {#snippet header()}
+              <div class={['head', 'small', { tight }]} aria-hidden="true">
+                <span class="day">Day</span><span class="name">Name</span><span class="took">Pulls it took</span>{#if !tight}<span>Pool</span><span class="time">Time</span>{/if}
+              </div>
+            {/snippet}
             {#snippet group(g)}<div class={['date', { tight }]}>{@render date(layout.dayRefs[g])}</div>{/snippet}
             {#snippet row(r)}
               {const kind = $derived(layout.kinds[r])}
@@ -125,7 +137,7 @@
         </Panel>
       {:else if index && layout}
         {const hidden = $derived(choice.tossed ? 0 : layout.matching)}
-        {const { title, why } = $derived(nothingWords(session.info, choice, chosen?.label, hidden))}
+        {const { title, why } = $derived(nothingWords(session.info, choice, chosenPool?.label, hidden))}
         <Panel flush class="frame nothing">
           <EmptyState {title}>{why}
             {#snippet actions()}
@@ -140,14 +152,11 @@
     </div>
 
     {#if roomy && index && layout?.listed}
-      {const summary = $derived(layout.summary)}
+      {const { title, lines } = $derived(summaryWords(r5, layout.summary, layout.matching))}
       <aside class="months" aria-label="Filtered history">
         <div class="summary">
-          <h3>{groupDigits(summary.fives)} {r5} in {plural(layout.shown, 'pull')}</h3>
-          {#if summary.average !== null}
-            <p>{Number(summary.average.toFixed(1))} pulls on average per {r5} in complete runs</p>
-          {/if}
-          {#if summary.decided}<p>{groupDigits(summary.won)} of {groupDigits(summary.decided)} won</p>{/if}
+          <h3><Ranked text={title} /></h3>
+          {#each lines as line (line)}<p>{line}</p>{/each}
         </div>
         <Months {index} months={layout.months} here={lastUpTo(monthRows, top)} onopen={(month) => list?.scrollToRow(month.row)} />
       </aside>
@@ -159,12 +168,14 @@
   .history { --date: 7.5rem; height: 100%; display: grid; grid-template: "tools" max-content "list" minmax(12rem, 1fr) / minmax(0, 1fr); gap: var(--space-3) var(--space-5); justify-content: center; }
   .pools { grid-area: pools; display: none; min-height: 0; overflow: auto; }
   .tools { grid-area: tools; display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); }
-  .tools > :global(.search) { flex: 1 1 12.5rem; }
-  .pool, .show-narrow { flex: 1 1 9rem; min-width: 0; }
+  .tools > :global(.search) { flex: 1 1 9rem; }
+  .pool { flex: 1 1 11.75rem; min-width: 0; }
+  .show-narrow { flex: 1 0 10.75rem; }
   .show-wide { display: none; }
   .count { flex: 1 0 auto; align-self: end; display: flex; align-items: center; justify-content: end; gap: var(--space-2); min-height: var(--control-height); white-space: nowrap; }
   .counters { margin-right: auto; white-space: normal; }
-  .list { grid-area: list; min-height: 0; }
+  .list { --columns: 3.25rem minmax(0, 2fr) minmax(8rem, 1fr) 7.5rem 3rem; grid-area: list; min-height: 0; }
+  .list.tight { --columns: 2.75rem minmax(0, 1fr) minmax(2.75rem, auto); }
   .loading { display: grid; align-content: start; gap: var(--space-1); height: 100%; overflow: hidden; }
   .count [role='status'] { min-width: 10rem; text-align: right; font-variant-numeric: tabular-nums; }
   .list > :global(.frame) { height: 100%; }
@@ -177,6 +188,7 @@
   @container page (height < 30rem) {
     .tools, .history { row-gap: var(--space-2); }
   }
+  @container page (width < 50rem) { .tools { column-gap: var(--space-3); } }
   @container page (width < 32rem) { .tools > :global(.search) { flex-basis: 100%; } }
   @container page (width < 62rem) { .count { flex: 1 1 100%; } }
   @container page (width >= 50rem) {
@@ -186,17 +198,25 @@
     .pool { flex-basis: 11.5rem; }
   }
   @container page (width >= 62rem) {
-    .history { grid-template: "pools tools" max-content "pools list" minmax(12rem, 1fr) / 16.5rem minmax(0, 71.5rem); }
+    .history { grid-template: "pools tools" max-content "pools list" minmax(12rem, 1fr) / clamp(16.5rem, 22.5cqw, 18rem) minmax(0, 71.5rem); }
     .pools { display: block; }
     .pool, .counters { display: none; }
     .tools > :global(.search) { max-width: 22rem; }
-    .roomy { grid-template: "pools tools months" max-content "pools list months" minmax(12rem, 1fr) / clamp(16.5rem, 15cqw, 20rem) minmax(0, 72rem) clamp(19rem, 19cqw, 28rem); }
+    .roomy { grid-template: "pools tools months" max-content "pools list months" minmax(12rem, 1fr) / clamp(18rem, 15cqw, 20rem) minmax(0, 72rem) clamp(19rem, 19cqw, 28rem); }
   }
 
   @container page (62rem <= width < 71rem) {
     .show-wide { display: none; }
     .show-narrow { display: block; }
   }
+
+  .head { position: relative; display: grid; grid-template-columns: var(--columns); align-items: center; gap: 0 var(--space-4); height: 2rem; margin-left: var(--date); padding: 0 var(--space-5) 0 var(--space-3); color: var(--muted); }
+  .head::after { content: ''; position: absolute; inset: 100% 0 auto calc(0px - var(--date)); border-bottom: 1px solid var(--line); }
+  .head .day { position: absolute; left: calc(var(--space-4) - var(--date)); }
+  .head .name { grid-column: 2; }
+  .head .time { text-align: right; }
+  .head.tight { gap: 0 var(--space-2); height: 1.75rem; padding: 0 var(--space-3); }
+  .head.tight .day { left: calc(var(--space-3) - var(--date)); }
 
   /* The date stands in a margin of its own, so that a day is one line of the list and not a bar between its lines. */
   .row { height: 100%; padding-left: var(--date); background: linear-gradient(var(--line), var(--line)) no-repeat var(--date) 0 / 100% 1px; }

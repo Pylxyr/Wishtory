@@ -33,7 +33,7 @@
   let box: HTMLElement;
   // Everything here is counted in rem. A window dragged to a larger screen then only moves the scroll position.
   let top = $state(0);
-  let boxHeight = $state(0); // the one number the browser gives in pixels
+  let boxHeight = $state(0), headHeight = $state(0); // what the browser gives in pixels
   const viewport = $derived(boxHeight / rem.px);
 
   /** Where every row begins, and where the last one ends; not needed when all are the same height. */
@@ -81,9 +81,9 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
-<div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0"
+<div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0" style:--head="{headHeight}px"
   bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onscroll={(event) => { top = event.currentTarget.scrollTop / rem.px; }}>
-  {#if header}<div class="header" role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
+  {#if header}<div class="header" bind:offsetHeight={headHeight} role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
   <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">
     <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)">
       {#each visible as index (index)}
@@ -101,12 +101,12 @@
 </div>
 
 <style>
-  .box { height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; font-variant-numeric: tabular-nums; }
+  .box { height: 100%; min-height: 0; overflow: auto; scroll-padding-top: var(--head); overscroll-behavior: contain; overflow-anchor: none; position: relative; font-variant-numeric: tabular-nums; }
   .box:focus-visible { outline-offset: -2px; }
   .header { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
   .all { position: relative; contain: strict; }
   .window { will-change: transform; }
   .row { overflow: hidden; }
   .group { position: absolute; left: 0; pointer-events: none; }
-  .group > div { position: sticky; top: 0; }
+  .group > div { position: sticky; top: var(--head); }
 </style>

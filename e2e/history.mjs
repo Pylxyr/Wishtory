@@ -91,10 +91,14 @@ for (const [name, query, title] of [['empty', '?pulls=0', /Lumine.*no saved pull
 check('wide summary and count', async (page) => {
   await list(page).waitFor();
   await shoot(page, 'wide');
-  const text = await page.locator('#page').innerText();
-  assert.match(text, /on average/);
-  assert.match(text, /of [\d,]+ won/);
+  const text = await page.locator('#page').innerText(), summary = page.locator('.summary'), sum = await summary.innerText();
+  assert.match(sum, /5★ in 50,000 pulls/); // also the 3★, which are hidden
+  assert.match(sum, /on average/);
+  assert.match(sum, /of [\d,]+ won/);
   assert.match(text, /since the last 4★/);
+  await page.getByText('Won or lost', { exact: true }).filter({ visible: true }).click();
+  assert.match(await page.getByRole('status').first().innerText(), /of 50,000 pulls/);
+  assert.equal(await summary.innerText(), sum);
 }, { width: 2560, height: 1440, query: '?pulls=50000' });
 
 check('possible repeats and unknown ranks', async (page) => {
@@ -103,7 +107,7 @@ check('possible repeats and unknown ranks', async (page) => {
   const text = await list(page).innerText();
   assert.match(text, /Possible repeat/);
   assert.match(text, /Rarity unknown/);
-  assert.match(text, /at least 11 pulls/);
+  assert.match(text, /took at least 11 pulls/);
   assert.match(text, /12:01/);
 }, { width: 640, height: 480, prefs: { historyRank: 'all' }, init: () => {
   window.__wishtoryMock = { get_history: () => ({
@@ -115,6 +119,33 @@ check('possible repeats and unknown ranks', async (page) => {
     }))
   }) };
 } });
+
+for (const game of ['genshin', 'star_rail', 'zenless']) check(`every pool and rank can be read in a small window: ${game}`, async (page) => {
+  await list(page).waitFor();
+  for (const name of ['Pool', 'Show']) assert.deepEqual(await page.getByRole('combobox', { name }).evaluate((select) => {
+    const pen = document.createElement('canvas').getContext('2d'), style = getComputedStyle(select);
+    pen.font = style.font;
+    const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return [...select.options].map((o) => o.label).filter((label) => pen.measureText(label).width > room);
+  }), []);
+}, { game, width: 640, height: 480, query: '?day=2026-09-01' });
+
+const uncounted = { init: () => {
+  window.__wishtoryMock = { get_history: async (_, real) => {
+    const table = await real(), own = table.banners.length, first = table.id.length - 20;
+    const ends = table.pity.map((pity, i) => (i < first ? pity : null)), known = (i) => i < first;
+    return { ...table, pity: ends, outcome: table.outcome.map((o, i) => (i < first ? o : null)), pity_at_least: table.pity_at_least.filter(known),
+      banners: [...table.banners, { pool: 'beginner', pool_label: "Beginners'", name: null }], banner: table.banner.map((b, i) => (i < first ? b : own)) };
+  } };
+} };
+check('a pool without a counter can be chosen', async (page) => {
+  await list(page).waitFor();
+  await page.getByRole('radio', { name: /Beginners' Wish/ }).check({ force: true });
+  await page.getByText(/of 20 pulls/).waitFor();
+  await shoot(page, 'uncounted');
+  await find(page).fill('zzz');
+  await page.getByText(/from the Beginners' Wish has “zzz”/).waitFor();
+}, uncounted);
 
 const late = { prefs: { accountOf: { genshin: '700246813' } } };
 check('answer and take back', async (page) => {

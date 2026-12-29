@@ -41,6 +41,9 @@ const shown = (table: HistoryTable, choice: Partial<HistoryChoice> = {}, counter
   return rows(table, layOut(index, { ...ALL, ...choice }), index);
 };
 
+/** The counter of a pool in which the core has found that pulls are missing. */
+const holed = (pool: 'character' | 'weapon') => ({ pool, pity: 0, at_least: false, incomplete: true, total: 9 });
+
 const TABLE = history([
   ['2026-12-15', 'Debate Club'], ['2026-12-15', 'Furina', 0, { pity: 74, outcome: 'win' }], ['2026-12-15', 'Lion’s Roar', 1, { pity: 9 }],
   ['2026-12-01', 'Debate Club'],
@@ -92,13 +95,14 @@ test('missing pulls have a line where the run that reaches into them began', () 
     ['2026-12-15', 'Furina', 0, { pity: 2, atLeast: true }], ['2026-12-15', 'Lion’s Roar', 1, { pity: 1 }], ['2026-12-14', 'Bennett', 0, { pity: 1, atLeast: true }],
     ['2026-11-30', 'Debate Club', 1], ['2026-11-29', 'Mona', 0, { pity: 1 }]
   ]);
-  expect(shown(table)).toEqual([
+  const counters = [holed('character')];
+  expect(shown(table, {}, counters)).toEqual([
     '2026-12-15: five Furina', 'four Lion’s Roar', '2026-12-14: four Bennett', 'gap character', '2026-11-30: three Debate Club', '2026-11-29: five Mona'
   ]);
-  expect(shown(table, { ranks: 'five' })).toEqual(['2026-12-15: five Furina', 'gap character', '2026-11-29: five Mona']);
-  expect(shown(table, { pool: 'weapon' })).not.toContain('gap character');
-  expect(shown(table, { query: 'furina' })).toEqual(['2026-12-15: five Furina']);
-  expect(indexHistory(table).gaps).toEqual([{ after: 2, pool: 'character', label: 'Character', newer: '2026-12-14 12:00:00', older: '2026-11-29 12:00:00' }]);
+  expect(shown(table, { ranks: 'five' }, counters)).toEqual(['2026-12-15: five Furina', 'gap character', '2026-11-29: five Mona']);
+  expect(shown(table, { pool: 'weapon' }, counters)).not.toContain('gap character');
+  expect(shown(table, { query: 'furina' }, counters)).toEqual(['2026-12-15: five Furina']);
+  expect(indexHistory(table, counters).gaps).toEqual([{ after: 2, pool: 'character', label: 'Character', newer: '2026-12-14 12:00:00', older: '2026-11-29 12:00:00' }]);
 });
 
 test('a history that begins in the middle says so at its end, for the pools it is true of', () => {
@@ -133,10 +137,19 @@ test('a possible repeat is marked in the list but counts nowhere, including day 
   expect(index.doubtful.has(1)).toBe(true);
 });
 
-test('a filtered summary uses complete runs and only decided contests', () => {
+test('the summary counts every pull its 5★ were found in, whichever ranks are listed', () => {
   const index = indexHistory({ ...TABLE, pity_at_least: [5] });
-  expect(layOut(index, ALL).summary).toEqual({ fives: 3, average: 43, won: 1, decided: 2 });
-  expect(layOut(index, { ...ALL, query: 'mona' }).summary).toEqual({ fives: 1, average: null, won: 0, decided: 1 });
+  const all = { fives: 3, pulls: 7, average: 43, runs: 2, won: 1, decided: 2 };
+  for (const choice of [ALL, { ...ALL, ranks: 'four' }, { ...ALL, ranks: 'five' }, { ...ALL, tossed: true }] as const) expect(layOut(index, choice).summary).toEqual(all);
+  expect(layOut(index, { ...ALL, pool: 'weapon', ranks: 'five' }).summary).toEqual({ fives: 0, pulls: 1, average: null, runs: 0, won: 0, decided: 0 });
+  // The pulls of a banner say how lucky it was, those that have a name in common say nothing.
+  expect(layOut(index, { ...ALL, query: 'bloom', ranks: 'five' }).summary).toEqual({ ...all, pulls: 6 });
+  expect(layOut(index, { ...ALL, query: 'mona' }).summary).toEqual({ fives: 1, pulls: null, average: null, runs: 0, won: 0, decided: 1 });
+});
+
+test('the count is measured against the pulls of the chosen pool', () => {
+  const index = indexHistory({ ...TABLE, maybe_twice: [0] });
+  expect([layOut(index, { ...ALL, ranks: 'five' }).saved, layOut(index, { ...ALL, pool: 'weapon', query: 'x' }).saved]).toEqual([6, 1]);
 });
 
 test('search checks even the last word of a long paste', () => {
@@ -163,4 +176,36 @@ test('an unknown rarity interrupts a run without proving there are missing pulls
   const table = history([['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ['2026-12-01', 'Debate Club']]);
   table.items = table.items.map((item) => ({ ...item, rank_is_known: item.rank !== 3 }));
   expect(shown(table)).toEqual(['2026-12-15: five Furina', '2026-12-01: three Debate Club']);
+});
+
+const ten = (day: string, ...stars: Pull[]): Pull[] => [...stars, ...Array.from({ length: 10 - stars.length }, (): Pull => [day, 'Debate Club'])];
+
+test('a ten-pull whose order is not known has no pulls missing before or after it', () => {
+  // Mona took at least 2 pulls, since somewhere in the ten that has Furina; that ten came after another 4★ and 5★.
+  const table = history([
+    ['2026-12-15', 'Mona', 0, { pity: 2, atLeast: true }], ['2026-12-14', 'Debate Club'],
+    ...ten('2026-12-10', ['2026-12-10', 'Furina', 0, { pity: 4, atLeast: true }], ['2026-12-10', 'Bennett', 0, { pity: 3, atLeast: true }]),
+    ['2026-12-02', 'Debate Club'], ['2026-12-01', 'Debate Club'], ['2026-11-30', 'Lion’s Roar'], ['2026-11-29', 'Furina', 0, { pity: 5 }], ['2026-11-28', 'Debate Club']
+  ]);
+  const gaps = (incomplete: boolean) => indexHistory(table, [{ ...holed('character'), incomplete }]).gaps;
+  expect(gaps(false)).toEqual([]);
+  expect(gaps(true)).toEqual([]); // others are missing, and nothing says that it is here
+});
+
+test('a hole that shows late is told with all the time it can lie in, and one inside a second with that second', () => {
+  const found = (pulls: Pull[]) => indexHistory(history(pulls), [holed('character')]).gaps.map(({ after, older, newer }) => [after, older.slice(0, 10), newer?.slice(0, 10)]);
+  const older: Pull[] = [['2026-10-05', 'Debate Club'], ['2026-10-04', 'Mona'], ['2026-10-03', 'Debate Club'], ['2026-10-02', 'Bennett'], ['2026-10-01', 'Debate Club']];
+  expect(found([['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ...older])).toEqual([[0, '2026-10-02', '2026-12-15']]);
+  expect(found([['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ['2026-12-15', 'Debate Club'], ...older])).toEqual([[0, '2026-12-15', '2026-12-15']]);
+});
+
+test('a pool without a counter can still be chosen, and what is asked about the account covers it', () => {
+  const table = history([['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ['2026-12-01', 'Bennett', 3, { pity: 2, atLeast: true }], ['2026-12-01', 'Debate Club', 3]]);
+  table.banners = [...BANNERS, { pool: 'beginner', pool_label: "Beginners'", name: null }];
+  const counter = { ...holed('character'), gaps: [{ from: null, to: '2026-11-30 23:59:59', missing: null }] };
+  const index = indexHistory(table, [counter]);
+  expect(index.uncounted).toEqual([{ pool: 'beginner', label: "Beginners'", total: 2 }]);
+  expect([...layOut(index, ALL).kinds]).toEqual([ROW.five, ROW.four, ROW.three, ROW.question]);
+  expect([...layOut(index, { ...ALL, pool: 'beginner' }).kinds]).toEqual([ROW.four, ROW.three, ROW.question]);
+  expect(indexHistory(TABLE, [holed('character'), holed('weapon')]).uncounted).toEqual([]);
 });

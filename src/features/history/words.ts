@@ -1,7 +1,9 @@
 // What the list says in words.
-import type { GameInfo } from '../../lib/domain/games';
-import { plural } from '../../lib/domain/format';
-import type { Gap, HistoryChoice } from '../../lib/domain/history';
+import type { Counter } from '../../lib/domain/dial';
+import { groupDigits, plural } from '../../lib/domain/format';
+import { aRank, type GameInfo } from '../../lib/domain/games';
+import type { Gap, HistoryChoice, HistorySummary } from '../../lib/domain/history';
+import { pullsTaken } from '../../lib/domain/pity';
 import { dateLabel, dayLabel } from '../../lib/domain/time';
 
 /** "Some Character pulls made between Mar 3 and May 9, 2026 are missing here." */
@@ -10,6 +12,23 @@ export function gapWords({ label, older, newer }: Pick<Gap, 'label' | 'older' | 
   if (newer.slice(0, 10) === older.slice(0, 10)) return `Some ${label} pulls made on ${dateLabel(newer)} are missing here.`;
   const from = older.slice(0, 4) === newer.slice(0, 4) ? dayLabel(older) : dateLabel(older);
   return `Some ${label} pulls made between ${from} and ${dateLabel(newer)} are missing here.`;
+}
+
+/** How long ago the last 5★ or 4★ of a pool was, by its pulls; `seen` is whether one is saved at all. */
+export function sinceWords(star: string, { pity, atLeast }: Counter, seen: boolean): string {
+  if (pity === null) return `Not known how many since the last ${star}`;
+  return `${pullsTaken(pity, atLeast)} ${seen ? `since the last ${star}` : `without ${aRank(star)}`}`;
+}
+
+/** What the chosen pools and the search hold; `matching` pulls do. A search by name says how many there are and nothing about luck. */
+export function summaryWords(r5: string, { fives, pulls, average, runs, won, decided }: HistorySummary, matching: number): { title: string; lines: string[] } {
+  const found = fives ? `${groupDigits(fives)} ${r5}` : `No ${r5}`, lines: string[] = [];
+  if (average !== null) {
+    const taken = Number(average.toFixed(1));
+    lines.push(fives === 1 ? `It took ${plural(taken, 'pull')}` : `${taken} pulls each on average${runs < fives ? `, from ${plural(runs, 'complete run')}` : ''}`);
+  }
+  if (decided) lines.push(`${groupDigits(won)} of ${groupDigits(decided)} won`);
+  return { title: pulls !== null ? `${found} in ${plural(pulls, 'pull')}` : fives ? found : plural(matching, 'pull'), lines };
 }
 
 /** Whether something narrows the list down besides the ranks, which are a lasting choice. */
