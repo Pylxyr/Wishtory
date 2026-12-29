@@ -41,14 +41,14 @@
   <!-- Announce a stage once. Counts change frequently and the list of remarks can be very long. -->
   <div class="visually-hidden" role="status" aria-atomic="true">
     {#if step}{step}
-    {:else if operation.kind === 'complete' && words}Import complete. {words.headline}. {words.detail}
+    {:else if operation.kind === 'complete' && words}{words.status}
     {:else if operation.kind === 'cancelled'}Import cancelled. Nothing was changed.{/if}
   </div>
   {#if operation.kind === 'failed'}
     {const error = $derived(operation.error)}
     {#snippet details()}<CopyDetails problem={error} />{/snippet}
     <div class="feedback">
-      <Notice kind="error" title="The file was not imported" end={['database', 'api', 'other'].includes(error.code) ? details : undefined}>
+      <Notice kind="error" title={error.code === 'format' ? undefined : 'The file was not imported'} end={['database', 'api', 'other'].includes(error.code) ? details : undefined}>
         <bdi>{error.message}</bdi>
       </Notice>
     </div>
@@ -61,8 +61,8 @@
   {#if done && words}
     <div class="feedback" aria-live="off">
       {#if operation.kind !== 'idle' && operation.kind !== 'complete'}<h3>Last import</h3>{/if}
-      <Notice kind={done.added || !done.skipped ? 'ok' : 'info'} title={words.headline}>
-        <p>{words.detail}</p>
+      <Notice kind={words.kind} title={words.headline}>
+        {#if words.detail}<p>{words.detail}</p>{/if}
         {#if done.warnings.length}
           {#key done}<Warnings warnings={done.warnings} />{/key}
         {/if}

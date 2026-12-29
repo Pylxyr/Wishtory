@@ -2139,7 +2139,7 @@ check('file import explains a failure and shows what actually saved after a late
     let attempt = 0;
     window.__wishtoryMock = {
       import_with_progress: ({ onProgress }) => {
-        if (++attempt === 1) throw { code: 'format', message: 'This file is damaged. Export it again.' };
+        if (++attempt === 1) throw { code: 'format', message: 'This file is damaged or was cut off. Nothing was changed. Export it again from the other app.' };
         if (attempt === 3) return null; // dismissed the picker
         onProgress.onmessage({ id: 7, kind: 'reading', bytes: 8192, rows: 0 });
         return new Promise(resolve => {
@@ -2152,7 +2152,7 @@ check('file import explains a failure and shows what actually saved after a late
   }
 }, async (page) => {
   await chooseFile(page);
-  await page.getByRole('alert').getByText('This file is damaged. Export it again.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('alert').innerText(), 'This file is damaged or was cut off. Nothing was changed. Export it again from the other app.');
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByText(/8 KB read/).waitFor();
   const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
@@ -2165,13 +2165,51 @@ check('file import explains a failure and shows what actually saved after a late
   await becomes(() => calls(page, 'import_with_progress'), 3);
   await page.getByRole('button', { name: 'Choose a file', disabled: false }).waitFor();
   assert.equal(await page.getByText('1 pull added', { exact: true }).isVisible(), true);
-  assert.doesNotMatch(await page.locator('#page').getByRole('status').innerText(), /Import complete/);
+  assert.equal(await page.locator('#page').getByRole('status').innerText(), '');
+});
+
+check('file import distinguishes an empty history from a repeat', {
+  ...transfer, mock: () => {
+    const empty = { format: 'UIGF', accounts: 0, added: 0, skipped: 0, safety_copy_id: null,
+      warnings: ['This file has no pulls. Check the account and date range in the other app, then export again.'] };
+    const files = [empty, { ...empty, accounts: 1, warnings: [] }];
+    window.__wishtoryMock = { import_with_progress: () => files.shift() };
+  }
+}, async (page) => {
+  const panel = page.getByRole('region', { name: 'Bring your history in' });
+  await chooseFile(page);
+  const result = panel.getByRole('group');
+  const empty = await result.innerText();
+  assert.doesNotMatch(empty, /already saved/);
+  assert.equal(empty.match(/no pulls/gi)?.length, 1);
+  assert.match(empty, /Check the account and date range.*export again/);
+  assert.match(await panel.getByRole('status').innerText(), /no pulls/i);
+  await chooseFile(page);
+  await result.getByText('Every pull in the file was already saved.').waitFor();
+  assert.doesNotMatch(await result.innerText(), /no pulls|export again/i);
+});
+
+check('file import explains a change with no additions even when a list was skipped', {
+  ...transfer, mock: () => {
+    window.__wishtoryMock = { import_with_progress: () => ({
+      format: 'Paimon.moe', accounts: 1, added: 0, skipped: 1, safety_copy_id: 'copy',
+      warnings: ['1 pull of UID 800000001 left out: the Paimon.moe backup repeats the same wish list under another account name.']
+    }) };
+  }
+}, async (page) => {
+  await chooseFile(page);
+  const panel = page.getByRole('region', { name: 'Bring your history in' });
+  const result = await panel.getByRole('group').innerText();
+  assert.match(result, /updated/i);
+  assert.match(result, /1 pull was left out/);
+  assert.match(result, /repeats the same wish list/);
+  assert.match(await panel.getByRole('status').innerText(), /updated/i);
 });
 
 check('file import shows untrusted warnings as text in the smallest window', {
   ...transfer, width: 640, height: 480, mock: () => {
     window.__wishtoryMock = { import_with_progress: () => ({
-      format: 'UIGF', accounts: 1, added: 0, skipped: 2, safety_copy_id: null,
+      format: 'UIGF', accounts: 0, added: 0, skipped: 2, safety_copy_id: null,
       warnings: ['<img src=x onerror=…>', 'W'.repeat(160), 'سيف التجربة 123', '2 pulls had no time.']
     }) };
   }
@@ -2201,12 +2239,17 @@ check('file import keeps long lists of warnings manageable', {
   const list = page.locator('#page').getByRole('listitem');
   await list.first().waitFor();
   assert.ok(await list.count() < 25);
-  const next = page.getByRole('button', { name: 'Next warnings' });
-  await next.click();
-  await next.click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
   assert.equal(await list.last().textContent(), 'Missing rarity for item 25.');
-  await page.getByRole('button', { name: 'Previous warnings' }).click();
+  const pagerFocus = () => page.locator('#page button:focus-visible').getAttribute('aria-label', { timeout: 1000 });
+  assert.equal(await pagerFocus(), 'Previous warnings');
+  await page.keyboard.press('Enter');
   assert.equal(await list.first().textContent(), 'Missing rarity for item 11.');
+  await page.keyboard.press('Enter');
+  assert.equal(await list.first().textContent(), 'Missing rarity for item 1.');
+  assert.equal(await pagerFocus(), 'Next warnings');
 });
 
 await finish();
