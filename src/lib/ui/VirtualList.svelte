@@ -10,7 +10,7 @@
     count: number;
     /** A row's height in rem, so that it grows with its text; a function of its index when rows differ, such as headings between days. */
     height: number | ((index: number) => number);
-    /** Draws row number `index`. Look its data up by the index. */
+    /** Draws row number `index`. Look its data up by the index, which changes: a row that leaves the view comes back as another one. */
     row: Snippet<[index: number]>;
     /** Stays at the top while the rows scroll. */
     header?: Snippet;
@@ -57,11 +57,26 @@
 
   const over = $derived(Math.max(0, Math.min(rowAt(top), count - 1)));
   $effect.pre(() => { firstInView = over; });
-  const first = $derived(Math.max(0, Math.min(rowAt(top), count) - spare));
-  const last = $derived(Math.min(count, rowAt(top + viewport) + 1 + spare));
-  const visible = $derived(Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i));
+  /** Whether the last step went further than the view, as when the scroll bar is dragged: until it rests, only what is in view is drawn. */
+  let leaps = $state(false);
+  const beyond = $derived(leaps ? 0 : spare);
+  const first = $derived(Math.max(0, Math.min(rowAt(top), count) - beyond));
+  const last = $derived(Math.min(count, rowAt(top + viewport) + 1 + beyond));
 
-  /** The groups that `visible` is part of. */
+  /**
+   * What is drawn. Building a row takes many times as long as putting another pull into one that is there. So a row that left the
+   * view is given the next one that enters it, and one that nothing needs now is parked: hidden, and left as it is.
+   */
+  let drawn: { key: number; index: number; parked: boolean }[] = [], keys = 0;
+  const rows = $derived.by(() => {
+    const stays = drawn.filter((r) => !r.parked && r.index >= first && r.index < last), free = drawn.filter((r) => r.parked || r.index < first || r.index >= last);
+    const from = stays[0]?.index ?? last, to = from + stays.length;
+    const taken = (index: number) => ({ key: free.shift()?.key ?? keys++, index, parked: false });
+    const inUse = Array.from({ length: Math.max(0, last - first) }, (_, i) => (first + i >= from && first + i < to ? stays[first + i - from] : taken(first + i)));
+    return drawn = [...inUse, ...(count ? free.map((r) => ({ ...r, index: Math.min(r.index, count - 1), parked: true })) : [])];
+  });
+
+  /** The groups that the drawn rows are part of. */
   const inView = $derived.by(() => {
     if (!groups?.length || last <= first) return [];
     const from = Math.max(0, lastUpTo(groups, first)), to = lastUpTo(groups, last - 1);
@@ -71,9 +86,23 @@
   /** Without `remember` the place is still kept while the list is there, under a name nobody else has. */
   const key = $derived(remember ?? id);
   function follow(node: HTMLElement) {
-    const forget = rememberScroll(key)(node);
-    top = node.scrollTop / rem.px;
-    return forget;
+    const forget = rememberScroll(key)(node), px = rem.px;
+    // After the one that remembers: it asks where the box is, and with the rows changed the browser would have to lay them out to say so.
+    let rest: number | undefined;
+    const read = () => {
+      const now = node.scrollTop / px;
+      leaps = Math.abs(now - top) > viewport;
+      top = now;
+      clearTimeout(rest);
+      if (leaps) rest = window.setTimeout(() => { leaps = false; }, 100);
+    };
+    top = node.scrollTop / px;
+    node.addEventListener('scroll', read, { passive: true });
+    return () => {
+      forget?.();
+      clearTimeout(rest);
+      node.removeEventListener('scroll', read);
+    };
   }
 
   /** Brings a row to the top of the list, for example the first one after a filter changed. */
@@ -82,12 +111,12 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
 <div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0" style:--head="{headHeight}px"
-  bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onscroll={(event) => { top = event.currentTarget.scrollTop / rem.px; }}>
+  bind:this={box} bind:clientHeight={boxHeight} {@attach follow}>
   {#if header}<div class="header" bind:offsetHeight={headHeight} role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
   <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">
     <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)">
-      {#each visible as index (index)}
-        <div class="row" role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}rem"
+      {#each rows as { key, index, parked } (key)}
+        <div class="row" hidden={parked} role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}rem"
           aria-rowindex={kind === 'table' ? index + 1 + (header ? 1 : 0) : undefined}
           aria-posinset={kind === 'list' ? index + 1 : undefined} aria-setsize={kind === 'list' ? count : undefined}>
           {@render row(index)}
@@ -106,7 +135,7 @@
   .header { position: sticky; top: 0; z-index: 1; background: var(--panel-2); }
   .all { position: relative; contain: strict; }
   .window { will-change: transform; }
-  .row { overflow: hidden; }
+  .row { contain: strict; }
   .group { position: absolute; left: 0; pointer-events: none; }
   .group > div { position: sticky; top: var(--head); }
 </style>

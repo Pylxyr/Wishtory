@@ -130,6 +130,28 @@ for (const game of ['genshin', 'star_rail', 'zenless']) check(`every pool and ra
   }), []);
 }, { game, width: 640, height: 480, query: '?day=2026-09-01' });
 
+check('rows that are used again show what new ones would', async (page) => {
+  await list(page).waitFor();
+  const shown = () => list(page).evaluate((box) => [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')].map((row) => ({ at: Number(row.ariaPosInSet), text: row.innerText, top: Math.round(row.getBoundingClientRect().top) })));
+  const settle = () => sleep(250);
+  const go = (to) => list(page).evaluate((box, y) => { box.scrollTop = y; }, to);
+  await page.getByText('All', { exact: true }).filter({ visible: true }).click();
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const far = await list(page).evaluate((box) => box.scrollHeight);
+  let at = 0;
+  for (let i = 0; i < 120; i++) { at = random() < 0.4 ? random() * far : Math.max(0, at + (random() - 0.5) * 900); await go(at); await sleep(i % 5 * 8); }
+  await settle();
+  const used = await shown();
+  assert.deepEqual(used.map((r) => r.at), used.map((_, i) => used[0].at + i));
+  await page.keyboard.press('Control+,');
+  await page.locator('#page-tab-settings[aria-selected=true]').waitFor();
+  await page.keyboard.press('Control+f');
+  await list(page).waitFor();
+  await settle();
+  assert.deepEqual(await shown(), used);
+}, { query: '?pulls=50000&day=2026-09-01' });
+
 const uncounted = { init: () => {
   window.__wishtoryMock = { get_history: async (_, real) => {
     const table = await real(), own = table.banners.length, first = table.id.length - 20;

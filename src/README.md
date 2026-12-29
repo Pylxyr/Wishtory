@@ -239,6 +239,7 @@ The shell gives a page the space under the bar, with the gutter around it, and s
 
 - `height: 100%` on the root of a page is exactly what is left below the bar and the messages, so a page can be one screen that never scrolls. Where that is too low for it, it scrolls. A page gets 34 by 22 `rem` in the smallest window, 52 by 26 in a quarter of a 1080p screen, 70 by 35 at 1280 by 640, 110 by 60 at 1080p and 140 by 77 in 4K.
 - A page that is one long list does the same and lets a `VirtualList` fill the rest, so only the list scrolls. A header row belongs in the list's `header`.
+- A row that leaves a `VirtualList` is used again for another index, so everything in it is read from the index in a `$derived`. What must not pass from one thing to the next, such as a button somebody is on, goes in a `{#key}`.
 - `session.account` is `null` when a game has no account yet: say so with an `EmptyState` and offer the first refresh.
 - People share pictures of the pages of a game, so those say `session.accountName` ("Lumine", or "Account 2" without a nickname) and never a UID. The UID stands in the account menu and on Accounts.
 - History's search is a `TextField` with `type="search"`; Ctrl+F finds it by that.
