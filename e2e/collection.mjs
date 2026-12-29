@@ -4,7 +4,7 @@ import { becomes, check, checkSizes, finish } from './checks.mjs';
 import { misfits, sleep } from './harness.mjs';
 
 const GAMES = ['genshin', 'star_rail', 'zenless'];
-const at = (game = 'genshin', more = {}) => ({ pictures: true, ...more, store: { 'wishtory.page': 'collection', 'wishtory.game': game, ...more.store } });
+const at = (game = 'genshin', more = {}) => ({ ...more, store: { 'wishtory.page': 'collection', 'wishtory.game': game, ...more.store } });
 const SMALL = { width: 640, height: 480 }, USUAL = { width: 1440, height: 900 };
 
 const faces = (page) => page.getByRole('listbox', { name: 'Collection' }).getByRole('option');

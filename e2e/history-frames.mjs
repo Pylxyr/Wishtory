@@ -11,7 +11,7 @@ const port = Number(process.env.E2E_PORT || 1484), ranks = process.argv.includes
 const server = await preview({ build: { outDir: 'e2e/out/history/mock' }, preview: { port, strictPort: true, host: '127.0.0.1' }, logLevel: 'error' });
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, headless: false });
 try {
-  const { page, errors } = await openWindow(browser, { width: 1440, height: 900, pictures: true, prefs: { historyRank: ranks }, store: { 'wishtory.page': 'history' } });
+  const { page, errors } = await openWindow(browser, { width: 1440, height: 900, prefs: { historyRank: ranks }, store: { 'wishtory.page': 'history' } });
   await page.goto(`http://127.0.0.1:${port}/?pulls=50000`);
   await page.bringToFront();
   const list = page.getByRole('list', { name: 'Pulls' });

@@ -11,7 +11,7 @@ const port = Number(process.env.E2E_PORT || 1484), game = process.argv[2] ?? 'ge
 const server = await preview({ build: { outDir: 'e2e/out/collection/mock' }, preview: { port, strictPort: true, host: '127.0.0.1' }, logLevel: 'error' });
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, headless: false });
 try {
-  const { page, errors } = await openWindow(browser, { width: 1440, height: 900, pictures: true, store: { 'wishtory.page': 'collection', 'wishtory.game': game } });
+  const { page, errors } = await openWindow(browser, { width: 1440, height: 900, store: { 'wishtory.page': 'collection', 'wishtory.game': game } });
   // Before the page, so that its first build is seen as well.
   await page.addInitScript(() => {
     window.tasks = [];

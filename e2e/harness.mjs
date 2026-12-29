@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateSync } from 'node:zlib';
+import { draw, pictureBase, USUAL } from './pictures.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const PORT = Number(process.env.E2E_PORT || 1421);
@@ -36,41 +36,17 @@ async function launch() {
   return chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, args: sandbox ? ['--no-sandbox', '--disable-gpu'] : [] });
 }
 
-/** A picture for an address: an ellipse on nothing, in a colour of its own, with the proportions of the real files. */
-const SHAPES = [
-  [/UI_Gacha_AvatarImg_/, 512, 256], [/AvatarDrawCard/, 512, 512], [/IconRole\d/, 270, 476], [/characters\/full/, 512, 256],
-  [/UI_Gacha_EquipIcon_/, 128, 256], [/LightConeMaxFigures/, 226, 315], [/zzz\/Weapon_/, 156, 156], [/./, 64, 64]
-];
-const drawn = new Map();
-function draw(url) {
-  if (drawn.has(url)) return drawn.get(url);
-  const [, width, height] = SHAPES.find(([name]) => name.test(url)), colour = crc32(url), rows = Buffer.alloc((width * 4 + 1) * height);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    if (((x + 0.5) / width - 0.5) ** 2 + ((y + 0.5) / height - 0.5) ** 2 > 0.25) continue;
-    rows.writeUInt32BE(((colour | 0x404040ff) >>> 0), y * (width * 4 + 1) + 1 + x * 4);
-  }
-  const part = (name, data) => {
-    const named = Buffer.concat([Buffer.from(name), data]), out = Buffer.alloc(named.length + 8);
-    out.writeUInt32BE(data.length); named.copy(out, 4); out.writeUInt32BE(crc32(named), named.length + 4);
-    return out;
-  };
-  const head = Buffer.alloc(13);
-  head.writeUInt32BE(width); head.writeUInt32BE(height, 4); head.set([8, 6], 8);
-  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(rows)), part('IEND', Buffer.alloc(0))]);
-  drawn.set(url, png);
-  return png;
-}
-
 /**
  * A window of its own, with nothing saved from another. `prefs` are saved choices (see `state/prefs`), `store` other
  * entries of the storage such as `{ 'wishtory.page': 'history' }`, `init` a script that runs before the app, for example
  * to set `__wishtoryMock`. `errors` fills with what the page reports.
  *
- * Nothing is loaded from the network. Without `pictures` their hosts are offline and initials stand in; with `true` every
- * picture is there, drawn here in the real proportions; a function is asked with the address, answers whether the host has
- * it, and may take its time.
+ * It shows the real pictures, on GitHub drawn ones (see pictures.mjs), and nothing else comes from the network. A check that is about
+ * the pictures says otherwise with `pictures`: with `false` their hosts are offline and initials stand in; with 'drawn' every one is
+ * there, drawn in the real proportions; a function is asked with the address, answers whether the host has a drawn one, and may take
+ * its time.
  */
-export async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark', still = false, pictures = false, prefs, store = {}, init } = {}) {
+export async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark', still = false, pictures = USUAL, prefs, store = {}, init } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion: still ? 'reduce' : 'no-preference' });
   const page = await context.newPage();
   const errors = [];
@@ -78,9 +54,13 @@ export async function openWindow(browser, { width = 1360, height = 900, scheme =
   page.on('console', (m) => m.type() === 'error' && !/enka|githubusercontent|ERR_|Failed to load resource/.test(m.text()) && errors.push(m.text()));
   // What Svelte only warns about is a mistake too: a value that is read after its component is gone, for one.
   page.on('console', (m) => m.type() === 'warning' && /svelte/.test(m.text()) && errors.push(m.text()));
-  await page.route(/enka\.network|githubusercontent/, async (route) => {
+  if (pictures === 'real') {
+    await page.addInitScript((base) => { window.__wishtoryPictures = base; }, await pictureBase());
+    // In the app everything comes through `artSrc`. Whoever forgets that asks a host itself, which its content policy forbids.
+    context.on('request', (r) => { if (r.url().startsWith('https:')) errors.push(`the page itself asks for ${r.url()}`); });
+  } else await page.route(/enka\.network|githubusercontent/, async (route) => {
     if (!pictures) return route.abort();
-    const url = route.request().url(), there = pictures === true || await pictures(url);
+    const url = route.request().url(), there = pictures === 'drawn' || await pictures(url);
     // The window can be closed by now.
     return route.fulfill(there ? { contentType: 'image/png', body: draw(url), headers: { 'access-control-allow-origin': '*' } } : { status: 404 }).catch(() => {});
   });

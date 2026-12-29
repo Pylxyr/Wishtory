@@ -43,7 +43,7 @@ check('the strip tells of every pool how far it is, whether the next one is guar
   }
 });
 
-check('a pool that is chosen takes the stage, for each game its own, and is there again the next day', { width: 1360, pictures: true }, async (page) => {
+check('a pool that is chosen takes the stage, for each game its own, and is there again the next day', { width: 1360 }, async (page) => {
   assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
   await pool(page, 'Weapon').click();
   await becomes(() => who(page), ['Silverdawn', 'Torrents of Spring']);
@@ -98,7 +98,7 @@ check('the saved pulls of an account give its chance, and only its own', { width
   await becomes(() => field.inputValue(), '62');
 });
 
-check('at the start nobody stands on the stage who has to leave it again', { width: 1360, pictures: true, mock: () => {
+check('at the start nobody stands on the stage who has to leave it again', { width: 1360, mock: () => {
   // Who is on is known last, half a second after the numbers.
   window.__wishtoryMock = { get_banners: async (args, real) => { await new Promise((done) => { setTimeout(done, 500); }); return real(); } };
   const told = window.__told = [];
@@ -167,7 +167,7 @@ for (const [from, to, right] of PAIRS) {
     await rightAndWhole(page, right);
   });
 
-  check(`a picture that changes back while the next one fades in is the right one and leaves no hole, ${to}`, { width: 1360, pictures: true, prefs: { poolOf: { genshin: from } } }, async (page) => {
+  check(`a picture that changes back while the next one fades in is the right one and leaves no hole, ${to}`, { width: 1360, prefs: { poolOf: { genshin: from } } }, async (page) => {
     // The next ones are here already: for a picture that takes longer to come than anybody should wait the emblem stands in.
     for (const [name, there] of [[to, to === 'weapon' ? THINGS : ['ui/UI_Gacha_AvatarImg_Mizuki.png']], [from, right]]) {
       await page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
@@ -194,7 +194,7 @@ for (const [from, to, right] of PAIRS) {
   });
 }
 
-check('the last picture stays until the next one has come, on a PC that stands still meanwhile too', { width: 1360, pictures: true, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
+check('the last picture stays until the next one has come, on a PC that stands still meanwhile too', { width: 1360, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
   await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
   await sleep(400);
   await watch(page);
@@ -212,7 +212,7 @@ check('the last picture stays until the next one has come, on a PC that stands s
   assert.deepEqual(await holes(page), []);
 });
 
-check('a picture that was here before leaves as slowly as any other', { width: 1360, pictures: true, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
+check('a picture that was here before leaves as slowly as any other', { width: 1360, prefs: { poolOf: { genshin: 'standard' } } }, async (page) => {
   await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
   // Seen already when the page opens again, so it does not fade in. It still has to fade out.
   for (const name of ['History', 'Overview']) await page.getByRole('tab', { name, exact: true }).click();
@@ -225,7 +225,7 @@ check('a picture that was here before leaves as slowly as any other', { width: 1
   assert.deepEqual(await holes(page), []);
 });
 
-check('a painting waits for the curve it melts along, and is not there without it', { width: 1360, pictures: true }, async (page) => {
+check('a painting waits for the curve it melts along, and is not there without it', { width: 1360 }, async (page) => {
   let held = [];
   await page.route(/melt\/.*\.png/, (route) => (held && route.request().resourceType() === 'image' ? held.push(route) : route.continue()));
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -239,7 +239,7 @@ check('a painting waits for the curve it melts along, and is not there without i
 });
 
 const people = host(/AvatarImg/);
-check('a picture that was here before fades in like any other, and turns round where it is', { width: 1360, pictures: true }, async (page) => {
+check('a picture that was here before fades in like any other, and turns round where it is', { width: 1360 }, async (page) => {
   await settled(page);
   const visit = async (name) => { await pool(page, name).click(); await sleep(50); await settled(page); };
   await visit('Weapon');
@@ -291,7 +291,7 @@ const standing = () => [...document.querySelectorAll('#page .picture')].flatMap(
   return strength > 0.02 ? [{ who: img.src.split('/').at(-1), x, y, width, left: frame.x, right: frame.right, top: frame.y, strength }] : [];
 });
 for (const [game, size, from, to] of [['genshin', [1440, 900], 'character', 'standard'], ['genshin', [2560, 1080], 'character', 'weapon'], ['genshin', [5120, 1440], 'character', 'weapon'], ['star_rail', [1080, 1920], 'character', 'weapon']]) {
-  check(`nobody moves to leave: a picture melts where it stood, ${game} in ${size.join(' by ')}`, { ...at(game), width: size[0], height: size[1], pictures: true }, async (page) => {
+  check(`nobody moves to leave: a picture melts where it stood, ${game} in ${size.join(' by ')}`, { ...at(game), width: size[0], height: size[1] }, async (page) => {
     await settled(page);
     const go = (name) => page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
     for (const name of [to, from]) { await go(name); await sleep(400); await settled(page); }
@@ -315,7 +315,7 @@ for (const [game, size, from, to] of [['genshin', [1440, 900], 'character', 'sta
   });
 }
 
-check('nobody leaves who was not seen: the page opens without a trace of the place that waited', { width: 1360, pictures: true, init: () => {
+check('nobody leaves who was not seen: the page opens without a trace of the place that waited', { width: 1360, init: () => {
   window.__left = [];
   const look = () => { for (const one of document.querySelectorAll('[data-leaves]')) window.__left.push(one.textContent.trim() || one.innerHTML.slice(0, 80)); requestAnimationFrame(look); };
   requestAnimationFrame(look);
@@ -324,7 +324,7 @@ check('nobody leaves who was not seen: the page opens without a trace of the pla
   assert.deepEqual(await page.evaluate(() => [...new Set(window.__left)]), []);
 });
 
-check('whoever was here before is there at once when the game comes back', { width: 1360, pictures: true }, async (page) => {
+check('whoever was here before is there at once when the game comes back', { width: 1360 }, async (page) => {
   await settled(page);
   const go = (name) => page.getByRole('button', { name }).click();
   await go('Honkai: Star Rail');
@@ -342,7 +342,7 @@ check('whoever was here before is there at once when the game comes back', { wid
   await becomes(() => page.evaluate(() => window.__first), ['1', '1']);
 });
 
-check('a change in the very moment the last one comes carries nobody off either', { width: 1360, pictures: true }, async (page) => {
+check('a change in the very moment the last one comes carries nobody off either', { width: 1360 }, async (page) => {
   await settled(page);
   const go = (name) => page.evaluate((one) => document.getElementById(`pool-stage-tab-${one}`).click(), name);
   for (const name of ['weapon', 'standard', 'character']) { await go(name); await sleep(300); await settled(page); }
@@ -420,7 +420,7 @@ check('who left stands no longer under other names when the pool changes again a
   await becomes(() => seen(page), ['ui/UI_Gacha_AvatarImg_Mona.png']);
 });
 
-check('a picture fades in on a page that does not measure where it stands either, also one that is decoded already', { width: 1360, query: '?gallery', pictures: true }, async (page) => {
+check('a picture fades in on a page that does not measure where it stands either, also one that is decoded already', { width: 1360, query: '?gallery' }, async (page) => {
   const place = page.locator('.arts .art').first();
   await becomes(() => place.locator('.picture.visible').count(), 1);
   const begins = await place.evaluate(async (art) => {
@@ -483,7 +483,7 @@ check('one picture that is refused gives way to the next best, and no others to 
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
 });
 
-const engines = { width: 1360, pictures: true, ...at('zenless'), prefs: { poolOf: { zenless: 'weapon' } } };
+const engines = { width: 1360, ...at('zenless'), prefs: { poolOf: { zenless: 'weapon' } } };
 /** How much of each print on the stage has ink, from 0 to 1. */
 const ink = (page) => stage(page).locator('.picture.visible canvas').evaluateAll((all) => all.map((canvas) => {
   const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
@@ -528,7 +528,7 @@ check('a small picture whose colours cannot be read has the emblem behind it', {
 // ---- Time ----
 
 check('a banner that ends while the page is open leaves the stage, and the next one takes it', {
-  width: 1920, height: 1080, pictures: true,
+  width: 1920, height: 1080,
   mock: () => {
     // Everything on for characters ends six seconds after the page opened. Somebody follows, and two seconds later is over too.
     const second = (from) => new Date(Math.ceil((window.__opened + from) / 1000) * 1000).toISOString();
@@ -601,7 +601,7 @@ check('games that are changed quickly while everything is late never mix', { wid
 
 const broken = (cmd) => `window.__wishtoryMock = { ${cmd}: () => { throw { code: 'database', message: 'The database is locked.' }; } };`;
 
-check('when the numbers cannot be read, who is on has the stage, and trying again brings them', { width: 1360, mock: broken('get_pity'), pictures: true }, async (page) => {
+check('when the numbers cannot be read, who is on has the stage, and trying again brings them', { width: 1360, mock: broken('get_pity') }, async (page) => {
   await page.getByRole('group').getByText('The database is locked.').waitFor();
   assert.deepEqual(await who(page), ['Anastasya', 'Danica']);
   assert.equal(await stage(page).locator('.skeleton').count(), 0); // nothing is on its way
@@ -611,7 +611,7 @@ check('when the numbers cannot be read, who is on has the stage, and trying agai
   await says(page, 'Next 5★ is guaranteed');
 });
 
-check('when the banners cannot be read, the last ones that came stand on the stage', { width: 1360, mock: broken('get_banners'), pictures: true }, async (page) => {
+check('when the banners cannot be read, the last ones that came stand on the stage', { width: 1360, mock: broken('get_banners') }, async (page) => {
   await page.getByRole('group').getByText('The database is locked.').waitFor();
   await says(page, 'Your last 5★ here, after 67 pulls');
   await saysNot(page, /No banner now| left/); // that is not known
@@ -780,7 +780,7 @@ const enter = async (page, key) => {
   await becomes(() => page.evaluate(() => document.documentElement.dataset.move ?? null), null);
   await ready(page);
 };
-for (const [pictures, how] of [[true, ''], [false, ', also where emblems stand for the pictures']]) {
+for (const [pictures, how] of [[undefined, ''], [false, ', also where emblems stand for the pictures']]) {
   check(`a change of game has little to build${how}`, { width: 2560, height: 1080, pictures }, async (page) => {
     for (const key of [2, 3, 1]) {
       await enter(page, key);
@@ -791,7 +791,7 @@ for (const [pictures, how] of [[true, ''], [false, ', also where emblems stand f
   });
 }
 
-check('a game that was open before sets the names of its people once', { width: 1366, height: 768, pictures: true }, async (page) => {
+check('a game that was open before sets the names of its people once', { width: 1366, height: 768 }, async (page) => {
   await enter(page, 2);
   const size = () => stage(page).locator('.figures').evaluate((e) => e.style.getPropertyValue('--name-size'));
   await becomes(size, 'var(--size-h3)'); // four beside each other: smaller than their page would have them
@@ -807,7 +807,7 @@ check('a game that was open before sets the names of its people once', { width: 
   assert.deepEqual(await page.evaluate(() => window.__set), []);
 });
 
-check('nothing of the page is drawn with a gradient, for which the graphics card would build a program first', { width: 2560, height: 1080, pictures: true, mock: () => {
+check('nothing of the page is drawn with a gradient, for which the graphics card would build a program first', { width: 2560, height: 1080, mock: () => {
   window.__wishtoryMock = { get_pity: async (args, real) => { await new Promise((done) => { setTimeout(done, 1500); }); return real(); } };
 } }, async (page) => {
   // The tabs and what has a cut corner are drawn by the shell.
@@ -831,7 +831,7 @@ check('a picture is on a layer of its own, and not painted before it is decoded'
   assert.deepEqual(await looks(), ['visible opacity', 'visible opacity']);
 });
 
-check('the pictures of the last game are held on to, so that nothing has to take them apart', { width: 1360, pictures: true }, async (page) => {
+check('the pictures of the last game are held on to, so that nothing has to take them apart', { width: 1360 }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
   await page.keyboard.press('Control+3');
   await becomes(() => who(page), ['Sunbringer', 'Robin']);
@@ -876,7 +876,7 @@ check('the keyboard alone reaches every pool, the chance and the stages beside',
   await becomes(() => focused(page), 'pool-stage-tab-weapon');
 });
 
-check('a stage beside the chosen one is chosen by clicking anywhere on it', { width: 2560, height: 1080, pictures: true }, async (page) => {
+check('a stage beside the chosen one is chosen by clicking anywhere on it', { width: 2560, height: 1080 }, async (page) => {
   const beside = page.getByRole('region', { name: 'Weapon Event Wish' });
   const { x, y, width, height } = await beside.boundingBox();
   await page.mouse.click(x + width / 2, y + height * 0.4); // on its pictures
@@ -894,7 +894,7 @@ const leaning = (page) => page.locator('#page .place').evaluateAll((all) => all.
   const [x = 0, y = 0] = getComputedStyle(one).translate.split(' ').map((far) => parseFloat(far) || 0);
   return [x, y].map((far) => Math.round(far * 10) / 10).join();
 }));
-check('the art leans toward the pointer, comes to rest, and nothing else is worked out for it', { width: 2560, height: 1080, pictures: true, ...at('zenless') }, async (page) => {
+check('the art leans toward the pointer, comes to rest, and nothing else is worked out for it', { width: 2560, height: 1080, ...at('zenless') }, async (page) => {
   await settled(page);
   await page.mouse.move(1280, 540);
   await becomes(async () => [...new Set(await leaning(page))], ['0,0']);
@@ -1007,7 +1007,7 @@ check('the same count a second time is no news: the dial goes on as if nobody ha
   assert.ok(ms < 660, `it took ${ms} ms`);
 });
 
-check('a key changes the pictures at once as well', { width: 1360, pictures: true }, async (page) => {
+check('a key changes the pictures at once as well', { width: 1360 }, async (page) => {
   await settled(page);
   assert.deepEqual(await firstFrame(page, 'weapon', 'ArrowRight'), { moving: [], pictures: 2 });
 });
@@ -1126,7 +1126,7 @@ check('pictures that scripts move keep to the length and the curve of the styles
   for (const way of ['comes', 'leaves']) assert.ok(moves.includes(`opacity ${way} evenly in 500`), `${way}: ${moves}`);
 });
 
-check('without animations everything is there at once', { width: 1360, still: true, pictures: true }, async (page) => {
+check('without animations everything is there at once', { width: 1360, still: true }, async (page) => {
   await becomes(() => seen(page), PEOPLE);
   assert.deepEqual(await firstFrame(page, 'weapon', 'click'), { moving: [], pictures: 2 });
   await becomes(() => seen(page), THINGS);
@@ -1163,7 +1163,7 @@ const onScreen = ([width, height]) => width >= 960 && height >= 504;
 
 const MINIMUM = { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' } } };
 for (const [what, options] of [['genshin', at('genshin')], ['star_rail', at('star_rail')], ['zenless', at('zenless')], ['six pools', { ...at('zenless'), query: '?day=2026-09-01' }], ['a counter that is not known', MINIMUM]]) {
-  check(`all pools show who is on or none does, and all do wherever each of them has the room, ${what}`, { ...options, height: 900, pictures: true }, async (page) => {
+  check(`all pools show who is on or none does, and all do wherever each of them has the room, ${what}`, { ...options, height: 900 }, async (page) => {
     await settled(page);
     const wrong = [], some = { shown: 0, none: 0 };
     for (let width = 640; width <= 2560; width += width < 1600 ? 24 : 120) {
@@ -1229,7 +1229,7 @@ for (const [what, options, words, most] of [
     assert.deepEqual(wrong, []);
   });
 }
-check('no frame shows who is on in some pools only, from the first one on', { ...MINIMUM, width: 1280, height: 720, pictures: true, init: () => {
+check('no frame shows who is on in some pools only, from the first one on', { ...MINIMUM, width: 1280, height: 720, init: () => {
   // It tells what was painted. A look in an animation frame comes before the page has heard of the sizes in that frame.
   const shown = window.__shown = new Map();
   window.__some = [];
@@ -1345,7 +1345,7 @@ const WINDOWS = [...SIZES, [1024, 768], [1440, 2560], [2160, 3840], [853, 360], 
 for (const game of GAMES) {
   later(`every pool of ${game} fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, pictures: true, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { ...at(game), sizes: WINDOWS, act: async (page, size) => {
       const tabs = strip(page).getByRole('tab');
       for (let i = 0; i < await tabs.count(); i++) {
         await tabs.nth(i).click();
@@ -1360,7 +1360,7 @@ for (const game of GAMES) {
   });
 }
 
-check('where a crowd leaves no room for both, how far one is comes before who is on', { ...at('star_rail'), width: 640, height: 480, pictures: true }, async (page) => {
+check('where a crowd leaves no room for both, how far one is comes before who is on', { ...at('star_rail'), width: 640, height: 480 }, async (page) => {
   await settled(page);
   const { dial, field, faces, window } = await stage(page).evaluate((all) => {
     const edges = (what) => { const { top, bottom } = all.querySelector(what).getBoundingClientRect(); return { top, bottom }; };
@@ -1389,14 +1389,14 @@ const STATES = [
 for (const [name, { mock, ...options }] of STATES) {
   later(`${name}: fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, init: mock, ...options, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, init: mock, ...options, act: async (page, size) => {
       wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);
   });
 }
 
-check('a wide window shows the next pool beside the chosen one, an upright one under it, and a common one none', { width: 2560, height: 1080, pictures: true, ...at('zenless'), mock: () => {
+check('a wide window shows the next pool beside the chosen one, an upright one under it, and a common one none', { width: 2560, height: 1080, ...at('zenless'), mock: () => {
   // Notes how wide the chosen stage is in every frame that is really painted: the task after a frame begins when that is done.
   const seen = window.__wide = new Set(), { port1, port2 } = new MessageChannel();
   port1.onmessage = () => {
@@ -1414,7 +1414,7 @@ check('a wide window shows the next pool beside the chosen one, an upright one u
   await becomes(() => page.locator('#page section').count(), 0);
 });
 
-check('a pool and the stage beside give way under the button of the mouse, and nothing of the click is lost for it', { width: 2560, height: 1080, pictures: true, ...at('zenless') }, async (page) => {
+check('a pool and the stage beside give way under the button of the mouse, and nothing of the click is lost for it', { width: 2560, height: 1080, ...at('zenless') }, async (page) => {
   const beside = page.getByRole('region', { name: 'W-Engine Channel' }), chosen = page.locator('#page [role=tab][aria-selected=true] b');
   const tab = page.getByRole('tab', { name: /W-Engine/ }), box = await beside.boundingBox();
   // In a corner of the stage, far from the name that is the button: all of it can be pressed.
@@ -1430,7 +1430,7 @@ check('a pool and the stage beside give way under the button of the mouse, and n
   }
 });
 
-check('a window that is dragged fits at every step', { width: 640, height: 480, pictures: true }, async (page) => {
+check('a window that is dragged fits at every step', { width: 640, height: 480 }, async (page) => {
   const steps = [[640, 480], [820, 560], [960, 504], [1100, 700], [1280, 720], [1500, 800], [1920, 1080], [2560, 1080], [1700, 1300], [1200, 1300], [1080, 1920], [960, 1500], [960, 1008]];
   for (const [width, height] of steps) {
     await page.setViewportSize({ width, height });

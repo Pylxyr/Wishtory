@@ -128,8 +128,9 @@ export function asError(e: unknown): ApiError {
   return { code: 'other', message: typeof e === 'string' && e ? e : e instanceof Error && e.message ? e.message : 'Something went wrong. Try again.' };
 }
 
-/** The app's own address for pictures, "art://localhost/" on Linux and "http://art.localhost/" on Windows; null in a browser. */
-const artBase = isTauri() ? convertFileSrc('', 'art') : null;
+/** The app's own address for pictures, "art://localhost/" on Linux and "http://art.localhost/" on Windows. In a browser null, or the one the checks give. */
+const artBase = isTauri() ? convertFileSrc('', 'art')
+  : import.meta.env.VITE_MOCK === '1' ? (globalThis as { __wishtoryPictures?: string }).__wishtoryPictures ?? null : null;
 
 /**
  * A picture's address as the page should load it: through the disk cache behind the `art` scheme in the app, unchanged

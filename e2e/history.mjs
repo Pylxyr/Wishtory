@@ -305,7 +305,7 @@ async function runNext() {
   for (let item; (item = queue.shift());) {
     const { name, run, options: { query = '', game = 'genshin', ...options } } = item;
     const { page, errors, browser } = await openBrowser({
-      still: true, pictures: true, store: { 'wishtory.page': 'history', 'wishtory.game': game }, ...options
+      still: true, store: { 'wishtory.page': 'history', 'wishtory.game': game }, ...options
     });
     try {
       page.setDefaultTimeout(3500);
