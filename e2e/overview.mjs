@@ -649,7 +649,7 @@ check('what only the person can know is asked once, holds for every pool, and is
   await openAccount(page, 'Caelus');
   const button = (name) => stage(page).getByRole('button', { name }), none = button('I made no pulls in that time');
   const dial = () => stage(page).getByRole('img', { name: /of 90 pulls/ }).first().getAttribute('aria-label');
-  const asked = /^Did you pull between \w{3}\s\d+(, \d{4})? and \w{3}\s\d+(, \d{4})?\?/;
+  const asked = /^Did you pull between \w{3}\s\d+(, \d{4})?\sand \w{3}\s\d+(, \d{4})?\?/;
   await stage(page).getByText(asked).waitFor();
   const before = await dial();
   assert.match(before, /at least \d+ of 90/i);
