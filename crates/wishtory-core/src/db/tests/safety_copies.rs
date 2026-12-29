@@ -624,3 +624,123 @@ fn what_a_run_that_was_cut_short_left_behind_is_in_nobodys_way() {
     assert_eq!(left[1..], kept);
     assert_eq!(ids(&db, "hk4e", "1").len(), 3000);
 }
+
+#[test]
+fn invalid_saved_values_cannot_replace_a_history() {
+    let mut accepted = Vec::new();
+    for (number, sql) in [
+        "UPDATE pulls SET maybe_twice = 52",
+        "UPDATE pulls SET count = -2",
+        "UPDATE accounts SET timezone = 9000000000",
+        "UPDATE pulls SET source = 123",
+        "UPDATE accounts SET nickname = 'X' || char(8238) || 'Y'",
+        "UPDATE accounts SET uid = CAST(X'FF' AS TEXT) WHERE id = 1",
+        "UPDATE items SET name = 'hidden' || char(0)",
+        "UPDATE items SET rank = 256",
+        "UPDATE items SET rank_from = 123",
+        "UPDATE pulls SET time = '2024-02-30 01:02:03'",
+        "UPDATE pulls SET channel_is_known = -1",
+        "UPDATE pulls SET is_proven = 3",
+        "UPDATE pulls SET wish_type = char(10)",
+        "UPDATE answers SET missing = 2",
+        "UPDATE coverage SET from_at = 9223372036854775807",
+        "UPDATE sync_marks SET complete_to = char(8238)",
+        "UPDATE last_steps SET safety_copy_id = '../another'",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let folder = Folder::new(&format!("copy-values-{number}"));
+        let db = folder.open();
+        earlier_history(&db);
+        let copy = db.create_safety_copy().unwrap();
+        Connection::open(copy_file(&folder, &copy))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+        save(&db, 50, 2);
+        let before = foreign::everything(&db);
+        let listed = db
+            .list_safety_copies()
+            .into_iter()
+            .find(|c| c.id == copy.id);
+        match db.restore_safety_copy(&copy.id) {
+            Ok(()) => accepted.push(*sql),
+            Err(error) => {
+                assert_eq!(foreign::everything(&db), before, "{sql}");
+                assert!(
+                    error.to_string().contains("Nothing was changed"),
+                    "{sql}: {error}"
+                );
+                assert_eq!(listed.unwrap().pulls, None, "{sql}");
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "Accepted {accepted:?}");
+}
+
+#[test]
+fn invalid_saved_values_cannot_be_offered_as_a_manual_copy() {
+    let folder = Folder::new("manual-values");
+    let db = folder.open();
+    save(&db, 0, 2);
+    db.conn()
+        .execute_batch("UPDATE pulls SET source = 123")
+        .unwrap();
+    let before = foreign::everything(&db);
+    assert!(db.create_safety_copy().is_err());
+    assert_eq!(foreign::everything(&db), before);
+    assert!(db.list_safety_copies().is_empty());
+}
+
+#[test]
+fn invalid_saved_values_in_the_last_restored_copy_do_not_cost_the_live_pulls() {
+    let folder = Folder::new("restored-values");
+    let db = folder.open();
+    save(&db, 10, 1);
+    let second = db.create_safety_copy().unwrap();
+    // This manual copy came from a different PC. No other copy holds its two pulls.
+    let other = Folder::new("restored-values-source");
+    let source = other.open();
+    save(&source, 0, 2);
+    let first = source.create_safety_copy().unwrap();
+    let incoming = "wishtory-20990101T000000Z-manual";
+    let path = safety::file(&db.safety_folder().unwrap(), incoming);
+    std::fs::copy(copy_file(&other, &first), &path).unwrap();
+    db.restore_safety_copy(incoming).unwrap();
+    Connection::open(path)
+        .unwrap()
+        .execute_batch("UPDATE pulls SET maybe_twice = 52")
+        .unwrap();
+    db.restore_safety_copy(&second.id).unwrap();
+    let copies = db.list_safety_copies();
+    let kept = copies
+        .iter()
+        .find(|copy| copy.reason == SafetyReason::Restore && copy.pulls == Some(2))
+        .expect("before replacing these pulls, keep the readable rows");
+    db.restore_safety_copy(&kept.id).unwrap();
+    assert_eq!(ids(&db, "hk4e", "1"), ["1000000", "1000001"]);
+}
+
+#[test]
+fn invalid_saved_values_in_a_newer_copy_cannot_retire_the_only_usable_one() {
+    let folder = Folder::new("retire-values");
+    let db = folder.open();
+    // Two copies cover the same two rows. The second is damaged before the first
+    // loses its reserved place among the five newest copies made before a clear.
+    for _ in 0..2 {
+        save(&db, 0, 2);
+        db.clear_all_history().unwrap();
+    }
+    let copies = db.list_safety_copies();
+    Connection::open(copy_file(&folder, &copies[0]))
+        .unwrap()
+        .execute_batch("UPDATE pulls SET source = 123")
+        .unwrap();
+    for at in 10..14 {
+        save(&db, at, 1);
+        db.clear_all_history().unwrap();
+    }
+    db.restore_safety_copy(&copies[1].id).unwrap();
+    assert_eq!(ids(&db, "hk4e", "1"), ["1000000", "1000001"]);
+}

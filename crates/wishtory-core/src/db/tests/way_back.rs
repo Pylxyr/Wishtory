@@ -278,3 +278,44 @@ fn recovery_skips_unusable_legacy_copies_and_rechecks_the_choice() {
     db.restore_safety_copy(&good.id).unwrap();
     assert_eq!(ids(&db, "hk4e", "1").len(), 2);
 }
+
+#[test]
+fn recovery_skips_invalid_saved_values() {
+    let folder = Folder::new("back-values");
+    let db = folder.open();
+    save(&db, 0, 2);
+    let good = db.create_safety_copy().unwrap();
+    let wrong = db.create_safety_copy().unwrap();
+    Connection::open(copy_file(&folder, &wrong))
+        .unwrap()
+        .execute_batch("UPDATE accounts SET timezone = 9000000000")
+        .unwrap();
+    drop(db);
+    let broken = b"damaged";
+    std::fs::write(folder.file(), broken).unwrap();
+    assert_eq!(newest_copy(&folder.file()).unwrap().id, good.id);
+    go_back(&folder.file(), &wrong.id).unwrap_err();
+    assert_eq!(std::fs::read(folder.file()).unwrap(), broken);
+    go_back(&folder.file(), &good.id).unwrap();
+    assert_eq!(ids(&folder.open(), "hk4e", "1").len(), 2);
+}
+
+#[test]
+fn interrupted_recovery_rechecks_the_staged_rows_before_replacing_the_history() {
+    let folder = that_does_not_open("back-staged");
+    let path = folder.file();
+    let broken = the_two(&folder);
+    let copy = newest_copy(&path).unwrap();
+    write_new(&path, &copy.id).unwrap();
+    keep_the_old(&path).unwrap();
+    decide(&path).unwrap();
+    Connection::open(folder.0.join("wishtory.db.new"))
+        .unwrap()
+        .execute_batch("UPDATE pulls SET count = -2")
+        .unwrap();
+    assert!(Db::open(&path).is_err());
+    assert_eq!(the_two(&folder), broken);
+    let again = newest_copy(&path).unwrap();
+    go_back(&path, &again.id).unwrap();
+    is_the_copy(&folder, &broken);
+}

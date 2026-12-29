@@ -987,7 +987,7 @@ impl Db {
                 let Some(item) = places.get(&row.get(4)?) else {
                     continue; // cannot happen: the item is a foreign key
                 };
-                let source = Source::read(row.get(5)?);
+                let source: Source = row.get(5)?;
                 pulls.push(SavedPull {
                     id: row.get(0)?,
                     time: row.get(1)?,
@@ -1171,7 +1171,7 @@ impl Db {
         let rows = query.query_map(params![game.as_str(), uid, counters, whole], |r| {
             let id: String = r.get(0)?;
             let wish_type: String = r.get(5)?;
-            let is_named = Source::read(r.get(6)?).is_official() || r.get(7)?;
+            let is_named = r.get::<_, Source>(6)?.is_official() || r.get(7)?;
             let note = Note {
                 rank_is_worked_out: r.get(1)?,
                 id_is_whole: r.get::<_, bool>(2)? && pull_id::looks_rounded(&id),
@@ -1201,7 +1201,7 @@ impl Db {
 
     /// Newest first. The copy made before the very first import has nothing in it and is not among them.
     pub fn list_safety_copies(&self) -> Vec<SafetyCopy> {
-        let mut copies = safety::list(&safety::folder(&self.path));
+        let mut copies = safety::verified_list(&safety::folder(&self.path));
         copies.retain(|copy| copy.reason == SafetyReason::Manual || copy.pulls != Some(0));
         copies
     }
@@ -1248,9 +1248,8 @@ impl Db {
 
     fn bring_back(&self, mut conn: MutexGuard<'_, Connection>, id: &str) -> Result<(), AppError> {
         let names = self.names();
-        let restored = safety::restore(&mut conn, &safety::folder(&self.path), id, &names);
+        safety::restore(&mut conn, &safety::folder(&self.path), id, &names)?;
         self.generation.fetch_add(1, Ordering::AcqRel);
-        restored?;
         self.removed().push(None);
         Ok(())
     }

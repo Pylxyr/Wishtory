@@ -45,8 +45,9 @@ pub fn newest_copy(history: &Path) -> Option<SafetyCopy> {
 
 /// Puts a copy in the place of a damaged history, in one step.
 pub fn go_back(history: &Path, id: &str) -> Result<(), AppError> {
-    if new(history).exists() {
-        return finish(history); // the choice was made before
+    let pending = new(history);
+    if pending.exists() && ready(&pending, None).is_ok() {
+        return install(history, &pending); // the choice was made before
     }
     if !is_damaged(history) {
         return Err(AppError::Message(
@@ -58,7 +59,7 @@ pub fn go_back(history: &Path, id: &str) -> Result<(), AppError> {
         .and_then(|()| keep_the_old(history))
         .and_then(|()| decide(history));
     done.inspect_err(|_| remove_unfinished(&unfinished(history)))?;
-    finish(history)
+    install(history, &pending)
 }
 
 pub fn write_new(history: &Path, id: &str) -> Result<(), AppError> {
@@ -73,8 +74,14 @@ pub fn write_new(history: &Path, id: &str) -> Result<(), AppError> {
     let working = unfinished(history);
     remove_unfinished(&working);
     copy_to_the_disk(&safety::file(&folder, id), &working)?;
-    let mut copy = connect::open(&working, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    safety::prepare_recovery(&mut copy, id)?;
+    ready(&working, Some(id))
+}
+
+/// Recheck a pending replacement after an interruption. Until it is readable
+/// the damaged history and all its logs must stay exactly as they were.
+fn ready(working: &Path, original: Option<&str>) -> Result<(), AppError> {
+    let mut copy = connect::open(working, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    safety::prepare_recovery(&mut copy, original)?;
     // Only the database itself will be renamed. Finish any upgrade writes
     // here, even when the old database used a separate write-ahead log.
     copy.execute_batch("PRAGMA journal_mode = DELETE;")?;
@@ -106,6 +113,11 @@ pub fn finish(history: &Path) -> Result<(), AppError> {
         remove_unfinished(&unfinished(history));
         return Ok(());
     }
+    ready(&new, None)?;
+    install(history, &new)
+}
+
+fn install(history: &Path, new: &Path) -> Result<(), AppError> {
     let put_in_place = || -> std::io::Result<()> {
         for log in LOGS {
             match std::fs::remove_file(beside(history, log)) {
@@ -113,7 +125,7 @@ pub fn finish(history: &Path) -> Result<(), AppError> {
                 _ => {}
             }
         }
-        std::fs::rename(&new, history)?;
+        std::fs::rename(new, history)?;
         safety::sync_folder(history);
         Ok(())
     };

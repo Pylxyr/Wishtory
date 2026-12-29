@@ -39,13 +39,16 @@ impl Source {
             Self::File
         }
     }
+}
 
-    pub fn read(stored: u8) -> Self {
-        match stored {
-            0 => Self::File,
-            1 => Self::WholeId,
-            2 => Self::Game,
-            _ => Self::CompleteList,
+impl rusqlite::types::FromSql for Source {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_i64()? {
+            0 => Ok(Self::File),
+            1 => Ok(Self::WholeId),
+            2 => Ok(Self::Game),
+            3 => Ok(Self::CompleteList),
+            other => Err(rusqlite::types::FromSqlError::OutOfRange(other)),
         }
     }
 }
@@ -132,7 +135,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Stored> {
         seq: row.get(2)?,
         wish_type: row.get(3)?,
         gacha_id: row.get(4)?,
-        source: Source::read(row.get(5)?),
+        source: row.get(5)?,
         count: row.get(6)?,
         maybe_twice: row.get(7)?,
         is_proven: row.get(8)?,

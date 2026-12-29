@@ -12,6 +12,8 @@
 //! * the newest one made before another was brought back, so that looking through the copies pushes none of them out,
 //! * and every other one until a newer copy has each of its pulls. However many that leaves: nothing else has those pulls.
 
+mod values;
+
 use super::{
     connect, items,
     schema::{self, MadeBy},
@@ -236,6 +238,33 @@ fn pulls_in(copy: &Path) -> Option<u32> {
     count(COUNT_PULLS).or_else(|| count("SELECT COUNT(*) FROM pulls"))
 }
 
+/// Check the rows before displaying a count. Internal searches by id need
+/// not read the complete history of every unrelated copy.
+pub fn verified_list(folder: &Path) -> Vec<SafetyCopy> {
+    let mut copies = list(folder);
+    for copy in &mut copies {
+        if !usable(folder, copy) {
+            copy.pulls = None;
+        }
+    }
+    copies
+}
+
+/// Never rely on the count alone to decide that a copy still protects a history.
+fn usable(folder: &Path, copy: &SafetyCopy) -> bool {
+    if copy.pulls.is_none() {
+        return false;
+    }
+    let path = file(folder, &copy.id);
+    connect::open_to_read(&path).is_ok_and(|conn| {
+        if schema::version(&conn).is_ok_and(|v| v < schema::VERSION) {
+            try_recovery(&path, &copy.id).is_some()
+        } else {
+            check(&conn).is_ok()
+        }
+    })
+}
+
 /// Newest first.
 pub fn list(folder: &Path) -> Vec<SafetyCopy> {
     let mut copies: Vec<(u32, SafetyCopy)> = std::fs::read_dir(folder)
@@ -385,7 +414,7 @@ fn intact(copy: &Connection) -> rusqlite::Result<bool> {
         "SELECT 1 FROM pulls p JOIN accounts a ON a.id = p.account_id
          JOIN items i ON i.id = p.item WHERE i.game <> a.game",
     )?;
-    Ok(!wrong_game.exists([])?)
+    Ok(!wrong_game.exists([])? && values::readable(copy)?)
 }
 
 /// Do all work that may fail on a private database before replacing the history.
@@ -402,9 +431,9 @@ fn prepare(copy: &mut Connection, names: &Names, original: Option<&str>) -> Resu
     Ok(())
 }
 
-pub fn prepare_recovery(copy: &mut Connection, id: &str) -> Result<u32, AppError> {
+pub fn prepare_recovery(copy: &mut Connection, original: Option<&str>) -> Result<u32, AppError> {
     static NAMES: LazyLock<Names> = LazyLock::new(|| Names::new(Arc::new(Catalog::bundled())));
-    prepare(copy, &NAMES, Some(id))?;
+    prepare(copy, &NAMES, original)?;
     let count = copy.query_row(COUNT_PULLS, [], |row| row.get(0))?;
     if count == 0 {
         return Err(AppError::Message(
@@ -424,7 +453,7 @@ fn try_recovery(path: &Path, id: &str) -> Option<u32> {
     if !matches!(result, StepResult::Done) {
         return None;
     }
-    prepare_recovery(&mut trial, id).ok()
+    prepare_recovery(&mut trial, Some(id)).ok()
 }
 
 /// The newest usable copy, with its counted pulls after the upgrade.
@@ -484,8 +513,8 @@ fn holds_all_of(folder: &Path, newer: &SafetyCopy, older: &SafetyCopy) -> bool {
     let (Some(has), Some(needs)) = (newer.pulls, older.pulls) else {
         return false;
     };
-    if needs == 0 || has < needs {
-        return needs == 0;
+    if has < needs {
+        return false;
     }
     let compare = || -> rusqlite::Result<bool> {
         let conn = connect::open_to_read(&file(folder, &newer.id))?;
@@ -519,6 +548,14 @@ fn holds_all_of(folder: &Path, newer: &SafetyCopy, older: &SafetyCopy) -> bool {
 fn thin_out(folder: &Path, made: &str, spare: Option<&str>) {
     let copies = list(folder);
     let mut taken: HashMap<SafetyReason, usize> = HashMap::new();
+    // Only check a database once it could actually replace another copy.
+    // A zero count can mean that every row is a possible duplicate.
+    let mut verified = HashMap::new();
+    let mut can_restore = |copy: &SafetyCopy| {
+        *verified
+            .entry(copy.id.clone())
+            .or_insert_with(|| usable(folder, copy))
+    };
     for (at, copy) in copies.iter().enumerate() {
         let Some((kind, places)) = places(copy.reason) else {
             continue;
@@ -535,8 +572,8 @@ fn thin_out(folder: &Path, made: &str, spare: Option<&str>) {
             // A manual copy may leave the folder at any time. Never rely on it to retire another.
             .filter(|newer| newer.reason != SafetyReason::Manual)
             .filter(|newer| has_lost_its_place || newer.id == made)
-            .any(|newer| holds_all_of(folder, newer, copy));
-        if is_in_another {
+            .any(|newer| holds_all_of(folder, newer, copy) && can_restore(newer));
+        if is_in_another && can_restore(copy) {
             let _ = std::fs::remove_file(file(folder, &copy.id));
         }
     }
@@ -810,8 +847,7 @@ fn unchanged_since(conn: &Connection, folder: &Path, step: &str) -> Option<(Safe
         return None;
     }
     let copy = list(folder).into_iter().find(|copy| copy.id == id)?;
-    copy.pulls?;
-    Some((copy, added))
+    usable(folder, &copy).then_some((copy, added))
 }
 
 /// To be called in the transaction of an import that changed something, with the copy made before it.
