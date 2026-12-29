@@ -1,3 +1,4 @@
+import { artSrc } from '../backend/client';
 import type { Art } from './measure-pixels';
 import { MEASURE_SIZE, measurePixels } from './measure-pixels';
 import type { MeasureAnswer, MeasureJob } from './measure.worker';
@@ -134,9 +135,10 @@ async function throughPage(url: string): Promise<Art | null> {
 }
 
 async function measure(url: string): Promise<Art | null> {
-  const answer = await ask({ url });
+  const src = artSrc(url);
+  const answer = await ask({ url: src });
   if (answer && !answer.unread) return answer.art;
-  return throughPage(url).catch(() => null);
+  return throughPage(src).catch(() => null);
 }
 
 /**
