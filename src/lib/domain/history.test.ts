@@ -124,3 +124,43 @@ test('no pulls, and pulls of a wish nobody knows', () => {
   const strange = history([['2026-12-15', 'Furina', 2, { pity: 3, atLeast: true }]]);
   expect(shown(strange)).toEqual(['2026-12-15: five Furina']);
 });
+
+test('a possible repeat is marked in the list but counts nowhere, including day and month totals', () => {
+  const index = indexHistory({ ...TABLE, maybe_twice: [1] });
+  const layout = layOut(index, { ...ALL, ranks: 'four' });
+  expect([...layout.refs]).toEqual([1, 2, 4, 5, 6]);
+  expect([layout.shown, layout.matching, layout.dayTotals[0], layout.months[0].pulls, layout.months[0].fives]).toEqual([4, 6, 2, 3, []]);
+  expect(index.doubtful.has(1)).toBe(true);
+});
+
+test('a filtered summary uses complete runs and only decided contests', () => {
+  const index = indexHistory({ ...TABLE, pity_at_least: [5] });
+  expect(layOut(index, ALL).summary).toEqual({ fives: 3, average: 43, won: 1, decided: 2 });
+  expect(layOut(index, { ...ALL, query: 'mona' }).summary).toEqual({ fives: 1, average: null, won: 0, decided: 1 });
+});
+
+test('search checks even the last word of a long paste', () => {
+  expect(shown(TABLE, { query: 'f '.repeat(30) + 'never' })).toEqual([]);
+});
+
+test('an account question stands once at its real time, even after an answer or filtering by pool', () => {
+  const from = '2026-12-02 00:00:00', to = '2026-12-10 23:59:59';
+  const table = history([
+    ['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ['2026-12-01', 'Debate Club', 1], ['2026-11-30', 'Mona']
+  ]);
+  const counters = (['character', 'weapon'] as const).map((pool) => ({
+    pool, pity: 0, at_least: false, incomplete: true, total: 1, gaps: [{ from, to, missing: null }]
+  }));
+  const index = indexHistory(table, counters);
+  expect([...layOut(index, ALL).kinds]).toEqual([ROW.five, ROW.question, ROW.three, ROW.five]);
+  expect([...layOut(index, { ...ALL, pool: 'weapon' }).kinds]).toEqual([ROW.question, ROW.three]);
+  expect([...layOut(index, { ...ALL, query: 'Mona' }).kinds]).toEqual([ROW.five]);
+  const answered = indexHistory(TABLE, [{ ...counters[0], gaps: [{ from: null, to: '2026-01-01 00:00:00', missing: 'nothing' }] }]);
+  expect(layOut(answered, ALL).kinds.at(-1)).toBe(ROW.question);
+});
+
+test('an unknown rarity interrupts a run without proving there are missing pulls', () => {
+  const table = history([['2026-12-15', 'Furina', 0, { pity: 1, atLeast: true }], ['2026-12-01', 'Debate Club']]);
+  table.items = table.items.map((item) => ({ ...item, rank_is_known: item.rank !== 3 }));
+  expect(shown(table)).toEqual(['2026-12-15: five Furina', '2026-12-01: three Debate Club']);
+});

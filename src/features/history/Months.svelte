@@ -9,7 +9,7 @@
   interface Props { index: HistoryIndex; months: readonly Month[]; /** The place among them of the month that is on screen. */ here: number; onopen: (month: Month) => void }
   let { index, months, here, onopen }: Props = $props();
   /** Faces that fit on one line; a month with more says how many in words. */
-  const FIT = 5;
+  const FIT = 4;
 </script>
 
 <nav aria-label="Months">
@@ -33,7 +33,12 @@
 <style>
   nav { height: 100%; min-height: 0; }
   button { position: relative; display: grid; align-content: center; gap: var(--space-1); width: 100%; height: 100%; padding: 0 var(--space-4); border-radius: var(--radius-control); text-align: left; }
-  button:hover, .here { background: var(--hover); }
+  @media (hover: hover) and (pointer: fine) { button:hover { background: var(--hover); } }
+  .here { background: var(--hover); }
+  @media (forced-colors: active) {
+    .here::before { forced-color-adjust: none; background: Highlight; }
+    .here b { text-decoration: underline; }
+  }
   button:focus-visible { outline-offset: -2px; }
   .here::before { content: ''; position: absolute; inset: 25% auto 25% 0; width: 0.1875rem; background: var(--accent); }
   .line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }

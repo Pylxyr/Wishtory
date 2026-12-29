@@ -82,7 +82,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
 <div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0"
-  bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onscroll={() => { top = box.scrollTop / rem.px; }}>
+  bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onscroll={(event) => { top = event.currentTarget.scrollTop / rem.px; }}>
   {#if header}<div class="header" role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
   <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">
     <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)">

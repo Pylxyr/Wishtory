@@ -4,12 +4,13 @@
   import { counterOf } from '../../lib/domain/dial';
   import { groupDigits, plural } from '../../lib/domain/format';
   import { indexHistory, layOut, ROW, type HistoryChoice } from '../../lib/domain/history';
-  import { fourWithin, pullsTaken } from '../../lib/domain/pity';
+  import { pullsTaken } from '../../lib/domain/pity';
   import { lastUpTo } from '../../lib/domain/rising';
   import { dateLabel } from '../../lib/domain/time';
   import { library, prefs, rem, session, toasts } from '../../lib/state';
   import { Button, Choice, EmptyState, IconButton, NoPulls, Panel, SelectField, Skeleton, TextField, VirtualList } from '../../lib/ui';
   import { copyText, historyCsv } from './csv';
+  import GapRow from './GapRow.svelte';
   import Months from './Months.svelte';
   import Pools from './Pools.svelte';
   import PullRow from './PullRow.svelte';
@@ -22,7 +23,7 @@
   const chosen = $derived(pools.find((p) => p.pool === filter.pool));
   const choice = $derived<HistoryChoice>({ ranks: prefs.historyRank, tossed: filter.tossed, pool: chosen?.pool ?? null, query: filter.query });
   const layout = $derived(index && layOut(index, choice));
-  const total = $derived(library.history?.id.length ?? session.account?.pull_count ?? 0);
+  const total = $derived(index ? index.table.id.length - index.doubtful.size : session.account?.pull_count ?? 0);
 
   type Show = HistoryChoice['ranks'] | 'tossed';
   const SHOW: { id: Show; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'four', label: `${r4} and up` }, { id: 'five', label: r5 }, { id: 'tossed', label: 'Won or lost' }];
@@ -36,22 +37,25 @@
   function clear() { Object.assign(filter, { pool: null, query: '', tossed: false }); }
 
   let width = $state(0), listWidth = $state(0);
-  const roomy = $derived(width / rem.px >= 98), tight = $derived(listWidth / rem.px < 42);
+  const roomy = $derived(width / rem.px >= 98), tight = $derived(listWidth / rem.px < 48);
   /**
    * The height of every row, in rem. The first one of a day is never lower than the date beside it, and in the narrow list a
    * long name gets a second line. It is asked for every row at every key, so it holds what it needs itself.
    */
   const height = $derived.by(() => {
     if (!index || !layout) return 2.75;
-    const { kinds, refs, opens } = layout, { item, items } = index.table;
-    const letters = tight ? (listWidth / rem.px - 11.5) / 0.6 : Infinity; // a little less than what a line really has room for
+    const { kinds, refs, opens } = layout, { item, items } = index.table, { doubtful } = index;
+    const width = listWidth / rem.px;
+    const letters = Math.max(8, (width - (tight ? 15 : 36)) / 0.62);
     const long = items.map((i) => i.name.length > letters);
-    const five = tight ? 4.25 : 4.5, line = tight ? 4 : 2.75;
+    const five = tight ? (width < 30 ? 6.25 : 4.5) : 4.75, line = tight ? 4.75 : 3.25;
     return (r: number): number => {
       const kind = kinds[r];
-      if (kind === ROW.five) return five;
+      if (kind === ROW.five) return five + (long[item[refs[r]]] ? 1.5 : 0);
+      if (kind === ROW.question) return tight ? 7.5 : 6;
       if (kind < ROW.three) return line;
-      if (long[item[refs[r]]]) return 4;
+      if (long[item[refs[r]]]) return tight ? 4.5 : 3.75;
+      if (tight && (width < 30 || !items[item[refs[r]]].rank_is_known || doubtful.has(refs[r]))) return 4;
       return kind === ROW.three && opens[r] === 0 ? 2.25 : 2.75;
     };
   });
@@ -63,10 +67,10 @@
 
   async function copy() {
     if (!index || !layout) return;
-    const pulls = layout.shown;
+    const pulls = layout.listed;
     try {
       await copyText(historyCsv(index.table, layout));
-      toasts.ok(`${plural(pulls, 'pull')} copied as CSV.`);
+      toasts.ok(`${plural(pulls, layout.listed === layout.shown ? 'pull' : 'row')} copied as CSV.`);
     } catch {
       toasts.error({ code: 'file', message: 'The pulls could not be copied. Try again.' });
     }
@@ -78,7 +82,7 @@
 {/snippet}
 
 <h2 class="visually-hidden">History</h2>
-{#if total === 0}
+{#if !session.account || (index ? !index.table.id.length : total === 0 && !library.error)}
   <NoPulls>Every pull will be listed here by day, with the pulls each {r5} took and whether you won it.</NoPulls>
 {:else}
   <div class={['history', { roomy }]} bind:clientWidth={width}>
@@ -93,15 +97,15 @@
       <div class="count muted small">
         {#if chosen?.total}
           {const { pity, atLeast } = $derived(counterOf(chosen))}
-          <span class="counters">{[pity !== null && `${pullsTaken(pity, atLeast)} since the last ${r5}`, fourWithin(r4, chosen)].filter(Boolean).join(', ')}</span>
+          <span class="counters">{[pity !== null && `${pullsTaken(pity, atLeast)} since the last ${r5}`, `${pullsTaken(chosen.four_pity, chosen.four_at_least)} since the last ${r4}`].filter(Boolean).join(', ')}</span>
         {/if}
         <span role="status">{#if layout}{groupDigits(layout.shown)} of {plural(total, 'pull')}{/if}</span>
-        <IconButton icon="copy" label="Copy these pulls as CSV" disabled={!layout?.shown} onclick={copy} />
+        <IconButton icon="copy" label="Copy these pulls as CSV" disabled={!layout?.listed} onclick={copy} />
       </div>
     </div>
 
     <div class="list" bind:clientWidth={listWidth}>
-      {#if index && layout?.shown}
+      {#if index && layout?.listed}
         <Panel flush class="frame">
           <VirtualList label="Pulls" count={layout.kinds.length} {height} groups={layout.dayRows} remember="history|{session.view}" bind:top bind:this={list}>
             {#snippet group(g)}<div class={['date', { tight }]}>{@render date(layout.dayRefs[g])}</div>{/snippet}
@@ -109,8 +113,11 @@
               {const kind = $derived(layout.kinds[r])}
               <div class={['row', { first: r === 0, opens: layout.opens[r], tight }]}>
                 {#if layout.opens[r]}<h3 class="visually-hidden">{@render date(layout.dayRefs[lastUpTo(layout.dayRows, r)])}</h3>{/if}
-                {#if kind === ROW.gap}<p class="missing">{gapWords(index.gaps[layout.refs[r]])}</p>
-                {:else if kind === ROW.start}<p class="missing">Your saved pulls begin here. You made some before them.</p>
+                {#if kind === ROW.question}
+                  {const gap = $derived(index.questions[layout.refs[r]].gap)}
+                  {#key gap.from + '|' + gap.to}<GapRow {gap} />{/key}
+                {:else if kind === ROW.gap}<p class="missing">{gapWords(index.gaps[layout.refs[r]])}</p>
+                {:else if kind === ROW.start}<p class="missing">Your saved pulls begin here. Earlier pulls may be missing.</p>
                 {:else}<PullRow {index} i={layout.refs[r]} {pools} {tight} />{/if}
               </div>
             {/snippet}
@@ -127,11 +134,23 @@
             {/snippet}
           </EmptyState>
         </Panel>
-      {:else}<Skeleton height="100%" />{/if}
+      {:else if !library.error}
+        <div class="loading">{#each Array(10) as _, i (i)}<Skeleton height={2.75} />{/each}</div>
+      {/if}
     </div>
 
-    {#if roomy && index && layout?.shown}
-      <div class="months"><Months {index} months={layout.months} here={lastUpTo(monthRows, top)} onopen={(month) => list?.scrollToRow(month.row)} /></div>
+    {#if roomy && index && layout?.listed}
+      {const summary = $derived(layout.summary)}
+      <aside class="months" aria-label="Filtered history">
+        <div class="summary">
+          <h3>{groupDigits(summary.fives)} {r5} in {plural(layout.shown, 'pull')}</h3>
+          {#if summary.average !== null}
+            <p>{Number(summary.average.toFixed(1))} pulls on average per {r5} in complete runs</p>
+          {/if}
+          {#if summary.decided}<p>{groupDigits(summary.won)} of {groupDigits(summary.decided)} won</p>{/if}
+        </div>
+        <Months {index} months={layout.months} here={lastUpTo(monthRows, top)} onopen={(month) => list?.scrollToRow(month.row)} />
+      </aside>
     {/if}
   </div>
 {/if}
@@ -143,19 +162,23 @@
   .tools > :global(.search) { flex: 1 1 12.5rem; }
   .pool, .show-narrow { flex: 1 1 9rem; min-width: 0; }
   .show-wide { display: none; }
-  .count { flex: 1 1 auto; align-self: end; display: flex; align-items: center; justify-content: end; gap: var(--space-2); min-height: var(--control-height); white-space: nowrap; }
+  .count { flex: 1 0 auto; align-self: end; display: flex; align-items: center; justify-content: end; gap: var(--space-2); min-height: var(--control-height); white-space: nowrap; }
   .counters { margin-right: auto; white-space: normal; }
   .list { grid-area: list; min-height: 0; }
+  .loading { display: grid; align-content: start; gap: var(--space-1); height: 100%; overflow: hidden; }
+  .count [role='status'] { min-width: 10rem; text-align: right; font-variant-numeric: tabular-nums; }
   .list > :global(.frame) { height: 100%; }
-  .list > :global(.nothing) { display: grid; }
-  .months { grid-area: months; min-height: 0; }
+  .list > :global(.nothing) { display: grid; overflow: auto; padding: 0 var(--space-4); }
+  .months { grid-area: months; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-3); }
+  .summary { margin: 0 var(--space-4); padding: var(--space-2) 0 var(--space-4); border-bottom: 1px solid var(--line); }
+  .summary h3 { color: var(--gold); font: var(--display-weight) var(--size-h3) / 1.25 var(--font-display); }
+  .summary p { margin-top: var(--space-1); color: var(--muted); font-size: var(--size-small); }
 
   @container page (height < 30rem) {
-    .tools :global(:is(.name, legend)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .tools, .history { row-gap: var(--space-2); }
   }
   @container page (width < 32rem) { .tools > :global(.search) { flex-basis: 100%; } }
-  @container page (width < 62rem) { .count { flex-basis: 100%; } }
+  @container page (width < 62rem) { .count { flex: 1 1 100%; } }
   @container page (width >= 50rem) {
     .show-wide { display: block; }
     .show-narrow { display: none; }
@@ -167,7 +190,12 @@
     .pools { display: block; }
     .pool, .counters { display: none; }
     .tools > :global(.search) { max-width: 22rem; }
-    .roomy { grid-template: "pools tools months" max-content "pools list months" minmax(12rem, 1fr) / clamp(16.5rem, 15cqw, 20rem) minmax(0, 93.5rem) clamp(19rem, 19cqw, 28rem); }
+    .roomy { grid-template: "pools tools months" max-content "pools list months" minmax(12rem, 1fr) / clamp(16.5rem, 15cqw, 20rem) minmax(0, 72rem) clamp(19rem, 19cqw, 28rem); }
+  }
+
+  @container page (62rem <= width < 71rem) {
+    .show-wide { display: none; }
+    .show-narrow { display: block; }
   }
 
   /* The date stands in a margin of its own, so that a day is one line of the list and not a bar between its lines. */
@@ -177,6 +205,6 @@
   .date { display: grid; align-content: center; box-sizing: border-box; height: 2.75rem; padding-left: var(--space-4); font-size: var(--size-small); line-height: 1.3; white-space: nowrap; }
   .date b { font-weight: 600; }
   .missing { display: flex; align-items: center; height: 100%; max-width: none; padding: 0 var(--space-3); color: var(--muted); font-size: var(--size-small); line-height: 1.3; }
-  .tight { --date: 6.25rem; }
+  .tight { --date: 6.85rem; }
   .date.tight { padding-left: var(--space-3); }
 </style>

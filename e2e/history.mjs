@@ -1,0 +1,229 @@
+// Run on the isolated browser mock with the project's harness.
+import assert from 'node:assert/strict';
+import { startApp, openBrowser, misfits, sleep } from './harness.mjs';
+
+const cases = [];
+const check = (name, run, options = {}) => cases.push({ name, run, options });
+const list = (page) => page.getByRole('list', { name: 'Pulls' });
+const find = (page) => page.getByRole('searchbox');
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const shoot = (page, name) => page.screenshot({ path: 'e2e/out/history/' + name + '.png' });
+const gotoEnd = async (page) => {
+  await list(page).focus();
+  await page.keyboard.press('End');
+  await sleep(200);
+};
+
+check('filter and return', async (page) => {
+  await list(page).waitFor();
+  await page.keyboard.press('Control+f');
+  await page.keyboard.type('a');
+  await list(page).focus();
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelector('.list [role=list]')?.scrollTop > 0);
+  await sleep(300);
+  const before = await list(page).evaluate((node) => node.scrollTop);
+  assert.ok(before > 0);
+  await page.keyboard.press('Control+,');
+  await page.locator('#page-tab-settings[aria-selected=true]').waitFor();
+  await page.keyboard.press('Control+f');
+  await page.waitForFunction(() => document.activeElement?.type === 'search');
+  assert.equal(await find(page).inputValue(), 'a');
+  assert.equal(await list(page).evaluate((node) => node.scrollTop), before);
+  await page.keyboard.type('no such item');
+  await button(page, 'Clear filters').waitFor();
+  await shoot(page, 'nothing');
+  assert.match(await page.locator('#page').innerText(), /no such item/);
+  await button(page, 'Clear filters').click();
+  await list(page).waitFor();
+  assert.equal(await page.evaluate(() => window.__wishtoryCalls.filter(({ cmd }) => cmd === 'get_history').length), 1);
+});
+
+check('CSV copies the filtered rows', async (page) => {
+  await list(page).waitFor();
+  await page.evaluate(() => {
+    // Capture promise-backed ClipboardItems in the same in-memory clipboard as plain text.
+    navigator.clipboard.write = async ([item]) => navigator.clipboard.writeText(await (await item.getType('text/plain')).text());
+  });
+  await page.getByText('Won or lost', { exact: true }).filter({ visible: true }).click();
+  await button(page, 'Copy these pulls as CSV').click();
+  await page.getByText(/pulls? copied as CSV/).waitFor();
+  const rows = (await page.evaluate(() => navigator.clipboard.readText())).split('\n').slice(1);
+  assert.ok(rows.length && rows.every((line) => /,(Won|Lost)$/.test(line)));
+});
+
+check('slow answer keeps the tools still', async (page) => {
+  await page.waitForFunction(() => !!window.releaseHistory);
+  await sleep(160);
+  const before = await find(page).boundingBox();
+  const outlines = await page.locator('.list .skeleton').count();
+  await shoot(page, 'slow');
+  await page.evaluate(() => window.releaseHistory());
+  await list(page).waitFor();
+  assert.deepEqual(await find(page).boundingBox(), before);
+  assert.equal(outlines, 10);
+}, { width: 1120, query: '?slow=1', init: () => {
+  window.__wishtoryMock = { get_history: async (_, real) => {
+    await new Promise((resolve) => { window.releaseHistory = resolve; });
+    return real();
+  } };
+} });
+
+check('failed load retries without losing filters', async (page) => {
+  await find(page).fill('a');
+  await page.getByText('This account’s pulls could not be loaded').waitFor();
+  await shoot(page, 'failure');
+  assert.equal(await page.locator('.list .skeleton').count(), 0);
+  await page.evaluate(() => { delete window.__wishtoryMock.get_history; });
+  await button(page, 'Try again').click();
+  await list(page).waitFor();
+  assert.equal(await find(page).inputValue(), 'a');
+}, { init: () => { window.__wishtoryMock = { get_history: () => { throw { code: 'database', message: 'The file is busy.' }; } }; } });
+
+for (const [name, query, title] of [['empty', '?pulls=0', /Lumine.*no saved pulls/], ['no account', '?accounts=0', /No pulls yet/]]) {
+  check(name, async (page) => {
+    await page.getByRole('heading', { name: title }).waitFor();
+    await button(page, 'Refresh from Genshin').waitFor();
+    await shoot(page, name);
+  }, { query, width: 640, height: 480 });
+}
+
+check('wide summary and count', async (page) => {
+  await list(page).waitFor();
+  await shoot(page, 'wide');
+  const text = await page.locator('#page').innerText();
+  assert.match(text, /on average/);
+  assert.match(text, /of [\d,]+ won/);
+  assert.match(text, /since the last 4★/);
+}, { width: 2560, height: 1440, query: '?pulls=50000' });
+
+check('possible repeats and unknown ranks', async (page) => {
+  await list(page).waitFor();
+  await shoot(page, 'uncertain');
+  const text = await list(page).innerText();
+  assert.match(text, /Possible repeat/);
+  assert.match(text, /Rarity unknown/);
+  assert.match(text, /at least 11 pulls/);
+  assert.match(text, /12:01/);
+}, { width: 640, height: 480, prefs: { historyRank: 'all' }, init: () => {
+  window.__wishtoryMock = { get_history: () => ({
+    id: ['a', 'b', 'c'], time: ['2026-01-01 12:01:00', '2026-01-01 12:00:00', '2026-01-01 12:00:00'],
+    item: [0, 1, 2], banner: [0, 0, 0], pity: [11, null, null], outcome: [null, null, null],
+    pity_at_least: [0], maybe_twice: [2], banners: [{ pool: 'character', pool_label: 'Character', name: null }],
+    items: ['Bennett', 'A new item', 'Furina'].map((name, i) => ({
+      name, item_id: '', rank: [4, 3, 5][i], rank_is_known: i !== 1, kind: 'character'
+    }))
+  }) };
+} });
+
+const late = { prefs: { accountOf: { genshin: '700246813' } } };
+check('answer and take back', async (page) => {
+  await gotoEnd(page);
+  await shoot(page, 'before');
+  const answer = button(page, 'I made no pulls in that time');
+  await answer.focus();
+  await page.keyboard.press('Enter');
+  const undo = button(page, 'Take it back');
+  await undo.waitFor();
+  await shoot(page, 'answered');
+  await page.waitForFunction(() => document.activeElement?.textContent.includes('Take it back'));
+  await page.keyboard.press('Enter');
+  await answer.waitFor();
+  await button(page, 'I did').click();
+  await undo.waitFor();
+  assert.match(await list(page).innerText(), /are missing/);
+  assert.equal(await page.evaluate(() => window.__wishtoryCalls.filter(({ cmd }) => cmd === 'answer_gap').length), 3);
+}, late);
+
+check('stale answer reloads', async (page) => {
+  await gotoEnd(page);
+  await button(page, 'I did').click();
+  await page.getByText('Something has been saved meanwhile.').waitFor();
+  await page.waitForFunction(() => window.__wishtoryCalls.filter(({ cmd }) => cmd === 'get_history').length > 1);
+  await shoot(page, 'stale');
+  await button(page, 'Close this message').click();
+  await button(page, 'I did').click();
+  await button(page, 'Take it back').waitFor();
+}, { ...late, init: () => { window.__wishtoryMock = { answer_gap: () => {
+  delete window.__wishtoryMock.answer_gap;
+  throw { code: 'database', message: 'Something has been saved meanwhile.' };
+} }; } });
+
+check('an answer stays with its own account', async (page) => {
+  await gotoEnd(page);
+  await button(page, 'I did').click();
+  await page.waitForFunction(() => !!window.refuseAnswer);
+  await page.evaluate(async () => {
+    const { session } = await import('/src/lib/state/index.ts');
+    await session.pickAccount(session.gameAccounts.find((a) => a.nickname === 'Lumine').uid);
+  });
+  await list(page).waitFor();
+  await page.evaluate(() => window.refuseAnswer());
+  await page.waitForFunction(() => window.__wishtoryCalls.filter(({ cmd }) => cmd === 'get_history').length >= 3);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Old answer|Take it back/);
+}, { ...late, init: () => {
+  window.__wishtoryMock = { answer_gap: () => new Promise((_, reject) => {
+    window.refuseAnswer = () => reject({ code: 'database', message: 'Old answer' });
+  }) };
+} });
+
+check('gap between pulls', async (page) => {
+  await list(page).waitFor();
+  for (let step = 0; step < 25 && !await button(page, 'I did').count(); step++) {
+    await list(page).evaluate((node) => { node.scrollTop += node.clientHeight; });
+    await sleep(40);
+  }
+  await button(page, 'I did').scrollIntoViewIfNeeded();
+  await shoot(page, 'between');
+  assert.match(await list(page).innerText(), /between.*and/);
+  await button(page, 'I did').click();
+  await button(page, 'Take it back').waitFor();
+}, { game: 'star_rail', prefs: { accountOf: { star_rail: '600135792' } }, width: 640, height: 480 });
+
+check('a repeated picture only fades in once', async (page) => {
+  await list(page).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.list img.visible').length > 2);
+  await sleep(230);
+  const fades = await page.evaluate(() => window.fades);
+  assert.equal(fades, 1);
+}, { still: false, pictures: async () => { await sleep(120); return true; }, init: () => {
+  window.fades = 0;
+  document.addEventListener('transitionrun', (e) => {
+    if (e.target.matches('.list img') && e.propertyName === 'opacity') window.fades++;
+  });
+  window.__wishtoryMock = { get_history: async (_, real) => {
+    const table = await real(), ref = table.items.findIndex((item) => item.rank === 4);
+    return { ...table, item: table.item.map(() => ref) };
+  } };
+} });
+
+check('offline picture shows the game emblem', async (page) => {
+  await list(page).waitFor();
+  await sleep(260);
+  assert.ok(await list(page).locator('.face svg text').count());
+}, { pictures: false });
+
+const app = await startApp();
+const requested = process.argv.slice(2);
+const queue = cases.filter(({ name }) => !requested.length || requested.some((word) => name.includes(word)));
+async function runNext() {
+  for (let item; (item = queue.shift());) {
+    const { name, run, options: { query = '', game = 'genshin', ...options } } = item;
+    const { page, errors, browser } = await openBrowser({
+      still: true, pictures: true, store: { 'wishtory.page': 'history', 'wishtory.game': game }, ...options
+    });
+    try {
+      page.setDefaultTimeout(3500);
+      await page.goto(app.url + '/' + query, { timeout: 30000 });
+      await page.locator('#page[aria-busy=false]').waitFor({ timeout: 15000 });
+      await run(page);
+      assert.deepEqual([...errors, ...await misfits(page)], []);
+      console.log('PASS', name);
+    } catch (error) {
+      console.error('FAIL', name, error.message.slice(0, 600), errors);
+      process.exitCode = 1;
+    } finally { await browser.close(); }
+  }
+}
+try { await Promise.all(Array.from({ length: Number(process.env.E2E_SLOTS || 3) }, runNext)); }
+finally { app.stop(); }

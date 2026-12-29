@@ -21,3 +21,12 @@ test('writes the pulls that are listed, without the headings between them', asyn
   ]);
   expect((await csv('five')).split('\n')).toHaveLength(2);
 });
+
+test('the spreadsheet flags doubtful pulls and leaves an unknown rarity blank', async () => {
+  const uncertain = { ...table, items: table.items.map((item) => ({ ...item, rank_is_known: item.rank !== 3 })), maybe_twice: [0] };
+  const layout = layOut(indexHistory(uncertain), { ranks: 'all', tossed: false, pool: null, query: '' });
+  const [header, first, second] = (await historyCsv(uncertain, layout)).split('\n');
+  expect(header).toContain('Possible repeat');
+  expect(first).toMatch(/,yes$/);
+  expect(second).toContain('weapon,,Character');
+});
