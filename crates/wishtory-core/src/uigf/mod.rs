@@ -9,6 +9,7 @@ mod part;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use export::backup_if_any;
 pub use export::{export, export_backup, is_counted};
 pub use import::import;
 #[cfg(test)]
@@ -21,8 +22,7 @@ pub(crate) use import::{
 use crate::{
     analysis::Proof,
     clock,
-    db::{Db, Saved},
-    error::AppError,
+    db::Saved,
     identity::{Item, Names},
     models::{Game, shared_wish_type},
 };
@@ -93,20 +93,15 @@ struct Possible {
 }
 
 impl Possible {
-    /// The clock of this PC may be years behind, and nothing here can put it right. So every other moment counts too that
-    /// has certainly come: the one the game catalog was made at (every build brings one, and it is only replaced by a
-    /// newer one), the ones the servers of the games have named, and the one the file says it was written at.
-    fn new(db: &Db, names: &Names, written: Option<i64>) -> Result<Self, AppError> {
-        Ok(Self::at(
-            names,
-            written.into_iter().chain(db.newest_moment()?),
-        ))
-    }
-
-    fn at(names: &Names, known: impl Iterator<Item = i64>) -> Self {
+    /// A slow PC can also rely on the catalog and the game's own records.
+    /// Neither a file's timestamp nor its coverage is independent evidence.
+    fn new(names: &Names, newest_game_record: Option<i64>) -> Self {
         let made = clock::read(&names.catalog().generated_at, 0);
         let made = made.and_then(|time| clock::parse(&time));
-        let now = known.chain(made).fold(clock::utc_now(), i64::max);
+        let now = newest_game_record
+            .into_iter()
+            .chain(made)
+            .fold(clock::utc_now(), i64::max);
         // The clocks of the servers differ, and so do those of two PCs.
         Self {
             latest: now.saturating_add(2 * DAY),

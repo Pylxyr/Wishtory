@@ -418,12 +418,6 @@ fn read_older<'a>(
     Ok(reader.file)
 }
 
-/// When a file says it was written. Some tools write milliseconds.
-fn written_at(info: &About<'_>) -> Option<i64> {
-    let at: i64 = info.text("export_timestamp").parse().ok()?;
-    Some(if at > 100_000_000_000 { at / 1_000 } else { at })
-}
-
 /// The time zone a file states; one that exists nowhere is as good as none.
 pub fn stated_zone(meta: &About<'_>) -> Option<i32> {
     let hours = meta
@@ -550,7 +544,7 @@ impl<'a> FileReader<'a> {
             db,
             banners,
             ours: info.text("export_app") == APP_NAME,
-            possible: Possible::new(db, &db.names(), written_at(info))?,
+            possible: Possible::new(&db.names(), db.newest_moment()?),
             file: ReadFile::new(progress),
         })
     }

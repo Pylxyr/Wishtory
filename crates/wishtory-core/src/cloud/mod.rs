@@ -564,11 +564,11 @@ impl Cloud {
     pub async fn backup_now(
         &self,
         db: &Db,
-        catalog: &CatalogStore,
+        _catalog: &CatalogStore,
         settings: &SettingsStore,
     ) -> Result<CloudBackup, AppError> {
         let _running = self.begin()?;
-        match self.back_up(db, catalog, settings).await? {
+        match self.back_up(db, settings).await? {
             Outcome::Uploaded(file) | Outcome::Unchanged(file) => {
                 Ok(shown(file, self.own_id(settings).as_deref()))
             }
@@ -593,7 +593,7 @@ impl Cloud {
     pub async fn backup_if_due(
         &self,
         db: &Db,
-        catalog: &CatalogStore,
+        _catalog: &CatalogStore,
         settings: &SettingsStore,
     ) -> Result<Option<CloudBackup>, AppError> {
         let saved = settings.cloud();
@@ -611,7 +611,7 @@ impl Cloud {
         let Ok(_running) = self.begin() else {
             return Ok(None);
         };
-        match self.back_up(db, catalog, settings).await {
+        match self.back_up(db, settings).await {
             Ok(Outcome::Uploaded(file)) => Ok(Some(shown(file, self.own_id(settings).as_deref()))),
             Ok(Outcome::Unchanged(_) | Outcome::NoHistory) => Ok(None),
             Err(e) => {
@@ -623,12 +623,7 @@ impl Cloud {
         }
     }
 
-    async fn back_up(
-        &self,
-        db: &Db,
-        catalog: &CatalogStore,
-        settings: &SettingsStore,
-    ) -> Result<Outcome, AppError> {
+    async fn back_up(&self, db: &Db, settings: &SettingsStore) -> Result<Outcome, AppError> {
         require_ready(settings)?;
         if settings.cloud().doubt == Some(Doubt::Undecided) {
             return Err(AppError::Message(
@@ -638,7 +633,7 @@ impl Cloud {
             ));
         }
         let changes = self.changes.load(Ordering::SeqCst);
-        let outcome = self.back_up_history(db, catalog, settings).await?;
+        let outcome = self.back_up_history(db, settings).await?;
         // Only now that everything is in Drive, and not when more pulls were saved meanwhile. Asked under the lock of
         // the settings, so a save that comes right now is not overlooked.
         settings.update_cloud(|c| {
@@ -652,19 +647,17 @@ impl Cloud {
     async fn back_up_history(
         &self,
         db: &Db,
-        catalog: &CatalogStore,
         settings: &SettingsStore,
     ) -> Result<Outcome, AppError> {
         let parts = self.parts()?;
         let passphrase = self.passphrase().await?;
         let device = self.make_id(settings)?;
-        let catalog = catalog.current();
         let history = db
             .run(move |db| {
-                if db.list_accounts()?.is_empty() {
+                let Some(text) = uigf::backup_if_any(db)? else {
                     return Ok(None);
-                }
-                let text = Zeroizing::new(uigf::export_backup(db, &catalog)?);
+                };
+                let text = Zeroizing::new(text);
                 check_backup_size(text.len(), vault::MAX_UNPACKED_BYTES)?;
                 let content = content::measure(&text)?;
                 Ok(Some((text, content)))

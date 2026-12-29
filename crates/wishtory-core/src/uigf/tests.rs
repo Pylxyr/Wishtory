@@ -2,13 +2,14 @@ use super::{export::BACKUP_SECTION, *};
 use crate::{
     catalog::{BannerSet, Catalog},
     db::Db,
+    error::AppError,
     models::{Game, Pull},
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 
 /// A database in a folder of its own, which goes when the test is over.
-struct TempDb {
+pub(super) struct TempDb {
     /// `None` only while the folder is removed.
     db: Option<Db>,
     folder: std::path::PathBuf,
@@ -35,7 +36,7 @@ pub(crate) fn import(db: &Db, text: &str) -> Result<ImportSummary, AppError> {
     super::import(db, &BANNERS, text)
 }
 
-fn temp_db(name: &str) -> TempDb {
+pub(super) fn temp_db(name: &str) -> TempDb {
     temp_db_with(name, Arc::new(Catalog::bundled()))
 }
 

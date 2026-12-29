@@ -15,7 +15,7 @@ use super::{
 use crate::{
     catalog::BannerSet,
     clock,
-    db::{AccountPulls, Db, FileAccount},
+    db::{AccountPulls, Db, ExportSnapshot, FileAccount},
     error::AppError,
     identity::Names,
     import_progress::{Control, Progress},
@@ -146,6 +146,7 @@ pub fn read<'a>(
         aliases.push((uid, prefix));
     }
     let lang = normalize_lang(&root.text("locale", "lang"));
+    let possible = Possible::new(&db.names(), db.newest_moment()?);
     for (uid, prefixes) in grouped(aliases) {
         progress.control.check()?;
         // Each list has its own direction and pity counters, even for the same wish.
@@ -155,7 +156,14 @@ pub fn read<'a>(
             wishes.extend(rows_of(&mut file, root, &prefix, &mut collections)?);
         }
         let mut text = file.text_so_far();
-        let account = read_account((db, banners), &mut file, &mut text, (&wishes, &lang), uid)?;
+        let account = read_account(
+            (db, banners),
+            possible,
+            &mut file,
+            &mut text,
+            (&wishes, &lang),
+            uid,
+        )?;
         file.keep(account, text);
     }
     if !found {
@@ -223,6 +231,7 @@ struct Reading {
 
 fn read_account(
     (db, banners): (&Db, &BannerSet),
+    possible: Possible,
     file: &mut ReadFile,
     text: &mut TextCount,
     (wishes, lang): (&[RowsOfAWish<'_>], &str),
@@ -231,12 +240,11 @@ fn read_account(
     // The file does not name its clock. Paimon.moe takes the times as the game shows them.
     let file_zone = server_zone(db, Game::Hk4e, &uid)?;
     let zone = db.timezone_of(Game::Hk4e, &uid)?.unwrap_or(file_zone);
-    // The format does not say when a file was written.
-    let possible = Possible::new(db, &db.names(), None)?;
+    let names = db.names();
     let mut read_on = |zones| {
         *text = file.text_so_far();
         read_pulls(
-            db,
+            &names,
             (wishes, lang),
             &uid,
             zones,
@@ -255,16 +263,8 @@ fn read_account(
         };
         let history = db.load(Game::Hk4e, &uid)?;
         let said = what_is_saved(Game::Hk4e, history.as_ref());
-        let agreement = |read: &Reading| {
-            agreement(
-                &db.names(),
-                &said,
-                banners,
-                owner,
-                file_zone,
-                read.pulls.iter(),
-            )
-        };
+        let agreement =
+            |read: &Reading| agreement(&names, &said, banners, owner, file_zone, read.pulls.iter());
         let servers = agreement(&read);
         drop(read); // only one reading at a time: a large one takes as much memory as the file
         read = read_on((zone, zone))?;
@@ -307,7 +307,7 @@ fn read_account(
 
 /// Reads the pulls with their times moved from the first clock to the second.
 fn read_pulls(
-    db: &Db,
+    names: &Names,
     (wishes, lang): (&[RowsOfAWish<'_>], &str),
     uid: &str,
     (file_zone, zone): (i32, i32),
@@ -315,13 +315,12 @@ fn read_pulls(
     text: &mut TextCount,
     control: &Control,
 ) -> Result<Reading, AppError> {
-    let names = db.names();
     let mut read = Reading::default();
     let mut unknown = HashSet::new();
     let mut examples = Vec::new();
     for ((_, types), rows) in wishes {
         control.check()?;
-        let ranks = ranks(rows, &names, control)?;
+        let ranks = ranks(rows, names, control)?;
         for (row, (rank, is_worked_out)) in rows.iter().zip(ranks) {
             control.check()?;
             let key = row.text("id");
@@ -473,13 +472,16 @@ fn ranks(
         .collect())
 }
 
-pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppError> {
+pub fn write(
+    db: &ExportSnapshot<'_>,
+    account: &Account,
+) -> Result<(String, ExportSummary), AppError> {
     if !is_uid(&account.uid) {
         return Err(AppError::Io(
             "Paimon.moe needs an 8 to 10 digit UID. Export this account as UIGF v4 instead.".into(),
         ));
     }
-    let names = db.names();
+    let names = &db.names;
     let mut pulls = db.pulls_for(Game::Hk4e.as_str(), &account.uid)?;
     let mut summary = ExportSummary::default();
     // The format has no field for a pull that may be another one once more. It would be one in the counters there, and
@@ -488,7 +490,11 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
     let all = pulls.len();
     pulls.retain(|pull| !notes.get(&pull.id).is_some_and(|note| note.maybe_twice));
     // Nor has it one for the clock: every reader takes the times for those of the server.
-    let server = server_zone(db, Game::Hk4e, &account.uid)?;
+    let server = if db.knows_the_servers_clock(Game::Hk4e, &account.uid)? {
+        account.timezone
+    } else {
+        Game::Hk4e.server_zone(&account.uid)
+    };
     for pull in &mut pulls {
         if let Some(time) = clock::read_on(&pull.time, account.timezone, server) {
             pull.time = time;
@@ -511,7 +517,7 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
                 4 => std::mem::take(&mut rare),
                 _ => 1,
             };
-            let Some((key, kind)) = key_of(&names, pull) else {
+            let Some((key, kind)) = key_of(names, pull) else {
                 // The counters above still count it, so the pity of the pulls around it stays right.
                 continue;
             };
@@ -557,7 +563,7 @@ pub fn write(db: &Db, account: &Account) -> Result<(String, ExportSummary), AppE
 }
 
 fn can_read(
-    db: &Db,
+    db: &ExportSnapshot<'_>,
     text: &str,
     uid: &str,
     server: i32,
@@ -572,11 +578,11 @@ fn can_read(
         &mut HashSet::new(),
     )?;
     let read = read_pulls(
-        db,
+        &db.names,
         (&wishes, "en-us"),
         uid,
         (server, server),
-        Possible::at(&db.names(), std::iter::empty()),
+        Possible::new(&db.names, db.newest),
         &mut TextCount::default(),
         &progress.control,
     )?;

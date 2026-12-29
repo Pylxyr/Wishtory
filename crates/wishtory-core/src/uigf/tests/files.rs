@@ -1164,10 +1164,91 @@ fn a_pull_from_a_day_that_has_not_come_is_left_out_and_that_is_said() {
         "{:?}",
         summary.warnings
     );
-    // The clock of this PC can be slow. A file that was written later than it says has the pulls from before that.
+    // A file cannot move the clock forward by saying it was written later.
     let summary = import(&db, &file(json!((now + 6 * 86_400).to_string()))).unwrap();
-    assert_eq!((summary.added, summary.skipped), (1, 1));
-    assert_eq!(names(&db, UID), ["Cool Steel", "Raven Bow", "Magic Guide"]);
+    assert_eq!((summary.added, summary.skipped), (0, 2));
+    assert_eq!(names(&db, UID), ["Cool Steel", "Raven Bow"]);
+}
+
+#[test]
+fn forged_clocks_leave_good_pulls_exportable() {
+    let rows = json!([
+        row("1", "Cool Steel", 3, SECOND),
+        row("2", "Jean", 5, "2099-12-30 10:00:00")
+    ]);
+    let mut file: Value = serde_json::from_str(&file_of("Wishtory", UID, &rows)).unwrap();
+    file["info"]["export_timestamp"] = json!(4_102_444_800_i64);
+    for indexed in [false, true] {
+        let db = temp_db("forged-clock");
+        let text = file.to_string();
+        let summary = if indexed {
+            import_large(&db, &BannerSet::bundled(), std::io::Cursor::new(text))
+        } else {
+            import(&db, &text)
+        }
+        .unwrap();
+        assert_eq!((summary.added, summary.skipped), (1, 1));
+        assert!(summary.warnings.iter().any(|w| w.contains("2099-12-30")));
+        for copy in [
+            export(&db, ExportFormat::Uigf4, None, None).unwrap().0,
+            export_backup(&db, &Catalog::bundled()).unwrap(),
+        ] {
+            let fresh = temp_db("restored-forged-clock");
+            assert_eq!(import(&fresh, &copy).unwrap().added, 1);
+            assert_eq!(names(&fresh, UID), ["Cool Steel"]);
+        }
+    }
+}
+
+#[test]
+fn file_coverage_is_not_a_clock() {
+    let db = temp_db("advancing-time");
+    let now = clock::utc_now();
+    let after = |hours: i64| clock::format(now + hours * 3600);
+    let mut file: Value = serde_json::from_str(&file_of(
+        "Wishtory",
+        UID,
+        &json!([row("1", "Cool Steel", 3, SECOND)]),
+    ))
+    .unwrap();
+    file["hk4e"][0]["wishtory_coverage"] = json!({"301":[[SECOND, after(42)]]});
+    assert_eq!(import(&db, &file.to_string()).unwrap().added, 1);
+    let later = file_of("other", UID, &json!([row("2", "Jean", 5, &after(72))]));
+    let result = import(&db, &later).unwrap();
+    assert_eq!((result.added, result.skipped), (0, 1));
+    assert_eq!(
+        export(&db, ExportFormat::Uigf4, None, None)
+            .unwrap()
+            .1
+            .pulls,
+        1
+    );
+}
+
+#[test]
+fn trusted_game_clock_keeps_pulls_on_a_slow_pc() {
+    let db = temp_db("trusted-clock");
+    let mut live = from_the_game("1704394800000000101", "Cool Steel", 3);
+    let at = clock::utc_now() + 6 * 86_400;
+    live.time = clock::format(at);
+    db.merge("hk4e", UID, 8, &[live.clone()]).unwrap();
+    let recent = file_of(
+        "other",
+        UID,
+        &json!([row("2", "Raven Bow", 3, &clock::format(at - 60))]),
+    );
+    assert_eq!(import(&db, &recent).unwrap().added, 1);
+    for copy in [
+        export(&db, ExportFormat::Uigf4, None, None).unwrap().0,
+        export_backup(&db, &Catalog::bundled()).unwrap(),
+    ] {
+        let other = temp_db("slow-restored");
+        other
+            .merge("hk4e", UID, 8, std::slice::from_ref(&live))
+            .unwrap();
+        assert_eq!(import(&other, &copy).unwrap().added, 1);
+        assert_eq!(names(&other, UID), ["Raven Bow", "Cool Steel"]);
+    }
 }
 
 #[test]

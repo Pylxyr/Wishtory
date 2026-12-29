@@ -361,6 +361,35 @@ pub struct Db {
     removed: Arc<Mutex<Vec<Removed>>>,
 }
 
+/// All data for one export comes from this read transaction, even across an Undo.
+pub(crate) struct ExportSnapshot<'a> {
+    conn: &'a Connection,
+    pub names: Arc<Names>,
+    pub newest: Option<i64>,
+}
+
+impl ExportSnapshot<'_> {
+    pub fn knows_the_servers_clock(&self, game: Game, uid: &str) -> Result<bool, AppError> {
+        Db::knows_the_servers_clock_in(self.conn, game, uid)
+    }
+
+    pub fn coverage(&self, game: Game, uid: &str) -> Result<Vec<Stretch>, AppError> {
+        Db::coverage_in(self.conn, game, uid)
+    }
+
+    pub fn answers(&self, game: Game, uid: &str) -> Result<Vec<Answer>, AppError> {
+        Db::answers_in(self.conn, game, uid)
+    }
+
+    pub fn pulls_for(&self, game: &str, uid: &str) -> Result<Vec<Pull>, AppError> {
+        Db::pulls_for_in(self.conn, game, uid)
+    }
+
+    pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
+        Db::notes_for_in(self.conn, game, uid)
+    }
+}
+
 /// An account that was removed, or with `None` the whole history.
 type Removed = Option<(Game, String)>;
 
@@ -705,10 +734,33 @@ impl Db {
         coverage::still_kept(&conn, (account, game), now + i64::from(zone) * 3_600)
     }
 
+    pub(crate) fn with_export<T>(
+        &self,
+        read: impl FnOnce(&ExportSnapshot<'_>, Vec<Account>) -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        // Take the catalog and start a read on the same revision. Once SQLite
+        // has pinned the snapshot, even a full restore can proceed alongside it.
+        let writer = self.conn();
+        let mut conn = self.reader();
+        let tx = conn.transaction()?;
+        let accounts = Self::list_accounts_in(&tx)?;
+        let names = self.names();
+        drop(writer);
+        let snapshot = ExportSnapshot {
+            conn: &tx,
+            names,
+            newest: Self::newest_moment_in(&tx)?,
+        };
+        read(&snapshot, accounts)
+    }
+
     // ---- Accounts ----
 
     pub fn list_accounts(&self) -> Result<Vec<Account>, AppError> {
-        let conn = self.reader();
+        Self::list_accounts_in(&self.reader())
+    }
+
+    fn list_accounts_in(conn: &Connection) -> Result<Vec<Account>, AppError> {
         let mut query = conn.prepare_cached(
             "SELECT game, uid, nickname, timezone,
                     (SELECT COUNT(*) FROM pulls WHERE account_id = accounts.id AND NOT maybe_twice)
@@ -743,7 +795,14 @@ impl Db {
 
     /// Whether the game has told us the clock of an account. A file may have said another one.
     pub fn knows_the_servers_clock(&self, game: Game, uid: &str) -> Result<bool, AppError> {
-        let conn = self.reader();
+        Self::knows_the_servers_clock_in(&self.reader(), game, uid)
+    }
+
+    fn knows_the_servers_clock_in(
+        conn: &Connection,
+        game: Game,
+        uid: &str,
+    ) -> Result<bool, AppError> {
         let mut query = conn.prepare_cached(
             "SELECT EXISTS (SELECT * FROM pulls p JOIN accounts a ON a.id = p.account_id
              WHERE a.game = ?1 AND a.uid = ?2 AND p.source > 1)",
@@ -751,11 +810,20 @@ impl Db {
         Ok(query.query_row(params![game.as_str(), uid], |r| r.get(0))?)
     }
 
-    /// The newest moment that some account is known up to, on the clock of its server.
+    /// Only records supplied by the game can show that the PC clock is slow.
+    /// Coverage stretches can also come from a file.
     pub fn newest_moment(&self) -> Result<Option<i64>, AppError> {
-        let conn = self.reader();
-        let mut query = conn.prepare_cached("SELECT MAX(to_at) FROM coverage")?;
-        Ok(query.query_row([], |r| r.get(0))?)
+        Self::newest_moment_in(&self.reader())
+    }
+
+    fn newest_moment_in(conn: &Connection) -> Result<Option<i64>, AppError> {
+        let mut query =
+            conn.prepare_cached("SELECT MAX(time) FROM pulls WHERE source IN (?1, ?2)")?;
+        let time: Option<String> = query.query_row(
+            params![Source::Game as i64, Source::CompleteList as i64],
+            |r| r.get(0),
+        )?;
+        Ok(time.as_deref().and_then(clock::parse))
     }
 
     /// Deletes an account and its pulls, after copying the history.
@@ -956,7 +1024,10 @@ impl Db {
 
     /// The stretches of time in which no pull of an account is missing.
     pub fn coverage(&self, game: Game, uid: &str) -> Result<Vec<Stretch>, AppError> {
-        let conn = self.reader();
+        Self::coverage_in(&self.reader(), game, uid)
+    }
+
+    fn coverage_in(conn: &Connection, game: Game, uid: &str) -> Result<Vec<Stretch>, AppError> {
         let account: Option<i64> = conn
             .query_row(
                 "SELECT id FROM accounts WHERE game = ?1 AND uid = ?2",
@@ -964,14 +1035,17 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()?;
-        account.map_or(Ok(Vec::new()), |account| coverage::load(&conn, account))
+        account.map_or(Ok(Vec::new()), |account| coverage::load(conn, account))
     }
 
     /// What the person has said about the times between those stretches.
     pub fn answers(&self, game: Game, uid: &str) -> Result<Vec<Answer>, AppError> {
-        let conn = self.reader();
-        let account = stored::account_of(&conn, game, uid)?;
-        account.map_or(Ok(Vec::new()), |(account, _)| answers::load(&conn, account))
+        Self::answers_in(&self.reader(), game, uid)
+    }
+
+    fn answers_in(conn: &Connection, game: Game, uid: &str) -> Result<Vec<Answer>, AppError> {
+        let account = stored::account_of(conn, game, uid)?;
+        account.map_or(Ok(Vec::new()), |(account, _)| answers::load(conn, account))
     }
 
     /// Takes the word of the person about what is missing in a time, for every wish. `seen` is the state of the account they
@@ -1020,11 +1094,14 @@ impl Db {
 
     /// The pulls of an account as whole records, oldest first, for files and backups.
     pub fn pulls_for(&self, game: &str, uid: &str) -> Result<Vec<Pull>, AppError> {
+        Self::pulls_for_in(&self.reader(), game, uid)
+    }
+
+    fn pulls_for_in(conn: &Connection, game: &str, uid: &str) -> Result<Vec<Pull>, AppError> {
         let kind_of = |stored: &str| match (Kind::parse(stored), Game::parse(game)) {
             (Some(kind), Some(game)) => kind.game_word(game).to_owned(),
             _ => stored.to_owned(),
         };
-        let conn = self.reader();
         let mut query = conn.prepare_cached(
             "SELECT p.id, p.wish_type, p.gacha_id, i.item_id, i.name, i.kind, i.rank, p.time, i.lang, p.count
              FROM accounts a JOIN pulls p ON p.account_id = a.id JOIN items i ON i.id = p.item
@@ -1075,7 +1152,14 @@ impl Db {
 
     /// What is known about some pulls that no format of other tools has a place for, by the ids of the pulls.
     pub fn notes_for(&self, game: Game, uid: &str) -> Result<HashMap<String, Note>, AppError> {
-        let conn = self.reader();
+        Self::notes_for_in(&self.reader(), game, uid)
+    }
+
+    fn notes_for_in(
+        conn: &Connection,
+        game: Game,
+        uid: &str,
+    ) -> Result<HashMap<String, Note>, AppError> {
         let mut query = conn.prepare_cached(
             "SELECT p.id, i.rank_from = ?3, p.source >= ?4, p.maybe_twice, p.is_proven, p.wish_type,
                     p.source, p.channel_is_known

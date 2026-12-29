@@ -9,7 +9,7 @@ use super::{
 use crate::{
     catalog::Catalog,
     clock,
-    db::{Db, Nickname, Note},
+    db::{Db, ExportSnapshot, Nickname, Note},
     error::AppError,
     models::{Account, Game, Pull, is_rerun_gacha_type, shared_wish_type},
     pull_id::MOST_IN_A_SECOND,
@@ -41,26 +41,27 @@ pub fn export(
     game: Option<Game>,
     uid: Option<&str>,
 ) -> Result<(String, ExportSummary), AppError> {
-    let mut accounts = db.list_accounts()?;
-    accounts.retain(|a| game.is_none_or(|g| g == a.game) && uid.is_none_or(|u| u == a.uid));
-    if accounts.is_empty() {
-        return Err(AppError::Format(
-            "there is nothing to export yet. Refresh a game or import a file first".into(),
-        ));
-    }
-    let only = |wanted: Game, name: &str| match accounts.as_slice() {
-        [account] if account.game == wanted => Ok(account),
-        _ => Err(AppError::Format(format!(
-            "{name} holds exactly one {} account. Choose one, then export again",
-            wanted.display()
-        ))),
-    };
-    match format {
-        ExportFormat::Uigf4 => uigf4(db, &accounts, false),
-        ExportFormat::Uigf3 => uigf3(db, only(Game::Hk4e, "UIGF v3")?),
-        ExportFormat::Srgf1 => srgf1(db, only(Game::Hkrpg, "SRGF")?),
-        ExportFormat::Paimon => paimon::write(db, only(Game::Hk4e, "A Paimon.moe file")?),
-    }
+    db.with_export(|db, mut accounts| {
+        accounts.retain(|a| game.is_none_or(|g| g == a.game) && uid.is_none_or(|u| u == a.uid));
+        if accounts.is_empty() {
+            return Err(AppError::Format(
+                "there is nothing to export yet. Refresh a game or import a file first".into(),
+            ));
+        }
+        let only = |wanted: Game, name: &str| match accounts.as_slice() {
+            [account] if account.game == wanted => Ok(account),
+            _ => Err(AppError::Format(format!(
+                "{name} holds exactly one {} account. Choose one, then export again",
+                wanted.display()
+            ))),
+        };
+        match format {
+            ExportFormat::Uigf4 => uigf4(db, &accounts, false),
+            ExportFormat::Uigf3 => uigf3(db, only(Game::Hk4e, "UIGF v3")?),
+            ExportFormat::Srgf1 => srgf1(db, only(Game::Hkrpg, "SRGF")?),
+            ExportFormat::Paimon => paimon::write(db, only(Game::Hk4e, "A Paimon.moe file")?),
+        }
+    })
 }
 
 type Exported = Result<(String, ExportSummary), AppError>;
@@ -145,7 +146,11 @@ struct Entry {
 }
 
 /// The pulls of an account as rows of a file, together with the fields that belong to all of them.
-fn rows_of(db: &Db, account: &Account, summary: &mut ExportSummary) -> Result<Entry, AppError> {
+fn rows_of(
+    db: &ExportSnapshot<'_>,
+    account: &Account,
+    summary: &mut ExportSummary,
+) -> Result<Entry, AppError> {
     if account.uid.is_empty() || clean("uid", &account.uid) != account.uid {
         return Err(cannot_restore(
             "a saved UID is too long or contains unsupported characters",
@@ -156,7 +161,6 @@ fn rows_of(db: &Db, account: &Account, summary: &mut ExportSummary) -> Result<En
     }
     let game = account.game;
     let uid = &account.uid;
-    // Read before the pulls: when a refresh finishes in between, the file promises too little and not too much.
     let coverage = db.coverage(game, uid)?;
     let answers = db.answers(game, uid)?;
     if !coverage::fits(&coverage, &answers) {
@@ -169,7 +173,7 @@ fn rows_of(db: &Db, account: &Account, summary: &mut ExportSummary) -> Result<En
     }
     let pulls = db.pulls_for(game.as_str(), uid)?;
     let lang = lang_of(&pulls);
-    check_pulls(&pulls, &lang, Possible::at(&db.names(), std::iter::empty()))?;
+    check_pulls(&pulls, &lang, Possible::new(&db.names, db.newest))?;
     let mut fields = json!({ "uid": uid, "lang": lang });
     coverage::write(&mut fields, &coverage, &pulls);
     coverage::write_answers(&mut fields, &answers);
@@ -203,7 +207,11 @@ struct History {
     wishtory: Option<Value>,
 }
 
-fn uigf4(db: &Db, accounts: &[Account], backup: bool) -> Exported {
+fn uigf4<'a>(
+    db: &ExportSnapshot<'_>,
+    accounts: impl IntoIterator<Item = &'a Account>,
+    backup: bool,
+) -> Exported {
     let mut summary = ExportSummary::default();
     let mut games = BTreeMap::<_, Vec<Entry>>::new();
     let mut nicknames = Vec::new();
@@ -274,7 +282,7 @@ fn oversized_entry(text: &str, indent: u64) -> Result<bool, AppError> {
     Ok(false)
 }
 
-fn uigf3(db: &Db, account: &Account) -> Exported {
+fn uigf3(db: &ExportSnapshot<'_>, account: &Account) -> Exported {
     let now = clock::utc_now();
     one_account(
         db,
@@ -283,7 +291,7 @@ fn uigf3(db: &Db, account: &Account) -> Exported {
     )
 }
 
-fn srgf1(db: &Db, account: &Account) -> Exported {
+fn srgf1(db: &ExportSnapshot<'_>, account: &Account) -> Exported {
     one_account(
         db,
         account,
@@ -291,7 +299,7 @@ fn srgf1(db: &Db, account: &Account) -> Exported {
     )
 }
 
-fn one_account(db: &Db, account: &Account, format: Value) -> Exported {
+fn one_account(db: &ExportSnapshot<'_>, account: &Account, format: Value) -> Exported {
     let mut summary = ExportSummary::default();
     let Entry { fields, list } = rows_of(db, account, &mut summary)?;
     let info = with(
@@ -389,14 +397,19 @@ pub const BACKUP_SECTION: &str = "wishtory";
 /// More than any real set of accounts; a backup that claims more is read no further.
 const MAX_BACKUP_NICKNAMES: usize = 500;
 
-/// The UIGF v4 export plus a `wishtory` section holding the nicknames, for cloud backups. The catalog is the one the
-/// history was saved with, so the argument only remains for the callers in `cloud`.
+/// The UIGF v4 export with nicknames for backups. The catalog comes from the same
+/// snapshot as the rows. Keep the argument for existing callers.
 pub fn export_backup(db: &Db, _catalog: &Catalog) -> Result<String, AppError> {
-    let accounts = db.list_accounts()?;
-    if accounts.is_empty() {
-        return Err(AppError::Io("There is no history to back up yet.".into()));
-    }
-    uigf4(db, &accounts, true).map(|(text, _)| text)
+    backup_if_any(db)?.ok_or_else(|| AppError::Io("There is no history to back up yet.".into()))
+}
+
+pub(crate) fn backup_if_any(db: &Db) -> Result<Option<String>, AppError> {
+    db.with_export(|read, accounts| {
+        if accounts.is_empty() {
+            return Ok(None);
+        }
+        uigf4(read, &accounts, true).map(|(text, _)| Some(text))
+    })
 }
 
 /// The nicknames in the `wishtory` section of a backup. A file without one, or with something else in its place, has none.
@@ -423,4 +436,49 @@ pub fn nicknames_in(section: Option<Part<'_>>) -> Vec<Nickname> {
         })
     });
     known.collect()
+}
+
+#[test]
+fn undo_between_accounts_keeps_the_whole_export_and_backup() {
+    use super::tests::{import, temp_db};
+    for backup in [false, true] {
+        let db = temp_db("undo-between-accounts");
+        let seed = json!({
+            "info": {"version":"v4.2"},
+            "hk4e": (1..=4).map(|n| json!({"uid":800_000_000+n, "timezone":8, "list":[
+                {"gacha_type":"301","name":"Jean","time":"2024-02-01 10:00:00"}
+            ]})).collect::<Vec<_>>(),
+            "wishtory":{"nicknames":[{"game":"hk4e","uid":"800000004","nickname":"Lumine"}]}
+        });
+        let undo = import(&db, &seed.to_string())
+            .unwrap()
+            .safety_copy_id
+            .unwrap();
+        let (text, summary) = db
+            .with_export(|read, accounts| {
+                let during = accounts.iter().enumerate().map(|(n, account)| {
+                    // Undo on a different connection after the first account has been gathered.
+                    if n == 1 {
+                        std::thread::scope(|scope| {
+                            scope
+                                .spawn(|| db.undo_import(&undo))
+                                .join()
+                                .unwrap()
+                                .unwrap();
+                        });
+                    }
+                    account
+                });
+                uigf4(read, during, backup)
+            })
+            .unwrap();
+        assert!(db.list_accounts().unwrap().is_empty());
+        let restored = temp_db("after-undo-between-accounts");
+        let result = import(&restored, &text).unwrap();
+        assert_eq!((result.accounts, result.added, result.skipped), (4, 4, 0));
+        assert_eq!((summary.pulls, summary.left_out), (4, 0));
+        let accounts = restored.list_accounts().unwrap();
+        assert!(accounts.iter().all(|a| a.pull_count == 1));
+        assert_eq!(accounts[3].nickname, if backup { "Lumine" } else { "" });
+    }
 }
