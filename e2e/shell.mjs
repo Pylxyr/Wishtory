@@ -171,7 +171,7 @@ for (const [width, height] of [[960, 1008], [1080, 1920], [1280, 720], [1440, 90
       const boxes = around.filter((p) => getComputedStyle(p).overflow !== 'visible').map((p) => p.getBoundingClientRect()).concat({ left: room.left, right: room.right, top: 0, bottom: document.querySelector('header').getBoundingClientRect().bottom });
       if ([...range.getClientRects()].some((r) => boxes.some((box) => over(r, box)))) cut.push(node.data);
     }
-    const sign = e.querySelector('svg').getBoundingClientRect();
+    const sign = e.querySelector('.turning').getBoundingClientRect(); // not what turns in it, whose corners reach further out on the way
     return { text: text.join('').replace(/\s+/g, ' ').trim(), cut, sign: sign.left >= room.left - 1 && sign.right <= room.right + 1 };
   });
   const say = async (now) => {
