@@ -25,8 +25,9 @@ try {
     window.frames = null;
     const each = (now) => {
       if (window.frames) {
-        const img = document.querySelector('.figure .visible img');
-        window.frames.push({ now, who: document.querySelector('.words h2').textContent, picture: img?.complete && img.naturalWidth ? img.src : null });
+        const img = document.querySelector('.figure .visible img'), who = document.querySelector('.words h2').textContent;
+        const copy = document.querySelector('.figure .visible canvas') && `a copy for ${who}`; // drawn together with the name
+        window.frames.push({ now, who, picture: copy || (img?.complete && img.naturalWidth ? img.src : null) });
       }
       requestAnimationFrame(each);
     };

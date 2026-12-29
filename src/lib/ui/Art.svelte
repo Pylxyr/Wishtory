@@ -32,6 +32,7 @@
   import { sample } from './halftone';
   import { answersKey } from './hand-on';
   import { beginnings, comeIn, melt, melts } from './leave';
+  import { copyOf, draws } from './small-copy';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -62,12 +63,14 @@
   let late = $state(false);
 
   const face = $derived(walk ? pictures.best(iconUrls(item)) : null);
-  /** Both can be one file, as for a Light Cone: then the page has it already. */
-  const quick = $derived(wanted !== null && (atHand(wanted) || (wanted === face && pictures.seen(wanted))));
+  /** Both can be one file: then the page has it already. That of a Light Cone is large all the same, and takes longer to unpack than a key takes to repeat. */
+  const quick = $derived(wanted !== null && (atHand(wanted) || (wanted === face && artShape(wanted) !== 'thing' && pictures.seen(wanted))));
   const asked = $derived(walk === 'passes' && !quick ? null : wanted);
   /** The small picture, while the large one is not there and nobody else is to stand here any more. */
   const standIn = $derived(waits && face !== wanted && (late || walk === 'passes') && face && pictures.seen(face) ? face : null);
-  const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
+  /** The same for one whose small picture is only a copy of the large one. */
+  const copy = $derived(waits && wanted && face === wanted && (late || walk === 'passes') ? copyOf(artSrc(wanted)) ?? null : null);
+  const current = $derived(shown && (shown.who === who || (wanted && !late && !copy)) ? shown.url : null);
   /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
   let leaving = $state.raw<string[]>([]), place = $state.raw<HTMLElement>();
   const layers = $derived([...new Set([...leaving, current, standIn, asked])].filter((url) => url !== null));
@@ -86,7 +89,7 @@
     }, length);
     return () => { over = true; clearTimeout(timer); };
   });
-  const bare = $derived(!current && (!wanted || late));
+  const bare = $derived(!current && !copy && (!wanted || late));
   /** The colours of the small pictures that stand in front of a print of themselves, by address. */
   let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
 
@@ -138,7 +141,7 @@
     // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
     if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url] && !walk) await print(url);
     pictures.loaded(url);
-    if (url !== face) keep(url);
+    if (url !== face || artShape(url) === 'thing') keep(url);
     if (img.isConnected && (url === asked || url === standIn)) shown = { url, who, atOnce: answersKey() };
   }
   async function print(url: string) {
@@ -162,6 +165,7 @@
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
+  {#if copy}<div class="picture thing visible known"><canvas {@attach draws(copy)}></canvas></div>{/if}
   {#each layers as url (url)}
     <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
@@ -209,6 +213,8 @@
     left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), 100cqw / var(--box-ratio, 1));
     translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
   }
+
+  .thing canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; } /* a card fills its file */
 
   /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. Both stand in the middle
      of the height that a figure would fill: at its feet they would leave the stage empty above them. */

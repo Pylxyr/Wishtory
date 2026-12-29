@@ -222,5 +222,6 @@
     .beside { grid-template-columns: minmax(0, 1fr) clamp(50rem, 47cqw, 84rem); column-gap: var(--space-7); }
     .five .shelf { --size: 7.5rem; }
     .shelf { --size: 4.75rem; }
+    :global([data-game='star_rail']) .five .character { --size: 6.5rem; } /* its portraits are the smallest files, and get soft */
   }
 </style>

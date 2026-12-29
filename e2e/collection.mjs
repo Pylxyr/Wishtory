@@ -64,7 +64,7 @@ check('a held key never leaves the last picture under the next name', at('star_r
     let name = '', url = '', since = 0;
     const each = (now) => {
       const next = document.querySelector('.words h2').textContent, img = document.querySelector('.figure .visible img');
-      if (next !== name) { name = next; if (img?.src === url) since ||= now; }
+      if (next !== name) { name = next; if (img && img.src === url) since ||= now; }
       if (img?.src !== url) { url = img?.src; since = 0; }
       if (since && now - since > 200) { window.wrong.push(name); since = 0; }
       window.ends = requestAnimationFrame(each);
@@ -79,11 +79,13 @@ check('a held key never leaves the last picture under the next name', at('star_r
 });
 
 check('a small window opens the stage over the wall and goes back to the same face', at('zenless', { ...SMALL, still: true }), async (page) => {
+  await page.locator('.face img.visible').nth(2).waitFor();
   await faces(page).nth(2).click();
   await page.locator('.words h2').waitFor();
   const name = await onStage(page);
   assert.equal(await focused(page), 'Back to the wall');
   assert.equal(await faces(page).count(), 0, 'the wall under it is nobody’s');
+  await becomes(() => page.locator('.wall :is(img, canvas, .ledge)').filter({ visible: true }).count(), 0); // no picture of it shines through
   assert.deepEqual(await misfits(page), []);
   await page.keyboard.press('ArrowRight');
   await becomes(async () => await onStage(page) !== name, true);

@@ -37,13 +37,17 @@
   .face { --wash: var(--purple); display: block; width: 100%; text-align: left; scroll-margin: var(--space-7) 0 var(--space-4); }
   .five { --wash: var(--gold-bright); }
   .face:last-child { --on: 200vw; } /* the ledge ends where the wall does, not after the last face */
-  .picture { position: relative; display: block; isolation: isolate; }
+  /* It stands on the ledge, so it comes closer from there. */
+  .picture { position: relative; display: block; isolation: isolate; transform-origin: 50% 100%; transition: transform var(--quick) var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) { :global(:root[data-motion='on']) .face:hover .picture { transform: scale(1.04); } }
+  .face:active .picture, :global(:root[data-motion='on']) .face:active .picture { transform: scale(0.97); }
   /* The light comes from the ledge. `--rises`: how far a head stands out above its plate. */
   .plate, .frame { position: absolute; z-index: -1; inset: var(--rises, 0%) 0 0; border-radius: var(--corner) var(--corner) 0 0; }
   .plate { background: linear-gradient(to top, color-mix(in srgb, var(--wash) 50%, transparent), color-mix(in srgb, var(--wash) 14%, transparent)); }
-  .picture > :global(.icon) { border: 0; border-radius: var(--corner) var(--corner) 0 0; background: none; transition: translate var(--quick) var(--ease-out); }
+  .picture > :global(.icon) { border: 0; border-radius: var(--corner) var(--corner) 0 0; background: none; }
   /* Around the picture and behind it: it stands out from the backdrop, whatever colours the picture has, and a head rises over it. */
-  :global([data-game='star_rail']) :is(.picture > :global(.icon), .plate) { clip-path: polygon(0 0, calc(100% - var(--cut-tile)) 0, 100% var(--cut-tile), 100% 100%, 0 100%); }
+  /* Light Cones have no cut, and a shape around them that cuts nothing stopped the first way along them for 200 ms. */
+  :global([data-game='star_rail'] .character) :is(.picture > :global(.icon), .plate) { clip-path: polygon(0 0, calc(100% - var(--cut-tile)) 0, 100% var(--cut-tile), 100% 100%, 0 100%); }
   .frame { inset: calc(var(--rises, 0%) - 3px) -3px 0; border-radius: calc(var(--corner) + 3px) calc(var(--corner) + 3px) 0 0; --surface: transparent; --edge: var(--accent); --cut: var(--cut-tile, 0px); --stroke: 3px; display: none; }
   .chosen .frame { display: block; }
   .chosen .plate { background: color-mix(in srgb, var(--accent) 34%, transparent); }
