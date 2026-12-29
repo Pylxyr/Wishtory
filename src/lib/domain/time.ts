@@ -35,22 +35,25 @@ export const monthLabel = (month: string): string => `${MONTH_NAMES[Number(month
  * A time without saved pulls, by the days of the pulls around it: "between Mar 3 and Sep 20", "before Dec 15, 2025". It is told in
  * server time with its first and last second, and `from` is null for everything before `to`.
  */
-export function gapWords({ from, to }: { from: string | null; to: string }, now: number): string {
+export const gapWords = (gap: Pick<Gap, 'from' | 'to'>, now: number): string => gapLines(gap, now).join(' ');
+
+/** The same in the lines a narrow place has it in. */
+function gapLines({ from, to }: Pick<Gap, 'from' | 'to'>, now: number): string[] {
   const next = (serverTime: string, seconds: number) => toServerTime(toMoment(serverTime, 0) + seconds * 1000, 0);
   const year = (serverTime: string) => (Number(serverTime.slice(0, 4)) === new Date(now).getFullYear() ? '' : `, ${serverTime.slice(0, 4)}`);
   const day = (serverTime: string) => dayLabel(serverTime).replace(' ', '\u00a0'); // one word at the end of a line
   const until = next(to, 1), end = day(until) + year(until);
-  if (from === null) return `before ${end}`;
+  if (from === null) return [`before ${end}`];
   const since = next(from, -1);
-  if (since.slice(0, 10) === until.slice(0, 10)) return `between ${since.slice(11, 16)} and ${until.slice(11, 16)} on ${end}`;
+  if (since.slice(0, 10) === until.slice(0, 10)) return [`between ${since.slice(11, 16)} and ${until.slice(11, 16)}`, `on ${end}`];
   const sameYear = since.slice(0, 4) === until.slice(0, 4);
-  return `between ${day(since)}${sameYear ? '' : `, ${since.slice(0, 4)}`} and ${day(until)}${sameYear ? year(until) : `, ${until.slice(0, 4)}`}`;
+  return [`between ${day(since)}${sameYear ? '' : `, ${since.slice(0, 4)}`}`, `and ${day(until)}${sameYear ? year(until) : `, ${until.slice(0, 4)}`}`];
 }
 
-/** What is asked about such a time, and once it is answered what is said about it. */
+/** What is asked about such a time, and once it is answered what is said about it. The question can have a line break in it, which is a space in HTML. */
 export function gapSentence(gap: Gap, now: number): string {
+  if (gap.missing === null) return `Did you pull ${gapLines(gap, now).join('\n')}?`;
   const when = gapWords(gap, now);
-  if (gap.missing === null) return `Did you pull ${when}?`;
   return gap.missing === 'nothing' ? `You said you made no pulls ${when}.` : `Pulls ${when} are missing.`;
 }
 

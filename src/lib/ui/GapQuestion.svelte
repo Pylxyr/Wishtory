@@ -23,6 +23,8 @@
 </div>
 
 <style>
+  /* `pre-line` breaks it at one place whatever its dates are, so that it takes as much room on every day. */
+  p { white-space: var(--question, normal); }
   .answers { display: flex; flex-wrap: wrap; gap: var(--space-1); }
   .answers :global(button) { --side: var(--space-3); }
 </style>

@@ -145,7 +145,7 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 
 **Never say more than the saved pulls prove.** People spend money on these numbers.
 
-- What is missing under a counter is said in one place, `missingPulls(pool, now)` in `features/overview/words`: the question for the person, what they said, or what the saved pulls show. `gapWords(gap, now)` names the time: "between Mar 3 and Sep 20". `gapSentence(gap, now)` is the question about it, and its answer once there is one: `GapQuestion` asks it on every page.
+- What is missing under a counter is said in one place, `missingPulls(pool, now)` in `features/overview/words`: the question for the person, what they said, or what the saved pulls show. `gapWords(gap, now)` names the time: "between Mar 3 and Sep 20". `gapSentence(gap, now)` is the question about it, and its answer once there is one: `GapQuestion` asks it on every page. Where its lines are narrow, `--question: pre-line` breaks it at one place whatever its dates are, so that the room it takes does not change with them.
 - `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
 - `at_least` means that a number is a minimum, and it always says so. In a history the rows in `pity_at_least` are the ones. A pool with a `total` of 0 has it too, but there is nothing to say "at least" about.
 - `incomplete` means that pulls are missing somewhere in the pool, or may be: also in a gap that nobody has spoken about. It stays true until a source or an answer closes the time, and it names none, so a page does not either. Whether the open run is affected is `at_least`.

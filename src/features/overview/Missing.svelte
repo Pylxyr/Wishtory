@@ -35,7 +35,7 @@
 {/if}
 
 <style>
-  .missing { display: grid; gap: var(--space-2); }
+  .missing { display: grid; gap: var(--missing-gap, var(--space-2)); --question: pre-line; }
   .ways { display: inline-flex; flex-wrap: wrap; gap: 0 var(--space-3); } /* two ways on, not one long link */
   .link { display: inline; font-size: inherit; font-weight: 500; color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; }
 </style>

@@ -137,7 +137,13 @@
     .chance b { font-size: var(--size-body); }
     .last .note { display: none; }
   }
-  @container stage (height < 27rem) { .of, .gap .last { display: none; } }
+  @container stage (height < 27rem) {
+    .of, .gap .last { display: none; }
+    /* What is asked or said there comes on top of the rest, so the lines stand closer and the dial keeps its size. It is open below. */
+    .gap { gap: 0; --missing-gap: var(--space-1); }
+    .gap .says { line-height: 1.35; }
+    .gap .saved { gap: 0; }
+  }
   /* Under the art its words stand beside it, so that the art keeps the larger part. */
   @container style(--under: 1) {
     .numbers { grid-template: auto / minmax(0, var(--dial)) minmax(0, 20.5rem); justify-content: center; align-items: center; gap: var(--space-6); height: auto; }

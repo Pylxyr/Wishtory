@@ -1372,19 +1372,24 @@ check('where a crowd leaves no room for both, how far one is comes before who is
 });
 
 const UNSURE = () => { window.__wishtoryMock = { get_pity: async (_, real) => (await real()).map((pool) => ({ ...pool, guaranteed: null, at_least: true })) }; };
+/** Asked about with the widest dates there are, since the last 5★. */
+const ASKED = () => { window.__wishtoryMock = { get_pity: async (_, real) => (await real()).map((pool) => ({
+  ...pool, recent_fives: pool.recent_fives.map((five) => ({ ...five, time: '2025-01-01 12:00:00' })),
+  gaps: pool.gaps.map((gap) => ({ ...gap, from: '2025-05-20 12:00:00', to: '2026-05-20 12:00:00' }))
+})) }; };
 const STATES = [
   ['somebody without an account', { ...at('genshin'), query: '?accounts=0' }], ['somebody without an account and four on the stage', { ...at('star_rail'), query: '?accounts=0' }],
   ['six pools at once', { ...at('zenless'), query: '?day=2026-09-01' }],
   ['a counter that is only a minimum', { store: { 'wishtory.game': 'genshin' }, prefs: { accountOf: { genshin: '700246813' }, poolOf: { genshin: 'weapon' }, pullsToSpend: { 'genshin|700246813': 9999 } } }],
   ['a guarantee that is not known', { ...at('genshin'), mock: UNSURE }],
-  ['a question that only the person can answer', { ...at('star_rail'), prefs: { accountOf: { star_rail: '600135792' }, pullsToSpend: { 'star_rail|600135792': 9999 } } }],
+  ['a question that only the person can answer', { ...at('star_rail'), prefs: { accountOf: { star_rail: '600135792' }, pullsToSpend: { 'star_rail|600135792': 9999 } }, mock: ASKED }],
   ['pulls that are missing', { ...at('zenless'), prefs: { accountOf: { zenless: '1500864209' }, pullsToSpend: { 'zenless|1500864209': 9999 } } }],
   ['pictures that are not there', at('star_rail', { pictures: false })]
 ];
-for (const [name, options] of STATES) {
+for (const [name, { mock, ...options }] of STATES) {
   later(`${name}: fits every window`, 3, async () => {
     const wrong = [];
-    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, ...options, act: async (page, size) => {
+    wrong.push(...await atEverySize(app.url, { sizes: WINDOWS, pictures: true, init: mock, ...options, act: async (page, size) => {
       wrong.push(...(await faults(page, size)).map((line) => `${size.join('x')}: ${line}`));
     } }));
     assert.deepEqual([...new Set(wrong)], []);

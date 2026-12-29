@@ -51,8 +51,13 @@ test('without an account the nearest server is assumed', () => {
 });
 
 test('a time without saved pulls is asked about, and told, in one wording', () => {
+  // The question breaks at one place whatever its dates are, where the page has it in two lines.
+  const asks = (from: string | null, to: string) => gapSentence({ from, to, missing: null }, Date.UTC(2026, 11, 22)).replaceAll('\u00a0', ' ');
+  expect(asks('2025-11-03 18:20:32', '2026-02-20 21:04:10')).toBe('Did you pull between Nov 3, 2025\nand Feb 20, 2026?');
+  expect(asks('2026-03-03 14:05:01', '2026-03-03 18:19:59')).toBe('Did you pull between 14:05 and 18:20\non Mar 3?');
+  expect(asks(null, '2026-03-03 09:00:00')).toBe('Did you pull before Mar 3?');
   const says = (missing: 'nothing' | 'something' | null) => gapSentence({ from: '2026-03-03 18:20:32', to: '2026-09-20 21:04:10', missing }, Date.UTC(2026, 11, 22)).replaceAll('\u00a0', ' ');
-  expect(says(null)).toBe('Did you pull between Mar 3 and Sep 20?');
+  expect(says(null)).toBe('Did you pull between Mar 3\nand Sep 20?');
   expect(says('nothing')).toBe('You said you made no pulls between Mar 3 and Sep 20.');
   expect(says('something')).toBe('Pulls between Mar 3 and Sep 20 are missing.');
 });
