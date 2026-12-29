@@ -51,6 +51,13 @@ describe('the keys that work everywhere', () => {
     expect(start).toHaveBeenCalledTimes(3);
   });
 
+  it('search the page that is open where it has a search of its own, and History from everywhere else', () => {
+    const page = vi.spyOn(session, 'page', 'get');
+    for (const open of ['overview', 'collection'] as const) { page.mockReturnValue(open); press('f', 'KeyF'); }
+    page.mockRestore();
+    expect(openPage.mock.calls).toEqual([['history'], ['collection']]);
+  });
+
   it('leave other keys to the field or page that has them', () => {
     expect(press('r', 'KeyR', {})).toBe(false);
     expect(press('r', 'KeyR', { ctrlKey: true, shiftKey: true })).toBe(false);

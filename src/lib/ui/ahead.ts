@@ -23,6 +23,9 @@ export function keep(url: string, held = kept.get(url) ?? load(url)): void {
   if (kept.size > KEPT) kept.delete(oldest);
 }
 
+/** Whether a large picture is held, so that it can be shown within a frame or two. */
+export const atHand = (url: string): boolean => kept.has(url);
+
 /** Somebody whose picture will be asked for: the large one, or the icon. */
 export interface Coming { item: CatalogItem | undefined; large: boolean }
 

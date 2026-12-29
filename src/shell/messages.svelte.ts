@@ -93,7 +93,7 @@ class Messages {
     const { error, outdated } = library;
     if (!error || !isGamePage(session.page)) return null;
     return {
-      id: 'figures', kind: 'error', title: outdated ? 'What you see is from before the last change' : 'This account’s pulls could not be loaded', text: error.message,
+      id: 'figures', kind: 'error', title: outdated ? 'What you see is from before the last change' : session.page === 'collection' ? 'The collection could not be loaded' : 'This account’s pulls could not be loaded', text: error.message,
       action: this.#tryAgain('figures', () => library.reload()), problem: error
     };
   }

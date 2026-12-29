@@ -20,13 +20,13 @@
   import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
-  import { artUrls } from '../domain/art';
+  import { artUrls, iconUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
   import { measureArt } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
-  import { keep } from './ahead';
+  import { atHand, keep } from './ahead';
   import ArtEmblem from './ArtEmblem.svelte';
   import ArtPrint from './ArtPrint.svelte';
   import { sample } from './halftone';
@@ -43,11 +43,14 @@
     alone?: boolean;
     /** Only for an item of another game than the open one. */
     game?: GameId;
+    /** For a place through which somebody walks past faces that are on the page already: the small picture of each stands in for the large
+        one until that has come. A key that is held down `passes`: then a large one that is not at hand is not even asked for. */
+    walk?: 'stands' | 'passes';
   }
-  let { id, name, reach, alone = false, game = session.game }: Props = $props();
+  let { id, name, reach, alone = false, game = session.game, walk }: Props = $props();
 
-  /** A picture of somebody else is not left standing longer than this while the right one is on its way. */
-  const PATIENCE = 400;
+  /** A picture of somebody else is not left standing longer than this while the right one is on its way. A step with a key is seen at once. */
+  const PATIENCE = 400, STEP = 50;
 
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   const who = $derived(`${game}|${item?.id ?? name}`);
@@ -55,15 +58,20 @@
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
   let shown = $state.raw<{ url: string; who: string; atOnce: boolean } | null>(null);
   const waits = $derived(shown?.who !== who);
+  const quick = (url: string) => atHand(url) || (artShape(url) === 'small' && pictures.seen(url));
+  const asked = $derived(walk === 'passes' && wanted && !quick(wanted) ? null : wanted);
   /** It is taking longer than a person should look at the wrong one, or at nothing. */
   let late = $state(false);
 
+  const face = $derived(walk ? pictures.best(iconUrls(item)) : null);
+  /** The small picture, while the large one is not there and nobody else is to stand here any more. */
+  const standIn = $derived(waits && face !== wanted && (late || walk === 'passes') && face && pictures.seen(face) ? face : null);
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
   /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
   let leaving = $state.raw<string[]>([]), place = $state.raw<HTMLElement>();
-  const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
+  const layers = $derived([...new Set([...leaving, current, standIn, asked])].filter((url) => url !== null));
   $effect(() => {
-    const stay = [current, wanted].filter((url) => url !== null);
+    const stay = [current, standIn, asked].filter((url) => url !== null);
     const length = melts();
     if (!length) { leaving = stay; return; }
     leaving = [...new Set([...untrack(() => leaving), ...stay])];
@@ -85,7 +93,7 @@
   function waitFrom(since: number) {
     waitsSince = since;
     clearTimeout(patience);
-    patience = setTimeout(() => { late = true; waitsSince = null; }, since + PATIENCE - performance.now());
+    patience = setTimeout(() => { late = true; waitsSince = null; }, since + (walk && answersKey() ? STEP : PATIENCE) - performance.now());
   }
   // From the first change on whose picture has not come. The ones after it do not begin to count again.
   $effect(() => {
@@ -127,19 +135,22 @@
     if (artShape(url) === 'thing') await frame(img, url);
     if (artShape(url) === 'painting') await curves; // without its curve it would not be seen, and then be there at once
     // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
-    if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
-      const pixels = await soon(sample(artSrc(url)));
-      if (pixels) prints = { ...prints, [url]: pixels };
-    }
+    if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url] && !walk) await print(url);
     pictures.loaded(url);
-    keep(url);
-    if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() };
+    if (url !== face) keep(url);
+    if (img.isConnected && (url === asked || url === standIn)) shown = { url, who, atOnce: answersKey() };
   }
+  async function print(url: string) {
+    const pixels = await soon(sample(artSrc(url)));
+    if (pixels) prints = { ...prints, [url]: pixels };
+  }
+  // Who walks past does not wait for a print. It comes to the one that stays, and is there at once when it was made ahead.
+  $effect(() => { if (walk === 'stands' && game === 'zenless' && current && current === wanted && artShape(current) === 'small' && !prints[current]) void print(current); });
   /** One that is wanted again while it leaves is still loaded and says so no second time. */
   const waitsFor = (url: string): Attachment<HTMLImageElement> => (img) => {
     img.onload = () => arrived(img, url);
     img.onerror = () => pictures.failed(url);
-    if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url);
+    if ((url === asked || url === standIn) && img.complete && img.naturalWidth) void arrived(img, url);
   };
 </script>
 

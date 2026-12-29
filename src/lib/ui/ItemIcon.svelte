@@ -14,8 +14,9 @@
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string; rank: number;
-    /** Its width and height in rem. */
-    size?: number;
+    /** Its width and height in rem. With `place` it is as wide as its place, which says how high that makes it in `--shape` (1) and in
+        `--size` about how wide it is. */
+    size?: number | 'place';
     /** Set where no name stands next to it: the picture then says it to a screen reader and in a tooltip. Not enough for a
         name that is nowhere else on the screen: a tooltip is out of reach for the keyboard. */
     alone?: boolean;
@@ -29,7 +30,7 @@
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(false);
   /** Without a picture the game's emblem stands behind the letter, where there is room for both. On a smaller one it would only hide the letter. */
-  const emblem = $derived(url === null && size >= 2.75);
+  const emblem = $derived(url === null && (size === 'place' || size >= 2.75));
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
   /** Which picture it is is settled when it is asked for: it can come when this place is gone, and nothing here can say it then. */
   const awaits = (asked: string): Attachment<HTMLImageElement> => (img) => {
@@ -42,7 +43,7 @@
   };
 </script>
 
-<span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}rem" {@attach tip(alone ? name : null)}
+<span class={['icon', { five: rank === 5, four: rank === 4, place: size === 'place' }]} style:--size={size === 'place' ? null : `${size}rem`} {@attach tip(alone ? name : null)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}
     <span class="initial">
@@ -60,6 +61,7 @@
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
     border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: var(--stroke) solid transparent;
   }
+  .place { width: 100%; height: auto; aspect-ratio: var(--shape, 1); }
   .five { border-color: var(--gold-bright); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { display: grid; place-items: center; position: absolute; inset: 0; font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }

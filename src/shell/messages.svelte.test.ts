@@ -72,6 +72,8 @@ describe('the strips above the page', () => {
     trouble.mockReturnValue({ what: 'banners', error: broken });
     await session.openPage('history');
     expect(messages.list.map((s) => s.title)).toEqual(['This account’s pulls could not be loaded', 'The banners could not be loaded']);
+    await session.openPage('collection');
+    expect(messages.list[0].title).toBe('The collection could not be loaded');
   });
 
   it('do not speak of a catalog whose state alone could not be read', async () => {

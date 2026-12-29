@@ -2,9 +2,9 @@ import { tick } from 'svelte';
 import { GAMES } from '../lib/domain/games';
 import { refresh, session, startup } from '../lib/state';
 
-/** Opens History and puts the cursor in its search field: the page's only `<TextField type="search">`. */
-async function searchHistory(): Promise<void> {
-  await session.openPage('history');
+/** Puts the cursor in the search of the page, its only `<TextField type="search">`. From a page without one it opens History. */
+async function search(): Promise<void> {
+  await session.openPage(session.page === 'collection' ? 'collection' : 'history');
   await tick();
   const field = document.querySelector<HTMLInputElement>('#page input[type=search]');
   field?.focus();
@@ -30,7 +30,7 @@ export function onShortcut(e: KeyboardEvent): void {
     const game = command || alt ? GAMES[numberOf(e) - 1] : undefined;
     if (game) return () => session.openGame(game);
     if (command && letter === 'r') return () => refresh.start();
-    if (command && letter === 'f') return searchHistory;
+    if (command && letter === 'f') return search;
     if (command && letter === ',') return () => session.openPage('settings');
     if (e.key === 'F1') return () => session.openPage('about');
     return null;

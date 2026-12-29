@@ -81,7 +81,7 @@ export function arrivalsIn(table: HistoryTable): (key: string) => Arrival[] {
 }
 
 /** What all copies took together. `minimum` is said of an only copy; of several nothing is added up when one is not known, and `which` are those. */
-export type Cost = { kind: 'known' | 'minimum'; pulls: number } | { kind: 'unknown'; which: number[] };
+export type Cost = { kind: 'known'; pulls: number } | { kind: 'minimum'; pulls: number } | { kind: 'unknown'; which: number[] };
 
 export function costOf(came: readonly Pick<Arrival, 'pity' | 'atLeast'>[]): Cost {
   if (came.length === 1 && came[0].atLeast && came[0].pity !== null) return { kind: 'minimum', pulls: came[0].pity };

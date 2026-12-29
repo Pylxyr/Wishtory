@@ -13,11 +13,18 @@
   </div>
 {:else if page === 'insights'}
   <div class="outline halves">{#each { length: 4 }, i (i)}<Skeleton height="100%" />{/each}</div>
+{:else if page === 'collection'}
+  <div class="collection">
+    <div class="outline">
+      <div class="tools"><Skeleton height={2.75} width={16} /><Skeleton height={2.75} width={14} /></div>
+      <div class="wall">{#each { length: 60 }, i (i)}<Skeleton height={6.5} />{/each}</div>
+    </div>
+    <div class="floor"><Skeleton height={0.375} /></div>
+  </div>
 {:else if isGamePage(page)}
   <div class="outline">
     <div class="tools"><Skeleton height={2.75} width={12} /><Skeleton height={2.75} width={16} /></div>
-    {#if page === 'collection'}<div class="wall">{#each { length: 80 }, i (i)}<Skeleton height={6} />{/each}</div>
-    {:else}<Skeleton height="100%" />{/if}
+    <Skeleton height="100%" />
   </div>
 {:else}
   <div class="outline column"><Skeleton height={9} /><Skeleton height={14} /><Skeleton height="100%" /></div>
@@ -31,5 +38,10 @@
   .stage { display: grid; place-items: center; }
   .dial { width: min(20rem, 60cqh); aspect-ratio: 1; mask: radial-gradient(closest-side, transparent 78%, #000 79% 99%, transparent); }
   /* As many whole rows as there is room for. */
-  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); grid-auto-rows: 6rem; gap: var(--space-3); max-height: round(down, 100% + var(--space-3), 6rem + var(--space-3)); overflow: hidden; }
+  .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); grid-auto-rows: 6.5rem; gap: var(--space-7) var(--space-4); max-height: round(down, 100% + var(--space-7), 6.5rem + var(--space-7)); overflow: hidden; }
+  .collection { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(18.5rem, 35cqw, 40rem); gap: var(--space-6); height: 100%; }
+  .floor { margin-top: calc(66cqh - 0.375rem); }
+  /* Upright, the stage and its floor are above the wall; in a small window there is the wall alone. */
+  @container page (width < 44rem) { .collection { grid-template-columns: minmax(0, 1fr); } .floor { display: none; } }
+  @container page (width >= 44rem) and (aspect-ratio < 10 / 13) { .collection { grid-template: 43cqh minmax(0, 1fr) / minmax(0, 1fr); } .floor { grid-row: 1; margin-top: calc(43cqh - 0.375rem); } }
 </style>

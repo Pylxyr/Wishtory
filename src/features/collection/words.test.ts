@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { CollectionChoice } from '../../lib/domain/collection';
 import { INFO } from '../../lib/domain/games';
-import { costWords, copyWords, narrowed, nothingWords, shelfWords } from './words';
+import { copyWords, costWords, countedWords, levelWords, narrowed, nothingWords, shelfWords } from './words';
 
 const choice = (more: Partial<CollectionChoice> = {}): CollectionChoice => ({ kind: 'all', rank: 'all', sort: 'newest', query: '', ...more });
 
@@ -43,4 +43,17 @@ test('copies in the words of each game, with those that are to spare', () => {
   expect(copyWords('star_rail', 'weapon', 7)).toBe('Superimposition 5, and 2 more');
   expect(copyWords('zenless', 'bangboo', 1)).toBe('One copy');
   expect(copyWords('zenless', 'bangboo', 3)).toBe('3 copies');
+});
+
+describe('nobody takes the counts for all that is in the game', () => {
+  test('the wall says what they leave out, with a Stella Fortuna only where there is one', () => {
+    expect(countedWords('genshin')).toEqual({ long: 'Counts saved pulls, not what came free from events, shops or a Stella Fortuna.', short: 'From your pulls only, without free copies.' });
+    expect(countedWords('star_rail').long).toBe('Counts saved pulls, not what came free from events or shops.');
+    expect(countedWords('zenless')).toEqual(countedWords('star_rail'));
+  });
+  test('and the stage says it at the level itself', () => {
+    expect(levelWords('genshin', 'character', 3)).toBe('Constellation 2 from your pulls');
+    expect(levelWords('star_rail', 'weapon', 7)).toBe('Superimposition 5 from your pulls, and 2 more');
+    expect(levelWords('zenless', 'bangboo', 1)).toBe('One copy from your pulls');
+  });
 });

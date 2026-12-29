@@ -31,9 +31,20 @@ export function costWords(cost: Cost, came: readonly Pick<Arrival, 'time'>[]): {
   return { sum: null, rest: `What ${what} cost is not known` };
 }
 
-/** "Constellation 2", "Superimposition 5, and 2 more"; a Bangboo has copies and no level. */
-export function copyWords(game: GameId, kind: ItemKind, count: number): string {
+function copies(game: GameId, kind: ItemKind, count: number, from: string): string {
   const label = copyLabel(game, kind, count);
-  if (!label) return count === 1 ? 'One copy' : plural(count, 'copy', 'copies');
-  return label.spare ? `${label.name}, and ${label.spare} more` : label.name;
+  if (!label) return (count === 1 ? 'One copy' : plural(count, 'copy', 'copies')) + from;
+  return `${label.name}${from}${label.spare ? `, and ${label.spare} more` : ''}`;
 }
+
+/** "Constellation 2", "Superimposition 5, and 2 more"; a Bangboo has copies and no level. */
+export const copyWords = (game: GameId, kind: ItemKind, count: number): string => copies(game, kind, count, '');
+
+/** The same where it stands alone. In the game it can be more, and nobody should think that it was counted wrong. */
+export const levelWords = (game: GameId, kind: ItemKind, count: number): string => copies(game, kind, count, ' from your pulls');
+
+/** What the counts leave out, for the head of the wall. */
+export const countedWords = (game: GameId): { long: string; short: string } => ({
+  long: `Counts saved pulls, not what came free from ${game === 'genshin' ? 'events, shops or a Stella Fortuna' : 'events or shops'}.`,
+  short: 'From your pulls only, without free copies.'
+});
