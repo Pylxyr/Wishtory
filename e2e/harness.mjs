@@ -70,7 +70,7 @@ function draw(url) {
  * picture is there, drawn here in the real proportions; a function is asked with the address, answers whether the host has
  * it, and may take its time.
  */
-async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark', still = false, pictures = false, prefs, store = {}, init } = {}) {
+export async function openWindow(browser, { width = 1360, height = 900, scheme = 'dark', still = false, pictures = false, prefs, store = {}, init } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, reducedMotion: still ? 'reduce' : 'no-preference' });
   const page = await context.newPage();
   const errors = [];
