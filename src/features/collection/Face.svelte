@@ -33,10 +33,11 @@
 </button>
 
 <style>
-  .face { --wash: var(--purple); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; width: 100%; text-align: left; scroll-margin: var(--space-7) 0 var(--space-4); }
+  /* Blocks and no grids: with a grid in a grid in the shelf's own, 300 faces took three times as long to lay out. */
+  .face { --wash: var(--purple); display: block; width: 100%; text-align: left; scroll-margin: var(--space-7) 0 var(--space-4); }
   .five { --wash: var(--gold-bright); }
   .face:last-child { --on: 200vw; } /* the ledge ends where the wall does, not after the last face */
-  .picture { position: relative; display: grid; isolation: isolate; }
+  .picture { position: relative; display: block; isolation: isolate; }
   /* The light comes from the ledge. `--rises`: how far a head stands out above its plate. */
   .plate, .frame { position: absolute; z-index: -1; inset: var(--rises, 0%) 0 0; border-radius: var(--corner) var(--corner) 0 0; }
   .plate { background: linear-gradient(to top, color-mix(in srgb, var(--wash) 50%, transparent), color-mix(in srgb, var(--wash) 14%, transparent)); }
@@ -46,9 +47,9 @@
   .frame { inset: calc(var(--rises, 0%) - 3px) -3px 0; border-radius: calc(var(--corner) + 3px) calc(var(--corner) + 3px) 0 0; --surface: transparent; --edge: var(--accent); --cut: var(--cut-tile, 0px); --stroke: 3px; display: none; }
   .chosen .frame { display: block; }
   .chosen .plate { background: color-mix(in srgb, var(--accent) 34%, transparent); }
-  .name { margin-top: var(--space-2); font: var(--display-weight) var(--size-small) / 1.2 var(--font-display); overflow-wrap: anywhere; }
+  .name { display: block; margin-top: var(--space-2); font: var(--display-weight) var(--size-small) / 1.2 var(--font-display); overflow-wrap: anywhere; }
   :global([data-game='zenless']) .name { margin-right: -0.375rem; font: 600 0.8125rem / 1.3 var(--font-body); } /* its display letters are too wide for a face */
-  .copies { margin-top: var(--space-1); color: var(--gold); font-size: var(--size-small); font-weight: 600; line-height: 1.3; --marks: 0.75rem; }
+  .copies { display: block; margin-top: var(--space-1); color: var(--gold); font-size: var(--size-small); font-weight: 600; line-height: 1.3; --marks: 0.75rem; }
   .face:focus-visible { outline: none; }
   .face:focus-visible .picture { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--corner) var(--corner) 0 0; }
 </style>

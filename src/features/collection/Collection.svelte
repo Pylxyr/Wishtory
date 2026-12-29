@@ -18,6 +18,8 @@
   import Stage from './Stage.svelte';
   import { countedWords, nothingWords, shelfWords } from './words';
 
+  /** So many faces are drawn in one frame. A whole wall at once would hold up everything else. */
+  const SLICE = 80;
   /** Whoever is still there after this long is who somebody wanted to see, and no longer one on the way. */
   const RESTS = 120;
 
@@ -41,6 +43,12 @@
     last = known(filter.onStage[uid]) ? filter.onStage[uid] : known(last) ? last : null;
     last = standing(wall, last);
     return known(last) ?? null;
+  });
+  let drawn = $state(untrack(() => SLICE + (chosen ? faces.indexOf(chosen) : 0)));
+  $effect(() => {
+    if (drawn >= faces.length) { drawn = Math.max(SLICE, faces.length); return; }
+    const next = requestAnimationFrame(() => { drawn += SLICE; });
+    return () => cancelAnimationFrame(next);
   });
   const arrivals = $derived(library.history && arrivalsIn(library.history));
 
@@ -146,7 +154,7 @@
             <h3 id="wall-{rank}"><Ranked text={shelfWords(rankLabel(game, rank), shown, owned?.filter((i) => i.rank === rank).length ?? 0)} /></h3>
             {#each shelves as { kind, items, from } (kind)}
               <div class={['shelf', kind]} role="presentation">
-                {#each items as item, i (itemKey(item))}<Face {item} at={from + i} chosen={item === chosen} />{/each}
+                {#each items.slice(0, Math.max(0, drawn - from)) as item, i (itemKey(item))}<Face {item} at={from + i} chosen={item === chosen} />{/each}
               </div>
             {/each}
           </div>

@@ -61,7 +61,7 @@
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
     border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: var(--stroke) solid transparent;
   }
-  .place { width: 100%; height: auto; aspect-ratio: var(--shape, 1); }
+  .place { display: grid; width: 100%; height: auto; aspect-ratio: var(--shape, 1); }
   .five { border-color: var(--gold-bright); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { display: grid; place-items: center; position: absolute; inset: 0; font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }

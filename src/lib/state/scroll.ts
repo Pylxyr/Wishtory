@@ -1,6 +1,8 @@
 import type { Attachment } from 'svelte/attachments';
 import { rem } from './rem';
 
+/** What was scrolled here before. Something new stands at its top by itself, and to say so would make the browser lay out the whole page now. */
+const scrolled = new WeakSet<HTMLElement>();
 /** In rem, so that a place is the same one after the window moved to a screen on which everything is larger. */
 const places = new Map<string, number>();
 
@@ -45,7 +47,8 @@ export const rememberScroll = (key: string): Attachment<HTMLElement> => (node) =
     if (Math.abs(at - (places.get(key) ?? 0) * px) >= 1) places.set(key, at / px);
   }
 
-  restore();
+  if (place || scrolled.has(node)) restore();
+  scrolled.add(node);
   if (put !== null) waitForContent();
   node.addEventListener('scroll', save, { passive: true });
   return () => {
