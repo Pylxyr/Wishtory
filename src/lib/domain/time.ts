@@ -1,3 +1,5 @@
+import type { Gap } from '../backend/types.gen';
+
 // The games write times as "2026-11-24 18:00:00" on the clock of the account's server. Everything the window compares
 // or counts down is turned into a moment (milliseconds since 1970) first, so no time zone can be forgotten on the way.
 
@@ -43,6 +45,13 @@ export function gapWords({ from, to }: { from: string | null; to: string }, now:
   if (since.slice(0, 10) === until.slice(0, 10)) return `between ${since.slice(11, 16)} and ${until.slice(11, 16)} on ${end}`;
   const sameYear = since.slice(0, 4) === until.slice(0, 4);
   return `between ${day(since)}${sameYear ? '' : `, ${since.slice(0, 4)}`} and ${day(until)}${sameYear ? year(until) : `, ${until.slice(0, 4)}`}`;
+}
+
+/** What is asked about such a time, and once it is answered what is said about it. */
+export function gapSentence(gap: Gap, now: number): string {
+  const when = gapWords(gap, now);
+  if (gap.missing === null) return `Did you pull ${when}?`;
+  return gap.missing === 'nothing' ? `You said you made no pulls ${when}.` : `Pulls ${when} are missing.`;
 }
 
 /** A moment on this PC's own clock: "Jan 5, 03:59". */

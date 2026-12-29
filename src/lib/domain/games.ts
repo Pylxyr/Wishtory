@@ -52,6 +52,9 @@ export const INFO: Readonly<Record<GameId, GameInfo>> = {
 /** "5★" or "S-Rank": how a game calls a rank of 5, 4 or 3. */
 export const rankLabel = (game: GameId, rank: number): string => (rank === 5 ? INFO[game].r5 : rank === 4 ? INFO[game].r4 : INFO[game].r3);
 
+/** "a 5★", "an S-Rank". */
+export const aRank = (rank: string): string => (/^[AS]-/.test(rank) ? `an ${rank}` : `a ${rank}`);
+
 /** What a number of copies is worth. */
 export interface CopyLevel {
   /** "C2", "R5"; "Overclock 2" where the game has no letter for it. */

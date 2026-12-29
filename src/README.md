@@ -145,7 +145,7 @@ Do not write these yourself: they are in `lib/domain`, with tests, and every pag
 
 **Never say more than the saved pulls prove.** People spend money on these numbers.
 
-- What is missing under a counter is said in one place, `missingPulls(pool, now)` in `features/overview/words`: the question for the person, what they said, or what the saved pulls show. `gapWords(gap, now)` names the time: "between Mar 3 and Sep 20".
+- What is missing under a counter is said in one place, `missingPulls(pool, now)` in `features/overview/words`: the question for the person, what they said, or what the saved pulls show. `gapWords(gap, now)` names the time: "between Mar 3 and Sep 20". `gapSentence(gap, now)` is the question about it, and its answer once there is one: `GapQuestion` asks it on every page.
 - `null` for an outcome, a guarantee, an average or a luck means that nobody can know, not that the answer is no.
 - `at_least` means that a number is a minimum, and it always says so. In a history the rows in `pity_at_least` are the ones. A pool with a `total` of 0 has it too, but there is nothing to say "at least" about.
 - `incomplete` means that pulls are missing somewhere in the pool, or may be: also in a gap that nobody has spoken about. It stays true until a source or an answer closes the time, and it names none, so a page does not either. Whether the open run is affected is `at_least`.
@@ -178,6 +178,7 @@ All come from `lib/ui`; the gallery shows them and its source, `dev/Gallery.svel
 <ItemPity item={star} odds={pool.featured_odds} />                   <!-- a face with its pulls under it, "14+" for at least 14, for a row of the last ones -->
 <Outcome outcome={star.outcome} odds={pool.featured_odds} />         <!-- "Won 50/50", "Lost 75/25", "Guaranteed", "Not known yet" -->
 <Guarantee {pool} />                                                 <!-- "Next 5★ is guaranteed", or why that is not known yet -->
+<GapQuestion {gap} {answers} {place} />                               <!-- "Did you pull between Mar 3 and Sep 20?" with its two answers; `answers = gapAnswers()` from `state/gaps` -->
 <Explain>Only pulls made since March are saved.</Explain>            <!-- "Why?" with a short answer; `ask` for another question -->
 <Dial label={pool.label} rates={pool.rates} {...counterOf(pool)} fours={pool.current_fours} />   <!-- one tick per pull, as wide as its place -->
 <MiniDial {...counterOf(pool)} hard={pool.hard_pity} soft={pool.soft_pity} size={3} />           <!-- the same in 3 rem, for a strip or a row -->

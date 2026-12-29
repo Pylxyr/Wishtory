@@ -10,6 +10,7 @@ export { default as EmptyState } from './EmptyState.svelte';
 export { default as Explain } from './Explain.svelte';
 export { default as Facts, type Fact } from './Facts.svelte';
 export { default as GameMark } from './GameMark.svelte';
+export { default as GapQuestion } from './GapQuestion.svelte';
 export { default as Guarantee } from './Guarantee.svelte';
 export { default as Icon, type IconName } from './Icon.svelte';
 export { default as IconButton } from './IconButton.svelte';

@@ -10,7 +10,7 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SelectField, SidePanel, Skeleton,
+    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, GapQuestion, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SelectField, SidePanel, Skeleton,
     Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
@@ -118,6 +118,7 @@
         <div class="row">{#each pool.recent_fives.slice(0, 5) as star, i (pool.five_stars - i)}<ItemPity item={star} odds={pool.featured_odds} />{/each}</div>
         <ul>{#each pool.recent_fives.slice(0, 4) as star, i (pool.five_stars - i)}<li class="result">{star.name}<Outcome outcome={star.outcome} odds={pool.featured_odds} /></li>{/each}</ul>
       </div>
+      <GapQuestion gap={{ from: '2026-03-03 18:20:32', to: '2026-09-20 21:04:10', missing: null }} answers={{ saying: undefined, say: async () => {} }} place={undefined} />
     {:else if session.account}<Skeleton height={12} />{/if}
   </Panel>
 

@@ -57,7 +57,7 @@ const plain = (text: string) => text.replaceAll('\u00a0', ' '); // a day and its
 const missing = (p: Partial<PoolPity>) => {
   const it = missingPulls(pool(p), NOW);
   return it && {
-    asked: it.asked && { ...it.asked, question: plain(it.asked.question), text: plain(it.asked.text) },
+    asked: it.asked && { ...it.asked, text: plain(it.asked.text) },
     told: it.told.map((line) => ({ ...line, text: plain(line.text) }))
   };
 };
@@ -79,8 +79,8 @@ const WHEN = 'between Mar 3 and Sep 20', LATER = 'between Oct 5 and Nov 20';
 
 test('what only the person can know is asked, about the newest time they have not spoken about', () => {
   expect(missing({ at_least: true, incomplete: true, gaps: [start, gap()] })).toEqual({
-    asked: { gap: gap(), question: `Did you pull ${WHEN}?`, text: `Pulls ${WHEN} may be missing.` }, told: [] });
-  expect(missing({ at_least: true, gaps: [start] })?.asked).toEqual({ gap: start, question: 'Did you pull before Dec 15, 2025?', text: 'Pulls before Dec 15, 2025 may be missing.' });
+    asked: { gap: gap(), text: `Pulls ${WHEN} may be missing.` }, told: [] });
+  expect(missing({ at_least: true, gaps: [start] })?.asked).toEqual({ gap: start, text: 'Pulls before Dec 15, 2025 may be missing.' });
   // They answered for the newer one, so the counter depends on the one before it. The answer stays within reach, below the question.
   expect(missing({ at_least: true, gaps: [start, gap('nothing')] })).toMatchObject({ asked: { gap: start }, told: [said(gap('nothing'), WHEN)] });
 });

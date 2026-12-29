@@ -642,7 +642,7 @@ check('an account with missing pulls says that they are missing', { width: 1360,
   await says(page, 'Some of your pulls here are missing, so only the ones after them are counted.');
   await saysNot(page, /Next S-Rank is|Did you pull|Take it back/); // the pulls show it themselves, so nobody is asked
   await stage(page).getByRole('button', { name: 'Import a file' }).click();
-  await becomes(() => page.locator('#page h2').first().textContent(), 'Import and export');
+  await becomes(() => page.locator('#page h2').first().textContent(), 'Bring your history in');
 });
 
 check('what only the person can know is asked once, holds for every pool, and is taken back at the same place', { width: 1360, ...at('star_rail') }, async (page) => {

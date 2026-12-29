@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import {
-  ago, catalogLabel, dateLabel, dayLabel, duration, gapWords, likelyServerZone, monthLabel, toMoment, toServerTime, utcLabel
+  ago, catalogLabel, dateLabel, dayLabel, duration, gapSentence, gapWords, likelyServerZone, monthLabel, toMoment, toServerTime, utcLabel
 } from './time';
 
 test('a server time is a different moment on each server', () => {
@@ -48,4 +48,11 @@ test('a time without saved pulls is told by the days of the pulls around it, wit
 
 test('without an account the nearest server is assumed', () => {
   expect([-8, -5, -3, 0, 1, 3, 5.5, 8, 11].map((offset) => likelyServerZone(offset))).toEqual([-5, -5, -5, 1, 1, 1, 8, 8, 8]);
+});
+
+test('a time without saved pulls is asked about, and told, in one wording', () => {
+  const says = (missing: 'nothing' | 'something' | null) => gapSentence({ from: '2026-03-03 18:20:32', to: '2026-09-20 21:04:10', missing }, Date.UTC(2026, 11, 22)).replaceAll('\u00a0', ' ');
+  expect(says(null)).toBe('Did you pull between Mar 3 and Sep 20?');
+  expect(says('nothing')).toBe('You said you made no pulls between Mar 3 and Sep 20.');
+  expect(says('something')).toBe('Pulls between Mar 3 and Sep 20 are missing.');
 });

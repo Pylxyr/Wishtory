@@ -3,10 +3,10 @@ import type { FiveStar, GameId, Gap, PoolPity, PullPlan } from '../../lib/backen
 import type { TimedBanner } from '../../lib/domain/banners';
 import { counterOf } from '../../lib/domain/dial';
 import { groupDigits, percent, plural } from '../../lib/domain/format';
-import { INFO } from '../../lib/domain/games';
+import { aRank, INFO } from '../../lib/domain/games';
 import { outcomeWords, type OutcomeWords } from '../../lib/domain/outcome';
 import { FOUR_STAR_PITY, inSoftPity } from '../../lib/domain/pity';
-import { duration, gapWords, momentLabel } from '../../lib/domain/time';
+import { duration, gapSentence, gapWords, momentLabel } from '../../lib/domain/time';
 
 export { shortPool } from '../../lib/domain/games';
 
@@ -64,8 +64,8 @@ type Told = {
 
 /** What is said about pulls that are missing, or may be, among those the counter would count. */
 export type MissingPulls = {
-  /** Only the person can know, and they have not said it yet. `text` says the same without a question. */
-  asked: { gap: Gap; question: string; text: string } | null;
+  /** Only the person can know, and they have not said it yet: `GapQuestion` asks, and `text` says the same without a question. */
+  asked: { gap: Gap; text: string } | null;
   /** What stands below that: what the saved pulls show by themselves, or the answers the counter runs across, newest first. */
   told: Told[];
 };
@@ -78,11 +78,11 @@ export function missingPulls(pool: PoolPity, now: number): MissingPulls | null {
   const lastFive = pool.recent_fives[0]?.time ?? '', since = pool.gaps.filter((gap) => gap.to > lastFive);
   const open = since.filter((gap) => gap.missing !== 'nothing').at(-1);
   const crossed: Told[] = since.slice(open ? since.indexOf(open) + 1 : 0).reverse()
-    .map((gap) => ({ text: `You said you made no pulls ${gapWords(gap, now)}.`, gap, importHelps: false }));
+    .map((gap) => ({ text: gapSentence(gap, now), gap, importHelps: false }));
   if (!pool.at_least) return crossed.length ? { asked: null, told: crossed } : null;
   if (open) {
     const when = gapWords(open, now);
-    if (open.missing === null) return { asked: { gap: open, question: `Did you pull ${when}?`, text: `Pulls ${when} may be missing.` }, told: crossed };
+    if (open.missing === null) return { asked: { gap: open, text: `Pulls ${when} may be missing.` }, told: crossed };
     return { asked: null, told: [...crossed, { text: `Pulls ${when} are missing, so only later ones are counted.`, gap: open, importHelps: true }] };
   }
   // The saved pulls show by themselves that some are missing. Nobody knows when those were made.
@@ -102,20 +102,18 @@ export function nextWords(next: readonly TimedBanner[], now: number, nameOf: (id
   return `Next ${names.length === 1 ? 'comes' : 'come'} ${list(names)}, in ${roughly(next[0].start - now)}`;
 }
 
-const an = (rank: string) => (/^[AS]-/.test(rank) ? `an ${rank}` : `a ${rank}`);
-
 /** By when a 4★ is certain; null where the saved pulls do not show it. */
 export function fourWords(game: GameId, pool: PoolPity): string | null {
   // One of the missing pulls can have been a 4★, and then the next one is further away than it looks.
   if (pool.total === 0 || (pool.four_at_least && pool.incomplete)) return null;
-  const left = Math.max(1, FOUR_STAR_PITY - pool.four_pity), four = an(INFO[game].r4);
+  const left = Math.max(1, FOUR_STAR_PITY - pool.four_pity), four = aRank(INFO[game].r4);
   return `${four[0].toUpperCase()}${four.slice(1)} ${left === 1 ? 'on the next pull' : `within ${left} pulls`}`;
 }
 
 /** The chance to have what the pool is pulled for, with so many pulls: "64% chance" and "of the featured 5★". */
 export function chanceWords(game: GameId, plan: PullPlan, pulls: number): { chance: string; of: string } {
   const star = INFO[game].r5;
-  const what = !plan.featured ? an(star) : game === 'genshin' && plan.pool === 'weapon' ? `the ${star} you chose` : `the featured ${star}`;
+  const what = !plan.featured ? aRank(star) : game === 'genshin' && plan.pool === 'weapon' ? `the ${star} you chose` : `the featured ${star}`;
   return { chance: `${percent(plan.cdf[Math.min(pulls, plan.cdf.length - 1)] ?? 0)} chance`, of: `of ${what}` };
 }
 
