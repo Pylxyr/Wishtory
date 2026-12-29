@@ -11,7 +11,7 @@ use crate::{
     models::{Game, Pull, shared_wish_type},
     pull_id::{self, Form, Origin, Owner},
 };
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -62,7 +62,10 @@ pub fn without_rarity(
 }
 
 /// The row number of every item, so saving a thousand pulls looks each item up in memory.
-pub struct ItemTable(HashMap<(String, Item), i64>);
+pub struct ItemTable {
+    known: HashMap<(String, Item), i64>,
+    complete: bool,
+}
 
 impl ItemTable {
     pub fn load(conn: &Connection) -> Result<Self, AppError> {
@@ -72,14 +75,39 @@ impl ItemTable {
         let rows = query.query_map([], |r| {
             Ok(((r.get::<_, String>(0)?, read(r, 2)?), r.get::<_, i64>(1)?))
         })?;
-        Ok(Self(rows.collect::<Result<_, _>>()?))
+        Ok(Self {
+            known: rows.collect::<Result<_, _>>()?,
+            complete: true,
+        })
+    }
+
+    /// A file can bring hundreds of thousands of different names, on top of
+    /// all the items of unrelated accounts. Use the unique index for misses.
+    pub fn for_file() -> Self {
+        Self {
+            known: HashMap::new(),
+            complete: false,
+        }
     }
 
     /// The row number of an item, added when it is new.
     pub fn save(&mut self, conn: &Connection, game: &str, item: &Item) -> Result<i64, AppError> {
         let key = (game.to_owned(), item.clone());
-        if let Some(id) = self.0.get(&key) {
+        if let Some(id) = self.known.get(&key) {
             return Ok(*id);
+        }
+        if !self.complete {
+            if self.known.len() >= 4096 {
+                self.known.clear();
+            }
+            let found = conn.prepare_cached(
+                "SELECT id FROM items WHERE game = ?1 AND item_id = ?2 AND name = ?3 AND kind = ?4
+                    AND rank = ?5 AND rank_from = ?6 AND lang = ?7"
+            )?.query_row(params![game, item.item_id, item.name, item.kind, item.rank, item.rank_from as u8, item.lang], |row| row.get(0)).optional()?;
+            if let Some(id) = found {
+                self.known.insert(key, id);
+                return Ok(id);
+            }
         }
         conn.prepare_cached(
             "INSERT INTO items (game, item_id, name, kind, rank, rank_from, lang) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -94,7 +122,7 @@ impl ItemTable {
             item.lang
         ])?;
         let id = conn.last_insert_rowid();
-        self.0.insert(key, id);
+        self.known.insert(key, id);
         Ok(id)
     }
 
@@ -123,7 +151,7 @@ pub fn identify(
 ) -> Result<usize, AppError> {
     let mut table = ItemTable::load(conn)?;
     let saved: Vec<SavedItem> = table
-        .0
+        .known
         .iter()
         .filter_map(|((code, item), row)| {
             let game = Game::parse(code)?;

@@ -47,17 +47,22 @@ type Writer = Box<dyn Fn(&mut dyn Write) + Sync>;
 
 /// Hold the same number of pulls while testing the cost of the entire file.
 fn padded(write: Writer) -> Writer {
+    padded_before(write, b"")
+}
+
+fn padded_before(write: Writer, ending: &'static [u8]) -> Writer {
     Box::new(move |file| {
         let mut rows = Vec::new();
         write(&mut rows);
         file.write_all(&rows).unwrap();
         let spaces = [b' '; 16 * 1024];
-        let mut padding = full() - rows.len();
+        let mut padding = full() - rows.len() - ending.len();
         while padding > 0 {
             let count = padding.min(spaces.len());
             file.write_all(&spaces[..count]).unwrap();
             padding -= count;
         }
+        file.write_all(ending).unwrap();
     })
 }
 
@@ -164,10 +169,15 @@ fn honest(file: &mut dyn Write) {
     file.write_all(text.as_bytes()).unwrap();
 }
 
+enum Saved {
+    Empty,
+    Sample,
+    SameFile,
+}
+
 struct Case {
     name: &'static str,
-    /// Whether the account has 50,000 pulls already.
-    is_saved: bool,
+    saved: Saved,
     write: Writer,
     /// What the answer has to say.
     says: &'static str,
@@ -177,12 +187,12 @@ fn cases() -> Vec<Case> {
     let list = |start: &str| format!(r#"{V4}"hk4e":[{{"uid":"{UID}","list":[{start}"#);
     let case = |name, says, write: Writer| Case {
         name,
-        is_saved: false,
+        saved: Saved::Empty,
         write,
         says,
     };
     let saved = |case: Case| Case {
-        is_saved: true,
+        saved: Saved::Sample,
         ..case
     };
     let wishes = |name: &str| format!(r#"{{"wish-uid":"{UID}","wish-counter-{name}":{{"pulls":["#);
@@ -351,11 +361,17 @@ fn wishes_of(name: &str, count: usize) -> String {
     )
 }
 
-/// The most memory this process ever had, in bytes.
-fn most_memory() -> u64 {
+/// On Windows, compare the current private bytes before import with the
+/// process peak afterwards. Opening the saved history has a peak of its own.
+fn memory(peak: bool) -> u64 {
     let id = std::process::id();
     let said = if cfg!(windows) {
-        let ask = format!("(Get-Process -Id {id}).PeakPagedMemorySize64");
+        let property = if peak {
+            "PeakPagedMemorySize64"
+        } else {
+            "PrivateMemorySize64"
+        };
+        let ask = format!("(Get-Process -Id {id}).{property}");
         let answer = Command::new("powershell")
             .args(["-NoProfile", "-Command", &ask])
             .output()
@@ -377,7 +393,7 @@ async fn read_one() {
     };
     let db = Db::open_with(Path::new(&history), Arc::new(Catalog::bundled())).unwrap();
     let banners = BannerStore::open(Path::new(&history).parent().unwrap());
-    let before = most_memory();
+    let before = memory(false);
     let started = Instant::now();
     let path = file.into_string().unwrap();
     let read = ops::import_file(&db, &banners, path.clone()).await;
@@ -410,7 +426,9 @@ async fn read_one() {
             .unwrap();
         assert!(db.list_accounts().unwrap().is_empty());
     }
-    let more = most_memory() - before;
+    let peak = memory(true);
+    let more = peak - before;
+    println!("MEMORY initial {before}, peak {peak}, increase {more} bytes");
     let said = match read {
         Ok(read) => format!(
             "{} new, {} skipped, {} remarks",
@@ -431,11 +449,19 @@ fn measure(folder: &Path, at: usize, case: &Case, round_trip: usize) -> (String,
     let mut writer = BufWriter::new(File::create(&file).unwrap());
     (case.write)(&mut writer);
     writer.into_inner().unwrap();
-    if case.is_saved {
+    if matches!(case.saved, Saved::Sample) {
         let db = Db::open_with(&history, Arc::new(Catalog::bundled())).unwrap();
         db.merge("hk4e", UID, 8, &many_pulls(Game::Hk4e, HONEST))
             .unwrap();
     }
+    let undo = if matches!(case.saved, Saved::SameFile) {
+        let db = Db::open_with(&history, Arc::new(Catalog::bundled())).unwrap();
+        let first = import(&db, &std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!((first.added, first.skipped), (MOST_PULLS, 0));
+        Some(first.safety_copy_id.unwrap())
+    } else {
+        None
+    };
     let size = file.metadata().unwrap().len() / 1024 / 1024;
     let started = Instant::now();
     let mut child = Command::new(env::current_exe().unwrap())
@@ -454,10 +480,21 @@ fn measure(folder: &Path, at: usize, case: &Case, round_trip: usize) -> (String,
         std::thread::sleep(Duration::from_millis(20));
     }
     let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    if undo.is_some()
+        && let Some(line) = said.lines().find(|line| line.starts_with("MEMORY "))
+    {
+        println!("{line}");
+    }
     let result = said.lines().find_map(|line| line.split_once("RESULT "));
     let Some((_, result)) = result else {
         return (format!("| {} | {size} MB | no answer |", case.name), false);
     };
+    if let Some(undo) = undo {
+        let db = Db::open_with(&history, Arc::new(Catalog::bundled())).unwrap();
+        assert_eq!(db.list_accounts().unwrap()[0].pull_count, 200_000);
+        db.undo_import(&undo).unwrap();
+        assert!(db.list_accounts().unwrap().is_empty());
+    }
     let mut parts = result.splitn(3, ' ');
     let seconds: f64 = parts.next().unwrap().parse().unwrap();
     let memory: u64 = parts.next().unwrap().parse().unwrap();
@@ -505,7 +542,7 @@ fn made_up_files_neither_fill_the_memory_nor_keep_the_app_busy() {
         let case = Case {
             name,
             says,
-            is_saved: false,
+            saved: Saved::Empty,
             write: Box::new(move |file| {
                 let db = temp_db("full-accounts");
                 for (n, game) in Game::ALL.into_iter().cycle().take(count).enumerate() {
@@ -546,7 +583,7 @@ fn made_up_files_with_unknown_rarities() {
     let case = Case {
         name: "UIGF, distinct items without rarity",
         says: "200000 new, 0 skipped, 1 remarks",
-        is_saved: false,
+        saved: Saved::Empty,
         write: padded(up_to(
             MOST_PULLS,
             &format!(r#"{V4}"hk4e":[{{"uid":"{UID}","list":["#),
@@ -585,4 +622,36 @@ fn a_large_account_returns_whole_or_the_export_stops() {
     assert!(export(&db, ExportFormat::Uigf4, None, None).is_err());
     assert!(export_backup(&db, &Catalog::bundled()).is_err());
     restore_all_pulls(&db, UID, MOST_PULLS + 1);
+}
+
+#[test]
+#[ignore = "timing and memory, run alone in release"]
+fn reimport_a_full_account_in_a_fresh_process() {
+    let folder = env::temp_dir().join(format!("wishtory-reimport-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let suffix = "w".repeat(151);
+    let start = clock::parse("2024-01-01 00:00:00").unwrap();
+    let case = Case {
+        name: "UIGF, distinct items already saved",
+        says: "0 new, 0 skipped",
+        saved: Saved::SameFile,
+        write: padded_before(
+            up_to(
+                MOST_PULLS,
+                &format!(r#"{V4}"hk4e":[{{"uid":"800012345","list":["#),
+                move |n| {
+                    format!(
+                        r#"{{"gacha_type":"301","time":"{}","name":"{n:06}{suffix}"}}"#,
+                        clock::format(start + i64::try_from(n).unwrap())
+                    )
+                },
+                "]}]",
+            ),
+            b"}",
+        ),
+    };
+    let (line, passed) = measure(&folder, 0, &case, 0);
+    println!("{line}");
+    let _ = std::fs::remove_dir_all(&folder);
+    assert!(passed);
 }

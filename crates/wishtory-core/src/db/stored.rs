@@ -154,6 +154,31 @@ pub fn since(tx: &Transaction<'_>, account: i64, from: &str) -> Result<Vec<Store
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Visit each time in storage order, including all pools of the same second.
+/// The caller can move out just the rows needed to merge this file.
+pub fn visit_times(
+    tx: &Transaction<'_>,
+    account: i64,
+    mut visit: impl FnMut(&mut Vec<Stored>) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let mut query = tx.prepare_cached(&format!(
+        "{STORED} WHERE p.account_id = ?1 ORDER BY p.time, p.seq, p.id"
+    ))?;
+    let mut group: Vec<Stored> = Vec::new();
+    for row in query.query_map([account], read)? {
+        let row = row?;
+        if group.last().is_some_and(|old| old.time != row.time) {
+            visit(&mut group)?;
+            group.clear();
+        }
+        group.push(row);
+    }
+    if !group.is_empty() {
+        visit(&mut group)?;
+    }
+    Ok(())
+}
+
 /// The pulls of an account in one second.
 pub fn of_second(tx: &Transaction<'_>, account: i64, time: &str) -> Result<Vec<Stored>, AppError> {
     let mut query = tx.prepare_cached(&format!(

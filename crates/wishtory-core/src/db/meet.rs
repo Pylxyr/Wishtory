@@ -220,8 +220,8 @@ impl Met {
     /// The rows of the second as they are saved, in their order, and the ids of the pulls that are new.
     pub fn numbered(self, owner: Owner<'_>, second: (&str, &str)) -> (Vec<Stored>, Vec<String>) {
         let rows = self.rows.into_iter();
-        let rows = rows.map(|kept| (kept.placed, kept.is_new)).collect();
-        let (mut after, mut added) = (Vec::new(), Vec::new());
+        let rows: Vec<_> = rows.map(|kept| (kept.placed, kept.is_new)).collect();
+        let (mut after, mut added) = (Vec::with_capacity(rows.len()), Vec::new());
         for (mut row, is_new) in stored::numbered(owner, second, rows, self.is_sure) {
             row.is_proven = self.are_proven;
             if is_new && !row.maybe_twice {
@@ -674,6 +674,9 @@ impl Meeting<'_> {
         };
         // Marked rows that are one of the new pulls.
         let mut pairs: Vec<(Placed, usize)> = Vec::new();
+        // A file holds all these seconds until the ids settle. Most contain
+        // just one pull, and a Kept is large enough that spare slots matter.
+        met.rows.reserve_exact(order.len());
         for entry in order {
             let mut kept = match entry {
                 Entry::New(y) => {

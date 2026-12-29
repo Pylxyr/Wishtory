@@ -6,7 +6,7 @@ use super::{
     meet::{self, From, Meeting, Rows, Second},
     merge::{Saved, move_to_the_servers_clock},
     second::{TEN, is_one_item},
-    stored::{self, Change, Placed, Stored, Written},
+    stored::{self, Change, Placed, Source, Stored, Written},
 };
 use crate::{
     error::AppError,
@@ -52,10 +52,9 @@ pub fn save_file(
         uid: &from.account.uid,
         zone,
     };
-    let rows = stored::since(tx, account, "")?;
-    control.check()?;
-    let records = rows.iter().filter(|row| row.source.is_official());
-    let form = Form::of(owner).as_seen_in(records.map(|row| (row.id.as_str(), row.time.as_str())));
+    // The file reader needs only the shape of the game's ids. Wait to load
+    // saved names and rows until the original file pulls have been released.
+    let form = official_form(tx, account, owner, control)?;
     let read = file_rows::read(owner, &form, names, &from, control)?;
     control.check()?;
     // Protect answers as they stood before the import. A new pull can make
@@ -77,8 +76,8 @@ pub fn save_file(
         tx,
         account,
         meeting: Meeting { names, owner },
-        taken: rows.iter().map(|row| row.id.clone()).collect(),
-        saved: meet::by_second(&form, owner.game, rows),
+        taken: HashSet::new(),
+        saved: BTreeMap::new(),
         done: Saved {
             listed_twice: read.listed_twice,
             too_many_in_a_second: read.too_many,
@@ -86,6 +85,7 @@ pub fn save_file(
         },
     };
     let mut seconds = read.seconds;
+    merge.read_saved(&form, &seconds)?;
     if merge.has_other_ids_throughout(&seconds) {
         for placed in seconds.values_mut().flat_map(|rows| &mut rows.list) {
             if placed.origin.is_the_games() {
@@ -124,8 +124,32 @@ pub fn save_file(
 
 /// Whether the game itself has said which clock an account is on.
 fn has_official_pulls(tx: &Transaction<'_>, account: i64) -> Result<bool, AppError> {
-    let rows = stored::since(tx, account, "")?;
-    Ok(rows.iter().any(|row| row.source.is_official()))
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pulls WHERE account_id = ?1 AND source >= ?2)",
+        params![account, Source::Game as u8],
+        |row| row.get(0),
+    )?)
+}
+
+fn official_form<'a>(
+    tx: &Transaction<'_>,
+    account: i64,
+    owner: Owner<'a>,
+    control: &Control,
+) -> Result<Form<'a>, AppError> {
+    let mut query =
+        tx.prepare_cached("SELECT id, time FROM pulls WHERE account_id = ?1 AND source >= ?2")?;
+    let mut rows = query.query(params![account, Source::Game as u8])?;
+    let mut records: Vec<(String, String)> = Vec::new();
+    while let Some(row) = rows.next()? {
+        control.check()?;
+        records.push((row.get(0)?, row.get(1)?));
+    }
+    Ok(Form::of(owner).as_seen_in(
+        records
+            .iter()
+            .map(|(id, time)| (id.as_str(), time.as_str())),
+    ))
 }
 
 /// See [`FileAccount::shows_the_servers_clock`]. Pulls that two files saved on two clocks are one again after this.
@@ -139,7 +163,7 @@ fn put_on_the_servers_clock(
     from.shows_the_servers_clock = false;
     let file = &mut from.account;
     file.tz = file.game.server_zone(&file.uid);
-    let mut items = ItemTable::load(tx)?;
+    let mut items = ItemTable::for_file();
     let repeats = move_to_the_servers_clock(tx, names, (account, zone), file, &mut items)?;
     tx.execute(
         "UPDATE accounts SET timezone = ?2 WHERE id = ?1",
@@ -163,6 +187,42 @@ struct FileMerge<'a> {
 }
 
 impl FileMerge<'_> {
+    /// Keep an id reserved for every saved pull. Only seconds named in this
+    /// file can participate in a merge, including those reached by an id
+    /// even though the file gave that pull a different time.
+    fn read_saved(
+        &mut self,
+        form: &Form<'_>,
+        seconds: &BTreeMap<Second, Rows>,
+    ) -> Result<(), AppError> {
+        let times: HashSet<&str> = seconds.keys().map(|(time, _)| time.as_str()).collect();
+        let ids: HashSet<&str> = seconds
+            .values()
+            .flat_map(|rows| &rows.list)
+            .map(|placed| placed.row.id.as_str())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let game = self.meeting.owner.game;
+        stored::visit_times(self.tx, self.account, |rows| {
+            self.control.check()?;
+            let keep = times.contains(rows[0].time.as_str())
+                || rows.iter().any(|row| ids.contains(row.id.as_str()));
+            for row in rows.drain(..) {
+                if keep {
+                    self.taken.insert(row.id.clone());
+                    let origin = row.origin(form);
+                    self.saved
+                        .entry(meet::second_of(game, &row))
+                        .or_insert_with(|| Vec::with_capacity(1))
+                        .push(Placed { row, origin });
+                } else {
+                    self.taken.insert(row.id);
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn is_known(&self, item: &Item) -> bool {
         self.meeting
             .names
@@ -208,6 +268,9 @@ impl FileMerge<'_> {
                 place_of.insert(&placed.row.id, (second, placed));
             }
         }
+        if place_of.is_empty() {
+            return;
+        }
         let mut seconds_of: HashMap<String, usize> = HashMap::new();
         for rows in seconds.values() {
             let ids: HashSet<&str> = rows.list.iter().map(|new| new.row.id.as_str()).collect();
@@ -217,7 +280,9 @@ impl FileMerge<'_> {
         }
         let mut moved: Vec<(Second, Placed)> = Vec::new();
         for (second, rows) in seconds.iter_mut() {
-            for mut new in std::mem::take(&mut rows.list) {
+            let previous = std::mem::take(&mut rows.list);
+            rows.list.reserve_exact(previous.len());
+            for mut new in previous {
                 let known = place_of.get(new.row.id.as_str());
                 let fits = new.origin.is_the_games();
                 // What the game has under this id is it, even when the time in the file fits no id of the game.
@@ -305,7 +370,7 @@ impl FileMerge<'_> {
             self.done.added.append(&mut added);
             changes.push(Change { before, after });
         }
-        let items = &mut ItemTable::load(self.tx)?;
+        let items = &mut ItemTable::for_file();
         let written = stored::replace_all(
             self.tx,
             self.account,
