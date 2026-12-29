@@ -28,7 +28,8 @@
     position: relative; display: grid; place-items: center; min-height: var(--control-height-small); padding: 0 var(--space-4); border-radius: calc(var(--radius-control) - var(--space-1));
     color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; user-select: none;
   }
-  label:hover { color: var(--text); }
+  @media (hover: hover) and (pointer: fine) { label:hover { color: var(--text); } }
   label.on { background: var(--accent); color: var(--accent-ink); }
+  @media (forced-colors: active) { label.on { forced-color-adjust: none; --accent: Highlight; --accent-ink: HighlightText; } } /* contrast themes take every surface away */
   label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

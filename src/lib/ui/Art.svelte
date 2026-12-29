@@ -1,111 +1,210 @@
+<script lang="ts" module>
+  import dark from './melt/dark.png';
+  import ground from './melt/ground.png';
+  import light from './melt/light.png';
+
+  /**
+   * The curves paintings melt along, loaded with the page. What this answers holds on to them, so a change to the light look finds
+   * its own there. As text in the styles they would need no waiting, but the browser reads that text again for every picture that
+   * comes, thousands of letters each.
+   */
+  const curves = Promise.allSettled([dark, light, ground].map(async (src) => {
+    const curve = Object.assign(new Image(), { src });
+    await curve.decode();
+    return curve;
+  }));
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { fade } from 'svelte/transition';
+  import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
   import { artUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
-  import { motionOn } from '../motion/preference';
+  import { measureArt } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
+  import { keep } from './ahead';
   import ArtEmblem from './ArtEmblem.svelte';
+  import ArtPrint from './ArtPrint.svelte';
+  import { sample } from './halftone';
+  import { answersKey } from './hand-on';
+  import { beginnings, comeIn, melt, melts } from './leave';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string;
-    /** How far painted scenery may reach over each side of the place it is given, as a share of its width. The figure never does. */
+    /** How far the picture may reach over each side of the place it is given, as a share of its width. A page whose layout
+        changes with its room says it in CSS instead: `--reach`, a length, in which 1cqw is a hundredth of that width. */
     reach?: number;
     /** Set where no name stands next to it: the picture then says it to a screen reader. */
     alone?: boolean;
     /** Only for an item of another game than the open one. */
     game?: GameId;
   }
-  let { id, name, reach = 0, alone = false, game = session.game }: Props = $props();
+  let { id, name, reach, alone = false, game = session.game }: Props = $props();
 
   /** A picture of somebody else is not left standing longer than this while the right one is on its way. */
-  const PATIENCE = 800;
+  const PATIENCE = 400;
 
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   const who = $derived(`${game}|${item?.id ?? name}`);
   const wanted = $derived(pictures.best(artUrls(item)));
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */
-  let shown = $state.raw<{ url: string; who: string } | null>(null);
-  /** Whose picture is taking longer than a person should look at the wrong one, or at nothing. */
-  let lateFor = $state('');
-  const late = $derived(lateFor === who);
+  let shown = $state.raw<{ url: string; who: string; atOnce: boolean } | null>(null);
+  const waits = $derived(shown?.who !== who);
+  /** It is taking longer than a person should look at the wrong one, or at nothing. */
+  let late = $state(false);
 
   const current = $derived(shown && (shown.who === who || (wanted && !late)) ? shown.url : null);
-  const layers = $derived([...new Set([current, wanted])].filter((url) => url !== null));
-  const bare = $derived(!current && (!wanted || late));
-
+  /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
+  let leaving = $state.raw<string[]>([]), place = $state.raw<HTMLElement>();
+  const layers = $derived([...new Set([...leaving, current, wanted])].filter((url) => url !== null));
   $effect(() => {
-    const waitingFor = who, timer = setTimeout(() => { lateFor = waitingFor; }, PATIENCE);
-    return () => clearTimeout(timer);
+    const stay = [current, wanted].filter((url) => url !== null);
+    const length = melts();
+    if (!length) { leaving = stay; return; }
+    leaving = [...new Set([...untrack(() => leaving), ...stay])];
+    // The styles move them, and their clock begins with the frame that shows the change. On a busy PC that can be much later than now, so
+    // they are asked themselves whether the next one is there. Asking begins what has not begun yet.
+    let over = false;
+    const timer = setTimeout(async () => {
+      const moving = [...place?.querySelectorAll('.picture') ?? []].flatMap((one) => one.getAnimations());
+      await Promise.allSettled(moving.map((one) => one.finished));
+      if (!over) leaving = stay;
+    }, length);
+    return () => { over = true; clearTimeout(timer); };
+  });
+  const bare = $derived(!current && (!wanted || late));
+  /** The colours of the small pictures that stand in front of a print of themselves, by address. */
+  let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
+
+  let waitsSince: number | null = null, patience: ReturnType<typeof setTimeout>;
+  function waitFrom(since: number) {
+    waitsSince = since;
+    clearTimeout(patience);
+    patience = setTimeout(() => { late = true; waitsSince = null; }, since + PATIENCE - performance.now());
+  }
+  // From the first change on whose picture has not come. The ones after it do not begin to count again.
+  $effect(() => {
+    if (!waits) return;
+    waitFrom(performance.now());
+    return () => { clearTimeout(patience); late = false; waitsSince = null; };
   });
 
-  /** What is there when the page opens and was seen before does not fade in again. */
-  const known = untrack(() => (wanted && pictures.seen(wanted) ? wanted : null));
+  /** How long a picture waits to be measured or printed before it is shown as it is. */
+  const MEASURING = 500;
+  const soon = <T,>(answer: Promise<T | null>) => Promise.race([answer, new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
+  /** Files of weapons are mostly empty around a narrow blade, so the blade is measured and that fills the place. */
+  async function frame(img: HTMLImageElement, url: string) {
+    const measured = await soon(measureArt(url));
+    const { x0, y0, x1, y1 } = measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const box = { ratio: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, bottom: y1 };
+    for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
+  }
+
+  /** What is there when the page opens and was seen before does not fade in again. It leaves like any other, and comes back like any other. */
+  let known = $state.raw(untrack(() => (wanted && pictures.seen(wanted) ? wanted : null)));
+  $effect(() => { if (known !== wanted) known = null; });
+  /** For a place that is new or another one: what stood here has been left behind there, and what stands here now has just come. */
+  const begins: Attachment<HTMLElement> = (node) => {
+    beginnings.set(node, {
+      get waitsSince() { return waitsSince; },
+      begin(since) {
+        if (waitsSince !== null) waitFrom(since);
+        known = null;
+        leaving = [];
+        if (shown && shown.url !== wanted) shown = null;
+        for (const one of node.querySelectorAll('.visible, .emblem')) comeIn(one);
+      }
+    });
+  };
 
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
+    if (artShape(url) === 'thing') await frame(img, url);
+    if (artShape(url) === 'painting') await curves; // without its curve it would not be seen, and then be there at once
+    // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
+    if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url]) {
+      const pixels = await soon(sample(artSrc(url)));
+      if (pixels) prints = { ...prints, [url]: pixels };
+    }
     pictures.loaded(url);
-    if (url === wanted) shown = { url, who };
+    keep(url);
+    if (img.isConnected && url === wanted) shown = { url, who, atOnce: answersKey() };
   }
-  /** A picture that is wanted again while it fades out is still loaded and says so no second time. */
-  const wantedAgain = (url: string) => (img: HTMLImageElement) => {
+  /** One that is wanted again while it leaves is still loaded and says so no second time. */
+  const waitsFor = (url: string): Attachment<HTMLImageElement> => (img) => {
+    img.onload = () => arrived(img, url);
+    img.onerror = () => pictures.failed(url);
     if (url === wanted && img.complete && img.naturalWidth) void arrived(img, url);
   };
 </script>
 
 <div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
-  style:--reach="{reach * 100}cqw">
-  {#if bare || (current && artShape(current) === 'small')}
-    <div class="emblem" in:fade={{ duration: motionOn() ? 200 : 0 }}>
+  style:--reach={reach === undefined ? null : `${reach * 100}cqw`} {@attach begins} bind:this={place}>
+  {#if bare || (current && artShape(current) === 'small' && !prints[current])}
+    <div class="emblem" transition:melt>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known }]}
-      out:fade={{ duration: motionOn() ? 200 : 0 }}>
-      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach wantedAgain(url)}
-        onload={(e) => arrived(e.currentTarget as HTMLImageElement, url)} onerror={() => pictures.failed(url)} />
+    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
+      {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
+      <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach waitsFor(url)} />
     </div>
   {/each}
 </div>
 
 <style>
-  /* Fills the place it is given; every size below is a share of that. */
+  /* Fills the place it is given; every size below is a share of that. `--stretch` is how many times as high as its place is wide a
+     painting may get: more of its sides melt away the higher it is. */
   .art { position: relative; width: 100%; height: 100%; container-type: size; }
-  .picture { position: absolute; inset: 0; opacity: 0; transition: opacity var(--calm) var(--ease-out); }
-  .visible { opacity: 1; }
-  .known { transition: none; }
+  /* Each on a layer of its own for good: painting it into the page again after a fade makes the graphics card build a shader, for
+     which the first visit to a pool stood still. And hidden until it is decoded, not only transparent: a transparent picture is
+     painted too, and the whole page waits while it is decoded for that. */
+  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--calm) linear, visibility var(--calm); will-change: opacity; }
+  /* It comes quickly and the last one goes evenly, so that together they cover the place all the time. One that is decoded already is
+     visible before the browser has seen it hidden, and would be there at once. */
+  .visible { visibility: visible; opacity: 1; transition: opacity var(--calm) var(--ease-out); }
+  @starting-style { .visible { opacity: 0; } }
+  .known, :global(:root[data-motion='less']) .picture { transition: none; } /* the other half of the change, `melts`, asks `motionOn` */
   img { position: absolute; max-width: none; user-select: none; }
 
   /*
    * A painting ends in its own brush strokes, which look right on a dark scene and on a light one, so they are left alone. It
    * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
-   * is a grey smudge: there it is short.
+   * is a grey smudge: there it is short. `scripts/draw-melts.mjs` draws these curves, and says why they are pictures.
    */
   .painting {
-    --tall: min(100cqh, 180cqw);
-    inset: auto calc(-1 * var(--reach)) 0; height: var(--tall);
-    mask-image: radial-gradient(ellipse 50% 78%, #000 74%, transparent 100%);
+    --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
+    inset: auto calc(-1 * var(--reach, 0px)) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
+    mask: url('./melt/dark.png') 0 0 / 100% 100%;
   }
-  :global([data-mode='light']) .painting { mask-image: radial-gradient(ellipse 50% 74%, #000 88%, transparent 100%); }
+  :global([data-mode='light']) .painting { mask-image: url('./melt/light.png'); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
   .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
   /* Genshin's files are cut off flat below the ground the figure stands on. */
-  .genshin.painting img { mask-image: radial-gradient(ellipse 62% 100% at 50% 0, #000 89%, transparent 99.5%); }
+  .genshin.painting img { mask: url('./melt/ground.png') 0 0 / 100% 100%; }
 
-  .figure { inset: 0 calc(-1 * var(--reach)); }
+  .figure { inset: 0 calc(-1 * var(--reach, 0px)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
-  .thing img { inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  /* What is measured of it stands on the ground too, close to its name. The empty rest of the file must not make a page scroll. */
+  .thing { overflow: clip; overflow-clip-margin: var(--space-4); }
+  .thing img {
+    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), 100cqw / var(--box-ratio, 1));
+    translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
+  }
 
-  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. */
-  .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); }
-  .emblem { position: absolute; inset: 0; margin: auto; width: var(--emblem); aspect-ratio: 1; }
-  .small img { inset: 0; margin: auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  /* A small picture would blur if it were stretched to fill the place, so the emblem does that around it. Both stand in the middle
+     of the height that a figure would fill: at its feet they would leave the stage empty above them. */
+  .emblem, .small { --emblem: min(88cqw, 88cqh, 34rem); --ground: calc((min(100cqh, var(--stretch, 1.8) * 100cqw) - var(--emblem)) / 2); }
+  .emblem { position: absolute; inset: auto 0 var(--ground); margin: 0 auto; width: var(--emblem); aspect-ratio: 1; }
+  .small img { inset: auto 0 calc(var(--ground) + var(--emblem) * 0.19); margin: 0 auto; width: calc(var(--emblem) * 0.62); aspect-ratio: 1; object-fit: contain; }
+  /* In front of its own print it needs no more than twice the size of the file, and is sharp. */
+  .printed img { bottom: 0; width: clamp(min(62cqw, 62cqh, 9rem), min(46cqw, 42cqh), max(15rem, 290px)); }
   /* Some of Genshin's icons are cut off square in the file, so the ring of the emblem holds them. */
   .genshin.small img { border-radius: 50%; }
 </style>

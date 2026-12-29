@@ -1,0 +1,55 @@
+/* Everything that opens and closes: menus, lists, "Why?", tooltips, dialogs, the side panel and messages. This is the only place
+   that moves them.
+
+   What is open is said by the browser and by Svelte, with the click: `:popover-open`, `[open]`, and `inert` on what Svelte is
+   taking away (`lib/ui/opens.ts`). The rest only shows it. A transition goes on from where it is, so each of them can be closed
+   while it opens and opened while it closes. What closes is out of the way at once: it takes no click and no focus.
+
+   Without `@starting-style` they are simply there. Without `overlay` (WebKitGTK) a closed one leaves the top layer at once and
+   would stand somewhere else for a moment, so it is simply gone. */
+.opens {
+  --in: var(--quick); --out: var(--instant);
+  --for: var(--in); --fade: var(--appears, var(--ease-out));
+  clip-path: var(--open-clip, none);
+  transition: opacity var(--for) var(--fade), scale var(--for) var(--moves, var(--ease-out)), translate var(--for) var(--moves, var(--ease-out)),
+    clip-path var(--for) var(--moves, var(--ease-out)), display var(--for), overlay var(--for);
+  transition-behavior: allow-discrete;
+}
+.opens:is([popover]:not(:popover-open), dialog:not([open]), [inert]) {
+  --for: var(--out); --fade: var(--vanishes, var(--ease-out));
+  opacity: 0; scale: var(--shut-scale, none); translate: var(--shut-move, none); clip-path: var(--shut-clip, none); pointer-events: none;
+}
+@starting-style { .opens { opacity: 0; scale: var(--shut-scale, none); translate: var(--shut-move, none); clip-path: var(--shut-clip, none); } }
+
+/* What opens from a control needs no name of its own; `place` says where that control is, in `--from-x` and `--from-y`. */
+.opens.hint { --in: calc(var(--quick) * 5 / 6); } /* a tooltip */
+.opens.rises { --in: var(--calm); --out: var(--quick); --from-x: 50%; --from-y: 50%; } /* a dialog, a message */
+.opens.slides { --from-x: 100%; } /* the side panel */
+
+/* Each game in its own hand, as long as things may move. The clip leaves room for the shadow and the focus ring. */
+:root[data-motion='on'] .opens { --shut-scale: 0.97; transform-origin: var(--from-x, 50%) var(--from-y, 50%); } /* Genshin: grows */
+:root[data-motion='on'] .opens.rises { --shut-scale: none; --shut-move: 0 0.5rem; }
+:root[data-motion='on'] .opens.slides { --shut-scale: none; --shut-move: 0.5rem 0; }
+:root[data-motion='on'][data-game='star_rail'] .opens:not(.hint) { /* opens along its edge, both ways from the control */
+  --shut-scale: none; --open-clip: inset(-3rem); --shut-clip: inset(-3rem calc(100% - var(--from-x)) -3rem var(--from-x));
+}
+:root[data-motion='on'][data-game='zenless'] .opens:not(.hint) { /* three hard steps, and no fade */
+  --shut-scale: none; --open-clip: inset(-3rem); --shut-clip: inset(var(--from-y) -3rem calc(100% - var(--from-y)) -3rem);
+  --moves: steps(3, jump-start); --appears: step-start; --vanishes: step-end;
+}
+:root[data-motion='on'][data-game='zenless'] .opens.slides { --shut-clip: inset(-3rem -3rem -3rem 100%); }
+
+/* The shade. An older WebKitGTK hands it no tokens, so everything is written here as well. */
+dialog.opens::backdrop {
+  background: var(--shade, rgb(0 0 0 / 0.6));
+  transition: opacity var(--calm, 200ms) var(--ease-out, ease-out), display var(--calm, 200ms), overlay var(--calm, 200ms);
+  transition-behavior: allow-discrete;
+}
+dialog.opens:not([open])::backdrop { opacity: 0; transition-duration: var(--quick, 150ms); pointer-events: none; }
+@starting-style { dialog.opens::backdrop { opacity: 0; } }
+
+@supports not (overlay: auto) {
+  .opens:is([popover]:not(:popover-open), dialog:not([open])), dialog.opens:not([open])::backdrop { transition: none; }
+}
+/* What a key opens or closes is simply there, or gone. */
+:root.by-key .opens, :root.by-key .opens::backdrop { transition: none; }

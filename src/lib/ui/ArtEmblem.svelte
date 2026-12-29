@@ -13,11 +13,12 @@
     const sleepers = Array.from({ length: 12 }, (_, i) => ((i + 0.5) * Math.PI) / 12).map((a) => `M${place(80, a)}L${place(92, a)}`);
     return [...rails, ...sleepers].join('');
   };
-  /** Dots in offset rows, like the print on the backdrop, that grow toward the middle. */
-  const dots = Array.from({ length: 169 }, (_, i) => {
+  /** Dots in offset rows, like the print on the backdrop, that grow toward the middle. One shape: they would be half the page as elements. */
+  const dots = () => Array.from({ length: 169 }, (_, i) => {
     const row = Math.floor(i / 13), x = ((i % 13) - 6) * 14 + (row % 2 ? 7 : 0), y = (row - 6) * 13;
-    return { x, y, r: round(6.4 * (1 - Math.hypot(x, y) / 96)) };
-  }).filter((dot) => dot.r > 0.6);
+    const r = round(6.4 * (1 - Math.hypot(x, y) / 96)), half = `a${r} ${r} 0 0 1 `;
+    return r > 0.6 ? `M${x - r} ${y}${half}${2 * r} 0${half}${-2 * r} 0` : '';
+  }).join('');
 </script>
 
 <svg viewBox="-100 -100 200 200" class={game} aria-hidden="true">
@@ -35,7 +36,7 @@
     <path class="line" transform="rotate(-24)" d={track(true)} />
   {:else}
     <!-- A screen without a signal. -->
-    {#each dots as dot, i (i)}<circle class="faint" cx={dot.x} cy={dot.y} r={dot.r} />{/each}
+    <path class="faint" d={dots()} />
   {/if}
   {#if letter}<text text-anchor="middle" dominant-baseline="central">{letter}</text>{/if}
 </svg>

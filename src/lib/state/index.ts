@@ -11,4 +11,4 @@ export { rememberScroll } from './scroll';
 export { session, type HistoryFilter } from './session.svelte';
 export { startup } from './startup.svelte';
 export { theme } from './theme.svelte';
-export { toasts, type Toast } from './toasts.svelte';
+export { isUnexpected, toasts, type Toast } from './toasts.svelte';

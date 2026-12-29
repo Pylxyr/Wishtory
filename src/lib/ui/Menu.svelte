@@ -4,6 +4,8 @@
 
   export interface MenuItem {
     label: string;
+    /** A short figure at the right edge, level with the label: "1,200 pulls". */
+    value?: string;
     /** A second, quieter line. A disabled item says here why it is. */
     detail?: string;
     icon?: IconName;
@@ -23,9 +25,11 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
   import { createAttachmentKey } from 'svelte/attachments';
+  import { session } from '../state/session.svelte';
   import Icon from './Icon.svelte';
+  import { opens, shut } from './opens';
   import { place } from './place';
 
   interface Props {
@@ -59,9 +63,9 @@
   async function show(first: 'chosen' | 'last') {
     open = true;
     await tick();
-    if (!menu) return;
-    menu.showPopover(); // into the top layer, so no scrolling box can cut it off
+    if (!menu || !open) return;
     place(menu, opener, 'below-end');
+    if (!menu.matches(':popover-open')) menu.showPopover(); // into the top layer, so no scrolling box can cut it off
     const list = rows();
     (first === 'last' ? list.at(-1) : list.find((r) => r.ariaChecked === 'true') ?? list[0])?.focus();
   }
@@ -69,8 +73,11 @@
   function close(returnFocus = true) {
     if (!open) return;
     open = false;
-    if (returnFocus) opener.focus();
+    if (menu) shut(menu);
+    if (returnFocus) opener.focus({ preventScroll: true });
   }
+  // It belongs to the page it was opened on, and to the place its button had then. Another box may scroll meanwhile.
+  $effect(() => { void session.view; untrack(close); });
   function choose(item: MenuItem) {
     close(); // first, so that a dialog this opens hands focus back to the button when it closes
     item.onselect();
@@ -94,18 +101,20 @@
   const outside = (target: EventTarget | null) => target instanceof Node && !menu?.contains(target) && !opener.contains(target);
 </script>
 
-<svelte:window onblur={() => close(false)} onresize={() => close(false)} />
-<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} />
+<svelte:window onblur={() => close()} onresize={() => close()} />
+<svelte:document onpointerdowncapture={(e) => { if (open && outside(e.target)) close(false); }} onscrollcapture={(e) => { if (open && (e.target as Node).contains(opener)) close(); }} />
 
 {@render trigger(triggerProps)}
 {#if open}
-  <div class="menu" {id} role="menu" tabindex="-1" aria-label={label} popover="manual" bind:this={menu} {onkeydown}>
+  <div class="menu opens" {id} role="menu" tabindex="-1" aria-label={label} popover="manual" bind:this={menu} {onkeydown} transition:opens>
     {#each items as item, i (i)}
       {#if item.separate}<hr />{/if}
       <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} tabindex="-1" disabled={item.disabled}
         onclick={() => choose(item)} onpointermove={(e) => e.currentTarget.focus()}>
         <span class="mark">{#if item.checked}<Icon name="check" size={1} />{:else if item.icon}<Icon name={item.icon} size={1} />{/if}</span>
-        <span class="words">{item.label}{#if item.detail}<span class="muted small">{item.detail}</span>{/if}</span>
+        <span class="label">{item.label}</span>
+        {#if item.value}<span class="muted small">{item.value}</span>{/if}
+        {#if item.detail}<span class="detail muted small">{item.detail}</span>{/if}
       </button>
     {/each}
   </div>
@@ -115,17 +124,17 @@
   .menu {
     position: fixed; inset: auto; margin: 0; padding: var(--space-1); min-width: 13.75rem; max-width: min(21.25rem, calc(100vw - 1rem)); max-height: calc(100vh - 1rem);
     overflow: auto; border: var(--stroke) solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); color: var(--text);
-    box-shadow: var(--float); animation: open var(--quick) var(--ease-out);
+    box-shadow: var(--float);
   }
-  @keyframes open { from { opacity: 0; transform: translateY(-0.25rem); } }
   button {
-    display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+    display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-content: center; align-items: baseline; column-gap: var(--space-2); width: 100%; min-height: 2.5rem; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-control) - var(--space-1)); text-align: left;
   }
   button:focus { outline: none; background: var(--accent); color: var(--accent-ink); }
   button:focus .muted { color: inherit; }
   button:disabled { cursor: default; color: var(--muted); }
-  .mark { width: 1rem; flex: none; }
-  .words { display: grid; overflow-wrap: anywhere; }
+  .mark { display: grid; place-items: center; align-self: start; height: 1lh; } /* on the first line of the words */
+  .label, .detail { overflow-wrap: anywhere; }
+  .detail { grid-column: 2 / -1; }
   hr { border: 0; border-top: 1px solid var(--line); margin: var(--space-1) 0; }
 </style>

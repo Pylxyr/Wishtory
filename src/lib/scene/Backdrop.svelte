@@ -196,7 +196,7 @@
     {/key}
   {/if}
   {#key round}
-    <canvas class="scene" class:live class:instant={!moves} bind:this={canvas} ontransitionend={() => (arrived = live)}></canvas>
+    <canvas class={['scene', { live, instant: !moves }]} bind:this={canvas} ontransitionend={() => (arrived = live)}></canvas>
   {/key}
 </div>
 

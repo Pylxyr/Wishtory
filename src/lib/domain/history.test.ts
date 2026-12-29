@@ -3,9 +3,11 @@ import type { HistoryItem, HistoryTable, PullOutcome } from '../backend/types.ge
 import { bannerTitle, indexHistory, layOut, ROW, type HistoryChoice, type HistoryLayout } from './history';
 
 const ITEMS: HistoryItem[] = [
-  { item_id: '1', name: 'Furina', kind: 'character', rank: 5 }, { item_id: '2', name: 'Bennett', kind: 'character', rank: 4 },
-  { item_id: '3', name: 'Debate Club', kind: 'weapon', rank: 3 }, { item_id: '4', name: 'Lion’s Roar', kind: 'weapon', rank: 4 },
-  { item_id: '5', name: 'Mona', kind: 'character', rank: 5 }
+  { item_id: '1', name: 'Furina', kind: 'character', rank: 5, rank_is_known: true },
+  { item_id: '2', name: 'Bennett', kind: 'character', rank: 4, rank_is_known: true },
+  { item_id: '3', name: 'Debate Club', kind: 'weapon', rank: 3, rank_is_known: true },
+  { item_id: '4', name: 'Lion’s Roar', kind: 'weapon', rank: 4, rank_is_known: true },
+  { item_id: '5', name: 'Mona', kind: 'character', rank: 5, rank_is_known: true }
 ];
 const BANNERS: HistoryTable['banners'] = [
   { pool: 'character', pool_label: 'Character', name: 'Moment of Bloom (Furina, Hu Tao)' }, { pool: 'weapon', pool_label: 'Weapon', name: null }, { pool: null, pool_label: '999', name: null }
@@ -14,7 +16,8 @@ type Pull = [day: string, item: string, banner?: number, more?: { pity?: number;
 
 /** A history, newest pull first. */
 function history(pulls: Pull[]): HistoryTable {
-  const table: HistoryTable = { items: ITEMS, banners: BANNERS, id: [], time: [], item: [], banner: [], pity: [], pity_at_least: [], outcome: [] };
+  const table: HistoryTable = { items: ITEMS, banners: BANNERS, id: [],
+    time: [], item: [], banner: [], pity: [], maybe_twice: [], pity_at_least: [], outcome: [] };
   pulls.forEach(([day, name, banner = 0, { pity, atLeast, outcome } = {}], i) => {
     table.id.push(String(i)); table.time.push(`${day} 12:00:00`); table.item.push(ITEMS.findIndex((x) => x.name === name)); table.banner.push(banner);
     table.pity.push(pity ?? null); table.outcome.push(outcome ?? null);

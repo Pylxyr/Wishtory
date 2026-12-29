@@ -1,4 +1,5 @@
 import type { GameId } from '../backend/types.gen';
+import type { Tick } from '../domain/dial';
 
 // The dial is drawn in a square of 200 with its middle at 0. It is open at the bottom, like the gauge of an instrument.
 const OPEN = 54, SPAN = 360 - OPEN, START = 90 + OPEN / 2;
@@ -35,6 +36,29 @@ export function tickShape(game: GameId, index: number, count: number, chance: nu
   const lean = w * 0.7;
   return `M${p(foot, -w)}L${p(end, lean - w)}L${p(end, lean + w)}L${p(foot, w)}Z`;
 }
+
+/** What the ticks of a dial are, in the order they are drawn, as the classes of their colours. */
+export const MARKS = ['rest', 'soft', 'near', 'near soft', 'lit', 'lit soft', 'lit four'] as const;
+export type Mark = (typeof MARKS)[number];
+export const markOf = ({ lit, soft, four, near }: Tick): Mark =>
+  (four ? 'lit four' : lit ? (soft ? 'lit soft' : 'lit') : near ? (soft ? 'near soft' : 'near') : soft ? 'soft' : 'rest');
+
+/**
+ * All ticks of a dial, one shape for each colour. As elements of their own the ticks of the dials would be a third of what the
+ * page has to build when the game changes, in the one frame there is for it.
+ */
+export function dialMarks(game: GameId, ticks: readonly Tick[]): Record<Mark, string> {
+  const marks: Record<Mark, string> = { rest: '', soft: '', near: '', 'near soft': '', lit: '', 'lit soft': '', 'lit four': '' };
+  ticks.forEach((tick, i) => {
+    const key = `${game}|${i}|${ticks.length}|${tick.chance}|${tick.four}`;
+    let shape = known.get(key);
+    if (!shape) known.set(key, shape = tickShape(game, i, ticks.length, tick.chance, tick.four));
+    marks[markOf(tick)] += shape;
+  });
+  return marks;
+}
+/** While a dial fills it is drawn again in every frame. There are as many of these as the pools of the games have pulls. */
+const known = new Map<string, string>();
 
 /** An arc of the same gauge in a square of 48, from one share of the way to another. */
 export function arc(radius: number, from: number, to: number): string {

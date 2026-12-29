@@ -1,6 +1,6 @@
 <script lang="ts">
   // How many pulls the open account could make now. One number per account, the same on every page that asks for it.
-  import { accountKey, prefs } from '../state/prefs.svelte';
+  import { accountKey, MOST_PULLS, prefs } from '../state/prefs.svelte';
   import { session } from '../state/session.svelte';
   import NumberField from './NumberField.svelte';
 
@@ -15,7 +15,7 @@
 </script>
 
 {#if key}
-  <NumberField label="Pulls saved" {hideLabel} {slider} bind:value={
+  <NumberField label="Pulls saved" max={MOST_PULLS} {hideLabel} {slider} bind:value={
     () => prefs.pullsToSpend[key] ?? null,
     (value) => { if (value === null) delete prefs.pullsToSpend[key]; else prefs.pullsToSpend[key] = value; }
   } />

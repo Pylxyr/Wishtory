@@ -3,11 +3,22 @@ import type { CatalogItem } from '../backend/types.gen';
 
 const ENKA = 'https://enka.network/ui';
 const PAIMON = 'https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images';
-const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons } =
-  table as { genshin_icons: Record<string, string>; zenless_icons: Record<string, string> };
+const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons }: Record<'genshin_icons' | 'zenless_icons', Record<string, string | undefined>> = table;
 
 /** What an address is made of. A catalog item has all of it. */
-export type Pictured = Pick<CatalogItem, 'game' | 'id' | 'kind' | 'rarity' | 'paimon_key'>;
+export type Pictured = Pick<CatalogItem, 'game' | 'id' | 'name' | 'kind' | 'rarity' | 'paimon_key'>;
+
+/**
+ * Enka's picture names for a Genshin item, the likeliest first. The bundled table (`scripts/update-icons.mjs`) is a snapshot of
+ * Enka's store. For a character that came after it the English name is tried, whole and only its last word: that is right for
+ * five in six, and without it the newest ones would only have a small, soft picture until the next version of the app.
+ */
+function genshinNames(item: Pictured): string[] {
+  const known = genshinIcons[item.id];
+  if (known || item.kind !== 'character') return known ? [known] : [];
+  const words = item.name.normalize('NFD').replace(/[^A-Za-z ]/g, '').split(' ').filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1));
+  return [...new Set([words.join(''), words.at(-1) ?? ''])].filter(Boolean);
+}
 
 /**
  * Enka's picture name for a Zenless item. The bundled table is a snapshot of Enka's store, so an item added after the
@@ -37,10 +48,10 @@ export function iconUrls(item: Pictured | null | undefined): string[] {
     return some(name && `${ENKA}/zzz/${name}.png`);
   }
   if (item.game !== 'hk4e') return [];
-  const name = genshinIcons[item.id], paimon = paimonName(item);
+  const names = genshinNames(item), paimon = paimonName(item);
   return character
-    ? some(name && `${ENKA}/UI_AvatarIcon_${name}.png`, name && `${ENKA}/UI_AvatarIcon_Side_${name}.png`, paimon && `${PAIMON}/characters/${paimon}.png`)
-    : some(name && `${ENKA}/UI_EquipIcon_${name}.png`, paimon && `${PAIMON}/weapons/${paimon}.png`);
+    ? some(...names.map((name) => `${ENKA}/UI_AvatarIcon_${name}.png`), paimon && `${PAIMON}/characters/${paimon}.png`)
+    : some(...names.map((name) => `${ENKA}/UI_EquipIcon_${name}.png`), paimon && `${PAIMON}/weapons/${paimon}.png`);
 }
 
 /** Addresses of an item's large artwork, best first; the small portrait is the last resort. */
@@ -54,9 +65,8 @@ export function artUrls(item: Pictured | null | undefined): string[] {
     return some(full && `${ENKA}/zzz/${full}.png`, ...iconUrls(item));
   }
   if (item.game !== 'hk4e') return [];
-  const name = genshinIcons[item.id], paimon = paimonName(item);
+  const names = genshinNames(item), paimon = paimonName(item);
   return character
-    ? some(name && `${ENKA}/UI_Gacha_AvatarImg_${name}.png`, paimon && `${PAIMON}/characters/full/${paimon}.png`,
-        name && `${ENKA}/UI_AvatarIcon_${name}.png`, paimon && `${PAIMON}/characters/${paimon}.png`)
-    : some(name && `${ENKA}/UI_Gacha_EquipIcon_${name}.png`, ...iconUrls(item));
+    ? some(...names.map((name) => `${ENKA}/UI_Gacha_AvatarImg_${name}.png`), paimon && `${PAIMON}/characters/full/${paimon}.png`, ...iconUrls(item))
+    : some(...names.map((name) => `${ENKA}/UI_Gacha_EquipIcon_${name}.png`), ...iconUrls(item));
 }

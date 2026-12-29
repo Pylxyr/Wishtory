@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { PoolPity } from '../types.gen';
 import { runningAt, schedule } from '../../domain/banners';
 import { bannersFor, pools } from './game-data';
+import { invoke } from '.';
 import { readOptions } from './options';
 import { World } from './world';
 
@@ -42,7 +43,7 @@ test('each account shows the case the README names', () => {
 
   // Pulls that nobody saved, since the last 5★ and long ago.
   expect(pool('Wise', 'character')).toMatchObject({ pity: 12, at_least: true, incomplete: true, guaranteed: null });
-  expect(of('Wise').plan('character', 1)).toMatchObject({ pity: 0, incomplete: true, at_least: true, guaranteed: null });
+  expect(of('Wise').plan('character', 1)).toMatchObject({ pity: 12, incomplete: true, at_least: true, guaranteed: null });
   const settled = pool('Wise', 'weapon');
   expect(settled).toMatchObject({ pity: 20, at_least: false, incomplete: true, guaranteed: false });
   expect(settled.recent_fives.filter((f) => f.at_least)).toHaveLength(1);
@@ -51,6 +52,54 @@ test('each account shows the case the README names', () => {
 
   // No pull at all: nobody knows what was before.
   expect(accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity()[0]).toMatchObject({ total: 0, at_least: true, guaranteed: null });
+});
+
+test('only the person knows whether pulls are missing before the first saved one', () => {
+  const account = world().accounts.find((a) => a.nickname === 'Aether')!;
+  const weapon = () => account.analysis.pity().find((p) => p.pool === 'weapon')!;
+  const [gap] = weapon().gaps;
+  expect(gap.from).toBeNull();
+  expect(gap.missing).toBeNull();
+  expect(gap.to < account.pulls[0].time).toBe(true);
+  // "I made no pulls in that time": the first run begins with the first saved pull, in every pool.
+  expect(account.answerGap(gap, 'nothing')).toBe(true);
+  expect(weapon()).toMatchObject({ pity: 14, at_least: false, guaranteed: false, gaps: [{ ...gap, missing: 'nothing' }] });
+  expect(account.analysis.pity().some((p) => p.at_least)).toBe(false);
+  expect(account.answerGap(gap, null), 'taken back').toBe(true);
+  expect(weapon()).toMatchObject({ at_least: true, guaranteed: null, gaps: [gap] });
+  expect(account.answerGap({ ...gap, to: '2020-01-01 00:00:00' }, 'nothing'), 'nobody asked about this').toBe(false);
+  expect(world().accounts.filter((a) => !['Aether', 'Caelus'].includes(a.nickname)).flatMap((a) => a.analysis.pity()).flatMap((p) => p.gaps)).toEqual([]);
+});
+
+test('only the person knows whether pulls are missing between two files', () => {
+  const account = world().accounts.find((a) => a.nickname === 'Caelus')!;
+  const character = () => account.analysis.pity().find((p) => p.pool === 'character')!;
+  const before = character(), [gap] = before.gaps;
+  expect(gap.missing).toBeNull();
+  expect(Date.parse(gap.to) - Date.parse(gap.from!)).toBeGreaterThan(100 * 86_400_000);
+  expect(account.pulls.some((p) => p.time >= gap.from! && p.time <= gap.to)).toBe(false);
+  // It lies in the open run, so the counter begins again behind it.
+  expect(before.recent_fives[0].time < gap.from!).toBe(true);
+  expect(before).toMatchObject({ at_least: true, incomplete: true, guaranteed: null });
+  expect(before.pity).toBeGreaterThan(5);
+  expect(before.pity).toBeLessThan(36);
+  expect(account.answerGap(gap, 'nothing')).toBe(true);
+  expect(character()).toMatchObject({ pity: 41, at_least: false, incomplete: false, guaranteed: true, gaps: [{ ...gap, missing: 'nothing' }] });
+  expect(account.answerGap(gap, 'something')).toBe(true);
+  expect(character()).toMatchObject({ pity: before.pity, at_least: true, incomplete: true, guaranteed: null, gaps: [{ ...gap, missing: 'something' }] });
+  expect(account.answerGap(gap, null)).toBe(true);
+  expect(character()).toEqual(before);
+});
+
+test('an import can be undone until something else is saved', async () => {
+  const summary = (await invoke('import_file', undefined))!;
+  const last = await invoke('get_last_import', undefined);
+  expect(last).toMatchObject({ safety_copy_id: summary.safety_copy_id, added: summary.added });
+  await invoke('undo_import', { id: last!.safety_copy_id });
+  expect(await invoke('get_last_import', undefined)).toBeNull();
+  const again = (await invoke('import_file', undefined))!;
+  await invoke('refresh_from_game', { game: 'genshin', full: false, onEvent: { onmessage: () => {} } });
+  await expect(invoke('undo_import', { id: again.safety_copy_id! })).rejects.toMatchObject({ code: 'other' });
 });
 
 test('a banner opens in the hours of the server, and a version of Star Rail everywhere at once', () => {
@@ -62,7 +111,12 @@ test('a banner opens in the hours of the server, and a version of Star Rail ever
   };
   expect(later('genshin')).toEqual(new Set([13]));
   expect(later('star_rail')).toEqual(new Set([0, 13]));
-  expect(bannersFor(w.banners, 'genshin', 8).every((b) => b.game === 'genshin' && /^\d{4}-\d\d-\d\dT[\d:]{8}Z$/.test(b.end) && !('atOnce' in b))).toBe(true);
+  expect(bannersFor(w.banners, 'genshin', 8).every((b) => b.game === 'genshin' && /^\d{4}-\d\d-\d\dT[\d:]{8}Z$/.test(b.end ?? '') && !('atOnce' in b))).toBe(true);
+});
+
+test('a banner for which the catalog names no end has none', () => {
+  const collabs = bannersFor(world().banners, 'star_rail', 8).filter((b) => b.pool === 'collab');
+  expect(collabs.map((b) => b.end)).toEqual([null, null]);
 });
 
 test('Zenless rerun periods belong to their own pools', () => {
@@ -86,19 +140,19 @@ test('two character banners run in Genshin and Star Rail and one in Zenless, wha
 test('the counters are the ones the approved look shows', () => {
   const pity = (game: string) => world().accounts.find((a) => a.game === game)!.analysis.pity().map((p) => p.pity);
   expect(pity('genshin').slice(0, 2)).toEqual([61, 33]);
-  expect(pity('star_rail')).toEqual([78, 29, 7]);
+  expect(pity('star_rail')).toEqual([78, 29, 7, 0, 0]);
   expect(pity('zenless')).toEqual([12, 51, 30, 8]);
 });
 
 test('a pool has a counter while it is open, before the first pull too, and none after it', () => {
   const shown = (search: string, game: string) => world(search).accounts.filter((a) => a.game === game).map((a) => a.analysis.pity().map((p) => p.pool));
   const usual = ['character', 'weapon', 'standard'];
-  expect(shown('', 'star_rail')).toEqual([usual, usual]);
-  const warps = shown('?day=2026-09-01', 'star_rail');
-  expect(warps[1], 'an account without pulls').toEqual(expect.arrayContaining([...usual, 'collab', 'collab_weapon']));
+  // Nobody has named an end for the collaborations of Star Rail, so they are open whatever the day.
+  const warps = [...usual, 'collab', 'collab_weapon'];
+  expect(shown('', 'star_rail'), 'the second one has no pulls').toEqual([warps, warps, warps]);
   expect(shown('?day=2026-09-01', 'zenless')[0]).toEqual(expect.arrayContaining(['rescreening', 'reverberation']));
-  expect(shown('?day=2026-09-05', 'star_rail')).toEqual([usual, usual]);
-  const empty = world('?day=2026-09-01').accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
+  expect(shown('', 'zenless')[0]).toEqual([...usual, 'bangboo']);
+  const empty = world().accounts.find((a) => a.summary.pull_count === 0)!.analysis.pity().find((p) => p.pool === 'collab')!;
   expect(empty).toMatchObject({ pity: 0, total: 0, soft_pity: 74, featured_odds: 50, guaranteed: null, avg_five_pity: null, recent_fives: [] });
 });
 

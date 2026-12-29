@@ -38,6 +38,9 @@ function ranks(rules: PoolRules, count: number, open: number, gap: number, rando
   });
 }
 
+/** How long nobody saved anything in an account with a `silence`. */
+const SILENCE = 150 * DAY;
+
 /** When a pool's pulls were made: in tens and in singles, some weeks busy and some empty. */
 function moments(count: number, from: number, to: number, random: Random): number[] {
   const batches: number[] = [];
@@ -77,14 +80,14 @@ export class Dealer {
   }
 }
 
-/** The whole history of an account, oldest first. */
+/** The whole history of an account, oldest first. With a `silence` it has a long time without a pull, in the open run of the first pool. */
 export function playHistory(
-  game: GameId, timezone: number, count: number, plans: readonly PoolPlan[], banners: readonly BannerEntry[], now: number, seed: number
+  game: GameId, timezone: number, count: number, plans: readonly PoolPlan[], banners: readonly BannerEntry[], now: number, seed: number, silence = false
 ): MockPull[] {
   const opened = Math.min(...banners.filter((b) => b.game === game).map((b) => toMoment(b.start, timezone)));
   const to = now - 2 * DAY;
   const from = Math.max(opened, to - (30 + count / 2) * DAY);
-  let left = count;
+  let left = count, cut = -Infinity;
   const pulls = plans.flatMap((plan, i) => {
     const random = new Random(seed * 1000 + i);
     const rules = pools[game].find((r) => r.key === plan.pool)!;
@@ -94,8 +97,10 @@ export function playHistory(
     const list = ranks(rules, size, plan.open, gap, random);
     const last = list.lastIndexOf(5);
     const dealer = new Dealer(game, rules, banners, random);
-    return moments(size, from, to, random).map((t, k) => ({
-      ...dealer.deal(toServerTime(t, timezone), list[k], k !== last || rules.odds == null ? undefined : plan.guaranteed ? 'lost' : 'featured'),
+    const made = moments(size, from, to, random);
+    if (silence && i === 0 && size > plan.open) cut = made[size - (plan.open >> 1)];
+    return made.map((t, k) => ({
+      ...dealer.deal(toServerTime(t < cut ? t - SILENCE : t, timezone), list[k], k !== last || rules.odds == null ? undefined : plan.guaranteed ? 'lost' : 'featured'),
       ...(gap > 0 && k === gap && { afterGap: true })
     }));
   });

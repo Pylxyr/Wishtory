@@ -1,4 +1,5 @@
 import { tick } from 'svelte';
+import { answersKey } from '../ui/hand-on';
 import { motionOn } from './preference';
 
 /** What kind of move it is; `styles/transitions.css` animates each its own way, and each game in its own style. */
@@ -10,12 +11,13 @@ const PATIENCE_MS = 250;
 let newest: ViewTransition | null = null;
 
 /**
- * Makes a change to the page as a view transition, or at once where that is not possible or not wanted. Resolves when
+ * Makes a change to the page as a view transition, or at once where that is not possible or not wanted: what a key does
+ * happens without movement. Resolves when
  * the page shows the change. A move made while another one is still playing cuts that one short, so nothing has to be
  * waited for.
  */
 export async function navigate(change: () => void, move: Move = 'forward'): Promise<void> {
-  if (typeof document === 'undefined' || !document.startViewTransition || document.hidden || !motionOn()) {
+  if (typeof document === 'undefined' || !document.startViewTransition || document.hidden || !motionOn() || answersKey()) {
     change();
     return tick();
   }

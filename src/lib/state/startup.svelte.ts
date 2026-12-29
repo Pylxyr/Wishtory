@@ -1,13 +1,23 @@
 import { asError, backend } from '../backend/client';
-import type { ApiError, UpgradeNotice } from '../backend/types.gen';
+import type { ApiError, GameId, UpgradeNotice } from '../backend/types.gen';
+import { GAMES } from '../domain/games';
 import { tidyNickname } from '../domain/nickname';
 import { accounts } from './accounts.svelte';
 import { catalog } from './catalog.svelte';
 import { library } from './library.svelte';
 import { accountKey, prefs } from './prefs.svelte';
+import { session } from './session.svelte';
 import { toasts } from './toasts.svelte';
 
 const DAY = 86_400_000;
+/** How long the first page may wait for its own figures. They come from the disk of this PC; longer, and its outline stands. */
+const WITH_THE_PAGE_MS = 100;
+
+/** What the Overview of a game is drawn with: its banners and the figures of its account. */
+const ahead = (game: GameId): Promise<unknown> => {
+  const account = session.accountIn(game);
+  return Promise.all([catalog.ahead(game, session.timezoneIn(game)), account && library.ahead(account)]);
+};
 
 /** Opening the app: what must be there before a page is shown, then the quiet checks nobody waits for. */
 class Startup {
@@ -16,19 +26,27 @@ class Startup {
   error = $state.raw<ApiError | null>(null);
   /** What an upgrade of the saved history did, until the person has put it away. */
   upgrade = $state.raw<UpgradeNotice | null>(null);
+  /** Which Wishtory this is; null until it is known. */
+  version = $state<string | null>(null);
 
   async run(): Promise<void> {
     try {
       this.error = await backend.startupError();
       if (!this.error) {
         // The notice stays saved until it is put away, so one that cannot be read now is there at the next start.
-        [, , this.upgrade] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null)]);
+        const about = backend.getAbout().then((a) => a.version).catch(() => null);
+        [, , this.upgrade, this.version] = await Promise.all([accounts.load(), catalog.load(), backend.getUpgradeNotice().catch(() => null), about]);
+        forgetOldUpdate(this.version);
+        // So that the first page is not drawn twice, once without its figures and once with them.
+        await Promise.race([ahead(session.game), new Promise((done) => setTimeout(done, WITH_THE_PAGE_MS))]);
       }
     } catch (e) {
       this.error = asError(e);
     }
     this.phase = this.error ? 'failed' : 'ready';
     if (this.error) return;
+    // The other games too: a change of game then shows all of it at once.
+    for (const game of GAMES) void ahead(game);
     // Before the daily backup, so that backup already carries the nicknames.
     await moveNicknames().catch(() => {});
     await Promise.allSettled([backend.cloudBackupIfDue(), checkCatalog(), checkApp()]);
@@ -79,11 +97,20 @@ async function checkCatalog(): Promise<void> {
   toasts.info('A game catalog update is waiting for your review in Settings.');
 }
 
-/** Once a day, and at once after Wishtory itself was updated, so a notice about that version does not linger. */
+/**
+ * After Wishtory itself was updated, what is known about newer versions is about the one before. It goes before the first
+ * page is shown, so that nobody is told to install what they just did, also where the new answer cannot be had.
+ */
+function forgetOldUpdate(version: string | null): void {
+  if (!version || !prefs.appUpdate || prefs.appUpdate.current === version) return;
+  prefs.appUpdate = null;
+  prefs.appUpdateCheckedAt = 0;
+}
+
+/** Once a day. A time in the future is from a clock that was wrong, and would keep this quiet until then. */
 async function checkApp(): Promise<void> {
-  const known = prefs.appUpdate;
-  const updated = known?.available && (await backend.getAbout()).version !== known.current;
-  if (!updated && Date.now() - prefs.appUpdateCheckedAt < DAY) return;
+  const since = Date.now() - prefs.appUpdateCheckedAt;
+  if (since >= 0 && since < DAY) return;
   prefs.appUpdate = await backend.checkAppUpdate();
   prefs.appUpdateCheckedAt = Date.now();
 }

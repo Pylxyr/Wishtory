@@ -23,10 +23,12 @@ test('sorts by newest, by most copies and by name', () => {
 });
 
 const TABLE: HistoryTable = {
-  items: [{ item_id: 'Mona', name: 'Mona', kind: 'character', rank: 5 }, { item_id: '', name: 'New one', kind: 'bangboo', rank: 5 }],
+  items: [
+  { item_id: 'Mona', name: 'Mona', kind: 'character', rank: 5, rank_is_known: true },
+  { item_id: '', name: 'New one', kind: 'bangboo', rank: 5, rank_is_known: true }],
   banners: [{ pool: 'standard', pool_label: 'Standard', name: null }],
   id: ['3', '2', '1'], time: ['2026-12-15 12:00:00', '2026-12-14 12:00:00', '2026-12-13 12:00:00'], item: [0, 1, 0], banner: [0, 0, 0],
-  pity: [70, 10, 14], pity_at_least: [2], outcome: [null, null, null]
+  pity: [70, 10, 14], maybe_twice: [], pity_at_least: [2], outcome: [null, null, null]
 };
 
 test('knows every time an item came and what all of them took', () => {

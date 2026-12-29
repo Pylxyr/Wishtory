@@ -1,6 +1,6 @@
 import { MediaQuery } from 'svelte/reactivity';
 import { palette, type Palette } from '../domain/themes';
-import { motionOn } from '../motion/preference';
+import { motion } from '../motion/preference';
 import { prefs } from './prefs.svelte';
 import { session } from './session.svelte';
 
@@ -17,7 +17,7 @@ class Theme {
     for (const [name, value] of Object.entries(this.colours)) root.style.setProperty(`--${name.replace(/[A-Z]|\d/g, (c) => `-${c.toLowerCase()}`)}`, value);
     root.dataset.game = session.game;
     root.dataset.mode = this.dark ? 'dark' : 'light';
-    root.dataset.motion = motionOn() ? 'on' : 'off';
+    root.dataset.motion = motion();
   }
 }
 export const theme = new Theme();

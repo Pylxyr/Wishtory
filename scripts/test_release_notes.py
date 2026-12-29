@@ -62,10 +62,10 @@ class TidyAiNotes(unittest.TestCase):
 
 class DetectLogic(unittest.TestCase):
     DIFF = (
-        "+++ b/crates/wishtory-api/src/api/core_api.rs\n"
-        "+    pub fn get_game_meta() -> Vec<GameMeta> {\n"
+        "+++ b/src-tauri/src/commands.rs\n"
+        "+pub fn get_game_meta() -> Vec<GameMeta> {\n"
         "+pub async fn get_logs() -> Vec<LogEntry> {\n"
-        "-    pub fn old_command() {\n"
+        "-pub fn old_command() {\n"
         "+++ b/crates/wishtory-core/src/pity.rs\n"
         "+pub fn history_filters(game: Game) -> u8 {\n"
     )
@@ -77,11 +77,15 @@ class DetectLogic(unittest.TestCase):
         self.assertEqual(seen["code"]["added"], {"history_filters()"})
 
     def test_a_name_on_both_sides_counts_as_neither(self):
-        diff = "+++ b/crates/wishtory-api/src/api/core_api.rs\n+    pub fn same() {\n-    pub fn same() {\n"
+        diff = "+++ b/src-tauri/src/commands.rs\n+pub fn same() {\n-pub fn same() {\n"
         self.assertEqual(rn.detect_logic(diff)["commands"], {"added": set(), "removed": set()})
 
     def test_ordinary_lines_are_not_api_functions(self):
-        diff = "+++ b/crates/wishtory-api/src/api/core_api.rs\n+    let rules = RulesStore::open(&dir);\n+    fn private_helper() {\n"
+        diff = "+++ b/src-tauri/src/commands.rs\n+    let rules = RulesStore::open(&dir);\n+    fn private_helper() {\n"
+        self.assertEqual(rn.detect_logic(diff)["commands"]["added"], set())
+
+    def test_methods_are_not_api_functions(self):
+        diff = "+++ b/src-tauri/src/commands.rs\n+impl Shell {\n+    pub fn new() -> Self {\n+    pub async fn app(&self) {\n"
         self.assertEqual(rn.detect_logic(diff)["commands"]["added"], set())
 
     def test_functions_outside_the_api_file_are_public_items_not_api_functions(self):
@@ -92,9 +96,11 @@ class DetectLogic(unittest.TestCase):
 
     def test_areas_follow_the_tauri_svelte_and_rust_layout(self):
         for path, area in {
-            "crates/wishtory-core/src/pity.rs": "Pity and 50/50 rules",
+            "crates/wishtory-core/src/odds.rs": "Pity and 50/50 rules",
+            "crates/wishtory-core/src/db/merge.rs": "Wish database",
+            "crates/wishtory-core/src/uigf/import.rs": "Import and export",
+            "crates/wishtory-core/src/db/tests.rs": "Tests",
             "crates/wishtory-core/src/wine.rs": "Reading wish history",
-            "crates/wishtory-api/src/api/types.rs": "API between the window and the core",
             "src/pages/History.svelte": "User interface",
             "src/app.css": "User interface",
             "scripts/test_release_notes.py": "Tests",

@@ -20,8 +20,8 @@
      not also close what the question stands in. -->
 <button type="button" class="ask" popovertarget={id} aria-expanded={open} aria-describedby={open ? id : undefined} bind:this={button}
   onkeydown={(e) => { if (open && e.key === 'Escape') e.stopPropagation(); }}>{ask}</button>
-<span class="answer small" {id} popover="auto" role="note"
-  ontoggle={(e) => { open = e.newState === 'open'; if (open) place(e.currentTarget, button, 'below'); }}>{@render children()}</span>
+<span class="answer small opens" {id} popover="auto" role="note"
+  onbeforetoggle={(e) => { open = e.newState === 'open'; if (open) place(e.currentTarget, button, 'below'); }}>{@render children()}</span>
 
 <style>
   .ask { display: inline; min-height: 0; font-size: var(--size-small); font-weight: 500; text-decoration: underline; text-underline-offset: 0.2em; position: relative; }

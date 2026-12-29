@@ -5,12 +5,18 @@
 
 use crate::error::AppError;
 use serde::Serialize;
+#[cfg(any(windows, test))]
+use std::ffi::OsString;
+#[cfg(not(windows))]
+use std::process::Stdio;
+use std::{ffi::OsStr, io, path::Path, process::Command};
 
 pub const REPOSITORY: &str = "https://github.com/Pylxyr/Wishtory";
 pub const RELEASES: &str = "https://github.com/Pylxyr/Wishtory/releases";
 const ISSUES: &str = "https://github.com/Pylxyr/Wishtory/issues";
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Credit {
     pub name: &'static str,
     pub role: &'static str,
@@ -20,6 +26,7 @@ pub struct Credit {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct CreditGroup {
     pub title: &'static str,
     pub note: &'static str,
@@ -27,6 +34,7 @@ pub struct CreditGroup {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "AboutInfo"))]
 pub struct About {
     pub name: &'static str,
     pub version: &'static str,
@@ -56,24 +64,48 @@ const fn credit(
 
 const GROUPS: &[CreditGroup] = &[
     CreditGroup {
+        title: "The games",
+        note: "The games, their names, characters, pictures and app icons belong to HoYoverse / COGNOSPHERE. Wishtory shows them so that you can tell the games apart. They are not covered by Wishtory's license.",
+        credits: &[
+            credit(
+                "Genshin Impact",
+                "Official site.",
+                "https://genshin.hoyoverse.com/",
+                "",
+            ),
+            credit(
+                "Honkai: Star Rail",
+                "Official site.",
+                "https://hsr.hoyoverse.com/",
+                "",
+            ),
+            credit(
+                "Zenless Zone Zero",
+                "Official site.",
+                "https://zenless.hoyoverse.com/",
+                "",
+            ),
+        ],
+    },
+    CreditGroup {
         title: "Data and references",
         note: "Wishtory relies on these independent projects and references for compatibility and verification.",
         credits: &[
             credit(
                 "EnkaNetwork API documentation and game stores",
-                "Item IDs, names, rarities and character traits behind the updateable game catalog. Item icons and the artwork behind live banners load from enka.network.",
+                "Item IDs, names, rarities and character traits behind the game catalog, and most pictures. Pictures load from enka.network once and are then kept on your PC.",
                 "https://github.com/EnkaNetwork/API-docs/tree/master/store",
                 "",
             ),
             credit(
                 "Paimon.moe",
-                "Open-source item data and the Genshin farming schedule. Its exact item keys match backup records, its Genshin backup format is supported, and its documented read-only cache lookup informed history-link discovery.",
+                "Its Genshin backup format and item keys are supported, and its documented read-only cache lookup showed how to find the history link.",
                 "https://paimon.moe/",
                 "",
             ),
             credit(
                 "Paimon.moe open-source repository",
-                "Wish art, weapon pictures and farming-material pictures, shown for items Enka has no picture for yet and in the farming panel. Each is downloaded once and kept on your PC.",
+                "Pictures of Genshin characters and weapons that Enka has none of yet. They load from GitHub once and are then kept on your PC.",
                 "https://github.com/MadeBaruna/paimon-moe",
                 "MIT",
             ),
@@ -156,15 +188,27 @@ const GROUPS: &[CreditGroup] = &[
                 "Public domain",
             ),
             credit(
-                "Google Sans (Fontsource)",
-                "Interface font.",
-                "https://fontsource.org/fonts/google-sans",
+                "Onest (Fontsource)",
+                "Text font.",
+                "https://fontsource.org/fonts/onest",
                 "OFL-1.1",
             ),
             credit(
-                "JetBrains Mono (Fontsource)",
-                "Monospace font.",
-                "https://www.jetbrains.com/lp/mono/",
+                "Philosopher (Fontsource)",
+                "Headings of Genshin Impact.",
+                "https://fontsource.org/fonts/philosopher",
+                "OFL-1.1",
+            ),
+            credit(
+                "Josefin Sans (Fontsource)",
+                "Headings of Honkai: Star Rail.",
+                "https://fontsource.org/fonts/josefin-sans",
+                "OFL-1.1",
+            ),
+            credit(
+                "Dela Gothic One (Fontsource)",
+                "Headings of Zenless Zone Zero.",
+                "https://fontsource.org/fonts/dela-gothic-one",
                 "OFL-1.1",
             ),
         ],
@@ -175,7 +219,7 @@ pub fn get_about() -> About {
     About {
         name: "Wishtory",
         version: env!("CARGO_PKG_VERSION"),
-        description: env!("CARGO_PKG_DESCRIPTION"),
+        description: "Track your wish history, pity and 50/50 results for Genshin Impact, Honkai: Star Rail and Zenless Zone Zero.",
         copyright: "© 2026 Wishtory contributors",
         license: "MIT License",
         disclaimers: &[
@@ -228,56 +272,91 @@ pub fn open_external(url: &str) -> Result<(), AppError> {
     open_in_browser(url).map_err(AppError::Message)
 }
 
-#[cfg(windows)]
 pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
-    // The URL is one argument, never parsed by a shell.
-    std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not open the browser: {e}"))
+    open(url.as_ref())
+        .map_err(|e| format!("Your browser could not be opened ({e}). {OPENER_ADVICE}"))
 }
 
-#[cfg(unix)]
-pub(crate) fn open_in_browser(url: &str) -> Result<(), String> {
-    use std::process::{Command, Stdio};
-    // xdg-open opens the default browser on every Linux desktop (KDE, GNOME, ...); gio is the
-    // fallback. The URL is one argument, never parsed by a shell, and it was checked against the
-    // fixed list above.
-    for (program, prefix) in [("xdg-open", None), ("gio", Some("open"))] {
-        let mut command = Command::new(program);
-        command
+/// Shows one of Wishtory's own folders in the file manager.
+pub(crate) fn open_folder(folder: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer reports failure even when it worked, so only its start counts.
+        Command::new("explorer")
+            .raw_arg(quoted(folder))
+            .spawn()
+            .map(drop)
+    }
+    #[cfg(not(windows))]
+    open(folder.as_os_str())
+}
+
+/// Explorer splits what it is given at commas as well, unless it is in quotes. A path on Windows cannot hold any.
+#[cfg(any(windows, test))]
+fn quoted(folder: &Path) -> OsString {
+    let mut quoted = OsString::from("\"");
+    quoted.push(folder);
+    quoted.push("\"");
+    quoted
+}
+
+#[cfg(windows)]
+const OPENER_ADVICE: &str = "Open your browser once by hand, then try again.";
+#[cfg(not(windows))]
+const OPENER_ADVICE: &str = "Install xdg-utils, then try again.";
+
+/// Hands a checked address to the system's default program. It is one argument, never parsed by a shell.
+#[cfg(windows)]
+fn open(target: &OsStr) -> io::Result<()> {
+    Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(target)
+        .spawn()
+        .map(drop)
+}
+
+/// `xdg-open` knows the default program on every Linux desktop; `gio` is there where it is not.
+#[cfg(not(windows))]
+fn open(target: &OsStr) -> io::Result<()> {
+    let start = |program: &str, prefix: &[&str]| {
+        Command::new(program)
             .args(prefix)
-            .arg(url)
+            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match command.spawn() {
-            Ok(mut child) => {
-                // Reap the helper when it exits, so it does not linger as a zombie process.
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Ok(());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Could not open the browser: {e}")),
-        }
-    }
-    Err(
-        "Could not open the browser. Install xdg-utils (xdg-open) or open the link yourself."
-            .into(),
-    )
-}
-
-#[cfg(not(any(windows, unix)))]
-pub(crate) fn open_in_browser(_url: &str) -> Result<(), String> {
-    Err("Opening links is not supported on this system.".into())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    let mut child = match start("xdg-open", &[]) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => start("gio", &["open"]),
+        started => started,
+    }?;
+    // Reaped when it exits, so that it does not linger as a zombie process.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comma_in_a_folder_does_not_end_it_for_explorer() {
+        assert_eq!(
+            quoted(Path::new(r"C:\Users\Jane, Doe\backups")),
+            r#""C:\Users\Jane, Doe\backups""#
+        );
+    }
+
+    #[test]
+    fn the_description_is_written_for_players() {
+        let about = get_about();
+        assert_ne!(about.description, env!("CARGO_PKG_DESCRIPTION"));
+        for game in ["Genshin Impact", "Honkai: Star Rail", "Zenless Zone Zero"] {
+            assert!(about.description.contains(game));
+        }
+    }
 
     #[test]
     fn opens_only_listed_links_and_release_pages_of_this_project() {
@@ -288,6 +367,9 @@ mod tests {
             "https://github.com/Pylxyr/Wishtory/releases/",
             "https://github.com/Pylxyr/Wishtory/releases/tag/v0.1.0",
             "https://github.com/Pylxyr/Wishtory/releases/tag/v1.2.3-rc.1+b5",
+            "https://genshin.hoyoverse.com/",
+            "https://hsr.hoyoverse.com/",
+            "https://zenless.hoyoverse.com/",
             "https://uigf.org/",
             "https://paimon.moe/",
             "https://github.com/MadeBaruna/paimon-moe",

@@ -29,6 +29,22 @@ export const dateLabel = (serverTime: string): string => `${dayLabel(serverTime)
 /** "2026-12" as "December 2026". */
 export const monthLabel = (month: string): string => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
 
+/**
+ * A time without saved pulls, by the days of the pulls around it: "between Mar 3 and Sep 20", "before Dec 15, 2025". It is told in
+ * server time with its first and last second, and `from` is null for everything before `to`.
+ */
+export function gapWords({ from, to }: { from: string | null; to: string }, now: number): string {
+  const next = (serverTime: string, seconds: number) => toServerTime(toMoment(serverTime, 0) + seconds * 1000, 0);
+  const year = (serverTime: string) => (Number(serverTime.slice(0, 4)) === new Date(now).getFullYear() ? '' : `, ${serverTime.slice(0, 4)}`);
+  const day = (serverTime: string) => dayLabel(serverTime).replace(' ', '\u00a0'); // one word at the end of a line
+  const until = next(to, 1), end = day(until) + year(until);
+  if (from === null) return `before ${end}`;
+  const since = next(from, -1);
+  if (since.slice(0, 10) === until.slice(0, 10)) return `between ${since.slice(11, 16)} and ${until.slice(11, 16)} on ${end}`;
+  const sameYear = since.slice(0, 4) === until.slice(0, 4);
+  return `between ${day(since)}${sameYear ? '' : `, ${since.slice(0, 4)}`} and ${day(until)}${sameYear ? year(until) : `, ${until.slice(0, 4)}`}`;
+}
+
 /** A moment on this PC's own clock: "Jan 5, 03:59". */
 export const momentLabel = (moment: number): string =>
   new Date(moment).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });

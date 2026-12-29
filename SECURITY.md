@@ -18,6 +18,16 @@ maintainer can read it; a fix is released as a normal update.
   the passphrase, or to reach anything in your Google Drive other than the app's hidden folder, is a
   vulnerability.
 
+## Importing and restoring history
+
+Wishtory treats imported files as data. It limits file and field sizes, checks the contents and
+reports skipped pulls. For example, a UIGF v4 file can hold up to 200,000 pulls per account.
+If Wishtory refuses a file, your saved history stays as it was. A file that looks valid can still
+contain incorrect pulls, so use sources you trust. Wishtory makes a local safety copy before
+saving an import. These copies include all games and nicknames and **are not encrypted**.
+Keep them private. Wishtory checks the database and its links before restoring a copy, which
+replaces your whole history.
+
 ## Supported versions
 
 Only the latest release receives fixes.

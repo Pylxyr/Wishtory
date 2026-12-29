@@ -12,3 +12,6 @@ export function artShape(url: string): ArtShape {
   if (/\/zzz\/IconRole\d/.test(url)) return 'figure';
   return /\/UI_Gacha_EquipIcon_|\/LightConeMaxFigures\//.test(url) ? 'thing' : 'small';
 }
+
+/** Whether a portrait is a round picture with nothing in its corners, which has to be made larger to fill a square place. */
+export const isRound = (url: string): boolean => /\/AvatarRoundIcon\/|\/IconRoleCircle/.test(url);

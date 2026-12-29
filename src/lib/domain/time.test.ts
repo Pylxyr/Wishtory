@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
-import { ago, catalogLabel, dateLabel, dayLabel, duration, likelyServerZone, monthLabel, toMoment, toServerTime, utcLabel } from './time';
+import {
+  ago, catalogLabel, dateLabel, dayLabel, duration, gapWords, likelyServerZone, monthLabel, toMoment, toServerTime, utcLabel
+} from './time';
 
 test('a server time is a different moment on each server', () => {
   expect(toMoment('2026-12-15 15:00:00', 8)).toBe(Date.UTC(2026, 11, 15, 7));
@@ -30,6 +32,18 @@ test('labels', () => {
   expect([8, 0, -5].map(utcLabel)).toEqual(['UTC+8', 'UTC', 'UTC-5']);
   expect(catalogLabel('2026-12-04T03:33:41Z')).toBe('2026.12.04');
   expect(catalogLabel(null)).toBe('unknown date');
+});
+
+test('a time without saved pulls is told by the days of the pulls around it, with a year only where that is not this one', () => {
+  const now = Date.UTC(2026, 11, 22), words = (from: string | null, to: string) => gapWords({ from, to }, now).replaceAll('\u00a0', ' ');
+  expect(words('2026-03-03 18:20:32', '2026-09-20 21:04:10')).toBe('between Mar 3 and Sep 20');
+  expect(words('2025-03-03 18:20:32', '2025-09-20 21:04:10')).toBe('between Mar 3 and Sep 20, 2025');
+  expect(words('2025-11-03 18:20:32', '2026-02-20 21:04:10')).toBe('between Nov 3, 2025 and Feb 20, 2026');
+  expect(words('2026-03-03 14:05:01', '2026-03-03 18:19:59')).toBe('between 14:05 and 18:20 on Mar 3');
+  expect(words(null, '2026-03-03 09:00:00')).toBe('before Mar 3');
+  // The first day that is saved from its first second on, and the last one that is saved to its end.
+  expect(words(null, '2025-12-31 23:59:59')).toBe('before Jan 1');
+  expect(words('2025-06-01 00:00:00', '2025-07-01 23:59:59')).toBe('between May 31 and Jul 2, 2025');
 });
 
 test('without an account the nearest server is assumed', () => {

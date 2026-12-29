@@ -47,7 +47,11 @@ img { display: block; max-width: 100%; }
 /* Read out by a screen reader, but not shown. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* "Animations off" and the system's reduced motion both end up here: everything changes at once. */
-:root[data-motion='off'] *, :root[data-motion='off'] *::before, :root[data-motion='off'] *::after {
+/* The system asks for less motion: nothing moves, and what fades still does, for 150 ms at most. What moves by keyframes asks for
+   `data-motion='on'` itself. */
+:root[data-motion='less'] { --calm: 150ms; --slow: 150ms; }
+:root[data-motion='less'] *, :root[data-motion='less'] *::before, :root[data-motion='less'] *::after { transition-property: opacity, visibility, display, overlay !important; }
+/* "Show animations" is off: everything changes at once. */
+:root[data-motion='off'] *, :root[data-motion='off'] *::before, :root[data-motion='off'] *::after, :root[data-motion='off'] *::backdrop {
   animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important;
 }

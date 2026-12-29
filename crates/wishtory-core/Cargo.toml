@@ -12,32 +12,37 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-miniz_oxide = "0.9.1"
-semver = "1.0.28"
-serde = { version = "1.0.230", features = ["derive", "rc"] }
-serde_json = "1.0.157"
-rusqlite = { version = "0.44.0", features = ["bundled"] }
-# rustls with the `ring` provider (installed once by `net::install_tls`), so the whole app uses one
-# crypto library and no C build of aws-lc is needed.
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "query", "http2", "rustls-no-provider"] }
-rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1.54.2", features = ["time", "rt", "rt-multi-thread", "sync", "net", "io-util", "macros"] }
-dirs = "7.0.0"
-url = "2.5.9"
-regex = "1.13.2"
-thiserror = "2.0.21"
-chrono = "0.4.46"
-ring = "0.17.14"
-base64 = "0.23.1"
-# Cloud backup: passphrase hashing, secret wiping, and the OS credential store (Windows Credential
-# Manager, Secret Service on Linux) that holds the Google refresh token and the backup passphrase.
-argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
-zeroize = "1.9.2"
-keyring = "4.2.0"
+dirs.workspace = true
+jiff.workspace = true
+miniz_oxide.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+# Only for `CancellationToken`: a request that was stopped before anybody listened must still stop.
+tokio-util.workspace = true
+url.workspace = true
+base64.workspace = true
+# Cloud backup: passphrase hashing, one spelling for the same passphrase typed on two systems, secret wiping, and
+# the OS credential store (Windows Credential Manager, Secret Service on Linux) that holds the Google refresh token
+# and the backup passphrase.
+argon2.workspace = true
+icu_normalizer.workspace = true
+keyring.workspace = true
+zeroize.workspace = true
 
+# Reads the one value that names this Windows installation (cloud/device.rs). reqwest already brings it along.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem"] }
-
+windows-registry.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["macros", "time", "rt", "rt-multi-thread", "sync", "net", "io-util"] }
+# `test-util` lets a test skip the pauses between two attempts.
+tokio = { workspace = true, features = ["test-util"] }
+# Writes the TypeScript side of the contract (src/lib/backend/types.gen.ts) from the Rust types, in a test.
+ts-rs.workspace = true

@@ -16,7 +16,7 @@ export function outcomeWords(outcome: PullOutcome | null, odds: number | null): 
   if (outcome === 'win') return { text: `Won${at}`, tone: 'gold', mark: 'check' };
   if (outcome === 'loss') return { text: `Lost${at}`, tone: 'muted', mark: 'close' };
   if (outcome === 'guaranteed') return { text: 'Guaranteed', tone: '', mark: 'dot' };
-  return odds === null ? null : { text: 'Not known', tone: 'muted', mark: 'unknown' };
+  return odds === null ? null : { text: 'Not known yet', tone: 'muted', mark: 'unknown' };
 }
 
 export interface GuaranteeWords {
@@ -41,8 +41,8 @@ export function guaranteeWords(game: GameId, pool: Pick<PoolPity, 'pool' | 'feat
     if (game === 'genshin' && pool.pool === 'weapon') return { short: '1 of 2 guaranteed', sentence: 'One of the two is guaranteed', tone: 'gold', why: null };
     return { short: 'Guaranteed', sentence: `Next ${star} is guaranteed`, tone: 'gold', why: null };
   }
-  // `incomplete` stays true for good. Only together with `at_least` are the missing pulls the newest ones.
-  const reason = pool.incomplete && pool.at_least ? `Some of your pulls here are missing, and a ${star} may be among them.`
+  // `incomplete` names no time. Only together with `at_least` can pulls be missing since the last 5★.
+  const reason = pool.incomplete && pool.at_least ? `Pulls may be missing here, and a ${star} may be among them.`
     : pool.five_stars === 0 ? `No ${star} is saved here yet, so nothing shows whether the one before was won or lost.`
       : `Nothing shows whether your last ${star} here was the featured one.`;
   return { short: 'Not known yet', sentence: `Not known yet if the next ${star} is guaranteed`, tone: 'muted', why: `${reason} Wishtory knows it again after your next ${star}.` };

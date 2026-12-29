@@ -5,12 +5,13 @@
   import { guaranteeWords } from '../domain/outcome';
   import { session } from '../state/session.svelte';
   import Explain from './Explain.svelte';
+  import Ranked from './Ranked.svelte';
 
   let { pool }: { pool: PoolPity } = $props();
   const words = $derived(guaranteeWords(session.game, pool));
 </script>
 
-{#if words}<span class="guarantee">{words.sentence}</span>{#if words.why}{' '}<Explain>{words.why}</Explain>{/if}{/if}
+{#if words}<span class="guarantee"><Ranked text={words.sentence} /></span>{#if words.why}{' '}<Explain><Ranked text={words.why} /></Explain>{/if}{/if}
 
 <style>
   .guarantee { font-weight: 600; }

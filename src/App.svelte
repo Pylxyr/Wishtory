@@ -7,20 +7,19 @@
   import Insights from './features/insights/Insights.svelte';
   import Overview from './features/overview/Overview.svelte';
   import LinkDialog from './features/refresh/LinkDialog.svelte';
-  import RefreshStatus from './features/refresh/RefreshStatus.svelte';
   import Settings from './features/settings/Settings.svelte';
   import Transfer from './features/transfer/Transfer.svelte';
   import type { PageId } from './lib/domain/pages';
   import { motionOn } from './lib/motion';
   import Backdrop from './lib/scene/Backdrop.svelte';
-  import { catalog, clock, copyErrorDetails, rememberScroll, scenery, session, startup, theme } from './lib/state';
-  import { Button, EmptyState, Skeleton, Toasts, Tooltip } from './lib/ui';
-  import LoadError from './shell/LoadError.svelte';
+  import { catalog, clock, rememberScroll, scenery, session, startup, theme } from './lib/state';
+  import { Button, CopyDetails, EmptyState, Toasts, Tooltip } from './lib/ui';
+  import Outline from './shell/Outline.svelte';
   import PageBar from './shell/PageBar.svelte';
   import Rail from './shell/Rail.svelte';
   import { onShortcut } from './shell/shortcuts';
   import { showWindow } from './shell/show-window';
-  import UpgradeNotice from './shell/UpgradeNotice.svelte';
+  import Strips from './shell/Strips.svelte';
 
   const PAGES: Record<PageId, Component> = {
     overview: Overview, history: History, insights: Insights, collection: Collection, transfer: Transfer, accounts: Accounts, settings: Settings, about: About
@@ -47,11 +46,13 @@
 
 {#if startup.phase === 'failed'}
   <main class="failed">
-    <EmptyState title="Wishtory could not start">
-      {startup.error?.message}
+    <EmptyState level={1} title="Wishtory could not start">
+      <!-- It can name files to look for: a long path breaks after a slash, and a name in quotes only where it does not fit on a
+           line. The characters stay as they are, for whoever copies them. -->
+      {#each startup.error?.message.match(/"[^"\\/]+"[.,]?|[^"\\/]+[\\/]?|["\\/]/g) ?? [] as piece, i (i)}{#if /^"./.test(piece)}<span class="whole">{piece}</span>{:else}{piece}<wbr>{/if}{/each}
       {#snippet actions()}
         <Button kind="primary" onclick={() => location.reload()}>Try again</Button>
-        <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(startup.error)}>Copy error details</Button>
+        <CopyDetails words problem={startup.error} />
       {/snippet}
     </EmptyState>
   </main>
@@ -60,8 +61,7 @@
     <Rail />
     <main>
       <PageBar controls="page" />
-      <!-- Always there, so that a screen reader hears what is added to it. -->
-      <div class="status" aria-live="polite"><RefreshStatus /><LoadError /><UpgradeNotice /></div>
+      <Strips />
       {#key session.view}
         <div class="page" id="page" role="tabpanel" tabindex="0" aria-labelledby="page-tab-{session.page}" aria-busy={startup.phase === 'loading'} {@attach rememberScroll(session.view)}>
           {#if startup.phase === 'ready'}
@@ -72,12 +72,12 @@
                   Something went wrong while drawing it. Your saved history is not affected.
                   {#snippet actions()}
                     <Button kind="primary" onclick={reset}>Try again</Button>
-                    <Button kind="quiet" icon="copy" onclick={() => copyErrorDetails(problem)}>Copy error details</Button>
+                    <CopyDetails words {problem} />
                   {/snippet}
                 </EmptyState>
               {/snippet}
             </svelte:boundary>
-          {:else}<Skeleton height={20} />{/if}
+          {:else}<Outline page={session.page} />{/if}
         </div>
       {/key}
     </main>
@@ -92,11 +92,11 @@
   /* The page gets exactly what is left, so `height: 100%` fills it. Only in a window lower than any real one, one that was
      zoomed in, does the page keep a height of its own and the bar scroll away. */
   main { display: grid; grid-template: max-content max-content minmax(14rem, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden auto; }
-  .status { display: grid; gap: var(--space-3); width: 100%; max-width: calc(var(--wide) + 2 * var(--gutter)); margin-inline: auto; padding: 0 var(--gutter); }
   /* `@container page (width < 50rem)`, and `cqw` and `cqh`, measure this box without its padding. */
   .page { container: page / size; min-height: 0; overflow: auto; padding: var(--space-3) var(--gutter) var(--space-5); }
   .page:focus-visible { outline-offset: -2px; }
-  @media (max-width: 899.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
+  @media (max-width: 959.98px) { .app { grid-template-columns: 4rem minmax(0, 1fr); } }
   @media (max-height: 699.98px) { .page { padding-block: var(--space-2) var(--space-4); } }
-  main.failed { position: relative; display: grid; place-content: center; height: 100%; padding: var(--gutter); }
+  main.failed { position: relative; grid-template: none; height: 100%; padding: 0 var(--gutter); }
+  .whole { display: inline-block; max-width: 100%; }
 </style>

@@ -13,11 +13,15 @@
 //!   key (and therefore a nonce) is never used twice.
 //! * The cipher is ChaCha20-Poly1305. The whole header is authenticated as associated data, so
 //!   changing the cost parameters, the salt or the version makes decryption fail.
+//! * The same passphrase can reach the app as different bytes ("é" is one character on one system and two on
+//!   another). It is brought to one spelling (Unicode NFC) before it is hashed. Backups of releases that hashed it
+//!   as typed still open: the other spellings are tried after it.
 //! * The cost parameters in a file are read before the passphrase is hashed, so they are capped:
 //!   a tampered file cannot make this PC allocate gigabytes.
 
 use crate::error::AppError;
 use argon2::{Algorithm, Argon2, Params, Version};
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use ring::{
     aead::{self, Aad, LessSafeKey, Nonce, UnboundKey},
     rand::{SecureRandom, SystemRandom},
@@ -30,7 +34,7 @@ const FORMAT_PLAIN: u8 = 1;
 /// The JSON is compressed, then encrypted. What is written.
 const FORMAT_DEFLATE: u8 = 2;
 /// A backup that unpacks to more than this is refused (a real history is a few megabytes).
-const MAX_UNPACKED_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const MAX_UNPACKED_BYTES: usize = 256 * 1024 * 1024;
 const DEFLATE_LEVEL: u8 = 6;
 const KDF_ARGON2ID: u8 = 1;
 const SALT_LEN: usize = 16;
@@ -65,8 +69,64 @@ impl Cost {
     };
 }
 
+/// Why a backup did not open.
+#[derive(Debug)]
+pub enum OpenError {
+    /// Wrong passphrase or a changed file: the cipher cannot tell the two apart, and that is on purpose.
+    Refused,
+    /// Made by a later Wishtory, in a way this one does not know.
+    Newer,
+    /// Damaged, or not a backup at all.
+    Unreadable(AppError),
+}
+
+impl From<AppError> for OpenError {
+    fn from(e: AppError) -> Self {
+        Self::Unreadable(e)
+    }
+}
+impl From<OpenError> for AppError {
+    fn from(e: OpenError) -> Self {
+        match e {
+            OpenError::Refused => Self::Message(
+                "This backup did not open. The passphrase is wrong, or the file was changed. Check the \
+                 passphrase and try again."
+                    .into(),
+            ),
+            OpenError::Newer => Self::Message(
+                "This backup was made by a newer Wishtory. Update Wishtory, then try again.".into(),
+            ),
+            OpenError::Unreadable(e) => e,
+        }
+    }
+}
+
+/// The spelling every new backup is made with.
+fn composed(passphrase: &str) -> Zeroizing<String> {
+    Zeroizing::new(
+        ComposingNormalizerBorrowed::new_nfc()
+            .normalize(passphrase)
+            .into_owned(),
+    )
+}
+
+/// Every spelling a backup may have been made with, the likeliest first. A passphrase without accents has one.
+fn spellings(passphrase: &str) -> Vec<Zeroizing<String>> {
+    let decomposed = DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(passphrase)
+        .into_owned();
+    let mut out = vec![composed(passphrase)];
+    for other in [passphrase.to_string(), decomposed] {
+        let other = Zeroizing::new(other);
+        if !out.contains(&other) {
+            out.push(other);
+        }
+    }
+    out
+}
+
 pub fn validate_passphrase(passphrase: &str) -> Result<(), AppError> {
-    let chars = passphrase.chars().count();
+    let chars = composed(passphrase).chars().count();
     if chars < MIN_PASSPHRASE_CHARS {
         return Err(AppError::Message(format!(
             "Choose a backup passphrase of at least {MIN_PASSPHRASE_CHARS} characters."
@@ -106,10 +166,10 @@ pub fn seal(passphrase: &str, plaintext: &[u8]) -> Result<Vec<u8>, AppError> {
 }
 
 fn seal_with(passphrase: &str, plaintext: &[u8], cost: Cost) -> Result<Vec<u8>, AppError> {
-    seal_format(passphrase, plaintext, cost, FORMAT_DEFLATE)
+    seal_format(&composed(passphrase), plaintext, cost, FORMAT_DEFLATE)
 }
 
-/// Seals in the given format; only tests ask for the old one.
+/// Seals in the given format and with the passphrase as it is; only tests ask for what old releases did.
 fn seal_format(
     passphrase: &str,
     plaintext: &[u8],
@@ -153,20 +213,28 @@ fn seal_format(
     Ok(out)
 }
 
-/// Decrypts a backup. A wrong passphrase and a damaged file are deliberately not told apart.
-pub fn open(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, AppError> {
+/// Decrypts a backup.
+pub fn open(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, OpenError> {
+    for spelling in spellings(passphrase) {
+        match open_exactly(&spelling, blob) {
+            Err(OpenError::Refused) => {}
+            decided => return decided,
+        }
+    }
+    Err(OpenError::Refused)
+}
+
+fn open_exactly(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, OpenError> {
     let not_a_backup = || AppError::Format("this is not a Wishtory backup".into());
     if blob.len() < HEADER_LEN + aead::CHACHA20_POLY1305.tag_len() || &blob[..4] != MAGIC {
-        return Err(not_a_backup());
+        return Err(not_a_backup().into());
     }
     let version = blob[4];
     if version == 0 {
-        return Err(not_a_backup());
+        return Err(not_a_backup().into());
     }
     if version > FORMAT_DEFLATE || blob[5] != KDF_ARGON2ID {
-        return Err(AppError::Message(
-            "This backup was made by a newer Wishtory. Update Wishtory, then try again.".into(),
-        ));
+        return Err(OpenError::Newer);
     }
     let word = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().expect("4 bytes"));
     let cost = Cost {
@@ -175,7 +243,7 @@ pub fn open(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, AppErro
         p: word(14),
     };
     if cost.m_kib > Cost::MAX.m_kib || cost.t > Cost::MAX.t || cost.p > Cost::MAX.p {
-        return Err(not_a_backup());
+        return Err(not_a_backup().into());
     }
     let salt = &blob[18..18 + SALT_LEN];
     let nonce: [u8; NONCE_LEN] = blob[18 + SALT_LEN..HEADER_LEN]
@@ -190,12 +258,7 @@ pub fn open(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, AppErro
             Aad::from(&blob[..HEADER_LEN]),
             body.as_mut_slice(),
         )
-        .map_err(|_| {
-            AppError::Message(
-                "Couldn't decrypt this backup. The passphrase is wrong, or the file was changed."
-                    .into(),
-            )
-        })?
+        .map_err(|_| OpenError::Refused)?
         .len();
     body.truncate(plain_len);
     if version == FORMAT_PLAIN {
@@ -204,7 +267,7 @@ pub fn open(passphrase: &str, blob: &[u8]) -> Result<Zeroizing<Vec<u8>>, AppErro
     // The file was authenticated, so it is what a Wishtory wrote; the limit is a seat belt.
     miniz_oxide::inflate::decompress_to_vec_with_limit(&body, MAX_UNPACKED_BYTES)
         .map(Zeroizing::new)
-        .map_err(|_| AppError::Format("the backup could not be unpacked".into()))
+        .map_err(|_| AppError::Format("the backup could not be unpacked".into()).into())
 }
 
 #[cfg(test)]
@@ -243,7 +306,26 @@ mod tests {
     #[test]
     fn wrong_passphrase_is_refused() {
         let blob = seal_with(PASS, b"data", FAST).unwrap();
-        assert!(open("another passphrase", &blob).is_err());
+        assert!(matches!(
+            open("another passphrase", &blob),
+            Err(OpenError::Refused)
+        ));
+    }
+
+    #[test]
+    fn a_passphrase_is_the_same_however_the_system_spells_it() {
+        let (one, two) = ("caf\u{e9} au lait", "cafe\u{301} au lait");
+        assert_ne!(one, two);
+        for (made_with, opened_with) in [(one, two), (two, one), (two, two)] {
+            let blob = seal_with(made_with, b"data", FAST).unwrap();
+            assert!(open(opened_with, &blob).is_ok());
+            // Releases up to 0.8.1 hashed it as it was typed.
+            let old = seal_format(made_with, b"data", FAST, FORMAT_DEFLATE).unwrap();
+            assert!(open(opened_with, &old).is_ok());
+        }
+        assert_eq!(spellings(PASS).len(), 1, "plain text is tried only once");
+        // The limit counts what a person would count.
+        assert!(validate_passphrase(&"e\u{301}".repeat(MIN_PASSPHRASE_CHARS - 1)).is_err());
     }
 
     #[test]
@@ -263,7 +345,10 @@ mod tests {
         assert!(open(PASS, &[0u8; 100]).is_err());
         let mut blob = seal_with(PASS, b"data", FAST).unwrap();
         blob[6..10].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(matches!(open(PASS, &blob), Err(AppError::Format(_))));
+        assert!(matches!(
+            open(PASS, &blob),
+            Err(OpenError::Unreadable(AppError::Format(_)))
+        ));
     }
 
     #[test]
@@ -302,11 +387,16 @@ mod tests {
         let mut newer = blob.clone();
         newer[4] = FORMAT_DEFLATE + 1;
         match open(PASS, &newer) {
-            Err(AppError::Message(m)) => assert!(m.contains("newer Wishtory"), "{m}"),
+            Err(e @ OpenError::Newer) => {
+                assert!(AppError::from(e).to_string().contains("newer Wishtory"));
+            }
             other => panic!("{other:?}"),
         }
         let mut zero = blob;
         zero[4] = 0;
-        assert!(matches!(open(PASS, &zero), Err(AppError::Format(_))));
+        assert!(matches!(
+            open(PASS, &zero),
+            Err(OpenError::Unreadable(AppError::Format(_)))
+        ));
     }
 }

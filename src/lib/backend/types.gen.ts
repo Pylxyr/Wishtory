@@ -60,6 +60,20 @@ export type FourStar = {
   is_character: boolean,
 };
 
+/** What is missing in a time. */
+export type Missing = "nothing" | "something";
+
+/** A time that no source of the history covers. The app asks the person once whether pulls are missing in it, and `answer_gap` takes the answer, which holds for every pool of the account. */
+export type Gap = {
+  /** First second, server time. null: everything before `to`, from the first day of the account on. */
+  from: string | null,
+  /** Last second, server time. */
+  to: string,
+  /** What the person has said. null: nothing yet. With `nothing` the counters run across this time; when a pull from it turns up later, or the saved pulls show that some are missing, it is not believed any more. */
+  missing: Missing | null,
+};
+
+/** The counter of one pool. A Departure Warp that is over has none. Its times are on the clock of the account's server, like those of the pulls. The banners of `get_banners` are in UTC, so whoever compares the two needs the time zone of the account. */
 export type PoolPity = {
   pool: PoolKey,
   label: string,
@@ -69,7 +83,7 @@ export type PoolPity = {
   at_least: boolean,
   hard_pity: number,
   soft_pity: number | null,
-  /** Pulls since the last 4★. A 5★ does not reset it. */
+  /** Pulls since the last 4★. A 5★ does not reset it. It can be 10 and more, because a 5★ on the tenth pull pushes the 4★ back: then the next pull that is no 5★ is one, and "of 10" would be wrong. */
   four_pity: number,
   four_at_least: boolean,
   /** Positions (1-based) in the current run of `pity` pulls that gave a 4★. */
@@ -83,11 +97,18 @@ export type PoolPity = {
   total: number,
   five_stars: number,
   four_stars: number,
-  /** Average over the runs that are saved from their first pull to their last; null when there is none. */
+  /** How many pulls a 5★ takes this person on average: the average of the runs that are saved from their first pull to their last. As long as there is none, how many the open run will take on average by the published chances, so 50 pulls without a 5★ give 76. Runs on both sides of a gap count by the length of their part. null when the place of no pull in its run is known. */
   avg_five_pity: number | null,
+  /** How many runs that average is made of; with 0 it is the outlook for the open one. */
+  avg_five_runs: number,
+  /** Over whole runs only, from the tenth pull on that is known to be in its place. */
   avg_four_pity: number | null,
   /** Pulls may be missing between the saved pulls of this pool, or after the last. Runs across such a place are left out of averages, and `guaranteed` is null until a later 5★ settles it. */
   incomplete: boolean,
+  /** Up to this moment (server time) every pull of this pool is known, except for the gaps that `incomplete` names. Older than that of another pool when this one could not be read, so its counters say how things stood then. null when no source has ever had a whole list of it. */
+  complete_to: string | null,
+  /** The times in which pulls of this pool may be missing and nobody but the person knows it, and those they have already spoken about, oldest first. Times are left out in which the saved pulls themselves show that some are missing. When `at_least` is true, what `pity` depends on is the newest one that is not answered with `nothing`; none when `incomplete` explains it, because they show a newer place. */
+  gaps: Array<Gap>,
   /** Newest first: at most 50 and 20. `get_pool_stars` returns the rest. */
   recent_fives: Array<FiveStar>,
   recent_fours: Array<FourStar>,
@@ -106,6 +127,8 @@ export type HistoryItem = {
   name: string,
   kind: ItemKind,
   rank: number,
+  /** False while neither a source nor the game catalog knows how rare it is; `rank` is 3 until then, and the pull can be anything. */
+  rank_is_known: boolean,
 };
 
 export type HistoryBanner = {
@@ -128,6 +151,8 @@ export type HistoryTable = {
   /** The positions in `pity` that say "at least": the run began before the first saved pull, or pulls of it are missing. There are only a few of these, in rising order. */
   pity_at_least: Array<number>,
   outcome: Array<PullOutcome | null>,
+  /** The positions of the pulls that may be another one of their second once more, in rising order. Of these ten-pulls no source has all ten, so nobody can tell. They are in no number, and `pity` and `outcome` say nothing for them. */
+  maybe_twice: Array<number>,
 };
 
 // ---- Insights ----
@@ -149,8 +174,11 @@ export type FeaturedRecord = {
   wins: number,
   losses: number,
   guaranteed: number,
+  /** Lost ones that count nowhere above, because nobody knows whether they were owed: they could only be lost ones or nothing, and would make every record look worse than it is. The first 5★ of most histories is one. */
+  left_out: number,
+  /** The last ones that are known to have followed each other, one that was left out included. */
   streak: { kind: "win" | "loss", length: number, } | null,
-  /** Every decided 5★, oldest first. */
+  /** Every 5★ that is counted above, oldest first. */
   record: Array<PullOutcome>,
 };
 
@@ -165,7 +193,9 @@ export type PoolInsight = {
   rates: Array<number>,
   /** How many 5★ landed on pull 1, 2, … `hard_pity`. Only runs saved from their first pull to their last count. */
   histogram: Array<number>,
+  /** Same meaning as in `PoolPity`, and to be compared with `expected_pity`. */
   avg_five_pity: number | null,
+  avg_five_runs: number,
   /** Average pulls per 5★ by the published rates. */
   expected_pity: number,
   /** null with fewer than 50 pulls it can be measured on. */
@@ -201,6 +231,7 @@ export type Insights = {
   last: string | null,
   /** Most pulls made on one server day. */
   busiest_day: { day: string, pulls: number, } | null,
+  /** Every pool with a guarantee that is open now or has pulls. Genshin's Beginners' Wish has none, and so no rate to compare with. `total` counts its pulls all the same, so show them as a part of their own. */
   pools: Array<PoolInsight>,
   /** Every month from the first pull to the last, empty months included. */
   months: Array<MonthCount>,
@@ -208,23 +239,23 @@ export type Insights = {
   collection: Array<OwnedItem>,
 };
 
-/** How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has no featured one (the Chronicled Wish too, whose chosen path is not in the history). On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not in the history, so none is assumed; with one, the next 5★ is certain. */
+/** How many pulls it takes to have some copies of one featured 5★ the person has in mind, or any 5★ where the pool has no featured one (the Chronicled Wish too, whose chosen path is not in the history). On Genshin's weapon wish the plan assumes that this weapon is chosen on the Epitomized Path, as it works since version 5.0: the first 5★ is the chosen one in 37.5% of cases (50% with a guarantee carried over from an earlier banner), and the 5★ after another one is certain to be. A Fate Point that was already collected on this banner is not in the history, so none is assumed; with one, the next 5★ is certain. On Zenless' Rescreening and Reverberation channels the first S-Rank of every period is the one the person picked. So a plan for one copy is about that one as long as none came in this period, and a plan for more is about any S-Rank. */
 export type PullPlan = {
   pool: PoolKey,
   copies: number,
   /** The most copies this pool can be planned for: 7, or 1 for Star Rail's Departure Warp. More is an error. */
   most_copies: number,
-  /** Where the plan starts from: the account's own counter, or 0 when pulls are missing in it. */
+  /** Where the plan starts from: the same counter as in `PoolPity`. */
   pity: number,
-  /** The counter may be higher than `pity`, so fewer pulls may do. */
+  /** The counter may be higher than `pity`. Every chance in `cdf` is then at least so high, and the last entry is the most pulls it can take. */
   at_least: boolean,
-  /** Pulls are missing in the open run, so the plan starts from 0 and with nothing guaranteed. */
+  /** Pulls are missing in the open run: `pity` counts from there on. */
   incomplete: boolean,
-  /** null when it is not known; the plan then counts on none. Also null for a pool without a featured item. */
+  /** null when it is not known; the plan then counts on none, which makes its chances the least there are. Also null for a pool without a featured item. */
   guaranteed: boolean | null,
   /** `cdf[n]` is the chance (0 to 1) of having all copies within n pulls; `cdf[0]` is 0 and the last entry is 1. */
   cdf: Array<number>,
-  /** False when the pool has no featured item: the plan is then about any 5★. */
+  /** False when the pool has no featured item: the plan is then about any 5★. That is so on the Standard, Stellar, Chronicled, Departure, Bangboo, Rescreening and Reverberation pools. */
   featured: boolean,
 };
 
@@ -256,6 +287,8 @@ export type FetchSummary = {
   warning: string | null,
   /** The 5★ among the added pulls, oldest first. */
   highlights: Array<Highlight>,
+  /** The history as it was before, when the refresh changed or removed pulls that were saved. It is among the safety copies. Null after an ordinary refresh, which only adds pulls. */
+  safety_copy_id: string | null,
 };
 
 /** Which wish a refresh is reading. */
@@ -332,7 +365,8 @@ export type BannerEntry = {
   name: string,
   gacha_ids: Array<string>,
   start: string,
-  end: string,
+  /** null when nobody has named an end, as for the collaborations of Star Rail: say nothing about one then. */
+  end: string | null,
   featured_5: Array<string>,
   featured_4: Array<string>,
 };
@@ -352,7 +386,7 @@ export type CatalogCheck = {
   message: string | null,
 };
 
-/** How much a change can matter for saved pulls; the fixed rules are in the design document and are applied by `scripts/changelog.mjs`. Ordered from most to least important. */
+/** How much a change can matter for saved pulls, by the fixed rules of `scripts/changelog.mjs`. Ordered from most to least important. */
 export type ChangeSeverity = "major" | "minor" | "info";
 
 export type ChangeScope = "items" | "banners" | "rules";
@@ -480,8 +514,20 @@ export type ExportFormat = "uigf4" | "uigf3" | "srgf1" | "paimon";
 /** What a written file holds. */
 export type ExportSummary = {
   pulls: number,
-  /** Pulls the file does not have, because Paimon.moe does not know their item. Always 0 in the other formats. */
+  /** Pulls the file does not have: Paimon.moe does not know their item, or they may be another pull once more, which its format cannot say. Always 0 in the other formats. */
   left_out: number,
+};
+
+/** Bytes read from the file, then rows encountered (including rows later skipped). Once saving begins, wait for the command's result. Cancel can no longer win. */
+export type ImportProgress = {
+  "kind": "reading",
+  id: number,
+  bytes: number,
+  rows: number,
+} | {
+  "kind": "saving",
+  id: number,
+  rows: number,
 };
 
 export type ImportSummary = {
@@ -492,34 +538,40 @@ export type ImportSummary = {
   skipped: number,
   /** What the person should know about pulls that were left out or could not be read in full. */
   warnings: Array<string>,
+  /** The history as it was before; null when the file changed nothing. `undo_import` takes it as long as nothing else is saved after the import, and after that it is among the safety copies. */
+  safety_copy_id: string | null,
 };
 
-/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. */
-export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch";
+/** `ready`: backups work. `expired`: Google ended the sign-in; the passphrase is kept, sign in again. `passphrase_mismatch`: the newest backup does not open with the saved passphrase; nothing is uploaded until it is settled. `passphrase_undecided`: at sign-in another passphrase was typed than the one saved on this PC, and no backup could tell which is right; nothing is uploaded until the person chooses. `cloud_set_passphrase` with an empty passphrase keeps the saved one, with `start_over` it takes the new one. */
+export type CloudState = "signed_out" | "ready" | "expired" | "passphrase_mismatch" | "passphrase_undecided";
 
+/** `account` is the address of the Google account, or null when signed out. */
 export type CloudStatus = {
-  /** False in builds made without a Google client id. */
+  /** False in builds made without a Google client ID. */
   available: boolean,
   state: CloudState,
   account: string | null,
   auto_backup: boolean,
+  /** When everything was last known to be backed up, RFC 3339. */
   last_backup: string | null,
   /** Why the last automatic backup failed; null after a success. */
   last_error: string | null,
 };
 
+/** One backup in Drive, as the interface shows it. */
 export type CloudBackup = {
   id: string,
+  /** When Drive stored it, RFC 3339. */
   created: string,
   size: number,
-  /** Name of the PC that made it, "" for backups made before devices were recorded. */
+  /** The name of the PC that made it; empty for backups that do not say. */
   device: string,
   this_device: boolean,
-  /** Pulls inside; null when it was not recorded. */
+  /** Pulls inside; null when it does not say. */
   pulls: number | null,
 };
 
-/** A copy of the database the app made on its own before something that cannot be undone. */
+/** A local copy of the whole history, including account nicknames. */
 export type SafetyCopy = {
   id: string,
   /** UTC, like `2026-12-22T09:36:00Z`. */
@@ -527,13 +579,29 @@ export type SafetyCopy = {
   size: number,
   /** How many pulls are in it; null when the file cannot be read, which means it is damaged. */
   pulls: number | null,
-  reason: "upgrade" | "clear" | "delete_account" | "restore",
+  reason: "manual" | "upgrade" | "clear" | "delete_account" | "restore" | "import" | "refresh" | "catalog",
+};
+
+/** An import that can be undone: nothing has been saved since. */
+export type LastImport = {
+  /** The history as it was before; what `undo_import` takes. */
+  safety_copy_id: string,
+  /** When it was imported, in UTC, like `2026-12-22T09:36:00Z`. */
+  created: string,
+  /** How many pulls came with it. */
+  added: number,
 };
 
 /** What an upgrade did that the person should know. Kept until it is dismissed. Bringing the copy back upgrades it again, with the same result. Only the file itself still holds the rows as they were, for an older Wishtory or another tool to read. */
 export type UpgradeNotice = {
-  /** Pulls that were there twice, from a Paimon.moe file and from the game, and are now there once. */
+  /** Pulls that were there twice, as two sources had them, and are now there once. */
   pulls_saved_twice: number,
+  /** Pulls that may still be there twice: two sources had them, but nothing proves that they are the same. All were kept. A refresh or a file that has every pull puts it right. */
+  pulls_maybe_twice: number,
+  /** Pulls that the older version had left out of a ten-pull, because the row of another one had their id. That row still said which item they were. */
+  pulls_brought_back: number,
+  /** Pulls of items that neither the old history nor the game catalog says the rarity of. They are saved, and a catalog that knows them, a refresh or a file puts it right. Until then no counter runs across them. */
+  pulls_without_rarity: number,
   /** The history as it was before. Its file is this id with `.db`, in the folder of the safety copies. */
   safety_copy_id: string,
 };

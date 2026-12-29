@@ -37,6 +37,8 @@ beforeEach(() => {
       store[k] = v;
     }
   });
+  // Compiled for a page, a worker's address is worked out from the page's own. Node has none, and `new Worker` would never be reached.
+  vi.stubGlobal('self', { location: 'http://localhost/' });
   vi.stubGlobal('Worker', FakeWorker);
   vi.stubGlobal('OffscreenCanvas', class {});
   vi.stubGlobal(

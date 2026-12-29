@@ -1,9 +1,12 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
   import type { GameId } from '../backend/types.gen';
   import { iconUrls } from '../domain/art';
+  import { isRound } from '../domain/art-shape';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
+  import { answersKey } from './hand-on';
   import { tip } from './tip.svelte';
 
   interface Props {
@@ -22,16 +25,20 @@
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
-  let arrived = $state('');
+  let arrived = $state(''), atOnce = $state(false);
   const visible = $derived(url !== null && (arrived === url || pictures.seen(url)));
+  /** Which picture it is is settled when it is asked for: it can come when this place is gone, and nothing here can say it then. */
+  const awaits = (asked: string): Attachment<HTMLImageElement> => (img) => {
+    img.onload = () => { pictures.loaded(asked); arrived = asked; atOnce = answersKey(); };
+    img.onerror = () => pictures.failed(asked);
+  };
 </script>
 
 <span class={['icon', { five: rank === 5, four: rank === 4 }]} style:--size="{size}rem" {@attach tip(alone ? name : null)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}<span class="initial">{name.trim().charAt(0).toUpperCase()}</span>{/if}
   {#if url}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible }}
-      onload={() => { pictures.loaded(url); arrived = url; }} onerror={() => pictures.failed(url)} />
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url) }} {@attach awaits(url)} />
   {/if}
 </span>
 
@@ -40,9 +47,11 @@
     position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); overflow: hidden;
     border-radius: min(var(--radius-control), calc(var(--size) * 0.28)); background: var(--track); border: var(--stroke) solid transparent;
   }
-  .five { border-color: var(--gold); background: var(--gold-wash); }
+  .five { border-color: var(--gold-bright); background: var(--gold-wash); }
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
-  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--quick); }
-  img.visible { opacity: 1; }
+  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+  img.visible { opacity: 1; transition: opacity var(--quick) var(--ease-out); } /* one that is not wanted any more is gone at once */
+  img.at-once, :global(:root[data-motion='less']) img.visible { transition: none; } /* like the large pictures */
+  img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
 </style>

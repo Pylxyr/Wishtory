@@ -7,13 +7,20 @@
   --line: #2e3140; --control: #7f7f83;
   --text: #f1eee6; --muted: #aeb2c4;
   --accent: #e3cf9c; --accent-ink: #0c1020;
-  --gold: #f2bd4b; --purple: #b48cf2; --ok: #55d39b; --err: #ff8585;
+  --gold: #f2bd4b; --gold-bright: #f2bd4b; --purple: #b48cf2; --ok: #55d39b; --err: #ff8585;
   /* Faint layers of the text colour: under the pointer, and the unlit part of a dial or a bar. */
-  --hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --hover: color-mix(in srgb, var(--text) 8%, transparent);
   --track: color-mix(in srgb, var(--text) 18%, transparent);
+  /* The words of what cannot be used now. */
+  --off: color-mix(in srgb, var(--text) 50%, transparent);
+  /* What lies over the page while a dialog is open. */
+  --shade: rgb(0 0 0 / 0.6);
 
   /* What lies behind a 5★ and a 4★. In light looks `--gold` is dark enough to read, and a wash of it would be brown. */
   --gold-wash: color-mix(in srgb, #f2bd4b 22%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 22%, transparent);
+  /* The ticks of a dial that lie in soft pity and are not reached yet, which must be seen coming: 3:1 on the bare backdrop, and
+     not to be taken for the reached ones, which are `--gold-bright`. */
+  --gold-soft: color-mix(in srgb, #f2bd4b 46%, transparent); --gold-line: transparent;
 
   /* Type. Three sizes for text: what a page says is 16 or 14, never 12, which is for times, notes and keys. Titles grow from
      16 in steps of 1.2. Three weights: 400 for text, 500 for what can be chosen, 600 for labels and what is chosen.
@@ -28,8 +35,9 @@
   --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 0.75rem; --space-4: 1rem; --space-5: 1.5rem; --space-6: 2rem; --space-7: 3rem;
   /* Left and right edge of every page. */
   --gutter: 2.5rem;
-  /* Running text is never wider than this, however wide the window is. */
-  --measure: 70ch;
+  /* Running text is never wider than this, however wide the window is. A `ch` is the width of a 0, which is wide in this face:
+     47 of them hold about 65 letters. */
+  --measure: 47ch;
   /* The most a page of text or fields takes, and one of lists or panels: classes `column` and `wide`. */
   --column: 64rem; --wide: 144rem;
 
@@ -42,18 +50,21 @@
   /* Depth is a border and a lighter surface; only what floats over the page adds this. `[data-mode]` picks it. */
   --float: inset 0 1px 0 rgb(255 255 255 / 0.06);
 
-  /* Motion: only these four durations, and only `transform`, `opacity` and `clip-path` move. What appears eases out,
-     what leaves eases in. */
+  /* Motion: only these four durations, and only `transform`, `opacity` and `clip-path` move. `--ease-out` for what comes and what
+     goes, `--ease-in-out` for what changes its place. Nothing eases in: a slow start is exactly where the eye is. */
   --instant: 100ms; --quick: 150ms; --calm: 200ms; --slow: 300ms;
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 :root[data-mode='light'] {
   --float: 0 0.5rem 1.5rem rgb(0 0 0 / 0.07);
-  --gold-wash: color-mix(in srgb, #f2bd4b 50%, transparent); --purple-wash: color-mix(in srgb, #b48cf2 38%, transparent);
+  /* Light falls on gold: flat, it looks like paper on a light look. */
+  --gold-wash: linear-gradient(150deg, #fff3cc, #f7c955 45%, #eaa92c); --purple-wash: color-mix(in srgb, #b48cf2 38%, transparent);
+  /* A tick to come is hollow and a reached one full: two golds that are both seen would be too close to tell apart. */
+  --gold-soft: rgb(201 133 0 / 0.2); --gold-line: #ad7000;
 }
 
 /* The frame has three widths: wide from 1280, medium, and narrow below 900. The smallest window is 640 by 480; below that it
    is a window that was zoomed in. Pixels are right here: a rem in a media query is always 16 px, and so is a real one in
    every window less than 1920 wide. A page asks its own room instead: `@container page (width < 50rem)`. */
 @media (max-width: 1279.98px) { :root { --gutter: 1.5rem; } }
-@media (max-width: 899.98px) { :root { --gutter: 1rem; } }
+@media (max-width: 959.98px) { :root { --gutter: 1rem; } }

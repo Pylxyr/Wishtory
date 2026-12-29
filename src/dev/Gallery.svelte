@@ -10,13 +10,22 @@
   import { countUp } from '../lib/motion';
   import { catalog, clock, library, prefs, session, toasts } from '../lib/state';
   import {
-    Art, Button, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SidePanel, Skeleton,
+    Art, Button, Checkbox, Choice, Dial, Dialog, EmptyState, Explain, Facts, Guarantee, IconButton, ItemIcon, ItemPity, Menu, MiniDial, Notice, NumberField, Outcome, Panel, PullsSaved, SelectField, SidePanel, Skeleton,
     Switch, Tabs, TextField, tip, VirtualList
   } from '../lib/ui';
 
   let dialog = $state(false), closed = $state(0), long = $state(false), locked = $state(false);
   let nickname = $state('Lumine'), passphrase = $state('four words of mine'), copies = $state<number | null>(1), wrong = $state('http://example.com'), search = $state('');
-  let problem = $state<string | null>('Paste the whole address, starting with https://.');
+  const address = (v: string) => (v.startsWith('https://') ? null : 'This does not begin with https://. Paste the whole address.');
+  let problem = $state<string | null>(address(''));
+  let again = $state(false);
+  let form = $state<'first' | 'named' | null>(null), format = $state<'json' | 'csv'>('csv'), file = $state(''), pictures = $state(false);
+  let unnamed = $state<string | null>(null), nameField = $state<TextField>();
+  const ending = (v: string) => (v.includes('.') ? 'This has an ending. Leave out the dot and what follows it.' : null);
+  function saveFile() {
+    unnamed = file.trim() ? ending(file) : 'Give the file a name first.';
+    if (unnamed) nameField?.focus(); else form = null;
+  }
   let tab = $state<'one' | 'two' | 'three'>('one');
   let count = $state(61);
   let picked = $state('Furina');
@@ -51,7 +60,7 @@
     <div class="row">
       <Menu label="Example" items={[
         { label: 'Furina', checked: picked === 'Furina', onselect: () => { picked = 'Furina'; } },
-        { label: 'Raiden Shogun', detail: 'With a second line', checked: picked === 'Raiden Shogun', onselect: () => { picked = 'Raiden Shogun'; } },
+        { label: 'Raiden Shogun', value: '1,200 pulls', detail: 'With a second line', checked: picked === 'Raiden Shogun', onselect: () => { picked = 'Raiden Shogun'; } },
         { label: 'Not possible now', detail: 'After the refresh that is running', disabled: true, onselect: () => {} },
         { label: 'Open a dialog', icon: 'info', separate: true, onselect: () => { dialog = true; } }
       ]}>
@@ -59,11 +68,12 @@
       </Menu>
       <Button onclick={() => { dialog = true; }} id="dialog-button">Open a dialog</Button>
       <Button onclick={() => { long = true; }}>Open a long dialog</Button>
+      <Button onclick={() => { form = 'first'; }}>Open a form</Button><Button onclick={() => { form = 'named'; }}>Open a form at its name</Button>
       <span class="note" data-closed={closed}>Dialog closed {closed} times</span>
     </div>
     <div class="row">
       <Button small onclick={() => toasts.ok('Nickname saved.')}>Show a success</Button>
-      <Button small onclick={() => toasts.info('A game catalog update is waiting for your review in Settings.')}>Show a note</Button>
+      <Button small id="note-button" onclick={() => toasts.info('A game catalog update is waiting for your review in Settings.')}>Show a note</Button>
       <Button small onclick={() => toasts.error({ code: 'file', message: 'The file could not be read. Check that it is still there, then choose it again.' })}>Show an error</Button>
     </div>
   </Panel>
@@ -71,16 +81,19 @@
   <Panel title="Fields">
     <div class="row">
       <TextField label="Nickname" hint="Up to 40 characters." maxlength={40} bind:value={nickname} />
-      <TextField label="History link" bind:error={problem} bind:value={wrong} check={(v) => (v.startsWith('https://') ? null : 'Paste the whole address, starting with https://.')} />
+      <TextField label="Address" bind:error={problem} bind:value={wrong} check={address} />
       <TextField label="Search" type="search" bind:value={search} />
       <TextField label="Passphrase" type="password" hint="At least 12 characters." bind:value={passphrase} />
       <NumberField label="Copies" max={7} bind:value={copies} />
+      <SelectField label="Sort by" options={[{ value: 'new', label: 'Newest first' }, { value: 'old', label: 'Oldest first' }]} value="new" />
     </div>
     <div class="stack">
       <p class="muted">With <PullsSaved hideLabel /> pulls saved, <b>91% chance</b></p>
       <PullsSaved slider={180} />
       <Switch label="Show animations" hint="Off also stops the backdrop." bind:checked={prefs.motion} />
-      <Switch label="Not available" checked={false} disabled />
+      <Switch label="Not available" checked={false} disabled /><Switch label="Not available, and on" checked disabled />
+      <Checkbox label="Count everything again" hint="Takes a minute." bind:checked={again} />
+      <Checkbox label="Not possible now" checked disabled />
     </div>
     <Tabs label="Example tabs" controls="gallery-tab" selected={tab} onselect={(id) => { tab = id; }}
       tabs={[{ id: 'one', label: 'Character' }, { id: 'two', label: 'Weapon', note: 'Something waits here' }, { id: 'three', label: 'Standard' }]} />
@@ -109,7 +122,7 @@
   </Panel>
 
   <Panel title="Names and values" class="whole">
-    {#snippet actions()}<Button small onclick={() => { side = !side; }}>Show details</Button>{/snippet}
+    {#snippet actions()}<Button small id="details-button" aria-expanded={side} onclick={() => { side = !side; }}>Show details</Button>{/snippet}
     <div style:height="17.5rem">
       <SidePanel open={side} title="Raiden Shogun" onclose={() => { side = false; }}>
         {#snippet beside()}{@render facts()}{/snippet}
@@ -134,7 +147,7 @@
     {#if library.pity}
       <ul data-pity>{#each library.pity as pool (pool.pool)}<li>{pool.label}: {pool.pity} of {pool.hard_pity}</li>{/each}</ul>
     {:else if session.account}<Skeleton height={5.625} />{/if}
-    {#each catalog.running ?? [] as banner (banner.id)}<p class="muted">{banner.name}, {duration(banner.end - clock.now)} left</p>{/each}
+    {#each catalog.running ?? [] as banner (banner.id)}<p class="muted">{banner.name}{banner.end === null ? '' : `, ${duration(banner.end - clock.now)} left`}</p>{/each}
   </Panel>
 
   <Panel title="Items">
@@ -171,9 +184,9 @@
 
   <Panel title="Notices">
     <div class="stack">
-      <Notice>Reading Character event wish…{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}</Notice>
+      <Notice strip title="Reading Character event wish…">Pool 1 of 4, 60 pulls read{#snippet actions()}<Button small>Stop refresh</Button>{/snippet}{#snippet end()}<Button small kind="quiet" icon="down">2 more</Button>{/snippet}</Notice>
       <Notice kind="ok" onclose={() => {}}>10 new pulls saved.</Notice>
-      <Notice kind="error" title="Genshin could not be refreshed" onclose={() => {}}>The sign-in in the history link has ended.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
+      <Notice kind="error" title="Genshin could not be refreshed: the sign-in has ended" onclose={() => {}}>In Genshin, open Wish, then History. Refresh once it loads.{#snippet actions()}<Button small icon="link">Use a history link</Button>{/snippet}</Notice>
       <Skeleton height={3} />
       <EmptyState title="No pulls yet">Refresh to read them from the game.{#snippet actions()}<Button kind="primary">Refresh</Button>{/snippet}</EmptyState>
     </div>
@@ -196,6 +209,15 @@
     <Button onclick={() => { dialog = false; }}>Keep them</Button>
     <Button kind="danger" onclick={() => { dialog = false; }}>Delete 1,200 pulls</Button>
   {/snippet}
+</Dialog>
+<!-- With all that a dialog must not start on: a link, a field that cannot be used, and an option that is not the chosen one. -->
+<Dialog bind:open={() => form !== null, (open) => { if (!open) form = null; }} title="Save the pulls as a file">
+  <p>Each account becomes a file of its own. <a href="#page">What is in it</a></p>
+  <TextField label="Folder" value="Documents" disabled />
+  <Choice label="Format" options={[{ id: 'json', label: 'UIGF' }, { id: 'csv', label: 'CSV' }]} bind:value={format} />
+  <TextField label="Name" bind:value={file} bind:error={unnamed} check={ending} bind:this={nameField} data-autofocus={form === 'named' || undefined} />
+  <Checkbox label="Save the pictures too" hint="Takes a minute." bind:checked={pictures} />
+  {#snippet actions()}<Button onclick={() => { form = null; }}>Cancel</Button><Button kind="primary" onclick={saveFile}>Save file</Button>{/snippet}
 </Dialog>
 <Dialog bind:open={long} title="A long one">
   {#each { length: 40 }, i (i)}<p>Line {i + 1} of a text that does not fit on the screen.</p>{/each}

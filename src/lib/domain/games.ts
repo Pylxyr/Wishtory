@@ -7,7 +7,7 @@ export interface GameInfo {
   id: GameId;
   /** How the catalog names the game (`CatalogItem.game`). */
   key: 'hk4e' | 'hkrpg' | 'nap';
-  name: string; short: string; abbr: string;
+  name: string; short: string;
   /** Where the game shows its history, and what to do there before a refresh. */
   historyPage: string; howTo: string;
   /** What pulling is called: "Wish". One pull is a pull in every game. */
@@ -27,21 +27,21 @@ export interface GameInfo {
 
 export const INFO: Readonly<Record<GameId, GameInfo>> = {
   genshin: {
-    id: 'genshin', key: 'hk4e', name: 'Genshin Impact', short: 'Genshin', abbr: 'GI',
+    id: 'genshin', key: 'hk4e', name: 'Genshin Impact', short: 'Genshin',
     historyPage: 'Wish, then History', howTo: 'Open the Paimon menu, then Wish, then History, and flick through a banner tab.',
     kinds: { character: 'characters', weapon: 'weapons', bangboo: 'Bangboo' },
     wish: 'Wish', r5: '5★', r4: '4★', r3: '3★', currency: 'Primogems', pullCost: 160, themeId: 'teyvat',
     copies: { character: { name: 'Constellation', letter: 'C' }, weapon: { name: 'Refinement', letter: 'R' } }
   },
   star_rail: {
-    id: 'star_rail', key: 'hkrpg', name: 'Honkai: Star Rail', short: 'Star Rail', abbr: 'SR',
+    id: 'star_rail', key: 'hkrpg', name: 'Honkai: Star Rail', short: 'Star Rail',
     historyPage: 'Warp, then Records', howTo: 'Open Warp, then Records, and let the list load.',
     kinds: { character: 'characters', weapon: 'Light Cones', bangboo: 'Bangboo' },
     wish: 'Warp', r5: '5★', r4: '4★', r3: '3★', currency: 'Stellar Jade', pullCost: 160, themeId: 'astral',
     copies: { character: { name: 'Eidolon', letter: 'E' }, weapon: { name: 'Superimposition', letter: 'S' } }
   },
   zenless: {
-    id: 'zenless', key: 'nap', name: 'Zenless Zone Zero', short: 'Zenless', abbr: 'ZZ',
+    id: 'zenless', key: 'nap', name: 'Zenless Zone Zero', short: 'Zenless',
     historyPage: 'Signal Search, then History', howTo: 'Open Signal Search, then History, and let the list load.',
     kinds: { character: 'Agents', weapon: 'W-Engines', bangboo: 'Bangboo' },
     wish: 'Signal Search', r5: 'S-Rank', r4: 'A-Rank', r3: 'B-Rank', currency: 'Polychromes', pullCost: 160, themeId: 'eridu',
@@ -71,3 +71,6 @@ export function copyLabel(game: GameId, kind: ItemKind, count: number): CopyLeve
   const level = Math.min(most, first + count - 1), full = `${name} ${level}`;
   return { short: letter === null ? full : `${letter}${level}`, name: full, level, most, spare: count - 1 - (level - first) };
 }
+
+/** "Character Event Wish" as "Character": every pool of a game is a wish, a warp or a channel. The rerun pools of Zenless have a word of their own. */
+export const shortPool = (label: string): string => label.replace(/(?<=.) (Event )?(Wish|Warp|Channel)$/, '').replace(/^.* (?=(Rescreening|Reverberation)$)/, '');

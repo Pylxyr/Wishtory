@@ -6,7 +6,7 @@
 .field .control {
   width: 100%; min-height: var(--control-height); padding: 0 var(--space-3); border: var(--stroke) solid var(--control); border-radius: var(--radius-control); background-color: var(--panel-2);
 }
-.field .control:hover:not(:disabled) { border-color: var(--muted); }
+@media (hover: hover) and (pointer: fine) { .field .control:hover:not(:disabled) { border-color: var(--muted); } }
 .field .control:focus-visible { outline-offset: 0; border-color: transparent; }
 .field .control[aria-invalid='true'] { border-color: var(--err); }
-.field .control:disabled { opacity: 0.5; }
+.field .control:disabled { background-color: transparent; border-color: var(--line); color: var(--off); opacity: 1; cursor: default; } /* a browser fades a select once more by itself */

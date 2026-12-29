@@ -20,9 +20,19 @@ export class Answers {
 
   /** The answer, or null until it is there. Reading it asks for it once, however many places read the same key. */
   read<T>(key: string, ask: () => Promise<T>): T | null {
+    if (!this.settled(key)) void this.#ask(key, ask);
+    return (this.#entries.get(key)?.value as T | undefined) ?? null;
+  }
+
+  /** Whether this page has its answer under a key, or knows that there is none. Until then it is on its way to whoever reads it. */
+  settled(key: string): boolean {
     const entry = this.#entries.get(key);
-    if (entry?.era !== this.#era || (entry.error && entry.visit !== session.visit)) void this.#ask(key, ask);
-    return (entry?.value as T | undefined) ?? null;
+    return entry?.era === this.#era && !(entry.error && entry.visit !== session.visit);
+  }
+
+  /** Asks for an answer before anybody reads it, so that it is there when somebody does. Resolves once it has come or failed. */
+  ahead<T>(key: string, ask: () => Promise<T>): Promise<void> {
+    return this.#entries.get(key)?.era === this.#era ? Promise.resolve() : this.#ask(key, ask);
   }
 
   /** What this page asked for under these keys and did not get. */

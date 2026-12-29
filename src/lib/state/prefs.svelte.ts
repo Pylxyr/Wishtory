@@ -2,19 +2,17 @@ import type { AppUpdate, GameId, PoolKey } from '../backend/types.gen';
 import { FOLLOW_GAME } from '../domain/themes';
 import { readStored, writeStored } from './storage';
 
+/** The most pulls anybody can say they have saved up. */
+export const MOST_PULLS = 9999;
+
 /** Choices kept in the window's own storage. They are not wish data and never leave this PC. */
 export interface Prefs {
   mode: 'system' | 'dark' | 'light';
   /** A theme's id from `domain/themes`, or "game" to follow the game on screen. */
   themeId: string;
   motion: boolean;
-  /** Taller rows in lists. */
-  comfortable: boolean;
   /** Which pulls History lists: only 5★, 4★ and up, or everything. */
   historyRank: 'five' | 'four' | 'all';
-  groupByDay: boolean; newestFirst: boolean;
-  /** What a list of pulls shows for each one. */
-  pullView: 'icons_names' | 'names' | 'icons';
   /** The account last chosen in each game. */
   accountOf: Partial<Record<GameId, string>>;
   /** The pool last looked at in each game. Check that the game still has it. */
@@ -32,21 +30,27 @@ export interface Prefs {
 }
 
 const DEFAULTS: Prefs = {
-  mode: 'system', themeId: FOLLOW_GAME, motion: true, comfortable: false, historyRank: 'four', groupByDay: false, newestFirst: true,
-  pullView: 'icons_names', accountOf: {}, poolOf: {}, pullsToSpend: {}, lastRefresh: {}, appUpdateCheckedAt: 0, appUpdate: null, reviewNoticeFor: 0, aliases: {}
-};
-/** The words a choice can be; anything else in the storage is ignored. */
-const CHOICES: Partial<Record<keyof Prefs, readonly unknown[]>> = {
-  mode: ['system', 'dark', 'light'], historyRank: ['five', 'four', 'all'], pullView: ['icons_names', 'names', 'icons']
+  mode: 'system', themeId: FOLLOW_GAME, motion: true, historyRank: 'four',
+  accountOf: {}, poolOf: {}, pullsToSpend: {}, lastRefresh: {}, appUpdateCheckedAt: 0, appUpdate: null, reviewNoticeFor: 0, aliases: {}
 };
 
-/** What each entry of a record is; a damaged entry is dropped by itself. */
-const ENTRIES: Partial<Record<keyof Prefs, 'string' | 'number'>> = {
-  accountOf: 'string', poolOf: 'string', pullsToSpend: 'number', lastRefresh: 'number', aliases: 'string'
+type Fits = (value: unknown) => boolean;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isText: Fits = (v) => typeof v === 'string';
+const isYesNo: Fits = (v) => typeof v === 'boolean';
+const oneOf = (...words: readonly unknown[]): Fits => (v) => words.includes(v);
+const isUpdate: Fits = (v) => isRecord(v) && isText(v.current) && isText(v.latest) && isText(v.url) && isText(v.published_at) && isYesNo(v.available) && isYesNo(v.prerelease);
+
+/** What a value has to be where its type alone does not say it. Anything else in the storage is ignored. */
+const VALUES: Partial<Record<keyof Prefs, Fits>> = { mode: oneOf('system', 'dark', 'light'), historyRank: oneOf('five', 'four', 'all'), appUpdate: isUpdate };
+/** What each entry of a record has to be; a damaged one is dropped by itself. */
+const ENTRIES: Partial<Record<keyof Prefs, Fits>> = {
+  accountOf: isText, poolOf: isText, aliases: isText,
+  pullsToSpend: (v) => Number.isInteger(v) && Number(v) >= 0 && Number(v) <= MOST_PULLS,
+  lastRefresh: (v) => Number.isFinite(v) && Number(v) >= 0
 };
 
 const KEY = 'wishtory.prefs.v1';
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** What was saved, with the default for everything missing, damaged or unknown. */
 export function parsePrefs(saved: string | null): Prefs {
@@ -55,10 +59,9 @@ export function parsePrefs(saved: string | null): Prefs {
   const prefs = structuredClone(DEFAULTS);
   if (!isRecord(raw)) return prefs;
   for (const key of Object.keys(DEFAULTS) as (keyof Prefs)[]) {
-    const value = raw[key], usual = DEFAULTS[key];
-    const fits = CHOICES[key]?.includes(value) ?? (usual === null || isRecord(usual) ? isRecord(value) : typeof value === typeof usual);
-    const entry = ENTRIES[key];
-    if (fits) Object.assign(prefs, { [key]: entry && isRecord(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === entry)) : value });
+    const value = raw[key], entry = ENTRIES[key];
+    if (entry) Object.assign(prefs, { [key]: Object.fromEntries(Object.entries(isRecord(value) ? value : {}).filter(([, v]) => entry(v))) });
+    else if (VALUES[key]?.(value) ?? typeof value === typeof DEFAULTS[key]) Object.assign(prefs, { [key]: value });
   }
   return prefs;
 }

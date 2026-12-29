@@ -1,50 +1,112 @@
-//! History download. The pasted/extracted URL is only used to read parameters; requests
-//! always go to the official API base chosen below (never to a host from the input),
-//! so the authkey cannot be redirected elsewhere (redirects are disabled as well).
+//! History download. The pasted or extracted link is only used to read parameters; requests always go to the official
+//! API base chosen below (never to a host from the input), so the authkey cannot be redirected elsewhere (the client
+//! follows no redirect of these hosts either).
 
 use crate::{
+    clock,
+    db::{AccountPulls, Db, Download, SyncMarks, Ticket},
     error::AppError,
     logging::Level,
-    models::{Game, Pull},
+    models::{Game, PoolSpec, Pull, is_uid, shared_wish_type},
+    net::{Backoff, Cause, Failure, Http, Limits, NetError, Pause, http, retry},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    sync::OnceLock,
     time::Duration,
 };
 use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 const PAGE_SIZE: usize = 20;
+/// A page is about 8 KB.
+const PAGE_LIMITS: Limits = Limits::new(1024 * 1024, Duration::from_secs(20));
 /// Hard stop per banner (100 000 pulls). Protects against a server that never ends the list.
 const MAX_PAGES: u32 = 5_000;
+/// Names are asked for in English whatever language the game runs in, so that every record says the same about an
+/// item as every other source does.
+const LANG: &str = "en-us";
 
-fn next_cursor(
-    page_len: usize,
-    last_id: Option<String>,
-    current: &str,
-) -> Result<Option<String>, AppError> {
-    if page_len < PAGE_SIZE {
-        return Ok(None);
-    }
-    let id = last_id.filter(|id| !id.is_empty()).ok_or_else(|| {
-        AppError::Api("The server returned a full history page without a usable cursor.".into())
-    })?;
-    if id == current {
-        return Err(AppError::Api(
-            "The server repeated a history page; open history again and retry.".into(),
-        ));
-    }
-    Ok(Some(id))
+/// Which wish a refresh is reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RefreshProgress {
+    pub pool_label: String,
+    /// Counted from 0.
+    pub pool_index: usize,
+    pub pool_count: usize,
+    /// Pulls read so far, in all pools together.
+    pub pulls: usize,
 }
+
+/// Receives short status lines and how far the download is. Never a link or authkey.
+pub type Report<'a> = &'a (dyn Fn(String, Option<RefreshProgress>) + Send + Sync);
+
+/// What is saved of the account behind the link.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// Up to which id each wish type is complete. A wish type without one is read as far as the server goes.
+    pub marks: SyncMarks,
+    /// The oldest saved id of each wish type that came from the server and that it must still have. A list that ends above
+    /// it ended too early.
+    pub still_kept: SyncMarks,
+}
+
+impl Known {
+    /// For a download that begins at this moment, in seconds of UTC; a `full` one is read as far as the server goes.
+    pub fn of(db: &Db, (game, uid): (Game, &str), now: i64, full: bool) -> Self {
+        let marks = if full {
+            SyncMarks::new()
+        } else {
+            db.sync_marks(game, uid).unwrap_or_default()
+        };
+        Self {
+            marks,
+            still_kept: db.still_kept(game, uid, now).unwrap_or_default(),
+        }
+    }
+}
+
+/// Asked once, with the UID and the present moment in seconds of UTC.
+pub type AskKnown<'a> = &'a (dyn Fn(&str, i64) -> Known + Send + Sync);
 
 pub struct Fetched {
     pub uid: String,
     pub timezone: i32,
     pub pulls: Vec<Pull>,
-    /// Set when the download stopped early. Only banners that finished are in `pulls`.
-    pub incomplete: Option<String>,
+    /// The newest id of every wish type that was read to its end, or to where it was saved already.
+    pub marks: SyncMarks,
+    /// The wish types the server has nothing of.
+    pub empty: Vec<String>,
+    /// Where a record of a wish type could not be read, in seconds on the server's clock.
+    pub gaps: Vec<(String, i64)>,
+    /// The wish types that were read only in part: from now back to this moment, in seconds on the server's clock.
+    pub parts: Vec<(String, i64)>,
+    /// When the server gave its first answer, in seconds of UTC and by its own clock.
+    pub read_at: i64,
+    /// Set when something is missing.
+    pub warning: Option<String>,
+}
+
+impl Fetched {
+    /// Ready to be saved, for a download that began with this ticket.
+    pub fn into_download(self, game: Game, began: Ticket) -> Download {
+        Download {
+            account: AccountPulls {
+                game,
+                uid: self.uid,
+                tz: self.timezone,
+                pulls: self.pulls,
+            },
+            marks: self.marks,
+            empty: self.empty,
+            gaps: self.gaps,
+            parts: self.parts,
+            read_at: self.read_at,
+            began,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -113,23 +175,28 @@ fn api_base(game: Game, cn: bool) -> &'static str {
 
 /// The ordinary channel a Zenless rerun channel belongs to: Exclusive Rescreening (102) is the
 /// agent channel's selectable rerun, W-Engine Reverberation (103) the W-Engine channel's.
-fn rerun_base_channel(game: Game, channel: &str) -> Option<&'static str> {
-    match (game, channel) {
-        (Game::Nap, "102") => Some("2"),
-        (Game::Nap, "103") => Some("3"),
-        _ => None,
-    }
+fn rerun_base_channel(game: Game, channel: &str) -> Option<&str> {
+    let base = shared_wish_type(game.as_str(), channel);
+    (game == Game::Nap && base != channel).then_some(base)
 }
 
 /// The `gacha_type` to store for a record read from `channel`. The history API reports the rerun
 /// channels' records with the ordinary channel's type (2 / 3), which would put Rescreening
 /// searches into the Exclusive pity counter, so the channel that was asked for is stored instead.
 fn stored_gacha_type(game: Game, channel: &str, reported: String) -> String {
-    if rerun_base_channel(game, channel).is_some() {
+    if rerun_base_channel(game, channel).is_some() || reported.is_empty() {
         channel.to_string()
     } else {
         reported
     }
+}
+
+/// The rank on the 3, 4, 5 scale every saved pull uses. Zenless numbers its B, A and S ranks 2, 3 and 4. 0 when it is none
+/// of these: then the catalog says how rare the item is, or nobody does yet.
+fn stored_rank(game: Game, reported: &str) -> u8 {
+    let rank: u8 = reported.parse().unwrap_or_default();
+    let rank = rank.saturating_add(u8::from(game == Game::Nap));
+    if (3..=5).contains(&rank) { rank } else { 0 }
 }
 
 /// ZZZ uses an internal channel id plus its normalized channel id. The endpoint
@@ -201,173 +268,459 @@ fn looks_like_auth_error(code: i64, message: &str) -> bool {
     matches!(code, -100 | -101) || squashed.contains("authkey")
 }
 
-/// Banner names for status lines. The part before the first colon in a status line identifies the
-/// banner, so names must not contain one.
-fn banner_name(game: Game, gacha_type: &str) -> String {
-    let name = match (game, gacha_type) {
-        (Game::Hk4e, "100") => "Beginners' Wish",
-        (Game::Hk4e, "200") => "Standard Wish",
-        (Game::Hk4e, "301") => "Character Event Wish",
-        (Game::Hk4e, "302") => "Weapon Event Wish",
-        (Game::Hk4e, "500") => "Chronicled Wish",
-        (Game::Hkrpg, "1") => "Stellar Warp",
-        (Game::Hkrpg, "2") => "Departure Warp",
-        (Game::Hkrpg, "11") => "Character Event Warp",
-        (Game::Hkrpg, "12") => "Light Cone Event Warp",
-        (Game::Hkrpg, "21") => "Character Collaboration Warp",
-        (Game::Hkrpg, "22") => "Light Cone Collaboration Warp",
-        (Game::Nap, "1") => "Standard Channel",
-        (Game::Nap, "2") => "Exclusive Channel",
-        (Game::Nap, "3") => "W-Engine Channel",
-        (Game::Nap, "5") => "Bangboo Channel",
-        (Game::Nap, "102") => "Exclusive Rescreening",
-        (Game::Nap, "103") => "W-Engine Reverberation",
-        _ => return format!("Banner {gacha_type}"),
-    };
-    name.to_string()
+/// What a history link says. Its host decides nothing but whether the link is one at all.
+struct Link {
+    /// Parameters every request repeats.
+    common: Vec<(&'static str, String)>,
+    region: String,
+    /// Whether the account plays on a server in mainland China.
+    cn: bool,
+    /// `init_log_gacha_base_type` of the page the game opened, if it had one.
+    base_type: Option<String>,
+}
+
+impl Link {
+    fn parse(game: Game, text: &str) -> Result<Self, AppError> {
+        let url = Url::parse(text.trim()).map_err(|_| AppError::InvalidUrl)?;
+        if url.scheme() != "https" || !url.host_str().is_some_and(is_hoyo_host) {
+            return Err(AppError::InvalidUrl);
+        }
+        let mut p: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let mut take = |key: &str| p.remove(key).filter(|v| !v.is_empty());
+        let authkey = take("authkey").ok_or(AppError::InvalidUrl)?;
+        let biz = take("game_biz").unwrap_or_default();
+        if !biz.starts_with(game.as_str()) {
+            return Err(AppError::InvalidUrl);
+        }
+        let region = take("region").unwrap_or_default();
+        Ok(Self {
+            cn: biz.ends_with("_cn"),
+            base_type: take("init_log_gacha_base_type")
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit())),
+            common: vec![
+                (
+                    "authkey_ver",
+                    take("authkey_ver").unwrap_or_else(|| "1".into()),
+                ),
+                ("sign_type", take("sign_type").unwrap_or_else(|| "2".into())),
+                (
+                    "auth_appid",
+                    take("auth_appid").unwrap_or_else(|| "webview_gacha".into()),
+                ),
+                ("lang", LANG.into()),
+                ("region", region.clone()),
+                ("game_biz", biz),
+                ("authkey", authkey),
+            ],
+            region,
+        })
+    }
+
+    /// The server's own words as far as they may be shown: at a length somebody reads, and not at all when they
+    /// repeat the key. A server that quotes the address does it in one encoding or another, but every encoding leaves
+    /// letters and digits as they are, so the key is known by its runs of those.
+    /// A part of a run is enough to know it by, because a server may shorten what it quotes.
+    fn quote(&self, words: &str) -> Option<String> {
+        const LONGEST: usize = 200;
+        const TELLING: usize = 8;
+        let runs = self
+            .common
+            .iter()
+            .filter(|(name, _)| *name == "authkey")
+            .flat_map(|(_, key)| key.split(|c: char| !c.is_ascii_alphanumeric()));
+        let longest = runs.clone().map(str::len).max().unwrap_or(0);
+        let repeats_key = runs
+            .filter(|run| run.len() >= longest.clamp(1, TELLING))
+            .flat_map(|run| {
+                (0..=run.len().saturating_sub(TELLING))
+                    .map(|at| run[at..].get(..TELLING).unwrap_or(run))
+            })
+            .any(|part| words.contains(part));
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() || repeats_key {
+            return None;
+        }
+        let mut shown: String = words.chars().take(LONGEST).collect();
+        if shown.len() < words.len() {
+            shown.push('…');
+        }
+        Some(shown)
+    }
+}
+
+/// Whether `fetch_all` would take this link.
+pub fn is_history_link(game: Game, text: &str) -> bool {
+    Link::parse(game, text).is_ok()
+}
+
+/// The address the history behind a link is asked for at.
+pub fn server_of(game: Game, link: &str) -> Option<&'static str> {
+    Link::parse(game, link)
+        .ok()
+        .map(|link| api_base(game, link.cn))
+}
+
+/// Where the history is asked for.
+struct Server {
+    /// It never follows a redirect of these hosts: the authkey must not go anywhere else.
+    http: Http,
+    base: String,
+    /// Between two requests, to be polite to the API.
+    pause: Duration,
+    backoff: Backoff,
+}
+
+impl Server {
+    fn official(game: Game, cn: bool) -> Self {
+        Self {
+            http: http().clone(),
+            base: api_base(game, cn).into(),
+            pause: Duration::from_millis(400),
+            backoff: Backoff::HISTORY,
+        }
+    }
 }
 
 /// Everything one history request needs besides the channel and the page.
 struct Source<'a> {
-    client: &'a reqwest::Client,
+    server: &'a Server,
     game: Game,
-    base: &'a str,
-    common: &'a [(&'a str, String)],
-    /// `init_log_gacha_base_type` of the link the user's game produced, if it had one.
-    url_base_type: Option<&'a str>,
+    link: &'a Link,
+    report: Report<'a>,
+    known: AskKnown<'a>,
 }
 
-/// Ids already stored for an account (given its uid), used to stop at the first page that holds
-/// nothing new. Return an empty set to download everything the server still keeps.
-pub type KnownIds<'a> = &'a (dyn Fn(&str) -> HashSet<String> + Sync);
-
-/// `progress` receives short, link-free status lines for the UI ("Downloading banner 2 of 5…").
+/// Downloads the history behind a link. Dropped at once, with nothing returned, when `cancel` is triggered.
 pub async fn fetch_all(
     game: Game,
     history_url: &str,
-    progress: &impl Fn(String),
-    known: KnownIds<'_>,
+    report: Report<'_>,
+    known: AskKnown<'_>,
+    cancel: &CancellationToken,
 ) -> Result<Fetched, AppError> {
-    let parsed = Url::parse(history_url.trim()).map_err(|_| AppError::InvalidUrl)?;
-    if parsed.scheme() != "https" || !parsed.host_str().is_some_and(is_hoyo_host) {
-        return Err(AppError::InvalidUrl);
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled); // before any request
     }
-    let p: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
-    let authkey = p
-        .get("authkey")
-        .filter(|k| !k.is_empty())
-        .ok_or(AppError::InvalidUrl)?
-        .clone();
-    let biz = p.get("game_biz").cloned().unwrap_or_default();
-    if !biz.starts_with(game.as_str()) {
-        return Err(AppError::InvalidUrl);
+    let link = Link::parse(game, history_url)?;
+    let server = Server::official(game, link.cn);
+    read_until_cancelled(&server, game, &link, report, known, cancel).await
+}
+
+async fn read_until_cancelled(
+    server: &Server,
+    game: Game,
+    link: &Link,
+    report: Report<'_>,
+    known: AskKnown<'_>,
+    cancel: &CancellationToken,
+) -> Result<Fetched, AppError> {
+    cancel
+        .run_until_cancelled(read_all(server, game, link, report, known))
+        .await
+        .unwrap_or(Err(AppError::Cancelled))
+}
+
+/// The wishes that could not be read to their end, by the reason.
+#[derive(Default)]
+struct Failures(Vec<Unread>);
+
+struct Unread {
+    error: AppError,
+    missing: Vec<&'static PoolSpec>,
+    in_part: Vec<&'static PoolSpec>,
+}
+
+impl Failures {
+    fn add(&mut self, error: AppError) -> &mut Unread {
+        let is_last = |last: &Unread| last.error.to_string() == error.to_string();
+        if !self.0.last().is_some_and(is_last) {
+            self.0.push(Unread {
+                error,
+                missing: Vec::new(),
+                in_part: Vec::new(),
+            });
+        }
+        let last = self.0.len() - 1;
+        &mut self.0[last]
     }
-    let region = p.get("region").cloned().unwrap_or_default();
-    let base = api_base(game, biz.ends_with("_cn"));
 
-    let common: Vec<(&str, String)> = vec![
-        (
-            "authkey_ver",
-            p.get("authkey_ver").cloned().unwrap_or_else(|| "1".into()),
-        ),
-        (
-            "sign_type",
-            p.get("sign_type").cloned().unwrap_or_else(|| "2".into()),
-        ),
-        (
-            "auth_appid",
-            p.get("auth_appid")
-                .cloned()
-                .unwrap_or_else(|| "webview_gacha".into()),
-        ),
-        (
-            "lang",
-            p.get("lang").cloned().unwrap_or_else(|| "en".into()),
-        ),
-        ("region", region.clone()),
-        ("game_biz", biz),
-        ("authkey", authkey),
-    ];
+    /// Why this wish is missing, or a part of it.
+    fn of(&mut self, channel: &str) -> Option<&mut Unread> {
+        let is_it = |wish: &&PoolSpec| wish.wish_types[0] == channel;
+        self.0
+            .iter_mut()
+            .find(|failure| failure.missing.iter().chain(&failure.in_part).any(is_it))
+    }
 
-    let client = crate::net::client_builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none()) // the authkey must never follow a redirect
-        .build()?;
+    /// Which wishes are missing, and why.
+    fn notes(&self) -> impl Iterator<Item = String> {
+        self.0.iter().map(|failure| {
+            let what = match (&failure.missing[..], &failure.in_part[..]) {
+                (missing, []) => format!("{} could not be read.", names_of(missing)),
+                ([], part) => format!("{} could be read only in part.", names_of(part)),
+                (missing, part) => format!(
+                    "{} could not be read, and {} only in part.",
+                    names_of(missing),
+                    names_of(part)
+                ),
+            };
+            let why = failure.error.to_string();
+            let stop = if why.ends_with(['.', '!', '?', '…']) {
+                ""
+            } else {
+                "."
+            };
+            format!("{what} {why}{stop}")
+        })
+    }
+}
 
-    // History arrives newest first, so once a whole page is already stored everything older is
-    // too and the banner is complete: a refresh then costs one request per banner instead of
-    // the whole history. (The caller's `known` set only holds fully described rows and is empty
-    // for a full re-sync.) A banner is only kept once it is complete, so pity counters never
-    // start in the middle of a half-downloaded banner. Merging by id is idempotent.
-    let url_base_type = p
-        .get("init_log_gacha_base_type")
-        .map(String::as_str)
-        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
+fn names_of(wishes: &[&PoolSpec]) -> String {
+    let names: Vec<&str> = wishes.iter().map(|wish| wish.name).collect();
+    match &names[..] {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        names => names.concat(),
+    }
+}
+
+/// What the answers say about the account as a whole.
+#[derive(Default)]
+struct Answers {
+    /// An authkey belongs to exactly one account, so the first record that names one names it for all.
+    uid: Option<String>,
+    timezone: Option<i32>,
+    /// When the first of them came, in seconds of UTC.
+    began: Option<i64>,
+    known: Known,
+}
+
+/// A wish that was read, whole or not.
+struct Reading {
+    pool: &'static PoolSpec,
+    step: Step,
+    channel: Channel,
+}
+
+impl Reading {
+    fn wish_type(&self) -> &'static str {
+        self.pool.wish_types[0]
+    }
+
+    /// Whether the list ended although the server must have more: a pull that it once sent, and that is not old enough to
+    /// be forgotten, did not come.
+    fn ended_too_early(&self, known: &Known) -> bool {
+        let kept = known.still_kept.get(self.wish_type());
+        let kept = kept.and_then(|id| id.parse::<u64>().ok());
+        matches!(self.channel.end, End::List)
+            && kept.is_some_and(|kept| self.channel.oldest.is_none_or(|oldest| oldest > kept))
+    }
+}
+
+async fn read_all(
+    server: &Server,
+    game: Game,
+    link: &Link,
+    report: Report<'_>,
+    known: AskKnown<'_>,
+) -> Result<Fetched, AppError> {
     let source = Source {
-        client: &client,
+        server,
         game,
-        base,
-        common: &common,
-        url_base_type,
+        link,
+        report,
+        known,
     };
-    let stored = OnceLock::<HashSet<String>>::new();
-    let is_known = |uid: &str, id: &str| stored.get_or_init(|| known(uid)).contains(id);
-    let mut pulls = Vec::new();
-    let mut tz: Option<i32> = None;
-    let mut failure: Option<(AppError, usize)> = None;
-    // Things worth telling the user that did not stop the refresh.
-    let mut notes: Vec<String> = Vec::new();
-    let mut unreadable = 0usize;
-    let total = game.gacha_types().len();
-    for (done, gt) in game.gacha_types().iter().enumerate() {
-        let name = banner_name(game, gt);
-        progress(format!(
-            "{name}: starting (banner {} of {total}, {} pulls so far)",
-            done + 1,
-            pulls.len()
-        ));
-        match fetch_banner(&source, gt, &name, progress, &is_known).await {
-            Ok((items, rtz, skipped)) => {
-                unreadable += skipped;
-                progress(format!("{name}: done, {} pulls", items.len()));
-                wlog!(
-                    Level::Debug,
-                    "{}: banner {gt} read ({} pulls)",
-                    game.as_str(),
-                    items.len()
-                );
-                tz = tz.or(rtz);
-                pulls.extend(items);
-            }
-            // A rerun channel is optional: if the server cannot answer for it, the channels that
-            // were read are still saved and the user is told which one is missing.
-            Err(AppError::Api(message)) if rerun_base_channel(game, gt).is_some() => {
-                wlog!(
-                    Level::Warn,
-                    "{}: channel {gt} could not be read: {message}",
-                    game.as_str()
-                );
-                progress(format!("{name}: skipped"));
-                notes.push(format!("{name} could not be read ({message})."));
-            }
-            Err(e) => {
-                wlog!(
-                    Level::Warn,
-                    "{}: banner {gt} stopped after {done} finished banner(s): {e}",
-                    game.as_str()
-                );
-                failure = Some((e, done));
-                break;
-            }
+    let mut answers = Answers::default();
+    let mut readings: Vec<Reading> = Vec::new();
+    let mut failures = Failures::default();
+    // Whether the server answered when the wish before this one was read.
+    let mut is_there = false;
+    // After a wish that failed the next one is given up on sooner: a server in trouble would otherwise be waited for as
+    // long for every single one.
+    let sooner = Backoff {
+        tries: Backoff::BACKGROUND.tries,
+        ..server.backoff
+    };
+    let mut backoff = server.backoff;
+    let pools = game.pools();
+    for (done, pool) in pools.iter().enumerate() {
+        let channel = pool.wish_types[0];
+        // What came back for a rerun channel cannot be judged without the ordinary one; see
+        // `drop_unseparable_rerun_channels`.
+        if let Some(failure) = rerun_base_channel(game, channel).and_then(|base| failures.of(base))
+        {
+            failure.missing.push(pool);
+            continue;
         }
-        if done + 1 < total {
-            sleep(Duration::from_millis(400)).await; // be polite to the API; nothing follows the last banner
+        let step = Step {
+            name: pool.name,
+            index: done,
+            before: readings.iter().map(|r| r.channel.pulls.len()).sum(),
+            backoff,
+        };
+        source.say(&step, "starting", 0);
+        let mut read = fetch_channel(&source, channel, &step, &mut answers).await;
+        let pulls = read.pulls.len();
+        backoff = match read.end {
+            End::Error(_) => sooner,
+            _ => server.backoff,
+        };
+        // The other wishes are still read: one the server cannot answer for would keep them out every time.
+        let no_use = if let Some(error) = read.end.take_error() {
+            wlog!(
+                Level::Warn,
+                "{}: banner {channel} could not be read, or only {pulls} pull(s) of it: {error}",
+                game.as_str()
+            );
+            source.say(&step, "could not be read", pulls);
+            let no_use = match error {
+                AppError::AuthExpired => true,
+                // Without a connection, or while the server wants to be left alone, one wish more is one wait
+                // more. After a wish that worked it is worth a second try.
+                AppError::Network(_) | AppError::RateLimited => {
+                    !std::mem::replace(&mut is_there, false)
+                }
+                _ => {
+                    is_there = true;
+                    false
+                }
+            };
+            let failure = failures.add(error);
+            if pulls == 0 {
+                failure.missing.push(pool);
+            } else {
+                failure.in_part.push(pool);
+            }
+            if no_use {
+                failure.missing.extend(&pools[done + 1..]);
+            }
+            no_use
+        } else {
+            is_there = true;
+            source.say(&step, &format!("done, {}", count(pulls)), pulls);
+            wlog!(
+                Level::Debug,
+                "{}: banner {channel} read ({pulls} pulls)",
+                game.as_str()
+            );
+            false
+        };
+        readings.push(Reading {
+            pool,
+            step,
+            channel: read,
+        });
+        if no_use {
+            break;
+        }
+        if done + 1 < pools.len() {
+            sleep(server.pause).await; // nothing follows the last one
         }
     }
-    notes.extend(unreadable_note(unreadable));
+    let cut_short = read_again_what_ended_too_early(&source, &mut readings, &mut answers).await;
+    collect(game, link, answers, readings, (failures, cut_short))
+}
 
-    for channel in drop_unseparable_rerun_channels(game, &mut pulls) {
-        let name = banner_name(game, channel);
+/// Whether a list is as long as it has to be can be told only when the account is known, so this comes after all of
+/// them. One that is too short is read a second time. Returns the wishes that were too short then as well.
+async fn read_again_what_ended_too_early(
+    source: &Source<'_>,
+    readings: &mut Vec<Reading>,
+    answers: &mut Answers,
+) -> Vec<&'static PoolSpec> {
+    let mut cut_short: Vec<&'static PoolSpec> = Vec::new();
+    for reading in readings.iter_mut() {
+        if !reading.ended_too_early(&answers.known) {
+            continue;
+        }
+        let (wish_type, step) = (reading.wish_type(), &reading.step);
+        wlog!(
+            Level::Warn,
+            "{}: the list of banner {wish_type} ended too early, reading it once more",
+            source.game.as_str()
+        );
+        source.say(step, "the list ended too early, reading it once more", 0);
+        sleep(source.server.pause).await;
+        let again = fetch_channel(source, wish_type, step, answers).await;
+        let first = std::mem::replace(&mut reading.channel, again);
+        reading.channel.add_missing(first.pulls);
+        if matches!(reading.channel.end, End::Error(_)) || reading.ended_too_early(&answers.known) {
+            reading.channel.end = End::TooEarly;
+            cut_short.push(reading.pool);
+        }
+    }
+    // Without the whole list of the ordinary channel a rerun channel cannot be judged.
+    let game = source.game;
+    readings.retain(|reading| {
+        let base = rerun_base_channel(game, reading.wish_type());
+        let is_there = |wish_type| {
+            let is_it = |wish: &&PoolSpec| wish.wish_types[0] == wish_type;
+            !cut_short.iter().any(is_it)
+        };
+        let can_be_judged = base.is_none_or(is_there);
+        if !can_be_judged && is_there(reading.wish_type()) {
+            cut_short.push(reading.pool);
+        }
+        can_be_judged
+    });
+    cut_short
+}
+
+/// Puts the wishes together.
+fn collect(
+    game: Game,
+    link: &Link,
+    answers: Answers,
+    readings: Vec<Reading>,
+    (mut failures, cut_short): (Failures, Vec<&'static PoolSpec>),
+) -> Result<Fetched, AppError> {
+    let mut pulls: Vec<Pull> = Vec::new();
+    let mut marks = SyncMarks::new();
+    let mut empty: Vec<String> = Vec::new();
+    let mut gaps: Vec<(String, i64)> = Vec::new();
+    let mut parts: Vec<(String, i64)> = Vec::new();
+    let mut unreadable = 0usize;
+    for reading in readings {
+        let wish_type = reading.wish_type();
+        let read = reading.channel;
+        unreadable += read.skipped;
+        let is_whole = matches!(read.end, End::Mark | End::List);
+        if is_whole || matches!(read.end, End::Error(_)) {
+            gaps.extend(read.gaps.iter().map(|at| (wish_type.to_owned(), *at)));
+        }
+        match read.newest {
+            // With a record missing the wish is not complete, so the next refresh reads it again.
+            _ if read.skipped > 0 && is_whole => {}
+            Some(id) if is_whole => {
+                marks.insert(wish_type.to_owned(), id);
+            }
+            None if is_whole => empty.push(wish_type.to_owned()),
+            _ => {}
+        }
+        if matches!(read.end, End::Error(_)) {
+            let oldest = read
+                .pulls
+                .iter()
+                .filter_map(|p| clock::parse(&p.time))
+                .min();
+            parts.extend(oldest.map(|at| (wish_type.to_owned(), at)));
+        }
+        pulls.extend(read.pulls);
+    }
+    // Things worth telling the person besides.
+    let mut notes: Vec<String> = Vec::new();
+    notes.extend(unreadable_note(unreadable));
+    if !cut_short.is_empty() {
+        notes.push(format!(
+            "The server's list of {} ended too early, so pulls are missing there. The next refresh reads it again.",
+            names_of(&cut_short)
+        ));
+    }
+    for (channel, name) in drop_unseparable_rerun_channels(game, &mut pulls) {
+        // Nothing is known about how far it is complete, so the mark of the last time stays.
+        marks.remove(channel);
+        gaps.retain(|(wish_type, _)| wish_type != channel);
+        parts.retain(|(wish_type, _)| wish_type != channel);
         wlog!(
             Level::Warn,
             "{}: channel {channel} repeated another channel's records and was not saved",
@@ -378,31 +731,38 @@ pub async fn fetch_all(
         ));
     }
 
-    let incomplete = match failure {
-        Some((e, _)) if pulls.is_empty() => return Err(e),
-        Some((e, done)) => Some(format!(
-            "{e} Saved {done} of {} banners; click Refresh again to fetch the rest.",
-            game.gacha_types().len()
-        )),
-        None => None,
-    };
-    let incomplete = match (incomplete, notes.is_empty()) {
-        (None, true) => None,
-        (first, _) => Some(first.into_iter().chain(notes).collect::<Vec<_>>().join(" ")),
-    };
+    if !failures.0.is_empty() {
+        if pulls.is_empty() {
+            return Err(failures.0.swap_remove(0).error);
+        }
+        notes.extend(failures.notes());
+        notes.push("Everything else was saved.".into());
+    }
 
-    let uid = pulls
-        .first()
-        .map(|p| p.uid.clone())
+    let uid = answers
+        .uid
+        .filter(|_| !pulls.is_empty())
         .ok_or_else(|| AppError::Api("No pulls were returned for this account yet.".into()))?;
-    // An authkey belongs to exactly one account. Anything else would corrupt the database.
-    pulls.retain(|p| p.uid == uid);
     Ok(Fetched {
         uid,
-        timezone: tz.unwrap_or_else(|| tz_from_region(&region)),
+        timezone: answers
+            .timezone
+            .unwrap_or_else(|| tz_from_region(&link.region)),
         pulls,
-        incomplete,
+        marks,
+        empty,
+        gaps,
+        parts,
+        read_at: answers.began.unwrap_or_else(clock::utc_now),
+        warning: (!notes.is_empty()).then(|| notes.join(" ")),
     })
+}
+
+fn count(pulls: usize) -> String {
+    match pulls {
+        1 => "1 pull".into(),
+        n => format!("{n} pulls"),
+    }
 }
 
 /// The line for the refresh summary when the server sent rows that could not be stored.
@@ -414,429 +774,341 @@ fn unreadable_note(count: usize) -> Option<String> {
     }
 }
 
-async fn fetch_banner(
+/// The wish being read.
+struct Step {
+    name: &'static str,
+    index: usize,
+    /// Pulls read in the wishes before it.
+    before: usize,
+    backoff: Backoff,
+}
+
+impl Source<'_> {
+    /// The part before the first colon in a status line names the wish.
+    fn say(&self, step: &Step, message: &str, read: usize) {
+        (self.report)(
+            format!("{}: {message}", step.name),
+            Some(RefreshProgress {
+                pool_label: step.name.into(),
+                pool_index: step.index,
+                pool_count: self.game.pools().len(),
+                pulls: step.before + read,
+            }),
+        );
+    }
+}
+
+/// How the reading of a wish type ended.
+enum End {
+    /// Where everything older is saved already.
+    Mark,
+    /// Where the server has nothing more.
+    List,
+    /// There too, although it must have more.
+    TooEarly,
+    /// Before that. What came until then is worth saving all the same: by the next refresh the server may have forgotten
+    /// it.
+    Error(Option<AppError>),
+}
+
+impl End {
+    fn take_error(&mut self) -> Option<AppError> {
+        match self {
+            End::Error(error) => error.take(),
+            _ => None,
+        }
+    }
+}
+
+/// One wish type.
+struct Channel {
+    pulls: Vec<Pull>,
+    /// `None` when the server has nothing for this wish type.
+    newest: Option<String>,
+    /// The oldest id that came.
+    oldest: Option<u64>,
+    /// Records that could not be read.
+    skipped: usize,
+    /// Their moments. For one without a time, that of the pull beside it.
+    gaps: Vec<i64>,
+    end: End,
+}
+
+impl Channel {
+    /// Adds what an earlier reading had and this one has not.
+    fn add_missing(&mut self, pulls: Vec<Pull>) {
+        let here: HashSet<String> = self.pulls.iter().map(|pull| pull.id.clone()).collect();
+        self.pulls
+            .extend(pulls.into_iter().filter(|pull| !here.contains(&pull.id)));
+    }
+}
+
+/// History arrives newest first. A finished download leaves a mark: the newest id up to which this wish type is
+/// completely saved. The next one stops at the page that reaches the mark, so it costs one request per wish instead of
+/// the whole history. Seeing saved pulls proves nothing by itself: they may come from a file that holds only the newest
+/// ones.
+async fn fetch_channel(
     source: &Source<'_>,
-    gacha_type: &str,
-    name: &str,
-    progress: &impl Fn(String),
-    is_known: &(impl Fn(&str, &str) -> bool + Sync),
-) -> Result<(Vec<Pull>, Option<i32>, usize), AppError> {
+    channel: &str,
+    step: &Step,
+    answers: &mut Answers,
+) -> Channel {
     let game = source.game;
-    let say = |message: &str| progress(format!("{name}: {message}"));
-    let mut out = Vec::new();
-    let mut skipped = 0usize;
-    let mut tz = None;
+    let mut read = Channel {
+        pulls: Vec::new(),
+        newest: None,
+        oldest: None,
+        skipped: 0,
+        gaps: Vec::new(),
+        end: End::List,
+    };
+    // Whether nothing of the list could be read so far, not even a time.
+    let mut newest_is_unknown = false;
     let mut end_id = "0".to_string();
     for page in 1..=MAX_PAGES {
-        let (list, rtz) = request_page(source, gacha_type, (page, &end_id), &say).await?;
-        tz = tz.or(rtz);
-        let n = list.len();
-        let last_id = list.last().map(|i| i.id.clone());
-        let nothing_new = page_has_nothing_new(&list, is_known);
+        let so_far = read.pulls.len();
+        let say = |message: &str| source.say(step, message, so_far);
+        let asked = request_page(source, channel, (page, &end_id), step.backoff, &say);
+        let Page {
+            list,
+            timezone,
+            sent,
+        } = match asked.await {
+            Ok(page) => page,
+            Err(error) => {
+                read.end = End::Error(Some(error));
+                break;
+            }
+        };
+        answers.timezone = answers.timezone.or(timezone);
+        let now = sent.unwrap_or_else(clock::utc_now);
+        answers.began.get_or_insert(now);
+        if answers.uid.is_none()
+            && let Some(named) = list.iter().find(|i| is_uid(&i.uid))
+        {
+            answers.known = (source.known)(&named.uid, now);
+            answers.uid = Some(named.uid.clone());
+        }
+        let next = next_cursor(&list, &end_id);
+        if read.newest.is_none() {
+            read.newest = list
+                .first()
+                .map(|i| i.id.clone())
+                .filter(|id| !id.is_empty());
+        }
+        let ids = list.iter().filter_map(|i| i.id.parse().ok());
+        read.oldest = ids.chain(read.oldest).min();
+        let mark = answers.known.marks.get(channel);
+        let reached = mark.is_some_and(|mark| reaches(&list, mark));
         for it in list {
-            let Ok(rank_type) = it.rank_type.parse() else {
-                skipped += 1; // an unreadable rarity must not be stored as 3-star
+            let at = clock::parse(&it.time);
+            // A pull of nobody, or of somebody else, must not be stored as one of this account.
+            let is_whole = !it.id.is_empty() && answers.uid.as_ref() == Some(&it.uid);
+            let (Some(_), true) = (at, is_whole) else {
+                read.skipped += 1;
+                match at.or_else(|| clock::parse(&read.pulls.last()?.time)) {
+                    Some(at) => read.gaps.push(at),
+                    None => newest_is_unknown = true,
+                }
                 continue;
             };
-            if it.id.is_empty() || it.time.is_empty() {
-                skipped += 1;
-                continue;
+            if std::mem::take(&mut newest_is_unknown) {
+                read.gaps.extend(at);
             }
-            out.push(Pull {
+            read.pulls.push(Pull {
                 id: it.id,
                 game: game.as_str().into(),
                 uid: it.uid,
-                gacha_type: stored_gacha_type(game, gacha_type, it.gacha_type),
+                gacha_type: stored_gacha_type(game, channel, it.gacha_type),
                 gacha_id: it.gacha_id,
                 item_id: it.item_id,
                 name: it.name,
                 item_type: it.item_type,
-                rank_type,
+                rank_type: stored_rank(game, &it.rank_type),
                 time: it.time,
                 lang: it.lang,
                 count: it.count.parse().unwrap_or(1),
             });
         }
-        say(&format!("{} pulls read", out.len()));
-        if nothing_new {
-            say("everything older is already saved");
+        source.say(
+            step,
+            &format!("{} read", count(read.pulls.len())),
+            read.pulls.len(),
+        );
+        if reached {
+            source.say(step, "everything older is already saved", read.pulls.len());
+            read.end = End::Mark;
             break;
         }
-        match next_cursor(n, last_id, &end_id)? {
-            Some(id) if page < MAX_PAGES => end_id = id,
-            Some(_) => {
-                return Err(AppError::Api(
-                    "This banner exceeds the 100,000-pull safety limit and was not fully fetched."
+        end_id = match next {
+            Ok(None) => break,
+            Ok(Some(id)) if page < MAX_PAGES => id,
+            Ok(Some(_)) => {
+                read.end = End::Error(Some(AppError::Api(
+                    "This wish exceeds the 100,000-pull safety limit and was not fully fetched."
                         .into(),
-                ));
+                )));
+                break;
             }
-            None => break,
-        }
-        sleep(Duration::from_millis(400)).await; // be polite to the API
+            Err(error) => {
+                read.end = End::Error(Some(error));
+                break;
+            }
+        };
+        sleep(source.server.pause).await; // be polite to the API
     }
-    if skipped > 0 {
+    if read.skipped > 0 {
         wlog!(
             Level::Warn,
-            "{}: {skipped} pull(s) of banner {gacha_type} were skipped (unreadable rarity, id or time)",
-            game.as_str()
+            "{}: {} pull(s) of banner {channel} were skipped (unreadable id, time or account)",
+            game.as_str(),
+            read.skipped
         );
     }
-    Ok((out, tz, skipped))
+    read
+}
+
+/// Whether a page goes back to the mark or past it. Ids only grow, and the mark itself may be gone by now: the server
+/// forgets old pulls.
+fn reaches(page: &[Item], mark: &str) -> bool {
+    let Ok(mark) = mark.parse::<u64>() else {
+        return false;
+    };
+    page.iter()
+        .any(|i| i.id.parse::<u64>().is_ok_and(|id| id <= mark))
+}
+
+/// Where the next page starts, or `None` after the last one. A page with fewer records than were asked for is not taken
+/// for the last: only one with none is. That is one request more for a wish that is read to its end, and without it a page
+/// that came too short would lose everything behind it.
+fn next_cursor(page: &[Item], current: &str) -> Result<Option<String>, AppError> {
+    let last = match page {
+        [.., last] => &last.id,
+        [] => return Ok(None),
+    };
+    if last.is_empty() {
+        if page.len() < PAGE_SIZE {
+            return Ok(None);
+        }
+        return Err(AppError::Api(
+            "The server returned a full history page without a usable cursor.".into(),
+        ));
+    }
+    if last == current {
+        return Err(AppError::Api(
+            "The server repeated a history page. Open the history in the game again, then refresh."
+                .into(),
+        ));
+    }
+    Ok(Some(last.clone()))
 }
 
 /// A rerun channel's records are only kept when none of them also came back from an ordinary
 /// channel. A server that ignored the request's `real_gacha_type` would answer with the ordinary
 /// channel's history again, and labelling that as Rescreening would silently corrupt both pity
-/// counters. Returns the channels that were dropped.
-fn drop_unseparable_rerun_channels(game: Game, pulls: &mut Vec<Pull>) -> Vec<&'static str> {
+/// counters. Returns the channels that were dropped, with their names.
+fn drop_unseparable_rerun_channels(
+    game: Game,
+    pulls: &mut Vec<Pull>,
+) -> Vec<(&'static str, &'static str)> {
     let ordinary: HashSet<String> = pulls
         .iter()
         .filter(|p| rerun_base_channel(game, &p.gacha_type).is_none())
         .map(|p| p.id.clone())
         .collect();
     let mut dropped = Vec::new();
-    for channel in game
-        .gacha_types()
-        .iter()
-        .filter(|c| rerun_base_channel(game, c).is_some())
-    {
-        let repeats = pulls
-            .iter()
-            .any(|p| p.gacha_type == *channel && ordinary.contains(&p.id));
+    for pool in game.pools() {
+        let channel = pool.wish_types[0];
+        let repeats = rerun_base_channel(game, channel).is_some()
+            && pulls
+                .iter()
+                .any(|p| p.gacha_type == channel && ordinary.contains(&p.id));
         if repeats {
-            pulls.retain(|p| p.gacha_type != *channel);
-            dropped.push(*channel);
+            pulls.retain(|p| p.gacha_type != channel);
+            dropped.push((channel, pool.name));
         }
     }
     dropped
 }
 
-/// A page whose every record is stored already: history comes newest first, so everything older
-/// is stored too. An empty page (or a record without a uid) never counts.
-fn page_has_nothing_new(list: &[Item], is_known: &impl Fn(&str, &str) -> bool) -> bool {
-    !list.is_empty()
-        && list
-            .iter()
-            .all(|i| !i.uid.is_empty() && is_known(&i.uid, &i.id))
+struct Page {
+    list: Vec<Item>,
+    timezone: Option<i32>,
+    /// When the server sent it, by its own clock, in seconds of UTC. That of this PC may be wrong.
+    sent: Option<i64>,
 }
 
+/// One page. A connection that broke off or a busy server is asked again: giving up loses what was read of this wish.
 async fn request_page(
     source: &Source<'_>,
-    gacha_type: &str,
+    channel: &str,
     cursor: (u32, &str),
-    say: &impl Fn(&str),
-) -> Result<(Vec<Item>, Option<i32>), AppError> {
+    backoff: Backoff,
+    say: &(dyn Fn(&str) + Send + Sync),
+) -> Result<Page, AppError> {
     let (page, end_id) = cursor;
-    let mut net_attempts = 0u32;
-    let mut rate_attempts = 0u32;
-    loop {
-        let mut q = source.common.to_vec();
-        q.extend(gacha_params(source.game, gacha_type, source.url_base_type));
-        q.push(("page", page.to_string()));
-        q.push(("size", PAGE_SIZE.to_string()));
-        q.push(("end_id", end_id.to_string()));
+    let mut query = source.link.common.clone();
+    query.extend(gacha_params(
+        source.game,
+        channel,
+        source.link.base_type.as_deref(),
+    ));
+    query.push(("page", page.to_string()));
+    query.push(("size", PAGE_SIZE.to_string()));
+    query.push(("end_id", end_id.to_string()));
 
-        let resp = match source.client.get(source.base).query(&q).send().await {
-            Ok(r) if r.status().is_server_error() && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "the server had a problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Ok(r) if r.status().is_server_error() => {
-                return Err(AppError::Api(format!(
-                    "the history server answered with HTTP {}",
-                    r.status().as_u16()
-                )));
-            }
-            Ok(r) if r.status().as_u16() == 429 && rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-                continue;
-            }
-            Ok(r) if r.status().as_u16() == 429 => return Err(AppError::RateLimited),
-            Ok(r) => r,
-            Err(e) if (e.is_timeout() || e.is_connect()) && net_attempts < 2 => {
-                net_attempts += 1;
-                say(&format!(
-                    "connection problem, retrying ({net_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(1000 * u64::from(net_attempts))).await;
-                continue;
-            }
-            Err(e) => return Err(e.into()),
+    let server = source.server;
+    let waiting = |pause: &Pause| {
+        let because = match pause.because.cause {
+            Cause::Status(429) => "the server asked Wishtory to slow down",
+            Cause::Status(_) => "the server had a problem",
+            _ => "connection problem",
         };
-        let body: Resp = resp.json().await.map_err(|_| {
-            AppError::Network("the server sent a response Wishtory could not read".into())
-        })?;
-        match body.retcode {
-            0 => {
-                let d = body
-                    .data
-                    .ok_or_else(|| AppError::Api("empty response".into()))?;
-                return Ok((d.list, d.region_time_zone));
-            }
-            c if looks_like_auth_error(c, &body.message) => return Err(AppError::AuthExpired),
-            -110 if rate_attempts < 2 => {
-                rate_attempts += 1;
-                say(&format!(
-                    "the server asked Wishtory to slow down, waiting to retry ({rate_attempts} of 2)…"
-                ));
-                sleep(Duration::from_millis(2500)).await;
-            }
-            -110 => return Err(AppError::RateLimited),
-            c => {
-                let detail = if body.message.is_empty() {
-                    "no details given"
-                } else {
-                    body.message.as_str()
-                };
-                return Err(AppError::Api(format!(
-                    "{detail} (code {c}). Wait a minute, then click Refresh again. If it keeps happening, reopen the history page in the game first."
-                )));
-            }
+        say(&format!(
+            "{because}, trying again in {} s ({} of {})…",
+            pause.wait.as_secs().max(1),
+            pause.next_try,
+            pause.tries
+        ));
+    };
+    // Stopped from outside: the whole download is dropped.
+    retry(backoff, &CancellationToken::new(), waiting, || async {
+        let request = server.http.get(&server.base)?.query(&query);
+        let reply = server.http.exchange(request, PAGE_LIMITS).await?;
+        if !reply.is_success() {
+            return Err(reply.refused().into());
+        }
+        let sent = reply.sent;
+        read_page(reply.json()?, sent, source.link)
+    })
+    .await
+}
+
+fn read_page(body: Resp, sent: Option<i64>, link: &Link) -> Result<Page, Failure<AppError>> {
+    match body.retcode {
+        0 => match body.data {
+            Some(data) => Ok(Page {
+                list: data.list,
+                timezone: data.region_time_zone,
+                sent,
+            }),
+            None => Err(Failure::Final(AppError::Api(
+                "the answer had no history in it".into(),
+            ))),
+        },
+        code if looks_like_auth_error(code, &body.message) => {
+            Err(Failure::Final(AppError::AuthExpired))
+        }
+        -110 => Err(NetError::slow_down(None).into()),
+        code => {
+            let detail = link.quote(&body.message);
+            let detail = detail.as_deref().unwrap_or("no details given");
+            Err(Failure::Final(AppError::Api(format!(
+                "{detail} (code {code}). Wait a minute, then refresh again. If it keeps happening, reopen the history page in the game first."
+            ))))
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unreadable_rows_are_reported_in_the_summary() {
-        assert_eq!(unreadable_note(0), None);
-        assert_eq!(
-            unreadable_note(1).as_deref(),
-            Some("1 pull could not be read and was not saved.")
-        );
-        assert_eq!(
-            unreadable_note(7).as_deref(),
-            Some("7 pulls could not be read and were not saved.")
-        );
-    }
-
-    #[test]
-    fn region_fallback_covers_all_games() {
-        for (r, tz) in [
-            ("os_usa", -5),
-            ("os_euro", 1),
-            ("os_asia", 8),
-            ("os_cht", 8),
-            ("prod_official_usa", -5),
-            ("prod_official_eur", 1),
-            ("prod_official_asia", 8),
-            ("prod_gf_us", -5),
-            ("prod_gf_eu", 1),
-            ("prod_gf_jp", 8),
-            ("cn_gf01", 8),
-            ("", 8),
-        ] {
-            assert_eq!(tz_from_region(r), tz, "{r}");
-        }
-    }
-
-    #[test]
-    fn only_hoyo_hosts_are_accepted() {
-        assert!(is_hoyo_host("gs.hoyoverse.com"));
-        assert!(is_hoyo_host("webstatic.mihoyo.com"));
-        assert!(!is_hoyo_host("evilhoyoverse.com"));
-        assert!(!is_hoyo_host("hoyoverse.com.evil.example"));
-    }
-
-    #[test]
-    fn zenless_requests_use_the_nap_history_api() {
-        assert_eq!(
-            api_base(Game::Nap, false),
-            "https://public-operation-nap-sg.hoyoverse.com/common/gacha_record/api/getGachaLog"
-        );
-        assert_eq!(
-            api_base(Game::Nap, true),
-            "https://public-operation-nap.mihoyo.com/common/gacha_record/api/getGachaLog"
-        );
-        assert_eq!(Game::Nap.gacha_types(), &["1", "2", "3", "5", "102", "103"]);
-        assert_eq!(
-            gacha_params(Game::Nap, "5", None),
-            vec![
-                ("gacha_type", "5001".into()),
-                ("real_gacha_type", "5".into()),
-                ("init_log_gacha_type", "5001".into()),
-                ("init_log_gacha_base_type", "5".into()),
-            ]
-        );
-        assert_eq!(
-            gacha_params(Game::Nap, "2", Some("2"))[0],
-            ("gacha_type", "2001".into())
-        );
-        assert_eq!(
-            gacha_params(Game::Hk4e, "301", None),
-            vec![("gacha_type", "301".into())]
-        );
-        assert_eq!(
-            gacha_params(Game::Hkrpg, "21", None),
-            vec![("gacha_type", "21".into())]
-        );
-    }
-
-    #[test]
-    fn star_rail_queries_every_current_uigf_warp_type() {
-        assert_eq!(
-            Game::Hkrpg.gacha_types(),
-            &["1", "2", "11", "12", "21", "22"]
-        );
-    }
-
-    #[test]
-    fn auth_errors_are_recognised() {
-        assert!(looks_like_auth_error(-101, ""));
-        assert!(looks_like_auth_error(-1, "authkey timeout"));
-        assert!(looks_like_auth_error(-1, "auth key time out"));
-        assert!(!looks_like_auth_error(-110, "visit too frequently"));
-    }
-
-    #[test]
-    fn pagination_rejects_repeated_or_missing_cursors_instead_of_calling_them_complete() {
-        assert_eq!(next_cursor(19, Some("19".into()), "0").unwrap(), None);
-        assert_eq!(
-            next_cursor(20, Some("20".into()), "0").unwrap(),
-            Some("20".into())
-        );
-        assert!(next_cursor(20, Some("20".into()), "20").is_err());
-        assert!(next_cursor(20, None, "0").is_err());
-    }
-
-    fn item(uid: &str, id: &str) -> Item {
-        serde_json::from_value(serde_json::json!({ "uid": uid, "id": id })).unwrap()
-    }
-
-    #[test]
-    fn stops_only_at_a_page_that_is_entirely_stored() {
-        let stored: HashSet<&str> = ["3", "2", "1"].into();
-        let known = |_: &str, id: &str| stored.contains(id);
-        assert!(page_has_nothing_new(
-            &[item("9", "3"), item("9", "2")],
-            &known
-        ));
-        assert!(!page_has_nothing_new(
-            &[item("9", "4"), item("9", "3")],
-            &known
-        ));
-        assert!(
-            !page_has_nothing_new(&[], &known),
-            "an empty page proves nothing"
-        );
-        assert!(!page_has_nothing_new(&[item("", "3")], &known));
-        // A full re-sync passes an empty set, so nothing is ever "known".
-        assert!(!page_has_nothing_new(
-            &[item("9", "3")],
-            &|_: &str, _: &str| false
-        ));
-    }
-
-    fn pull(id: &str, gacha_type: &str) -> Pull {
-        Pull {
-            id: id.into(),
-            game: "nap".into(),
-            uid: "1".into(),
-            gacha_type: gacha_type.into(),
-            gacha_id: String::new(),
-            item_id: String::new(),
-            name: String::new(),
-            item_type: String::new(),
-            rank_type: 2,
-            time: "2026-08-20 12:00:00".into(),
-            lang: String::new(),
-            count: 1,
-        }
-    }
-
-    #[test]
-    fn rerun_channels_are_requested_like_the_games_own_history_page() {
-        // Exclusive Rescreening (102) and W-Engine Reverberation (103): the pool goes in
-        // real_gacha_type next to the base type, without the ordinary channels' internal ids.
-        assert_eq!(
-            gacha_params(Game::Nap, "102", None),
-            vec![
-                ("real_gacha_type", "102".into()),
-                ("init_log_gacha_base_type", "2".into()),
-            ]
-        );
-        assert_eq!(
-            gacha_params(Game::Nap, "103", None),
-            vec![
-                ("real_gacha_type", "103".into()),
-                ("init_log_gacha_base_type", "3".into()),
-            ]
-        );
-        // The base type of the user's own link wins, whichever tab it came from.
-        assert_eq!(
-            gacha_params(Game::Nap, "102", Some("5"))[1],
-            ("init_log_gacha_base_type", "5".into())
-        );
-        // The same numbers mean nothing for the other games.
-        assert_eq!(
-            gacha_params(Game::Hk4e, "102", Some("5")),
-            vec![("gacha_type", "102".into())]
-        );
-        assert_eq!(rerun_base_channel(Game::Hkrpg, "102"), None);
-    }
-
-    #[test]
-    fn the_requested_channel_is_stored_not_the_reported_type() {
-        // The API reports rerun records as gacha_type 2 / 3; the pity pool is the channel asked for.
-        assert_eq!(stored_gacha_type(Game::Nap, "102", "2".into()), "102");
-        assert_eq!(stored_gacha_type(Game::Nap, "103", "3".into()), "103");
-        assert_eq!(stored_gacha_type(Game::Nap, "2", "2".into()), "2");
-        // Genshin's second banner is reported as 400 under channel 301 and must stay 400.
-        assert_eq!(stored_gacha_type(Game::Hk4e, "301", "400".into()), "400");
-    }
-
-    #[test]
-    fn a_rerun_channel_that_repeats_an_ordinary_one_is_not_trusted() {
-        // Healthy: the rerun channel has records of its own.
-        let mut pulls = vec![
-            pull("1", "2"),
-            pull("2", "2"),
-            pull("3", "102"),
-            pull("4", "103"),
-        ];
-        assert!(drop_unseparable_rerun_channels(Game::Nap, &mut pulls).is_empty());
-        assert_eq!(pulls.len(), 4);
-
-        // A server that ignored real_gacha_type answered 102 with the Exclusive history again.
-        // Relabelling it would move every Exclusive pull into Rescreening, so it is dropped.
-        let mut pulls = vec![
-            pull("1", "2"),
-            pull("2", "2"),
-            pull("1", "102"),
-            pull("2", "102"),
-            pull("9", "103"),
-        ];
-        assert_eq!(
-            drop_unseparable_rerun_channels(Game::Nap, &mut pulls),
-            ["102"]
-        );
-        let kept: Vec<_> = pulls
-            .iter()
-            .map(|p| (p.id.as_str(), p.gacha_type.as_str()))
-            .collect();
-        assert_eq!(kept, [("1", "2"), ("2", "2"), ("9", "103")]);
-
-        // Other games have no rerun channels, whatever their types look like.
-        let mut pulls = vec![pull("1", "301"), pull("1", "102")];
-        assert!(drop_unseparable_rerun_channels(Game::Hk4e, &mut pulls).is_empty());
-        assert_eq!(pulls.len(), 2);
-    }
-
-    #[test]
-    fn rerun_channels_have_their_own_status_names() {
-        assert_eq!(banner_name(Game::Nap, "102"), "Exclusive Rescreening");
-        assert_eq!(banner_name(Game::Nap, "103"), "W-Engine Reverberation");
-        assert!(!banner_name(Game::Nap, "102").contains(':'));
-    }
-}
+mod tests;

@@ -1,6 +1,6 @@
 import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import type { Args, Command, Invoke, Result } from './commands';
-import type { ApiError, ExportFormat, GameId, PoolKey, RefreshEvent } from './types.gen';
+import type { ApiError, ExportFormat, GameId, Gap, ImportProgress, Missing, PoolKey, RefreshEvent } from './types.gen';
 
 // In the app every call goes to a Rust command. In a plain browser started with VITE_MOCK=1 the mock answers instead;
 // a normal build does not contain it.
@@ -14,7 +14,7 @@ const call = <C extends Command>(command: C, ...[args]: Args<C> extends void ? [
 
 type OnRefresh = (event: RefreshEvent) => void;
 /** A Tauri channel in the app; in a browser the mock only needs the function. */
-const channel = (onmessage: OnRefresh) => (isTauri() ? new Channel<RefreshEvent>(onmessage) : { onmessage });
+const channel = <T>(onmessage: (event: T) => void) => (isTauri() ? new Channel<T>(onmessage) : { onmessage });
 
 /** One function per command of the Rust side. Each rejects with an `ApiError`; read a caught value through `asError`. */
 export const backend = {
@@ -22,6 +22,10 @@ export const backend = {
   windowReady: (background: string) => call('window_ready', { background }),
   /** Why Wishtory could not open its data, or null. Ask this first: every other call fails when it is set. */
   startupError: () => call('startup_error'),
+  /** After a failed start: the safety copy that can take the place of a damaged history. null when something else is wrong, and when no copy helps. */
+  getCopyForDamagedHistory: () => call('get_copy_for_damaged_history'),
+  /** Puts that copy in its place; the damaged file is kept beside the copies. Then ask for `startupError` again. */
+  replaceDamagedHistory: (id: string) => call('replace_damaged_history', { id }),
   gameMeta: () => call('game_meta'),
 
   listAccounts: () => call('list_accounts'),
@@ -30,6 +34,8 @@ export const backend = {
   deleteAccount: (game: GameId, uid: string) => call('delete_account', { game, uid }),
   /** Answers how many pulls were deleted. */
   clearAllHistory: () => call('clear_all_history'),
+  /** Keeps all accounts and nicknames on this PC. Manual copies stay through automatic rotation. */
+  createSafetyCopy: () => call('create_safety_copy'),
   listSafetyCopies: () => call('list_safety_copies'),
   restoreSafetyCopy: (id: string) => call('restore_safety_copy', { id }),
   /** Shows the folder of the safety copies in the file manager. Every copy is a file named after its id. */
@@ -38,8 +44,10 @@ export const backend = {
   getUpgradeNotice: () => call('get_upgrade_notice'),
   dismissUpgradeNotice: () => call('dismiss_upgrade_notice'),
 
-  // The next five belong to one account. Read them through `library`, which never mixes two accounts up.
+  // The next six belong to one account. Read them through `library`, which never mixes two accounts up.
   getPity: (game: GameId, uid: string) => call('get_pity', { game, uid }),
+  /** What the person says about one of the `gaps` of `getPity`. It holds for every pool of the account; null takes it back. */
+  answerGap: (game: GameId, uid: string, { from, to }: Pick<Gap, 'from' | 'to'>, missing: Missing | null) => call('answer_gap', { game, uid, from, to, missing }),
   getPoolStars: (game: GameId, uid: string, pool: PoolKey, rank: 4 | 5) => call('get_pool_stars', { game, uid, pool, rank }),
   getHistory: (game: GameId, uid: string) => call('get_history', { game, uid }),
   getInsights: (game: GameId, uid: string) => call('get_insights', { game, uid }),
@@ -68,15 +76,34 @@ export const backend = {
   getCatalogHistory: () => call('get_catalog_history'),
   setCatalogAutoApply: (enabled: boolean) => call('set_catalog_auto_apply', { enabled }),
 
-  /** Opens the file dialog. null when it was closed without choosing. */
-  importFile: () => call('import_file'),
+  /** null on dismissal or cancellation. Ignore any progress still in transit after the command returns. */
+  importFile: async (onProgress?: (event: ImportProgress) => void) => {
+    if (!onProgress) return call('import_file');
+    let active = true;
+    const progress = channel<ImportProgress>(event => { if (active) onProgress(event); });
+    try {
+      return await call('import_with_progress', { onProgress: progress });
+    } finally {
+      active = false;
+    }
+  },
+  /** Only a reading event can be cancelled. Always wait for importFile to settle before retrying. */
+  cancelImport: (id: ImportProgress['id']) => call('cancel_import', { id }),
+  /** The last import, also one of a cloud backup, for as long as nothing else has been saved; null then. */
+  getLastImport: () => call('get_last_import'),
+  /** `id` is the `safety_copy_id` of the last import. The history with the import in it becomes a safety copy itself. */
+  undoImport: (id: string) => call('undo_import', { id }),
   /** Opens the file dialog. null when it was closed without saving. Without an account every account is exported. */
   exportFile: (format: ExportFormat, game: GameId | null = null, uid: string | null = null) => call('export_file', { format, game, uid }),
 
   cloudStatus: () => call('cloud_status'),
   cloudSignIn: (passphrase: string) => call('cloud_sign_in', { passphrase }),
-  cloudCancelSignIn: () => call('cloud_cancel_sign_in'),
-  /** `startOver` keeps the old backups and begins a new set with this passphrase. */
+  /** Stops what the cloud backup is doing: a sign-in that waits for the browser, a backup, a restore. */
+  cloudCancel: () => call('cloud_cancel'),
+  /**
+   * `startOver` keeps the old backups and begins a new set with this passphrase. In the state `passphrase_undecided` it takes the
+   * passphrase that was typed at sign-in, and an empty one without it keeps the saved one.
+   */
   cloudSetPassphrase: (passphrase: string, startOver: boolean) => call('cloud_set_passphrase', { passphrase, startOver }),
   cloudSignOut: (deleteBackups: boolean) => call('cloud_sign_out', { deleteBackups }),
   cloudSetAutoBackup: (enabled: boolean) => call('cloud_set_auto_backup', { enabled }),

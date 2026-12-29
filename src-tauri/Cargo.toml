@@ -1,7 +1,7 @@
 [package]
 name = "wishtory"
 version.workspace = true
-description = "Wishtory desktop app: the Tauri shell over wishtory-api"
+description = "Wishtory desktop app: the Tauri shell over wishtory-core"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -12,9 +12,22 @@ publish.workspace = true
 workspace = true
 
 [build-dependencies]
-tauri-build = { version = "2.8.1", features = [] }
+tauri-build.workspace = true
 
 [dependencies]
-tauri = { version = "2.13.1", features = [] }
-tauri-plugin-dialog = "2.9.0"
-wishtory-api = { path = "../crates/wishtory-api" }
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-window-state.workspace = true
+tokio.workspace = true
+wishtory-core.workspace = true
+
+# The question before cloud backups are deleted (dialogs.rs). tauri-plugin-dialog already brings it along.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+# `test` builds the app without a window, to ask it where it keeps things.
+tauri = { workspace = true, features = ["test"] }
+# `test-util` lets a test skip the hour between two backups.
+tokio = { workspace = true, features = ["test-util"] }

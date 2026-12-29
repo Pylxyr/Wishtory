@@ -2,7 +2,7 @@
 // answers the whole contract from this repository's real catalog and a made-up, repeatable pull history.
 // `options.ts` lists what can be chosen in the address.
 import type * as T from '../types.gen';
-import type { Args, Command, Commands, Invoke, Result } from '../commands';
+import type { Args, Command, Commands, ImportChannel, Invoke, Result } from '../commands';
 import { mostCopies } from './analysis';
 import { bannersFor, catalog, pools } from './game-data';
 import { readOptions } from './options';
@@ -30,6 +30,8 @@ const delay = (args: unknown) => {
   const first = !uid || world.accounts.find((a) => a.summary.game === game)?.summary.uid === uid;
   return first ? SLOW[game] : SLOW[game] / 2;
 };
+const DATA = 'C:\\Users\\Lumine\\AppData\\Roaming\\app.wishtory.desktop';
+const DAMAGED = `Your saved history cannot be read because its file is damaged: ${DATA}\\wishtory.sqlite. Nothing was changed. To go back to the newest safety copy, move that file somewhere else, copy "2026-12-23-1830.db" from ${DATA}\\safety to its place and give it the name "wishtory.sqlite".`;
 const refuse = (message: string, code: T.ErrorCode = 'other'): never => { throw { code, message } satisfies T.ApiError; };
 
 /** The account a command is about. */
@@ -70,13 +72,32 @@ const safetyCopy = (created: string, size: number, reason: T.SafetyCopy['reason'
 let copies: T.SafetyCopy[] = [
   safetyCopy(iso(3), 1_482_752, 'delete_account', 3410), safetyCopy(iso(30), 1_310_720, 'upgrade', 3120), safetyCopy(iso(75), 24_576, 'clear', 10), safetyCopy(iso(120), 917_504, 'restore', null)
 ];
-let notice: T.UpgradeNotice | null = options.upgraded ? { pulls_saved_twice: options.upgraded, safety_copy_id: copies[1].id } : null;
+let notice: T.UpgradeNotice | null = options.upgraded
+  ? { pulls_saved_twice: options.upgraded, pulls_maybe_twice: 0, pulls_brought_back: 0, pulls_without_rarity: 0, safety_copy_id: copies[1].id } : null;
+/** The last import, until something else is saved. */
+let imported: T.LastImport | null = null;
+let nextImport = 0;
+let importing: { id: number; state: 'reading' | 'saving' | 'stopped' } | null = null;
 let logs: T.LogEntry[] = [];
 let cancelled = false;
 const allPulls = () => world.accounts.reduce((n, a) => n + a.summary.pull_count, 0);
 
-const keepCopy = (reason: T.SafetyCopy['reason']) => {
-  copies = [safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls()), ...copies].slice(0, 5);
+const manual = new Map<string, World['accounts']>();
+let copyNumber = 1;
+
+/** A second request in the same second gets a new file name. */
+const keepCopy = (reason: T.SafetyCopy['reason']): T.SafetyCopy => {
+  const copy = safetyCopy(new Date().toISOString(), 1_482_752, reason, allPulls());
+  if (copies.some(c => c.created === copy.created)) copy.id += `-${++copyNumber}`;
+  copies = [copy, ...copies];
+  if (reason === 'manual') {
+    manual.set(copy.id, world.accounts.map(account => account.copy()));
+  } else {
+    let automatic = 0;
+    copies = copies.filter(c => c.reason === 'manual' || ++automatic <= 5);
+    imported = null;
+  }
+  return copy;
 };
 
 /** The history link is checked but never repeated, logged or kept, like in the core. */
@@ -92,12 +113,45 @@ async function refresh(game: T.GameId, onEvent: (event: T.RefreshEvent) => void)
     await wait(step);
   }
   if (cancelled) return onEvent({ kind: 'cancelled' });
-  onEvent({ kind: 'finished', summary: world.refreshed(game).makeTenPull() });
+  // An ordinary refresh only adds pulls; before it removes some, the history is kept as it was.
+  const safety_copy_id = world.repeats ? keepCopy('refresh').id : null;
+  imported = null;
+  onEvent({ kind: 'finished', summary: { ...world.refreshed(game).makeTenPull(), safety_copy_id } });
 }
 
-const handlers: Handlers = {
+async function importHistory(onProgress?: ImportChannel): Promise<T.ImportSummary | null> {
+  if (importing) return refuse('Another file is still being imported. Wait for it to finish or cancel it first.');
+  const id = ++nextImport;
+  importing = { id, state: 'reading' };
+  try {
+    if (onProgress) {
+      for (const rows of [0, 60, 124]) {
+        onProgress.onmessage({ kind: 'reading', id, bytes: rows ? 30_000 : 0, rows });
+        await wait(options.slow ? 600 : 60);
+        if (importing.state === 'stopped') return null;
+      }
+    }
+    importing.state = 'saving';
+    onProgress?.onmessage({ kind: 'saving', id, rows: 124 });
+    const safety_copy_id = keepCopy('import').id, added = 120;
+    imported = { safety_copy_id, created: `${new Date().toISOString().slice(0, 19)}Z`, added };
+    return { format: 'UIGF v4.2', accounts: 1, added, skipped: 4, safety_copy_id, warnings: [
+      '4 pulls had no time.', '2 items are not in the game catalog yet and were saved by name.'
+    ] };
+  } finally {
+    importing = null;
+  }
+}
+
+export const handlers: Handlers = {
   window_ready: () => {},
-  startup_error: () => null,
+  startup_error: () => {
+    if (options.start === 'works' || sessionStorage.getItem('wishtory.mock.started')) return null;
+    sessionStorage.setItem('wishtory.mock.started', '1'); // the next start in this window works
+    return { code: 'database', message: DAMAGED };
+  },
+  get_copy_for_damaged_history: () => (options.start === 'fails' ? copies[0] : null),
+  replace_damaged_history: () => {},
   game_meta: () => (Object.keys(pools) as T.GameId[]).map((game) => ({ game, pools: pools[game].map(({ key, label }) => ({ key, label })) })),
 
   list_accounts: () => world.accounts.map((a) => a.summary),
@@ -118,18 +172,25 @@ const handlers: Handlers = {
     world.accounts = [];
     return pulls;
   },
+  create_safety_copy: () => {
+    if (!world.accounts.length) refuse('There is no history to copy yet. Refresh a game or import a file first.');
+    return keepCopy('manual');
+  },
   list_safety_copies: () => copies,
   restore_safety_copy: ({ id }) => {
     const copy = copies.find((c) => c.id === id) ?? refuse('That safety copy no longer exists.', 'file');
     if (copy.pulls === null) refuse('That safety copy is damaged and cannot be read. Choose another one.', 'file');
     keepCopy('restore');
-    world.accounts = new World({ ...options, accounts: 'some' }).accounts;
+    world.accounts = manual.get(id)?.map(account => account.copy()) ?? new World({ ...options, accounts: 'some' }).accounts;
   },
   open_safety_folder: () => {},
   get_upgrade_notice: () => notice,
   dismiss_upgrade_notice: () => { notice = null; },
 
   get_pity: (args) => accountOf(args).analysis.pity(),
+  answer_gap: (args) => {
+    if (!accountOf(args).answerGap(args, args.missing)) refuse('Something has been saved meanwhile, and what is known about this time may have changed. Look at the counters again.');
+  },
   get_pool_stars: (args) => accountOf(args).analysis.stars(args.pool, args.rank),
   get_history: (args) => accountOf(args).analysis.history(),
   get_insights: (args) => accountOf(args).analysis.insights(),
@@ -179,7 +240,18 @@ const handlers: Handlers = {
   get_catalog_history: () => applied,
   set_catalog_auto_apply: ({ enabled }) => { status = { ...status, auto_apply: enabled }; return enabled; },
 
-  import_file: () => ({ format: 'UIGF v4.2', accounts: 1, added: 120, skipped: 4, warnings: ['2 items are not in the game catalog yet and were saved by name.'] }),
+  import_file: () => importHistory(),
+  import_with_progress: ({ onProgress }) => importHistory(onProgress),
+  cancel_import: ({ id }) => {
+    if (importing?.id !== id || importing.state !== 'reading') return false;
+    importing.state = 'stopped';
+    return true;
+  },
+  get_last_import: () => imported,
+  undo_import: ({ id }) => {
+    if (imported?.safety_copy_id !== id) refuse('Something else has been saved since this import, so it cannot be undone on its own any more. The history from before it is among the safety copies in Settings.');
+    keepCopy('restore');
+  },
   // Paimon.moe does not know the newest items, so a file for it leaves their pulls out.
   export_file: ({ format, game, uid }) => {
     const pulls = world.accounts.filter((a) => (!game || a.game === game) && (!uid || a.uid === uid)).reduce((n, a) => n + a.summary.pull_count, 0);
@@ -192,7 +264,7 @@ const handlers: Handlers = {
     if ([...passphrase].length < 10) refuse('Choose a backup passphrase of at least 10 characters.');
     return (cloud = { ...cloud, state: 'ready', account: 'lumine@example.com', last_backup: backups[0]?.created ?? null, last_error: null });
   },
-  cloud_cancel_sign_in: () => {},
+  cloud_cancel: () => {},
   cloud_set_passphrase: ({ passphrase, startOver }) => {
     if (!startOver && passphrase.includes('wrong')) refuse('That passphrase does not open your newest backup.');
     return (cloud = { ...cloud, state: 'ready', last_error: null });
@@ -210,7 +282,7 @@ const handlers: Handlers = {
   },
   cloud_backup_if_due: () => null,
   cloud_list_backups: () => backups,
-  cloud_restore: () => ({ format: 'Wishtory backup', accounts: world.accounts.length, added: 0, skipped: 660, warnings: [] }),
+  cloud_restore: () => ({ format: 'Wishtory backup', accounts: world.accounts.length, added: 0, skipped: 660, warnings: [], safety_copy_id: null }),
 
   get_about: () => ({
     name: 'Wishtory', version: '0.8.1', description: 'Track your wish history, pity and 50/50 results.', copyright: '© Wishtory contributors', license: 'MIT',
