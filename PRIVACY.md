@@ -1,6 +1,6 @@
 # Wishtory Privacy Policy
 
-_Last updated: 24 December 2026_
+_Last updated: 30 December 2026_
 
 Wishtory is a free, open-source desktop app for Windows and Linux. It shows your wish history, pity and 50/50s for Genshin Impact, Honkai: Star Rail and Zenless Zone Zero.
 
@@ -18,7 +18,7 @@ Wishtory is a free, open-source desktop app for Windows and Linux. It shows your
 | Wish history (pulls, UIDs, banners, times) and account nicknames | The games' official history service, or a file you import (nicknames: you) | A local database on your PC | Only if you export it (exports never contain nicknames), or use cloud backup (encrypted; it also carries nicknames) |
 | Game history link | A cache file the game already saved on your PC, which Wishtory only reads, or a link you paste | Not saved by Wishtory | Sent only to the official history service of that game, to fetch your records |
 | Settings and preferences (theme, game folders, last-refresh times, size and place of the window) | You | Your PC | No |
-| Item pictures and banner artwork | enka.network, and Paimon.moe's open-source repository on GitHub | A folder on your PC, up to 300 MB; the pictures unused the longest are deleted first | No (they are downloaded, never uploaded) |
+| Item pictures and banner artwork | enka.network, Paimon.moe's open-source repository on GitHub, and the picture hosts of HoYoverse's wiki | A folder on your PC, up to 300 MB; the pictures unused the longest are deleted first | No (they are downloaded, never uploaded) |
 | Diagnostics log (optional) | The app, only if you switch it on | Memory only, never written to disk, cleared when switched off. It can name accounts by the last three digits of their number | Only if you copy it yourself |
 | Crash note | The app, only when it stops because of an error | One small file on your PC, `last-crash.txt`, replaced by the next one. It holds the time, the version and the error, cleaned as section 4 says | Only if you send it yourself |
 | Google account email, Google sign-in token, backup passphrase, and a random number for this PC | Google, you and the app (only if you use cloud backup) | See section 3 | See section 3 |
@@ -45,6 +45,7 @@ Uninstalling Wishtory keeps this folder, so your history survives a reinstall. O
 | GitHub (this project's releases and files, on `api.github.com`, `github.com` and GitHub's file hosts under `githubusercontent.com`) | A check for new app versions, and for updates of the banner list, the item catalog and the pity rules | Standard web request data |
 | enka.network | To load item pictures and the artwork behind live banners the first time they are shown | Standard web request data. No account data, but each picture's address names an item, so the service can see which items the app displays, which includes the items you pulled |
 | GitHub (`raw.githubusercontent.com`, only the pictures in Paimon.moe's open-source repository) | To load pictures for items enka.network does not have yet | Standard web request data. No account data, but each picture's address names an item, as above |
+| HoYoverse's wiki (`act-webstatic.hoyoverse.com` and `act-upload.hoyoverse.com`, only the wiki's pictures) | To load pictures of Zenless agents, W-Engines and Bangboo | Standard web request data. No account data and nothing of your game account, but each picture's address stands for an item, so HoYoverse can see which of these pictures are loaded from your IP address |
 | Google (only if you use cloud backup) | Sign-in, and uploading and downloading your encrypted backups | See section 3 |
 
 Standard web request data is what every website receives, such as your IP address. Wishtory adds its name and version. If a proxy is set in Windows, or in the variable `HTTPS_PROXY`, the requests go through it. These services have their own privacy policies. The developer receives none of this data.

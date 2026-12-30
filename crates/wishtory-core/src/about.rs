@@ -111,8 +111,14 @@ const GROUPS: &[CreditGroup] = &[
             ),
             credit(
                 "UIGF",
-                "The interchange format used to move wish histories between compatible tools.",
+                "The interchange format used to move wish histories between compatible tools. Its dictionary (MIT) gives the game's numbers of Zenless's Bangboo.",
                 "https://uigf.org/",
+                "",
+            ),
+            credit(
+                "HoYoverse's wiki (HoYoWiki)",
+                "Names, ranks and pictures of Zenless's Bangboo, and larger pictures of its agents and W-Engines. Pictures load from HoYoverse once and are then kept on your PC.",
+                "https://wiki.hoyolab.com/",
                 "",
             ),
         ],

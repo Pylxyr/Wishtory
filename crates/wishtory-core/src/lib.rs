@@ -5,7 +5,8 @@
 // * We never write to game folders, never set proxies, never require admin rights.
 // * All network traffic goes through one client (net/): the official HoYoverse history API (fetch.rs), the
 //   signed game catalog (catalog/), a version check of this project's GitHub releases (update.rs) and item
-//   pictures from enka.network and Paimon.moe's GitHub repository (art.rs), which are then kept on this PC.
+//   pictures from enka.network, Paimon.moe's GitHub repository and HoYoverse's wiki (art.rs), which are then
+//   kept on this PC.
 //   None of them is sent an account or wish data. The page in the window reaches no server itself.
 // * Cloud backup (cloud/) is OFF until the person signs in to Google. Then, and only then, wish
 //   history is uploaded, encrypted on this PC with the person's passphrase, to the hidden app-data

@@ -54,7 +54,7 @@ A history does not always tell everything, and a page has to be right with all o
 | Soft pity | Star Rail, Stelle, the character warp |
 | Banners that run without a known end (`end` is `null`), two at once | Star Rail, any account, the collaboration warp |
 | An account without a nickname and without a pull | Star Rail, the second one |
-| Items that are not in the catalog yet, so without an id and a picture | Zenless, Belle, the Bangboo channel |
+| Bangboo, which come from the catalog like everything else | Zenless, Belle, the Bangboo channel |
 | Pulls missing since the last 5★, which the saved ones show themselves, so nobody is asked (`incomplete` and `at_least`, no `gaps`) and History has a line there (`holes`): the plan starts from the pulls after them | Zenless, Wise, the exclusive channel |
 | Pulls missing long ago (`incomplete` alone): only averages, luck, one 5★ and the line in History show it | Zenless, Wise, the W-Engine channel |
 | Safety copies: one with only 10 pulls, and one that cannot be read (`pulls` is `null`) | Accounts or Settings, the third and the last copy |

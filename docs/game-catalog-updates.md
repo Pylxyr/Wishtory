@@ -6,7 +6,8 @@ Wishtory separates metadata updates from app releases. The desktop app requests 
 
 - [EnkaNetwork processed stores](https://github.com/EnkaNetwork/API-docs/tree/master/store) provide stable item IDs, rarity, English names, localization hashes, and game traits for Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero. The catalog updater normalizes source-specific values into Wishtory's game-specific traits.
 - [Paimon.moe's published item data](https://github.com/MadeBaruna/paimon-moe/tree/main/src/data) provides exact native backup keys for Genshin items. Wishtory uses those keys to import and export native backups without guessing item names.
-- The community wikis for [Genshin Impact](https://genshin-impact.fandom.com/), [Honkai: Star Rail](https://honkai-star-rail.fandom.com/) and [Zenless Zone Zero](https://zenless-zone-zero.fandom.com/) help verify newly introduced paths, attributes, specialties and banner dates when upstream data changes. They are references for checking game terminology; the updater reads the machine-readable EnkaNetwork and Paimon.moe sources above.
+- [HoYoverse's wiki](https://wiki.hoyolab.com/) and the [UIGF](https://uigf.org/) dictionary of Zenless Zone Zero (MIT) provide its Bangboo, which Enka's store does not have (`scripts/zenless-wiki.mjs`). The number is the game's own, from UIGF. The name is the wiki's English one, else UIGF's. The rank is the one in the wiki's list in any language, else the one on the item's own page, and never read from the number; a rank the wiki has wrong is corrected in `RANKS_BY_HAND`. A Bangboo that lacks a number, a rank or a name is not added, and the run warns about it. Neither source is promised to anybody: when one is away, the Bangboo already in the catalog stay and everything else is updated.
+- The community wikis for [Genshin Impact](https://genshin-impact.fandom.com/), [Honkai: Star Rail](https://honkai-star-rail.fandom.com/) and [Zenless Zone Zero](https://zenless-zone-zero.fandom.com/) help verify newly introduced paths, attributes, specialties and banner dates when upstream data changes. They are references for checking game terminology; the updater reads the machine-readable sources above.
 
 These projects and their data remain theirs; Wishtory is an independent, non-affiliated client. Catalog records are factual game metadata, and the source links above are provided for attribution and review.
 
@@ -34,6 +35,10 @@ Two details keep the version numbers trustworthy:
 
 App versions up to 0.0.2 asked for `catalog.json` and `banners.json`, names the workflow never uploaded, so their update checks always ended in a 404. The workflow keeps a copy of both envelopes under those old names so those apps start receiving updates.
 
+## Pictures
+
+Addresses of pictures are no part of the catalog: apps that are installed today refuse the whole item list over a field they do not know. `npm run icons:update` writes them to `src/data/icons.json`, which comes with the next app version, and reports every item without a picture and every name it cannot match for certain. It takes Zenless's larger pictures from the wiki, matching W-Engines and agents by name (those no rule can tell are listed in `BY_HAND` in `scripts/update-icons.mjs`) and Bangboo by number. A Bangboo that was added since the last version shows the game's emblem until then.
+
 ## Banner list
 
 `catalog/banners.json` lists banner events: which 5★ items each one featured and when it ran. It is signed with the same key and published as the `banners.envelope.json` asset of the `catalog-v1` release. The app checks it once per day and when you press **Update banners**, and keeps the last valid copy when the feed is unavailable or invalid.
@@ -47,7 +52,7 @@ App versions up to 0.0.2 asked for `catalog.json` and `banners.json`, names the 
 
 ### When it runs
 
-Every day at 08:24 UTC, and by hand from the Actions tab. The game data it reads (EnkaNetwork, Paimon.moe) is itself only updated some hours or days after a game patch, so running daily keeps the delay down to that lag, instead of adding up to a week on top of it. A day on which nothing changed does nothing: when the review branch already holds the same candidate on top of today's `main`, with the same PR description (or when you closed that PR), the run leaves the branch, the PR and its CI result alone, instead of replacing an identical commit and restarting CI every day. GitHub switches scheduled workflows off in a public repository after 60 days without activity, so if the check goes quiet, start it by hand once.
+Every day at 08:24 UTC, and by hand from the Actions tab. The game data it reads (EnkaNetwork, Paimon.moe, the wiki and UIGF) is itself only updated some hours or days after a game patch, so running daily keeps the delay down to that lag, instead of adding up to a week on top of it. A day on which nothing changed does nothing: when the review branch already holds the same candidate on top of today's `main`, with the same PR description (or when you closed that PR), the run leaves the branch, the PR and its CI result alone, instead of replacing an identical commit and restarting CI every day. GitHub switches scheduled workflows off in a public repository after 60 days without activity, so if the check goes quiet, start it by hand once.
 
 ### Tracking the banner schedule
 
