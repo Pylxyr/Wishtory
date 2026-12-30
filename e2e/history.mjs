@@ -216,6 +216,22 @@ check('rows that are used again show what new ones would', async (page) => {
   assert.deepEqual(await shown(), used);
 }, { query: '?pulls=50000&day=2026-09-01' });
 
+check('no row runs a transition while the bar is dragged', async (page) => {
+  await list(page).waitFor();
+  await sleep(300);
+  await page.evaluate(() => {
+    window.rowRuns = 0;
+    document.addEventListener('transitionrun', (e) => { if (e.target.matches('.list .row')) window.rowRuns++; });
+  });
+  // As the bar is dragged: far at every frame, there and back, so that rows are parked and brought back.
+  await list(page).evaluate(async (box) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    for (let step = 0; step < 40; step++) { box.scrollTop = step % 2 ? step * 700 : step * 90; await frame(); }
+  });
+  await sleep(300);
+  assert.equal(await page.evaluate(() => window.rowRuns), 0);
+}, { still: false });
+
 const uncounted = { init: () => {
   window.__wishtoryMock = { get_history: async (_, real) => {
     const table = await real(), own = table.banners.length, first = table.id.length - 20;

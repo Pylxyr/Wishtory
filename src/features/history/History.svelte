@@ -123,7 +123,7 @@
             {#snippet group(g)}<div class={['date', { tight }]}>{@render date(layout.dayRefs[g])}</div>{/snippet}
             {#snippet row(r)}
               {const kind = $derived(layout.kinds[r])}
-              <div class={['row', { first: r === 0, opens: layout.opens[r], tight }]}>
+              <div class={['row', { first: r === 0, 'new-day': layout.opens[r], tight }]}>
                 {#if layout.opens[r]}<h3 class="visually-hidden">{@render date(layout.dayRefs[lastUpTo(layout.dayRows, r)])}</h3>{/if}
                 {#if kind === ROW.question}
                   {const gap = $derived(index.questions[layout.refs[r]].gap)}
@@ -222,7 +222,7 @@
 
   /* The date stands in a margin of its own, so that a day is one line of the list and not a bar between its lines. */
   .row { height: 100%; padding-left: var(--date); background: linear-gradient(var(--line), var(--line)) no-repeat var(--date) 0 / 100% 1px; }
-  .opens { background-position: 0 0; }
+  .new-day { background-position: 0 0; }
   .first { background: none; }
   .date { display: grid; align-content: center; box-sizing: border-box; height: 2.75rem; padding-left: var(--space-4); font-size: var(--size-small); line-height: 1.3; white-space: nowrap; }
   .date b { font-weight: 600; }
