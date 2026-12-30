@@ -51,6 +51,14 @@ test('Bangboo and W-Engines are asked for small enough to show, faces as they ar
   for (const name of ['Sunbringer', 'Box Cutter', 'Safety']) assert.match(problems.join(), new RegExp(name));
 });
 
+test('a picture of the wiki that is as small as Enka’s is not listed, so that it is not stretched over the stage', () => {
+  const engines = [{ ...listed('Grill'), width: 156 }, { ...listed('Gemini'), width: 375 }];
+  const catalog = [nap('weapon', '1', 'Grill'), nap('weapon', '2', 'Gemini')];
+  const { pictures, problems } = wikiPictures({ agents: [], engines, bangboo: [] }, catalog, { engines: { 1: `${HOST}/Grill.png` } });
+  assert.deepEqual(Object.keys(pictures.engines), ['2']);
+  assert.match(problems.join(), /Grill.*156/);
+});
+
 test('agents are found under their full names, two Billys and two Anbys each with their own face', () => {
   const agents = [
     'Billy Kid', 'Starlight - Billy', 'Anby Demara', 'Soldier 0 - Anby', 'Von Lycaon', 'Orphie Magnusson & "Magus"', 'Nekomiya Mana',

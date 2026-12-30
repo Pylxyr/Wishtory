@@ -42,6 +42,8 @@ export function pictureNames(store, catalogItems) {
 const FOLDERS = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+\.(png|jpg|webp)$/;
 // Some files are 5500 dots wide and 10 MB, more than the app takes. Smaller ones come back as they are.
 const SMALLER = '?x-oss-process=image/resize,w_1024';
+/** Some W-Engines the wiki has only as small as Enka does, 156 dots. */
+const SHARP = 300;
 
 /** Agents whose short name no rule finds in the full one, or could give to the wrong one of two. */
 const BY_HAND = {
@@ -90,13 +92,28 @@ export function wikiPictures({ agents, engines, bangboo }, catalogItems, before 
     const { found, unknown } = ways ? byName(entries, items, ways) : { found: new Map(entries.map((one) => [one.id, one])), unknown: entries.filter((one) => !one.id) };
     pictures[key] = { ...before[key] };
     for (const { id, name } of items) {
-      const address = found.get(id)?.picture.trim();
+      const { picture, width } = found.get(id) ?? {}, address = picture?.trim();
+      // Stretched over the stage it would be a blur, while Enka's small one is shown as what it is.
+      if (width < SHARP) {
+        delete pictures[key][id];
+        problems.push(`${name} (${id}) is only ${width} dots wide in the wiki`);
+        continue;
+      }
       if (address && FOLDERS.test(address)) pictures[key][id] = key === 'agents' ? address : address + SMALLER;
       else if (!pictures[key][id]) problems.push(`${name} (${id}) has no picture of the wiki${address ? `: ${address.split('/').pop()} cannot be used` : ''}`);
     }
     for (const one of unknown) problems.push(`The wiki's ${one.name ?? one.called} fits no item of the catalog for certain`);
   }
   return { pictures, problems };
+}
+
+/** How wide the PNG at `url` is, from its first bytes alone; undefined when that cannot be told. */
+async function widthOf(url) {
+  try {
+    const response = await fetch(url, { headers: { range: 'bytes=0-23' }, signal: AbortSignal.timeout(20_000) });
+    const head = Buffer.from(await response.arrayBuffer());
+    return response.ok && head.toString('latin1', 1, 4) === 'PNG' ? head.readUInt32BE(16) : undefined;
+  } catch { return undefined; }
 }
 
 async function download(path) {
@@ -117,6 +134,9 @@ async function main(argv) {
   // The wiki is promised to nobody: what it does not answer keeps the addresses of the last time.
   const listed = (menu) => listEntries(menu).catch((e) => (console.log(`A list of the wiki could not be read: ${e.message}`), []));
   const [fullAgents, fullEngines, { bangboo, problems: unread }] = await Promise.all([listed(MENUS.agents), listed(MENUS.engines), loadBangboo()]);
+  for (let at = 0; at < fullEngines.length; at += 4) await Promise.all(fullEngines.slice(at, at + 4).map(async (engine) => {
+    if (FOLDERS.test(engine.picture)) engine.width = await widthOf(engine.picture);
+  }));
   const wiki = wikiPictures({ agents: fullAgents, engines: fullEngines, bangboo }, items, old.zenless_wiki);
   for (const [kind, urls] of Object.entries(wiki.pictures)) console.log(`${kind}: ${Object.keys(urls).length} pictures of the wiki`);
   for (const line of [...unread, ...wiki.problems]) console.log(line);
