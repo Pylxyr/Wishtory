@@ -596,6 +596,18 @@ check('the marked month comes into view, but not under the pointer or the focus'
   assert.equal(await place(), was);
 }, { width: 2560, height: 1440, query: '?pulls=50000' });
 
+for (const game of ['genshin', 'star_rail', 'zenless']) check(`50,000 fits beside all pools: ${game}`, async (page) => {
+  await list(page).waitFor();
+  const number = page.locator('.pools label').first().locator('.all');
+  assert.equal(await number.textContent(), '50,000');
+  const [words, column] = await number.evaluate((all) => {
+    const text = document.createRange();
+    text.selectNodeContents(all);
+    return [text.getBoundingClientRect().width, 3 * parseFloat(getComputedStyle(document.documentElement).fontSize)];
+  });
+  assert.ok(words <= column, `${words} wide in ${column}`);
+}, { game, width: 1440, query: '?pulls=50000' });
+
 const app = await startApp();
 const requested = process.argv.slice(2);
 const queue = cases.filter(({ name }) => !requested.length || requested.some((word) => name.includes(word)));

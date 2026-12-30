@@ -18,13 +18,15 @@
   const { r4 } = session.info;
   const four = (p: PoolPity) => sinceWords(r4, counterOf({ pity: p.four_pity, at_least: p.four_at_least, total: p.total }), p.four_stars > 0);
   const name = $props.id();
+  /** Five digits and more are written smaller: the column is as wide as the dials below it. */
+  const long = (pulls: number) => pulls >= 10_000;
 </script>
 
 <fieldset>
   <legend class="visually-hidden">Pool</legend>
   <label class={{ on: value === null }}>
     <input class="visually-hidden" type="radio" {name} value={null} bind:group={value} />
-    <span class="all">{groupDigits(total)}</span><span class="words"><b>All pools</b></span>
+    <span class={['all', { long: long(total) }]}>{groupDigits(total)}</span><span class="words"><b>All pools</b></span>
   </label>
   {#each pools as pool (pool.pool)}
     <label class={{ on: value === pool.pool }}>
@@ -36,7 +38,7 @@
   {#each uncounted as pool (pool.pool)}
     <label class={{ on: value === pool.pool }}>
       <input class="visually-hidden" type="radio" {name} value={pool.pool} bind:group={value} />
-      <span class="all">{groupDigits(pool.total)}</span><span class="words"><b>{pool.label}</b></span>
+      <span class={['all', { long: long(pool.total) }]}>{groupDigits(pool.total)}</span><span class="words"><b>{pool.label}</b></span>
     </label>
   {/each}
 </fieldset>
@@ -56,4 +58,5 @@
   b { font-weight: 500; }
   .on b { font-weight: 600; }
   .all { width: 3rem; text-align: center; font: var(--display-weight) var(--size-body) / 1 var(--font-display); }
+  .long { font-size: var(--size-note); letter-spacing: -0.03em; } /* the widest letters, Zenless's, then hold 50,000 */
 </style>
