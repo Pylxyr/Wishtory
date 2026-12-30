@@ -161,10 +161,10 @@
     const shape = artShape(url);
     if (shape === 'thing' || (shape === 'painting' && whole)) await frame(img, url);
     if (shape === 'painting') await curves; // without its curve it would not be seen, and then be there at once
-    // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
+    // The place can be gone by now, and knows nothing of its game or its face then. The picture is loaded all the same, and kept.
     if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url] && !walk) await print(url);
     pictures.loaded(url);
-    if (url !== face || artShape(url) === 'thing') keep(url);
+    if (!img.isConnected || url !== face || artShape(url) === 'thing') keep(url);
     if (img.isConnected && (url === asked || url === standIn)) shown = { url, who, atOnce: answersKey() };
   }
   async function print(url: string) {

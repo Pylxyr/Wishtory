@@ -230,6 +230,27 @@ for (const game of GAMES) {
   });
 }
 
+// The check of this file fails on whatever Svelte warns of.
+check('another game is opened while a large picture is on its way', at('genshin', USUAL), async (page) => {
+  await faces(page).first().waitFor();
+  await page.locator('.figure .picture.visible img').waitFor();
+  let arrive;
+  const held = new Promise((done) => { arrive = done; }), asked = [];
+  await page.route(LARGE, async (route) => {
+    asked.push(route.request().url());
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await faces(page).nth(12).click();
+  await becomes(() => asked.length > 0, true);
+  await page.keyboard.press('Control+2');
+  await becomes(() => page.locator('main h1').innerText(), 'Honkai: Star Rail');
+  const came = page.waitForEvent('requestfinished', (request) => request.url() === asked[0]);
+  arrive();
+  await came;
+  await sleep(500); // it is unpacked and measured first
+});
+
 check('a small window opens the stage over the wall and goes back to the same face', at('zenless', { ...SMALL, still: true }), async (page) => {
   await page.locator('.face img.visible').nth(2).waitFor();
   await faces(page).nth(2).click();
