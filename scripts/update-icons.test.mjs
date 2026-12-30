@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pictureNames } from './update-icons.mjs';
+import { pictureNames, wikiPictures } from './update-icons.mjs';
 
 const store = {
   hk4e: {
@@ -29,7 +29,51 @@ test('what is unknown, or could lead an address somewhere else, is reported and 
   assert.deepEqual(problems, ['Odd (2)', 'Elsewhere (3)', 'New (9)']);
 });
 
+const HOST = 'https://act-webstatic.hoyoverse.com/event-static-hoyowiki-admin';
+const listed = (name, file = name.replace(/[^A-Za-z0-9]/g, '')) => ({ name, picture: `${HOST}/${file}.png` });
+const nap = (kind, id, name) => ({ game: 'nap', kind, id, name });
+
+test('Bangboo and W-Engines are asked for small enough to show, faces as they are, and an odd address is left out', () => {
+  const { pictures, problems } = wikiPictures({
+    agents: [{ name: 'Ellen Joe', picture: `${HOST}/ellen.png\n` }, { name: 'Sunbringer', picture: `${HOST}/moving.gif` }],
+    engines: [{ name: 'Joyau Doré', picture: 'https://act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/a_1.png' }, { name: 'Box Cutter', picture: 'https://example.com/box.png' }],
+    bangboo: [{ id: '54001', picture: `${HOST}/shark.png` }, { id: '54002', picture: `${HOST}/../safety.png` }, { id: null, picture: `${HOST}/nobody.png`, called: 'Nobody' }]
+  }, [
+    nap('character', '1191', 'Ellen'), nap('character', '1601', 'Sunbringer'), nap('weapon', '14001', 'Joyau Dore'), nap('weapon', '14002', 'Box Cutter'),
+    nap('bangboo', '54001', 'Sharkboo'), nap('bangboo', '54002', 'Safety'), { game: 'hk4e', kind: 'weapon', id: '1', name: 'Box Cutter' }
+  ]);
+  const small = '?x-oss-process=image/resize,w_1024';
+  assert.deepEqual(pictures, {
+    agents: { 1191: `${HOST}/ellen.png` },
+    engines: { 14001: `https://act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/a_1.png${small}` },
+    bangboo: { 54001: `${HOST}/shark.png${small}` }
+  });
+  for (const name of ['Sunbringer', 'Box Cutter', 'Safety']) assert.match(problems.join(), new RegExp(name));
+});
+
+test('agents are found under their full names, two Billys and two Anbys each with their own face', () => {
+  const agents = [
+    'Billy Kid', 'Starlight - Billy', 'Anby Demara', 'Soldier 0 - Anby', 'Von Lycaon', 'Orphie Magnusson & "Magus"', 'Nekomiya Mana',
+    'Alexandrina Sebastiane', 'Luciana de Montefio', 'Lucia', 'Billy the Second', 'Seth Lowell', 'Severian Lowell'
+  ].map((name) => listed(name));
+  const catalog = Object.entries({
+    1081: 'Billy', 1531: 'Starlight - Billy', 1011: 'Anby', 1381: 'Soldier 0 - Anby', 1141: 'Lycaon', 1301: 'Orphie & Magus', 1021: 'Nekomata',
+    1211: 'Rina', 1151: 'Lucy', 1451: 'Lucia', 1271: 'Seth', 1631: 'Severian', 1999: 'Newcomer'
+  }).map(([id, name]) => nap('character', id, name));
+  const before = { agents: { 1999: `${HOST}/before.png` }, engines: {}, bangboo: {} };
+  const { pictures, problems } = wikiPictures({ agents, engines: [], bangboo: [] }, catalog, before);
+  const face = Object.fromEntries(Object.entries(pictures.agents).map(([id, url]) => [id, url.slice(HOST.length + 1, -4)]));
+  assert.deepEqual(face, {
+    1011: 'AnbyDemara', 1021: 'NekomiyaMana', 1081: 'BillyKid', 1141: 'VonLycaon', 1151: 'LucianadeMontefio', 1211: 'AlexandrinaSebastiane',
+    1271: 'SethLowell', 1301: 'OrphieMagnussonMagus', 1381: 'Soldier0Anby', 1451: 'Lucia', 1531: 'StarlightBilly', 1631: 'SeverianLowell', 1999: 'before'
+  });
+  // A third Billy that the catalog does not have yet must not take the face of the first.
+  assert.match(problems.join(), /Billy the Second/);
+});
+
 test('every name in the list of the app is a plain one', () => {
   const icons = JSON.parse(readFileSync(new URL('../src/data/icons.json', import.meta.url), 'utf8'));
   for (const names of [icons.genshin_icons, icons.zenless_icons]) for (const name of Object.values(names)) assert.match(name, /^[A-Za-z0-9_]+$/);
+  const folders = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+\.(png|jpg|webp)(\?x-oss-process=image\/resize,w_1024)?$/;
+  for (const urls of Object.values(icons.zenless_wiki)) for (const url of Object.values(urls)) assert.match(url, folders);
 });
