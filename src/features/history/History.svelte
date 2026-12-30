@@ -146,7 +146,7 @@
     <div class={['list', { tight }]} bind:clientWidth={listWidth}>
       {#if index && layout?.listed}
         <Panel flush class="frame">
-          <VirtualList label="Pulls" count={layout.kinds.length} {height} groups={layout.dayRows} remember="history|{session.view}" bind:top bind:this={list}>
+          <VirtualList label="Pulls" count={layout.kinds.length} {height} groups={layout.dayRows} remember="history|{session.view}" takesFocus bind:top bind:this={list}>
             {#snippet header()}
               <div class={['head', 'small', { tight }]} aria-hidden="true">
                 <span class="day">Day</span><span class="name">Name</span><span class="took">Pulls it took</span>{#if !tight}<span>Pool</span><span class="time">Time</span>{/if}

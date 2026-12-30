@@ -1,5 +1,6 @@
 import { tick } from 'svelte';
 import { GAMES } from '../lib/domain/games';
+import { carryFocus } from '../lib/ui/hand-on';
 import { refresh, session, startup } from '../lib/state';
 
 /** Puts the cursor in the search of the page, its only `<TextField type="search">`. From a page without one it opens History. */
@@ -28,11 +29,11 @@ export function onShortcut(e: KeyboardEvent): void {
   const letter = letterOf(e);
   const act = ((): (() => unknown) | null => {
     const game = command || alt ? GAMES[numberOf(e) - 1] : undefined;
-    if (game) return () => session.openGame(game);
+    if (game) return () => carryFocus(() => session.openGame(game));
     if (command && letter === 'r') return () => refresh.start();
-    if (command && letter === 'f') return search;
-    if (command && letter === ',') return () => session.openPage('settings');
-    if (e.key === 'F1') return () => session.openPage('about');
+    if (command && letter === 'f') return () => carryFocus(search);
+    if (command && letter === ',') return () => carryFocus(() => session.openPage('settings'));
+    if (e.key === 'F1') return () => carryFocus(() => session.openPage('about'));
     return null;
   })();
   if (!act) return;

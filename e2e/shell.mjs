@@ -291,6 +291,63 @@ for (const [name, options] of [['with view transitions', {}], ['with animations 
   });
 }
 
+/** Whether the focus is on the face of whoever is on the stage, from where the arrow keys walk on. */
+const onChosenFace = (page) => page.evaluate(() => document.activeElement.matches('.wall [aria-selected=true]'));
+
+check('after a key that opens another game or page the focus is in the new one', { store: { 'wishtory.page': 'collection' } }, async (page) => {
+  const chosen = page.locator('.wall [aria-selected=true]');
+  await chosen.focus();
+  await page.keyboard.press('Control+2');
+  await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
+  await becomes(() => onChosenFace(page), true);
+  const first = await chosen.getAttribute('aria-label');
+  await page.keyboard.press('ArrowRight');
+  await becomes(async () => await chosen.getAttribute('aria-label') !== first && await onChosenFace(page), true);
+  await tab(page, 'History').click();
+  const pulls = page.getByRole('list', { name: 'Pulls' }), onPulls = () => pulls.evaluate((list) => list === document.activeElement);
+  await pulls.focus();
+  await page.keyboard.press('Control+3');
+  await becomes(() => heading(page).textContent(), 'Zenless Zone Zero');
+  await becomes(onPulls, true);
+  for (const key of ['Control+,', 'F1']) { // a page with nothing of its own for it takes it itself
+    await page.keyboard.press(key);
+    await becomes(() => focused(page), 'page');
+  }
+  await page.keyboard.press('Control+1');
+  await becomes(onPulls, true);
+  // What is not in the page stays where it is.
+  const rail = page.getByRole('button', { name: 'Zenless Zone Zero' });
+  await rail.focus();
+  await page.keyboard.press('Control+2');
+  await becomes(() => heading(page).textContent(), 'Honkai: Star Rail');
+  await pulls.waitFor();
+  assert.equal(await rail.evaluate((button) => button === document.activeElement), true);
+});
+
+check('a face that comes after its page takes the focus, unless something was pressed meanwhile', { store: { 'wishtory.page': 'collection' }, mock: () => {
+  window.held = [];
+  window.__wishtoryMock = { get_insights: async ({ game }, real) => {
+    if (game !== 'genshin') await new Promise((done) => { window.held.push(done); });
+    return real();
+  } };
+} }, async (page) => {
+  const answer = () => page.evaluate(() => window.held.splice(0).forEach((done) => done()));
+  await page.locator('.wall [aria-selected=true]').focus();
+  await page.keyboard.press('Control+2');
+  await page.waitForFunction(() => window.held.length);
+  await becomes(() => focused(page), 'page');
+  await answer();
+  await becomes(() => onChosenFace(page), true);
+  await page.keyboard.press('Control+3');
+  await page.waitForFunction(() => window.held.length);
+  await becomes(() => focused(page), 'page');
+  await page.keyboard.press('Shift');
+  await answer();
+  await page.locator('.wall [aria-selected=true]').waitFor();
+  await page.waitForTimeout(150);
+  assert.equal(await focused(page), 'page');
+});
+
 check('two clicks in one moment end where the last one pointed', {}, async (page) => {
   await page.evaluate(() => {
     const click = (name) => document.querySelector(`button[aria-label="${name}"]`).click();

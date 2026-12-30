@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   startup.phase = 'ready';
   dialog = false;
-  vi.stubGlobal('document', { querySelector: () => (dialog ? {} : null) });
+  vi.stubGlobal('document', { querySelector: () => (dialog ? {} : null), getElementById: () => null }); // there is no page
   vi.stubGlobal('location', { reload });
 });
 afterEach(() => vi.unstubAllGlobals());

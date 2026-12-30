@@ -26,8 +26,10 @@
     group?: Snippet<[group: number]>;
     /** Read it with `bind:top`: the first row in view. */
     top?: number;
+    /** Set on the list that a page is about: it takes the focus when a key opens the page from another one (`carryFocus`). */
+    takesFocus?: boolean;
   }
-  let { label, count, height, row, header, kind = 'list', remember, spare = 8, groups, group, top: firstInView = $bindable(0) }: Props = $props();
+  let { label, count, height, row, header, kind = 'list', remember, spare = 8, groups, group, top: firstInView = $bindable(0), takesFocus = false }: Props = $props();
   const id = $props.id();
 
   let box: HTMLElement, sheet: HTMLElement;
@@ -164,6 +166,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a scrolling box has to be reachable to
   scroll it with the keyboard, and Tab goes on from it) -->
 <div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0" style:--head="{headHeight}px"
+  data-takes-focus={takesFocus || undefined}
   bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onkeydown={tab}>
   {#if header}<div class="header" bind:offsetHeight={headHeight} role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
   <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">

@@ -41,6 +41,34 @@ export const fieldOf = new WeakMap<HTMLDialogElement, HTMLElement>();
 export const focusPage = (): void => document.getElementById('page')?.focus({ preventScroll: true });
 
 /**
+ * For a key that opens another game or page: focus that was in the page is in the new one afterwards, on what says there that it
+ * takes it (`data-takes-focus`), otherwise on the page itself. What is drawn later than its page takes it when it comes, if the
+ * focus still rests on the page and nobody has pressed anything since. After a click nothing is moved.
+ */
+export async function carryFocus(open: () => Promise<unknown>): Promise<void> {
+  const within = document.getElementById('page')?.contains(document.activeElement);
+  const pressed = new AbortController();
+  // A key that is still held down says so again and again, which is no new press.
+  const press = (e: Event) => { if (!(e instanceof KeyboardEvent && e.repeat)) pressed.abort(); };
+  if (within) for (const type of ['keydown', 'pointerdown']) addEventListener(type, press, { capture: true, signal: pressed.signal });
+  await open();
+  const page = document.getElementById('page');
+  // Where nothing was opened the focus is where it was, and a page that has a field for it has put it there.
+  if (!within || !page || document.activeElement !== document.body) return pressed.abort();
+  focusPage();
+  const take = () => {
+    const taker = page.querySelector<HTMLElement>('[data-takes-focus]');
+    if (!taker && !pressed.signal.aborted) return;
+    if (document.activeElement === page) taker?.focus({ preventScroll: true });
+    pressed.abort();
+  };
+  const drawn = new MutationObserver(take);
+  drawn.observe(page, { childList: true, subtree: true });
+  pressed.signal.addEventListener('abort', () => drawn.disconnect());
+  take();
+}
+
+/**
  * Gives focus back to a button once what it opened has closed. A button in a list that has closed as well cannot take it:
  * then it goes to the button that opens that list. If both are gone, the page takes it.
  */

@@ -19,7 +19,7 @@
   const letter = $derived(item.kind === 'bangboo' ? null : session.info.copies[item.kind].letter);
 </script>
 
-<button type="button" role="option" class={['face', { chosen, five: item.rank === 5 }]} data-at={at} aria-selected={chosen} tabindex={chosen ? 0 : -1}
+<button type="button" role="option" class={['face', { chosen, five: item.rank === 5 }]} data-at={at} aria-selected={chosen} tabindex={chosen ? 0 : -1} data-takes-focus={chosen || undefined}
   aria-label="{item.name}, {rankLabel(session.game, item.rank)}, {copyWords(session.game, item.kind, item.count)}">
   <span class="picture">
     <span class="plate"></span>
