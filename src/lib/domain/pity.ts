@@ -26,13 +26,3 @@ export function pityBar(
   const pool = pools.find((p) => p.pool === pull.pool) ?? UNKNOWN_POOL;
   return { percent: Math.min(100, (pull.pity / pool.hard_pity) * 100), soft: pool.soft_pity != null && pull.pity >= pool.soft_pity };
 }
-
-/**
- * By when a 4★ is certain: "4★ within 7 pulls", with `star` for what the game calls one. A 5★ does not start this counter
- * again. null where the saved pulls do not show it: one of the missing ones can have been a 4★.
- */
-export function fourWithin(star: string, p: Pick<PoolPity, 'four_pity' | 'four_at_least' | 'incomplete' | 'total'>): string | null {
-  if (p.total === 0 || (p.four_at_least && p.incomplete)) return null;
-  const left = Math.max(1, FOUR_STAR_PITY - p.four_pity);
-  return `${star} ${left === 1 ? 'on the next pull' : `within ${left} pulls`}`;
-}
