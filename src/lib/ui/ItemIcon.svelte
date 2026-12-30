@@ -32,7 +32,8 @@
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(true);
-  /** The picture whose copy this place has waited for: that one fades in, once. One that was there is there at once. */
+  /** The picture whose copy this place has waited for: that one fades in, once. One that was there, or that answers a key, is
+      there at once. */
   let waited = $state('');
   const faded = () => { waited = ''; };
   /** Without a picture the game's emblem stands behind the letter, where there is room for both. On a smaller one it would only hide the letter. */
@@ -70,7 +71,7 @@
       {:else}{name.trim().charAt(0).toUpperCase()}{/if}
     </span>
   {/if}
-  {#if copy}<canvas class={{ 'at-once': waited !== url }} ontransitionend={faded} ontransitioncancel={faded} {@attach draws(copy, fit, size)}></canvas>
+  {#if copy}<canvas class={{ 'at-once': waited !== url || answersKey() }} ontransitionend={faded} ontransitioncancel={faded} {@attach draws(copy, fit, size)}></canvas>
   {:else if url && copy === null}
     {#key url}<!-- an element that is given another address goes on showing the last picture until the new one is there -->
       <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url), whole: isWhole(url) }} {@attach awaits(url)} />

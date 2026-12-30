@@ -493,6 +493,20 @@ check('a row used again never shows the picture of the one before', async (page)
   assert.deepEqual(again.filter((one) => !one.shows || one.letter), []);
 }, { pictures: async () => { await sleep(60); return true; } });
 
+check('the picture a key brings does not fade in', async (page) => {
+  await list(page).waitFor();
+  await sleep(1500); // what the page opened with
+  await find(page).focus();
+  await page.evaluate(() => {
+    window.fades = 0;
+    document.addEventListener('transitionrun', (e) => { if (e.target.matches('.list canvas')) window.fades++; });
+  });
+  await page.keyboard.press('Z'); // names that were not on screen before
+  await page.waitForFunction(() => document.querySelectorAll('.list canvas').length > 0 && !document.querySelector('.list .window > :not([hidden]) .initial'));
+  await sleep(100);
+  assert.equal(await page.evaluate(() => window.fades), 0);
+}, { still: false, query: '?pulls=50000', pictures: async () => { await sleep(100); return true; } });
+
 check('offline picture shows the game emblem', async (page) => {
   await list(page).waitFor();
   await list(page).locator('.face svg text').first().waitFor();
