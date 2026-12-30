@@ -257,6 +257,66 @@ check('no row runs a transition while the bar is dragged', async (page) => {
   assert.equal(await page.evaluate(() => window.rowRuns), 0);
 }, { still: false });
 
+/** The rows that can be seen, each with what it says and where it stands. */
+const sight = (page) => list(page).evaluate((box) => {
+  const view = box.getBoundingClientRect(), under = view.top + box.querySelector('.header').offsetHeight;
+  return [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')].map((row) => ({ row, at: row.getBoundingClientRect() }))
+    .filter(({ at }) => at.bottom > under && at.top < view.bottom).sort((a, b) => a.at.top - b.at.top)
+    .map(({ row, at }) => `${Math.round(at.top - view.top)} ${row.innerText.replace(/\s+/g, ' ')}`);
+});
+/** Loads again, as a refresh does, and says what stood there in every frame of it. */
+const reload = async (page) => {
+  await page.evaluate(() => {
+    const frames = window.frames_ = [], box = document.querySelector('.list [role=list]');
+    const look = () => {
+      const view = box.getBoundingClientRect(), under = view.top + box.querySelector('.header').offsetHeight;
+      frames.push([...box.querySelectorAll('.window > [role=listitem]:not([hidden])')].map((row) => ({ row, at: row.getBoundingClientRect() }))
+        .filter(({ at }) => at.bottom > under && at.top < view.bottom).sort((a, b) => a.at.top - b.at.top)
+        .map(({ row, at }) => `${Math.round(at.top - view.top)} ${row.innerText.replace(/\s+/g, ' ')}`));
+      if (window.frames_ === frames) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.evaluate(async () => (await import('/src/lib/state/index.ts')).library.reload());
+  await sleep(200);
+  return page.evaluate(() => { const all = window.frames_; window.frames_ = null; return all; });
+};
+/** Once `window.added` says so, the history comes with that many newer pulls, made on a day of their own. */
+const refreshed = { init: () => {
+  window.added = 0;
+  window.__wishtoryMock = { get_history: async (_, real) => {
+    const table = await real(), n = window.added;
+    const like = table.item.flatMap((item, i) => (table.items[item].rank > 3 ? [i] : [])).slice(0, n); // ones that are listed
+    const first = (column) => [...like.map((i) => column[i]), ...column];
+    return n ? { ...table, id: [...like.map((i) => `new ${i}`), ...table.id], time: [...like.map(() => '2027-01-02 12:00:00'), ...table.time],
+      item: first(table.item), banner: first(table.banner), pity: first(table.pity), outcome: first(table.outcome),
+      pity_at_least: table.pity_at_least.map((i) => i + n), maybe_twice: table.maybe_twice.map((i) => i + n), holes: table.holes.map((h) => ({ ...h, before: h.before + n })) } : table;
+  } };
+} };
+
+check('a refresh further down leaves the pull in view where it was', async (page) => {
+  await list(page).waitFor();
+  await list(page).evaluate((box) => { box.scrollTop = 2000; });
+  await sleep(300);
+  const before = await sight(page);
+  await page.evaluate(() => { window.added = 10; });
+  const frames = await reload(page);
+  assert.ok(frames.length > 3, `${frames.length} frames`);
+  for (const frame of frames) assert.deepEqual(frame, before);
+  assert.deepEqual(await sight(page), before);
+  // The list is longer all the same: the new pulls are above.
+  await list(page).evaluate((box) => { box.scrollTop = 0; });
+  await list(page).getByText('Jan 2, 2027').first().waitFor();
+}, refreshed);
+
+check('a refresh at the very top shows the new pulls', async (page) => {
+  await list(page).waitFor();
+  await page.evaluate(() => { window.added = 3; });
+  await reload(page);
+  assert.equal(await list(page).evaluate((box) => box.scrollTop), 0);
+  assert.match((await sight(page))[0], /Jan 2, 2027/);
+}, refreshed);
+
 const uncounted = { init: () => {
   window.__wishtoryMock = { get_history: async (_, real) => {
     const table = await real(), own = table.banners.length, first = table.id.length - 20;

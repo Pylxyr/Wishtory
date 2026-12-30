@@ -44,6 +44,9 @@
     return list;
   });
   const startOf = (index: number) => (starts ? starts[index] : index * (height as number));
+  /** The starts of the rows as they are drawn: still the old ones while other rows are on their way. */
+  let drawnStarts: Float64Array | null = null;
+  $effect(() => { drawnStarts = starts; });
   /** The row at a distance from the top. */
   function rowAt(y: number): number {
     if (!starts) return Math.floor(y / (height as number));
@@ -107,6 +110,14 @@
 
   /** Brings a row to the top of the list, for example the first one after a filter changed. */
   export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))) * rem.px; }
+  /** How far below the top of the view a row begins, in rem, as the rows are on the screen now; negative where it reaches out above. */
+  export function offsetOf(index: number): number { return (drawnStarts ? drawnStarts[index] : startOf(index)) - box.scrollTop / rem.px; }
+  /** Brings a row to such a distance from the top, and draws the rows that belong there before the next frame. */
+  export function bringRow(index: number, offset: number): void {
+    const px = rem.px;
+    box.scrollTop = (startOf(index) - offset) * px;
+    top = box.scrollTop / px;
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->

@@ -1,5 +1,6 @@
 <script lang="ts">
   // What did I get, when, and did I win it. A ledger by day, the pools beside it and, where there is room, the months.
+  import { untrack } from 'svelte';
   import type { PoolKey } from '../../lib/backend/types.gen';
   import { counterOf } from '../../lib/domain/dial';
   import { groupDigits, plural } from '../../lib/domain/format';
@@ -12,6 +13,7 @@
   import { copyText, historyCsv } from './csv';
   import GapRow from './GapRow.svelte';
   import Months from './Months.svelte';
+  import { sameRow, type Listed } from './place';
   import Pools from './Pools.svelte';
   import PullRow from './PullRow.svelte';
   import { holeWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
@@ -73,6 +75,29 @@
   let top = $state(0);
   const toTop = () => list?.scrollToRow(0);
   const monthRows = $derived(layout?.months.map((m) => m.row) ?? []);
+
+  // A refresh puts new pulls above. Whoever reads further down keeps the pull that is first in view where it is; at the very top
+  // nothing is held, and the new ones show. Another choice is another list, which starts at its top.
+  let before: (Listed & { choice: HistoryChoice }) | null = null;
+  let held: { row: number; offset: number } | null = null;
+  const sameChoice = (a: HistoryChoice, b: HistoryChoice) => a.ranks === b.ranks && a.tossed === b.tossed && a.pool === b.pool && a.query === b.query;
+  $effect.pre(() => {
+    const now = index && layout ? { index, layout, choice } : null;
+    untrack(() => {
+      const last = before;
+      if (!now) return;
+      before = now;
+      if (!last || last.layout === now.layout || !list || !sameChoice(last.choice, now.choice) || list.offsetOf(0) > -0.1) return;
+      const from = last.layout.kinds.findIndex((kind, r) => r >= top && kind >= ROW.three);
+      const row = from < 0 ? null : sameRow(last, now, from);
+      if (row !== null) held = { row, offset: list.offsetOf(from) };
+    });
+  });
+  $effect(() => { // when the new rows are in the page, and before they are painted
+    void layout;
+    if (held) list?.bringRow(held.row, held.offset);
+    held = null;
+  });
 
   async function copy() {
     if (!index || !layout) return;
