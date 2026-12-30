@@ -158,7 +158,7 @@ export const inLines = (cast: Cast): boolean => cast.banners.length > 1 && (face
 
 /** The most height that any face gets, as a share of the width of the stage. */
 const TALL_MOST = 1.25;
-/** In rem: the most a thing takes, whose picture is smaller than a figure's; the names under a line of art; the dial with its words. */
+/** In rem: the most a thing takes, which has less to show than a figure; the names under a line of art; the dial with its words. */
 const THING_MOST = 34, NAMES = 6, DIAL_UNDER = 28;
 /** The height of a stage that lies under the chosen one, with its dial beside its art: a share of its width, and the least in rem. */
 const UNDER = 0.45, UNDER_LEAST = 30;
