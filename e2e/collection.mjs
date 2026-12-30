@@ -41,7 +41,7 @@ async function whole(page) {
 /** The widest painting there is, twice as wide as it is high. */
 const WIDEST = 'Columbina';
 for (const game of GAMES) for (const scheme of ['dark', 'light']) {
-  checkSizes(`fits every window, and the painting is whole: ${game}, ${scheme}`, at(game, { scheme, still: true, shots: `e2e/out/collection/size-${game}-${scheme}`, act: async (page) => {
+  checkSizes(`fits every window, and the painting is whole: ${game}, ${scheme}`, at(game, { scheme, still: true, oneScreen: true, shots: `e2e/out/collection/size-${game}-${scheme}`, act: async (page) => {
     await faces(page).first().waitFor();
     if (game === 'genshin' && scheme === 'dark' && await page.locator('.figure').count()) {
       await faces(page).and(page.locator(`[aria-label^=${WIDEST}]`)).click();

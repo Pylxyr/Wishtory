@@ -204,7 +204,7 @@
   /* The frame of the first face in a row and its ring reach a little further than the row. */
   .wall { overflow: hidden auto; min-height: 0; scrollbar-gutter: stable; margin: 0 -0.375rem; padding: 0 0.375rem var(--space-4); }
   .rank + .rank { margin-top: var(--space-6); }
-  h3 { margin-bottom: var(--space-3); color: var(--text); font: var(--display-weight) var(--size-h3) / 1.2 var(--font-display); }
+  h3 { position: relative; /* else its hidden sentence is outside the wall, and the whole page scrolls */ margin-bottom: var(--space-3); color: var(--text); font: var(--display-weight) var(--size-h3) / 1.2 var(--font-display); }
   .count { margin-left: var(--space-1); color: var(--muted); font: 500 var(--size-body) / 1 var(--font-body); }
   .shelf {
     --size: 4.25rem; --gap: var(--space-3); --on: var(--gap); --corner: var(--radius-control);
