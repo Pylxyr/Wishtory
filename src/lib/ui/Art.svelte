@@ -223,9 +223,9 @@
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
   /* What is measured of it stands on the ground too, close to its name. The empty rest of the file must not make a page scroll. */
   .thing, .whole.painting { overflow: clip; overflow-clip-margin: var(--space-4); }
-  .whole.painting { --wide: calc(100cqw + 2 * var(--reach, 0px)); inset: 0 calc(-1 * var(--reach, 0px)); overflow-clip-margin: min(var(--space-4), var(--gutter) - var(--reach, 0px)); }
+  .whole.painting { --fit: calc(100cqw + 2 * var(--reach, 0px)); inset: 0 calc(-1 * var(--reach, 0px)); overflow-clip-margin: min(var(--space-4), var(--gutter) - var(--reach, 0px)); }
   :is(.thing, .whole.painting) img {
-    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), var(--wide, 100cqw) / var(--box-ratio, 1));
+    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), var(--fit, 100cqw) / var(--box-ratio, 1)); /* not `--wide`, which is a length of the whole app */
     translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
   }
 

@@ -15,10 +15,10 @@ const onStage = (page) => page.locator('.words h2').innerText();
 const stands = (page) => becomes(async () => (await chosen(page).getAttribute('aria-label')).startsWith(`${await onStage(page)}, `), true);
 
 /**
- * What is wrong with the painting on the stage: a part of it that cannot be seen, or room it does not use. Where its paint ends on the
+ * What is wrong with the painting, or the thing of that `kind`, on the stage: a part of it that cannot be seen, or room it does not use. Where its paint ends on the
  * screen, read from the file itself, against what may be drawn on.
  */
-const fault = (page) => page.locator('.figure .painting.visible img').evaluate(async (img) => {
+const fault = (page, kind = 'painting') => page.locator(`.figure .${kind}.visible img`).evaluate(async (img) => {
   const read = Object.assign(new Image(), { crossOrigin: 'anonymous', src: img.src });
   await read.decode();
   const across = 256, high = Math.round(across * read.naturalHeight / read.naturalWidth), pen = new OffscreenCanvas(across, high).getContext('2d');
@@ -38,6 +38,12 @@ const fault = (page) => page.locator('.figure .painting.visible img').evaluate(a
 async function whole(page) {
   if (await page.locator('.figure').count()) await becomes(() => fault(page), null);
 }
+// A W-Engine or a Bangboo can be as wide as it is high, and the stage is higher than wide: then its width decides how large it is.
+check('a wide W-Engine stands whole on the stage', at('zenless', { ...USUAL, still: true, pictures: 'drawn' }), async (page) => {
+  await page.getByRole('group', { name: 'Show' }).getByText('W-Engines').click();
+  await faces(page).first().click();
+  await becomes(() => fault(page, 'thing'), null);
+});
 /** The widest painting there is, twice as wide as it is high. */
 const WIDEST = 'Columbina';
 for (const game of GAMES) for (const scheme of ['dark', 'light']) {
