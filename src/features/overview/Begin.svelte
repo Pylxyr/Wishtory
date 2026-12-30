@@ -2,9 +2,11 @@
   // Stands where the dial will be, for somebody without a saved pull: what this page will show, and every way to begin.
   import { refresh, session } from '../../lib/state';
   import { Button, Ranked } from '../../lib/ui';
+  import { carryFocus } from '../../lib/ui/hand-on';
 
   const { short, wish, r5, howTo } = $derived(session.info);
   const inGame = $derived(`In ${short}, ${howTo[0].toLowerCase()}${howTo.slice(1)}`);
+  const bring = () => carryFocus(() => session.openPage('transfer'));
 </script>
 
 <div class="begin">
@@ -19,8 +21,8 @@
     <Button icon="link" onclick={() => refresh.openLink()}>Use a history link</Button>
   </div>
   <p class="other muted">Already have your pulls somewhere?
-    <button type="button" onclick={() => session.openPage('transfer')}>Import a file</button> or
-    <button type="button" onclick={() => session.openPage('transfer')}>restore a cloud backup</button>.</p>
+    <button type="button" onclick={bring}>Import a file</button> or
+    <button type="button" onclick={bring}>restore a cloud backup</button>.</p>
 </div>
 
 <style>

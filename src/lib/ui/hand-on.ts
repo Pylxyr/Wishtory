@@ -41,9 +41,10 @@ export const fieldOf = new WeakMap<HTMLDialogElement, HTMLElement>();
 export const focusPage = (): void => document.getElementById('page')?.focus({ preventScroll: true });
 
 /**
- * For a key that opens another game or page: focus that was in the page is in the new one afterwards, on what says there that it
- * takes it (`data-takes-focus`), otherwise on the page itself. What is drawn later than its page takes it when it comes, if the
- * focus still rests on the page and nobody has pressed anything since. After a click nothing is moved.
+ * For what takes its own place away, a key that opens another game or page and a button in a page that opens another one: focus
+ * that was in the page is in the new one afterwards, on what says there that it takes it (`data-takes-focus`), otherwise on the
+ * page itself. What is drawn later than its page takes it when it comes, if the focus still rests on the page and nobody has
+ * pressed anything since. The rail and the tabs stay, and keep the focus: they have no use for this.
  */
 export async function carryFocus(open: () => Promise<unknown>): Promise<void> {
   const within = document.getElementById('page')?.contains(document.activeElement);

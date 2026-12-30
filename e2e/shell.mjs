@@ -348,6 +348,13 @@ check('a face that comes after its page takes the focus, unless something was pr
   assert.equal(await focused(page), 'page');
 });
 
+check('Enter on a button in a page that opens another page leaves the focus on the new one', { query: '?accounts=0' }, async (page) => {
+  await page.getByRole('button', { name: 'Import a file' }).focus();
+  await page.keyboard.press('Enter');
+  await tab(page, 'Import and export').waitFor();
+  await becomes(() => focused(page), 'page');
+});
+
 check('two clicks in one moment end where the last one pointed', {}, async (page) => {
   await page.evaluate(() => {
     const click = (name) => document.querySelector(`button[aria-label="${name}"]`).click();

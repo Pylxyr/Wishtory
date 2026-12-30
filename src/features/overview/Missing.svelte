@@ -4,6 +4,7 @@
   import { session } from '../../lib/state';
   import { gapAnswers } from '../../lib/state/gaps.svelte';
   import { GapQuestion } from '../../lib/ui';
+  import { carryFocus } from '../../lib/ui/hand-on';
   import type { MissingPulls } from './words';
 
   interface Props {
@@ -27,7 +28,7 @@
     {#each missing.told as { text, gap, importHelps }, i (gap?.to ?? '')}
       <p class="muted"><span id="{id}-{i}">{text}</span>
         <span class="ways">
-          {#if importHelps}<button type="button" class="link" onclick={() => session.openPage('transfer')}>Import a file</button>{/if}
+          {#if importHelps}<button type="button" class="link" onclick={() => carryFocus(() => session.openPage('transfer'))}>Import a file</button>{/if}
           {#if gap}<button type="button" class="link" aria-describedby="{id}-{i}" onclick={() => answers.say(gap, null, place)}>Take it back</button>{/if}
         </span></p>
     {/each}
