@@ -78,6 +78,6 @@
   img { visibility: hidden; opacity: 0; } /* a transparent one would be unpacked and painted too */
   @starting-style { canvas { opacity: 0; } }
   canvas, img.visible { visibility: inherit; opacity: 1; transition: opacity var(--quick) var(--ease-out); } /* one that is not wanted any more is gone at once */
-  .at-once, :global(:root[data-motion='less']) :is(img.visible, canvas) { transition: none; } /* like the large pictures */
+  :is(img, canvas).at-once, :global(:root[data-motion='less']) :is(img.visible, canvas) { transition: none; } /* like the large pictures */
   img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
 </style>
