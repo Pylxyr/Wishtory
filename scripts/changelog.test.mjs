@@ -37,6 +37,14 @@ test('a new item whose name is already taken waits for a person (minor, not info
   assert.equal(one(oldTwins).severity, 'info');
 });
 
+test('a player is told that another item has the same name, not that somebody has to look', () => {
+  const agent = item('1661', { game: 'nap', name: 'Robin' }), bangboo = item('54016', { game: 'nap', name: 'Robin', kind: 'bangboo' });
+  assert.equal(one(diffItems(catalog([agent]), catalog([agent, bangboo]))).summary,
+    'New in Zenless Zone Zero: “Robin” (5-star). Another item has the same name.');
+  const twins = Array.from({ length: 41 }, (_, i) => item(`n${i}`, { name: 'Robin' }));
+  assert.equal(one(diffItems(catalog([]), catalog(twins))).summary, '41 new Genshin Impact items have the same name as another item.');
+});
+
 test('new items and new banners are info', () => {
   const items = diffItems(catalog([item('a')]), catalog([item('a'), item('b')]));
   assert.equal(one(items).severity, 'info');

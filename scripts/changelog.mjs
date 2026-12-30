@@ -115,8 +115,8 @@ export function diffItems(before, after) {
     const clashing = added.filter(taken);
     const plainAdded = added.filter((item) => !taken(item));
     emit(out, 'items', 'name-clash', game, clashing, 'minor',
-      (i) => `New in ${g}: ${label(i)} (${i.rarity}-star), but another item already has this name, so it needs a look.`,
-      (n) => `${n} new ${g} items share a name with another item and need a look.`);
+      (i) => `New in ${g}: ${label(i)} (${i.rarity}-star). Another item has the same name.`,
+      (n) => `${n} new ${g} items have the same name as another item.`);
     emit(out, 'items', 'added', game, plainAdded, 'info',
       (i) => `New in ${g}: ${label(i)} (${i.rarity}-star).`,
       (n) => `${n} new items were added for ${g}.`);
