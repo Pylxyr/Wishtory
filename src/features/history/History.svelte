@@ -128,7 +128,9 @@
                 {#if kind === ROW.question}
                   {const gap = $derived(index.questions[layout.refs[r]].gap)}
                   {#key gap.from + '|' + gap.to}<GapRow {gap} />{/key}
-                {:else if kind === ROW.hole}<p class="missing">{holeWords(index.table.holes[layout.refs[r]])}</p>
+                {:else if kind === ROW.hole}
+                  {const hole = $derived(index.table.holes[layout.refs[r]])}
+                  <p class={['missing', { answered: hole.rests_on_an_answer }]}>{holeWords(hole)}</p>
                 {:else if kind === ROW.start}<p class="missing">Your saved pulls begin here. Earlier pulls may be missing.</p>
                 {:else}<PullRow {index} i={layout.refs[r]} {pools} {tight} />{/if}
               </div>
@@ -225,6 +227,8 @@
   .date { display: grid; align-content: center; box-sizing: border-box; height: 2.75rem; padding-left: var(--space-4); font-size: var(--size-small); line-height: 1.3; white-space: nowrap; }
   .date b { font-weight: 600; }
   .missing { display: flex; align-items: center; height: 100%; max-width: none; padding: 0 var(--space-3); color: var(--muted); font-size: var(--size-small); line-height: 1.3; }
+  /* The longer sentence: on one line it is too long to read, on three too high for a row. */
+  .answered { max-width: 36rem; }
   .tight { --date: 6.85rem; }
   .date.tight { padding-left: var(--space-3); }
 </style>

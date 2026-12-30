@@ -35,6 +35,8 @@ pub struct MissingPulls {
     pub to: Option<i64>,
     /// A list of the pulls says so right before those from this moment on.
     pub place: i64,
+    /// The saved pulls alone do not show it: it follows only with what the person said about another time.
+    pub rests_on_an_answer: bool,
 }
 
 impl MissingPulls {
@@ -43,6 +45,7 @@ impl MissingPulls {
             from: Some(from),
             to: Some(to),
             place: to,
+            rests_on_an_answer: false,
         }
     }
 }
@@ -188,16 +191,18 @@ impl Counted {
                 continue;
             }
             let holes = self.against(&[answers, &[*time]].concat(), start);
+            let alone = self.against(&[*time], start);
+            let meet = |a: &Hole, b: &Hole| a.from < b.pull && b.from < a.pull;
             // One that is on one side of the time can be all there is.
-            let is_known = |hole: &&Hole| {
-                let mut known = run.holes.iter();
-                known.any(|known| known.from < hole.pull && hole.from < known.pull)
-            };
+            let is_known = |hole: &&Hole| run.holes.iter().any(|known| meet(known, hole));
             // The sources have everything around the time, so it is in there.
-            let inside = holes.iter().filter(|hole| !is_known(hole)).filter_map(ends);
-            missing.extend(inside.map(|(from, to)| {
+            missing.extend(holes.iter().filter(|hole| !is_known(hole)).filter_map(|hole| {
+                let (from, to) = ends(hole)?;
                 let from = from.max(time.begin().saturating_sub(1));
-                MissingPulls::between(from, to.min(time.to.saturating_add(1)))
+                Some(MissingPulls {
+                    rests_on_an_answer: !alone.iter().any(|alone| meet(alone, hole)),
+                    ..MissingPulls::between(from, to.min(time.to.saturating_add(1)))
+                })
             }));
         }
         missing.sort_by_key(|missing| missing.place);
@@ -221,6 +226,7 @@ impl Counted {
             from: self.steps[..first].last().and_then(|step| step.at),
             to: self.steps.get(behind).and_then(|step| step.at),
             place: at + 1,
+            rests_on_an_answer: false,
         })
     }
 }

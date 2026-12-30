@@ -144,7 +144,9 @@ export class Analysis {
     for (const { rules: { key: pool }, total, holes, startsLate } of this.#walks) {
       if (startsLate && total) table.starts_late.push(pool);
       for (const { from, to } of holes) {
-        table.holes.push({ pool, pool_label: shortPoolLabel(this.game, pool), from, to, before: table.time.findLastIndex((time) => time >= to) + 1 });
+        // The mock's holes are all among saved pulls, which show them by themselves.
+        const before = table.time.findLastIndex((time) => time >= to) + 1;
+        table.holes.push({ pool, pool_label: shortPoolLabel(this.game, pool), from, to, before, rests_on_an_answer: false });
       }
     }
     table.holes.sort((a, b) => a.before - b.before);

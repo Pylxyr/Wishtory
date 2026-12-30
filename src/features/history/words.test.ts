@@ -3,13 +3,19 @@ import type { HistoryChoice, HistorySummary } from '../../lib/domain/history';
 import { holeWords, narrowed, nothingWords, sinceWords, summaryWords } from './words';
 
 test('says when the missing pulls were made, as exactly as it is known', () => {
-  const words = (from: string | null, to: string | null) => holeWords({ pool_label: 'Character', from: from && `${from} 10:00:00`, to: to && `${to} 10:00:00` });
+  const words = (from: string | null, to: string | null) =>
+    holeWords({ pool_label: 'Character', from: from && `${from} 10:00:00`, to: to && `${to} 10:00:00`, rests_on_an_answer: false });
   expect(words('2026-03-03', '2026-05-09')).toBe('Some Character pulls made between Mar 3 and May 9, 2026 are missing here.');
   expect(words('2025-12-20', '2026-01-09')).toBe('Some Character pulls made between Dec 20, 2025 and Jan 9, 2026 are missing here.');
   expect(words('2026-03-03', '2026-03-03')).toBe('Some Character pulls made on Mar 3, 2026 are missing here.');
   expect(words('2026-03-03', null)).toBe('Some Character pulls made after Mar 3, 2026 are missing here.');
   expect(words(null, '2026-03-03')).toBe('Some Character pulls made before Mar 3, 2026 are missing here.');
   expect(words(null, null)).toBe('Some Character pulls are missing here.');
+});
+
+test('does not let an answer of the person read as if the saved pulls had shown it', () => {
+  expect(holeWords({ pool_label: 'Character', from: '2025-06-10 12:00:00', to: '2025-12-22 12:00:00', rests_on_an_answer: true }))
+    .toBe('Going by your answer about another time, some Character pulls made between Jun 10 and Dec 22, 2025 are missing here.');
 });
 
 test('names every filter that is on when nothing is left', () => {

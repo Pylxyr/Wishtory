@@ -41,7 +41,7 @@ const shown = (table: HistoryTable, choice: Partial<HistoryChoice> = {}, counter
   return rows(table, layOut(index, { ...ALL, ...choice }), index);
 };
 
-const hole = (pool: PoolKey, before: number): HistoryHole => ({ pool, pool_label: pool, before, from: '2026-11-29 12:00:00', to: '2026-12-14 12:00:00' });
+const hole = (pool: PoolKey, before: number): HistoryHole => ({ pool, pool_label: pool, before, from: '2026-11-29 12:00:00', to: '2026-12-14 12:00:00', rests_on_an_answer: false });
 /** A counter, with the times that only the person can speak about. */
 const asked = (pool: PoolKey, ...gaps: Gap[]) => ({ pool, gaps });
 

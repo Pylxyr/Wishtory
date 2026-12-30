@@ -149,8 +149,30 @@ check('every kind of missing pulls has its line, once and in its place', async (
   banners: [{ pool: 'character', pool_label: 'Character', name: null }, { pool: 'weapon', pool_label: 'Weapon', name: null }],
   items: pulls.map(([name]) => ({ name, item_id: '', rank: 4, rank_is_known: true, kind: 'character' })),
   holes: [['character', 'Character', pulls[0][2], null, 0], ['character', 'Character', pulls[3][2], pulls[2][2], 2], ['weapon', 'Weapon', pulls[4][2], pulls[4][2], 4]]
-    .map(([pool, pool_label, from, to, before]) => ({ pool, pool_label, from, to, before }))
+    .map(([pool, pool_label, from, to, before]) => ({ pool, pool_label, from, to, before, rests_on_an_answer: false }))
 }; } };` });
+
+// The longest the line can be: the longest name of a pool, two years, and that it takes an answer to know.
+for (const width of [640, 1440]) check(`the line that rests on an answer is read whole at ${width}`, async (page) => {
+  await list(page).waitFor();
+  const line = list(page).getByText(/^Going by your answer about another time, some W-Engine Reverberation pulls made between Dec 20, 2025 and Jan 9, 2026 are missing here\.$/);
+  await line.waitFor();
+  await sleep(300);
+  await shoot(page, `answered-${width}`);
+  assert.deepEqual(await line.evaluate((p) => {
+    const words = document.createRange();
+    words.selectNodeContents(p);
+    const text = words.getBoundingClientRect(), row = p.closest('[role=listitem]').getBoundingClientRect();
+    return { above: text.top < row.top, below: text.bottom > row.bottom, beyond: text.right > row.right };
+  }), { above: false, below: false, beyond: false });
+}, { width, height: width < 1000 ? 480 : 900, prefs: { historyRank: 'all' }, init: () => {
+  window.__wishtoryMock = { get_history: () => ({
+    id: ['a', 'b'], time: ['2026-02-01 12:00:00', '2025-12-01 12:00:00'], item: [0, 0], banner: [0, 0], pity: [null, null], outcome: [null, null],
+    pity_at_least: [], maybe_twice: [], starts_late: [], banners: [{ pool: 'character', pool_label: 'Character', name: null }],
+    items: [{ name: 'Bennett', item_id: '', rank: 4, rank_is_known: true, kind: 'character' }],
+    holes: [{ pool: 'character', pool_label: 'W-Engine Reverberation', from: '2025-12-20 10:00:00', to: '2026-01-09 10:00:00', before: 1, rests_on_an_answer: true }]
+  }) };
+} });
 
 check('a counter that is a minimum goes back to the line about the missing pulls', async (page) => {
   await list(page).waitFor();

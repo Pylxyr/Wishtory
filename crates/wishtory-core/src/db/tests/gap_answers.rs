@@ -374,9 +374,9 @@ fn nobody_is_asked_about_a_record_that_could_not_be_read() {
     assert_eq!(gaps[0].from, None);
 }
 
-/// Where the history says that pulls are missing: the wish, how many pulls stand above the line, and between which
-/// moments they were made.
-fn lines(db: &Db) -> Vec<(Pool, u32, Option<i64>, Option<i64>)> {
+/// Where the history says that pulls are missing: the wish, how many pulls stand above the line, between which moments
+/// they were made, and whether it takes an answer to know.
+fn lines(db: &Db) -> Vec<(Pool, u32, Option<i64>, Option<i64>, bool)> {
     let data = GameData {
         names: &db.names(),
         banners: &BannerSet::bundled(),
@@ -386,7 +386,10 @@ fn lines(db: &Db) -> Vec<(Pool, u32, Option<i64>, Option<i64>)> {
     let moment = |time: Option<String>| time.map(|time| clock::parse(&time).unwrap());
     let holes = Analysis::new(account, data).history().holes.into_iter();
     holes
-        .map(|hole| (hole.pool, hole.before, moment(hole.from), moment(hole.to)))
+        .map(|hole| {
+            let (from, to) = (moment(hole.from), moment(hole.to));
+            (hole.pool, hole.before, from, to, hole.rests_on_an_answer)
+        })
         .collect()
 }
 
@@ -399,7 +402,7 @@ fn a_time_nobody_is_asked_about_has_a_line_only_in_the_wish_that_shows_the_hole(
     two_sources(&db, 85, 10);
     let end = day("2024-01-10") + 60 * 90;
     let kept_from = day("2026-06-20") - 180 * 86_400;
-    let hole = (Pool::Character, 10, Some(end), Some(kept_from));
+    let hole = (Pool::Character, 10, Some(end), Some(kept_from), false);
     assert_eq!(lines(&db), [hole]);
     // Where the person can answer, nothing is said for certain. Nor when they have.
     let folder = Folder::new("line-asked");
@@ -412,8 +415,60 @@ fn a_time_nobody_is_asked_about_has_a_line_only_in_the_wish_that_shows_the_hole(
     let more = pulls("301", day("2026-06-10"), 60, &[]);
     refresh(&db, day("2026-06-21"), more, &ALL);
     let end = day("2024-01-10") + 60 * 40;
-    let hole = (Pool::Character, 60, Some(end), Some(kept_from));
+    let hole = (Pool::Character, 60, Some(end), Some(kept_from), false);
     assert_eq!(lines(&db), [hole]);
+}
+
+/// A file from a tool with `early` pulls after a 5★, one with 30 pulls of June 2025, and from the game `late` of June
+/// 2026. Gives the two times between them, the older first.
+fn three_sources(db: &Db, early: usize, late: usize) -> [Between; 2] {
+    save_file(db, from_a_tool(early));
+    let mut middle = pulls("301", day("2025-06-09"), 10, &[]);
+    middle.extend(pulls("301", day("2025-06-10"), 20, &[]));
+    save_file(db, middle);
+    let list = pulls("301", day("2026-06-10"), late, &[]);
+    refresh(db, day("2026-06-20"), list, &ALL);
+    let gaps = asked(db, Pool::Character);
+    // The first is the time before the first pull.
+    [gaps[1], *gaps.get(2).unwrap_or(&gaps[1])]
+}
+
+/// The days of every line about missing pulls, and whether it takes an answer to know.
+fn days(db: &Db) -> Vec<(String, String, bool)> {
+    let day = |time: Option<i64>| clock::format(time.unwrap())[..10].to_owned();
+    let lines = lines(db).into_iter();
+    lines.map(|(_, _, from, to, by)| (day(from), day(to), by)).collect()
+}
+
+#[test]
+fn a_line_that_follows_only_with_an_answer_says_so() {
+    // 95 pulls without a 5★ in three parts. Each of the two times between them can be empty, but not both.
+    let folder = Folder::new("line-answer");
+    let db = folder.open();
+    let [older, newer] = three_sources(&db, 35, 30);
+    let line = |from: &str, to: &str| [(from.to_owned(), to.to_owned(), true)];
+    assert_eq!(days(&db), []);
+    say(&db, older);
+    assert_eq!(days(&db), line("2025-06-10", "2025-12-22"));
+    db.take_back_answer(Game::Hk4e, UID, older).unwrap();
+    assert_eq!(days(&db), []);
+    say(&db, newer);
+    assert_eq!(days(&db), line("2024-01-10", "2025-06-09"));
+    db.take_back_answer(Game::Hk4e, UID, newer).unwrap();
+    assert_eq!(days(&db), []);
+}
+
+#[test]
+fn what_the_pulls_show_by_themselves_does_not_rest_on_an_answer_about_another_time() {
+    // The last two parts have 100 without a 5★, so the time between them needs no answer.
+    let folder = Folder::new("line-answer-beside");
+    let db = folder.open();
+    let [older, _] = three_sources(&db, 35, 70);
+    let line = [("2025-06-10".to_owned(), "2025-12-22".to_owned(), false)];
+    assert_eq!(days(&db), line);
+    say(&db, older);
+    assert_eq!(answered(&db, Pool::Character), [older]);
+    assert_eq!(days(&db), line);
 }
 
 #[test]
@@ -427,7 +482,7 @@ fn what_a_hole_beside_a_time_between_sources_explains_is_not_said_of_that_time()
     (late[9].name, late[9].rank_type) = ("Cool Steel".into(), 3);
     refresh(&db, day("2026-06-20"), late, &ALL);
     let first = day("2026-06-10") + 60;
-    let hole = (Pool::Character, 3, Some(first), Some(first + 60 * 9));
+    let hole = (Pool::Character, 3, Some(first), Some(first + 60 * 9), false);
     assert_eq!(lines(&db), [hole]);
 }
 
@@ -454,7 +509,7 @@ fn a_record_that_could_not_be_read_has_a_line_in_its_place() {
         lines(&db)
     };
     let minute = |n: i64| day("2026-06-10") + 60 * n;
-    let of = |above: u32, from: i64, to: Option<i64>| (Pool::Character, above, Some(from), to);
+    let of = |above: u32, from: i64, to: Option<i64>| (Pool::Character, above, Some(from), to, false);
     // Its own second is known.
     let at = minute(10) + 30;
     assert_eq!(lines_with("record", at, None), [of(10, at, Some(at))]);

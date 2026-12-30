@@ -178,6 +178,8 @@ pub struct HistoryHole {
     /// Position of the pull that the line about them stands above in a list, newest first. It is the number of all pulls
     /// when the line comes after the last one.
     pub before: u32,
+    /// The saved pulls alone do not show it: it follows only with what the person said about another time (`PoolPity.gaps`).
+    pub rests_on_an_answer: bool,
 }
 
 /// The history as columns: one entry per pull at the same index of every array, newest first.
@@ -525,6 +527,7 @@ impl Analysis {
                     from: missing.from.map(clock::format),
                     to: missing.to.map(clock::format),
                     before: small(self.pulls.len() - older),
+                    rests_on_an_answer: missing.rests_on_an_answer,
                 }
             };
             run.missing.iter().map(hole).collect::<Vec<_>>()

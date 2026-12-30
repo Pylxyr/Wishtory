@@ -147,6 +147,8 @@ export type HistoryHole = {
   to: string | null,
   /** Position of the pull that the line about them stands above in a list, newest first. It is the number of all pulls when the line comes after the last one. */
   before: number,
+  /** The saved pulls alone do not show it: it follows only with what the person said about another time (`PoolPity.gaps`). */
+  rests_on_an_answer: boolean,
 };
 
 /** The history as columns: one entry per pull at the same index of every array, newest first. */

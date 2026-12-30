@@ -8,8 +8,9 @@ import { pullsTaken } from '../../lib/domain/pity';
 import { dateLabel, dayLabel } from '../../lib/domain/time';
 
 /** "Some Character pulls made between Mar 3 and May 9, 2026 are missing here." */
-export function holeWords({ pool_label, from, to }: Pick<HistoryHole, 'pool_label' | 'from' | 'to'>): string {
-  return `Some ${pool_label} pulls ${madeWhen(from, to)}are missing here.`;
+export function holeWords({ pool_label, from, to, rests_on_an_answer }: Pick<HistoryHole, 'pool_label' | 'from' | 'to' | 'rests_on_an_answer'>): string {
+  const some = rests_on_an_answer ? 'Going by your answer about another time, some' : 'Some';
+  return `${some} ${pool_label} pulls ${madeWhen(from, to)}are missing here.`;
 }
 function madeWhen(from: string | null, to: string | null): string {
   if (from === null) return to === null ? '' : `made before ${dateLabel(to)} `;
