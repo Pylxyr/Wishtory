@@ -8,10 +8,11 @@
   import { pullsTaken } from '../../lib/domain/pity';
   import { dateLabel } from '../../lib/domain/time';
   import { leans } from '../../lib/motion';
-  import { library, session } from '../../lib/state';
+  import { library, rem, session } from '../../lib/state';
   import { Art, Outcome, Skeleton, VirtualList } from '../../lib/ui';
   import Ledge from './Ledge.svelte';
   import Marks from './Marks.svelte';
+  import { isLow } from './room';
   import { costWords, levelWords } from './words';
 
   interface Props {
@@ -25,6 +26,8 @@
   let { item, came, passing }: Props = $props();
 
   const lean = leans(6);
+  let rect = $state.raw<DOMRectReadOnly>();
+  const low = $derived(!!rect && isLow(rect.width / rem.px, rect.height / rem.px));
   const label = $derived(item && copyLabel(session.game, item.kind, item.count));
   const cost = $derived(came && costWords(costOf(came), came));
   /** With one copy the sum says it already. */
@@ -35,7 +38,7 @@
   $effect(() => { if (item && itemKey(item) && top) list?.scrollToRow(0); });
 </script>
 
-<div class="stage">
+<div class={['stage', { low }]} bind:contentRect={rect}>
   <div class="shape">
     <div class="figure" {@attach lean}>{#if item}<Art id={item.item_id} name={item.name} kind={item.kind} whole walk={passing ? 'passes' : 'stands'} />{/if}</div>
     <div class="floor"><Ledge rank={item?.rank ?? 5} {label} /></div>
@@ -47,7 +50,7 @@
         <p class="cost">{#if cost?.sum}<b>{cost.sum}</b>{/if} <span class="muted">{cost?.rest}</span></p>
         <div class={['dates', { single }]}>
           {#if came}
-            <VirtualList label="When you pulled {item.name}" count={came.length} height={2} spare={2} bind:top bind:this={list}>
+            <VirtualList label="When you pulled {item.name}" count={came.length} height={low ? 1.5 : 2} spare={2} bind:top bind:this={list}>
               {#snippet row(i)}
                 {const arrival = $derived(came[Math.min(i, came.length - 1)])}
                 <div class="arrival">
@@ -71,7 +74,7 @@
 
 <style>
   .stage { container: stage / size; height: 100%; min-width: 0; }
-  .shape { --reach: min(var(--space-5), var(--gutter) - 6px); display: grid; grid-template: minmax(0, 1fr) auto clamp(11.5rem, 34cqh, 16.5rem) / minmax(0, 1fr); height: 100%; }
+  .shape { --reach: min(var(--space-5), var(--gutter) - 6px); display: grid; grid-template: minmax(0, 1fr) auto clamp(14.5rem, 34cqh, 16.5rem) / minmax(0, 1fr); height: 100%; }
   .figure { min-width: 0; min-height: 0; }
   .floor { --ledge: 0.375rem; }
   .words { container: words / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; max-width: 32rem; padding-top: var(--space-4); }
@@ -84,7 +87,16 @@
   .single .arrival { grid-template-columns: 6.25rem minmax(0, 1fr); }
   .took { font-variant-numeric: tabular-nums; }
 
-  @container stage (height < 30rem) and (aspect-ratio <= 1.2) { h2 { font-size: var(--size-h2); } .words { padding-top: var(--space-3); } }
+  /* See `isLow`. */
+  .low .shape { grid-template-rows: minmax(0, 1fr) auto 11.5rem; }
+  .low h2 { font-size: var(--size-h2); }
+  .low .words { padding-top: var(--space-2); }
+  .low .level { margin-top: var(--space-1); font-size: var(--size-small); }
+  .low .cost { min-height: 1.625rem; margin-top: 0; line-height: 1.625rem; }
+  .low .cost b { font-size: var(--size-h3); }
+  .low .dates { margin-top: var(--space-1); }
+  .low .arrival { height: 1.5rem; }
+
   @container stage (width >= 40rem) {
     .shape { grid-template-rows: minmax(0, 1fr) auto 11rem; }
     .words { display: grid; grid-template: repeat(4, auto) minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); column-gap: var(--space-6); max-width: 66rem; }

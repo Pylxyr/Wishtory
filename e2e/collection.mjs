@@ -196,6 +196,13 @@ const nameFault = (page) => page.locator('.words h2').evaluate((h2) => {
     return cross && rects.some((r) => r.right > cross.left && r.left < cross.right && r.bottom > cross.top && r.top < cross.bottom) ? [`"${word}" lies under the cross`] : [];
   });
 });
+/** Whether the list shows fewer lines than it must, where there are as many: three, and two under a name or a level that takes two lines. */
+const shortList = (page) => page.locator('.dates .box').evaluate((box) => {
+  const row = box.querySelector('.row:not([hidden])');
+  const twice = ['.words h2', '.level'].some((q) => { const words = document.querySelector(q); return words.clientHeight > 1.5 * parseFloat(getComputedStyle(words).lineHeight); });
+  const lines = Math.floor(box.clientHeight / row.getBoundingClientRect().height + 0.01), least = Math.min(Number(row.getAttribute('aria-setsize')), twice ? 2 : 3);
+  return lines < least ? [`${lines} lines of the list, not ${least}`] : [];
+});
 /** Long names that the first 50,000 pulls of each game have. */
 const LONG = { genshin: ['Narzissenkreuz', 'Calamity'], star_rail: ['Incessant', 'Remembrance'], zenless: ['Metanukimorphosis', 'Myriad'] };
 /** Waits until what was changed has been laid out. */
@@ -204,7 +211,7 @@ const drawn = (page) => page.evaluate(() => new Promise((done) => { requestAnima
 for (const game of GAMES) {
   check(`nothing on the stage is cut, with scroll bars shown: ${game}`, at(game, { ...SMALL, still: true, bars: true, query: '?pulls=50000' }), async (page) => {
     await faces(page).first().waitFor();
-    for (const [width, height] of [[640, 480], [760, 520], [960, 504], [1640, 480]]) {
+    for (const [width, height] of [[640, 480], [760, 520], [960, 504], [1280, 720], [1640, 480]]) {
       await page.setViewportSize({ width, height });
       await drawn(page);
       const people = page.locator('.wall [role=option]'), first = [0, 1, 2, 3, 4, 5].map((i) => page.locator('.wall .five [role=option]').nth(i));
@@ -213,7 +220,7 @@ for (const game of GAMES) {
         await page.locator('.dates time').first().waitFor();
         await drawn(page);
         const where = `${width}x${height}, ${await onStage(page)}`;
-        assert.deepEqual([...await cutInList(page), ...await nameFault(page)], [], where);
+        assert.deepEqual([...await cutInList(page), ...await nameFault(page), ...await shortList(page)], [], where);
         if (await page.locator('.back').count()) {
           await page.keyboard.press('Escape');
           await page.locator('.stage').waitFor({ state: 'detached' });
