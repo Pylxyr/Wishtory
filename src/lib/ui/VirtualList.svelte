@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { lastUpTo } from '../domain/rising';
   import { rem } from '../state/rem';
   import { rememberScroll } from '../state/scroll';
@@ -30,7 +30,7 @@
   let { label, count, height, row, header, kind = 'list', remember, spare = 8, groups, group, top: firstInView = $bindable(0) }: Props = $props();
   const id = $props.id();
 
-  let box: HTMLElement;
+  let box: HTMLElement, sheet: HTMLElement;
   // Everything here is counted in rem. A window dragged to a larger screen then only moves the scroll position.
   let top = $state(0);
   let boxHeight = $state(0), headHeight = $state(0); // what the browser gives in pixels
@@ -79,6 +79,38 @@
     return drawn = [...inUse, ...(count ? free.map((r) => ({ ...r, index: Math.min(r.index, count - 1), parked: true })) : [])];
   });
 
+  // A row that is taken for another one, or parked, takes the focus with it, and the keys then do nothing. So the box has it
+  // before that, and is not scrolled: Page Down and Tab go on from where they were.
+  let laid: typeof drawn = [];
+  $effect.pre(() => {
+    const now = rows;
+    untrack(() => {
+      const before = laid;
+      laid = now;
+      const focused = document.activeElement;
+      if (!sheet?.contains(focused)) return;
+      const was = before[Array.from(sheet.children).findIndex((row) => row.contains(focused))];
+      const is = now.find((row) => row.key === was?.key);
+      if (was && (!is || is.parked || is.index !== was.index)) box.focus({ preventScroll: true });
+    });
+  });
+
+  const TABBED = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  /** From the box itself, Tab goes on with the first thing in view, and not with one in the rows that are kept above it. */
+  function tab(e: KeyboardEvent) {
+    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.target !== box) return;
+    const used = sheet.querySelectorAll<HTMLElement>(':scope > :not([hidden])'); // in the order of their numbers
+    for (let i = over - first; i < used.length; i++) {
+      const next = used[i].querySelector<HTMLElement>(TABBED);
+      if (next) { e.preventDefault(); next.focus(); return; }
+    }
+    // Nothing to stop at from here on: Tab leaves the list, from behind the last thing above the view.
+    for (let i = over - first - 1; i >= 0; i--) {
+      const last = [...used[i].querySelectorAll<HTMLElement>(TABBED)].at(-1);
+      if (last) { last.focus({ preventScroll: true }); return; }
+    }
+  }
+
   /** The groups that the drawn rows are part of. */
   const inView = $derived.by(() => {
     if (!groups?.length || last <= first) return [];
@@ -110,6 +142,8 @@
 
   /** Brings a row to the top of the list, for example the first one after a filter changed. */
   export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))) * rem.px; }
+  /** For what stood in a row and is gone: the box has the focus, and is not scrolled. */
+  export function focus(): void { box.focus({ preventScroll: true }); }
   /** How far below the top of the view a row begins, in rem, as the rows are on the screen now; negative where it reaches out above. */
   export function offsetOf(index: number): number { return (drawnStarts ? drawnStarts[index] : startOf(index)) - box.scrollTop / rem.px; }
   /** Brings a row to such a distance from the top, and draws the rows that belong there before the next frame. */
@@ -120,12 +154,13 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling box has to be reachable to scroll it with the keyboard) -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (a scrolling box has to be reachable to
+  scroll it with the keyboard, and Tab goes on from it) -->
 <div class="box" role={kind} aria-label={label} aria-rowcount={kind === 'table' ? count + (header ? 1 : 0) : undefined} tabindex="0" style:--head="{headHeight}px"
-  bind:this={box} bind:clientHeight={boxHeight} {@attach follow}>
+  bind:this={box} bind:clientHeight={boxHeight} {@attach follow} onkeydown={tab}>
   {#if header}<div class="header" bind:offsetHeight={headHeight} role={kind === 'table' ? 'row' : 'presentation'} aria-rowindex={kind === 'table' ? 1 : undefined}>{@render header()}</div>{/if}
   <div class="all" role={kind === 'table' ? 'rowgroup' : 'presentation'} style:height="{startOf(count)}rem">
-    <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)">
+    <div class="window" role="presentation" style:transform="translateY({startOf(first)}rem)" bind:this={sheet}>
       {#each rows as { key, index, parked } (key)}
         <div class="row" hidden={parked} role={kind === 'table' ? 'row' : 'listitem'} style:height="{startOf(index + 1) - startOf(index)}rem"
           aria-rowindex={kind === 'table' ? index + 1 + (header ? 1 : 0) : undefined}

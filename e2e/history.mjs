@@ -498,6 +498,74 @@ check('offline picture shows the game emblem', async (page) => {
   await list(page).locator('.face svg text').first().waitFor();
 }, { pictures: false });
 
+/** What has the focus, by its name or its words. */
+const focused = (page) => page.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim());
+/** Whether the focus is on something that can be seen in `box`. */
+const inView = (box) => box.evaluate((node) => {
+  const it = document.activeElement.getBoundingClientRect(), view = node.getBoundingClientRect();
+  return node !== document.activeElement && node.contains(document.activeElement) && it.bottom > view.top && it.top < view.bottom;
+});
+/** Presses a page key until the row with the focus is gone for good: the list has the focus then, and the key still moves it. */
+const pageOn = async (page, box, key, pages) => {
+  for (let i = 0; i < pages; i++) { await page.keyboard.press(key); await sleep(200); }
+  const was = await box.evaluate((node) => node.scrollTop);
+  await page.keyboard.press(key);
+  await sleep(300);
+  assert.notEqual(await box.evaluate((node) => node.scrollTop), was);
+};
+
+check('the focus stays with the months when its month is gone', async (page) => {
+  await list(page).waitFor();
+  const months = page.getByRole('list', { name: 'Months' });
+  await months.getByRole('button').first().focus();
+  await page.keyboard.press('Enter');
+  await pageOn(page, months, 'PageDown', 6);
+  assert.equal(await focused(page), 'Months');
+  const was = await months.evaluate((node) => node.scrollTop);
+  await page.keyboard.press('Tab');
+  assert.ok(await inView(months)); // and not one of the rows kept above
+  assert.ok(Math.abs(await months.evaluate((node) => node.scrollTop) - was) < 120);
+}, { width: 2560, height: 1440, query: '?pulls=50000' });
+
+check('the focus stays with the pulls when the row of a question goes', async (page) => {
+  await gotoEnd(page);
+  await button(page, 'I did').focus();
+  await pageOn(page, list(page), 'PageUp', 2);
+  assert.equal(await focused(page), 'Pulls');
+}, late);
+
+check('a refresh that moves a question leaves the focus in the list', async (page) => {
+  await list(page).waitFor();
+  for (let step = 0; step < 25 && !await button(page, 'I did').count(); step++) {
+    await list(page).evaluate((node) => { node.scrollTop += node.clientHeight; });
+    await sleep(40);
+  }
+  await button(page, 'I did').focus();
+  await page.evaluate(() => { window.added = 3; });
+  await reload(page);
+  assert.equal(await focused(page), 'Pulls');
+}, { ...refreshed, game: 'star_rail', prefs: { accountOf: { star_rail: '600135792' } } });
+
+// The question is just above the view, in the rows that are kept there: Tab does not go back up to it.
+check('Tab leaves the pulls when nothing to press is in view', async (page) => {
+  await list(page).waitFor();
+  for (let step = 0; step < 25 && !await button(page, 'I did').count(); step++) {
+    await list(page).evaluate((node) => { node.scrollTop += node.clientHeight; });
+    await sleep(40);
+  }
+  await list(page).evaluate((node) => {
+    const answers = [...node.querySelectorAll('button')].find((b) => b.textContent.includes('I did'));
+    node.scrollTop += answers.closest('[role=listitem]').getBoundingClientRect().bottom - node.getBoundingClientRect().top + 8;
+  });
+  await sleep(200);
+  assert.ok(await button(page, 'I did').count()); // kept, above the view
+  await list(page).focus();
+  const was = await list(page).evaluate((node) => node.scrollTop);
+  await page.keyboard.press('Tab');
+  assert.equal(await list(page).evaluate((node) => node.contains(document.activeElement)), false);
+  assert.equal(await list(page).evaluate((node) => node.scrollTop), was);
+}, { game: 'star_rail', prefs: { accountOf: { star_rail: '600135792' } }, width: 640, height: 480 });
+
 const app = await startApp();
 const requested = process.argv.slice(2);
 const queue = cases.filter(({ name }) => !requested.length || requested.some((word) => name.includes(word)));

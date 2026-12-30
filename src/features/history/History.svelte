@@ -80,10 +80,13 @@
   // nothing is held, and the new ones show. Another choice is another list, which starts at its top.
   let before: (Listed & { choice: HistoryChoice }) | null = null;
   let held: { row: number; offset: number } | null = null;
+  /** The question whose button has the focus. New rows can give it another one, which draws it anew. */
+  let asked: Element | null = null;
   const sameChoice = (a: HistoryChoice, b: HistoryChoice) => a.ranks === b.ranks && a.tossed === b.tossed && a.pool === b.pool && a.query === b.query;
   $effect.pre(() => {
     const now = index && layout ? { index, layout, choice } : null;
     untrack(() => {
+      asked = document.activeElement?.closest('.list .question') ?? null;
       const last = before;
       if (!now) return;
       before = now;
@@ -97,6 +100,7 @@
     void layout;
     if (held) list?.bringRow(held.row, held.offset);
     held = null;
+    if (asked && !asked.isConnected && document.activeElement === document.body) list?.focus();
   });
 
   async function copy() {
