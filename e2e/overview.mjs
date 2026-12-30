@@ -497,7 +497,7 @@ check('a small picture is not stretched: it stands in front of a print of itself
     await page.setViewportSize({ width, height });
     await becomes(() => stage(page).locator('.picture canvas').evaluateAll((all) => all.every((one) => one.width === Math.round(one.clientWidth * devicePixelRatio))), true);
     assert.equal(await prints(), true);
-    const large = await stage(page).locator('.picture img').evaluateAll((all) => Math.max(...all.map((img) => img.clientWidth / img.naturalWidth)));
+    const large = await stage(page).locator('.picture.visible img').evaluateAll((all) => Math.max(...all.map((img) => img.clientWidth / img.naturalWidth)));
     assert.ok(large <= 2, `it is shown at ${large.toFixed(1)} times its size`);
   }
 });
@@ -1259,8 +1259,9 @@ check('no frame shows who is on in some pools only, from the first one on', { ..
  * wider than the place of its figure, a dial that is small beside its words or has them in its ticks, and tabs in two rows on a screen. */
 const cramped = (page, size) => page.evaluate((screen) => {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize), wrong = [];
-  /** A frame that is as wide as its place cannot be higher; everything else can. */
+  /** A frame that is as wide as its place cannot be higher, nor can what hangs in a square place, as a W-Engine does; everything else can. */
   const filled = (art) => {
+    if (art.closest('.figures.square') && art.clientHeight >= art.clientWidth - 1) return true;
     const img = art.querySelector('.visible img[src*="LightConeMaxFigures"]');
     return img !== null && img.clientHeight * (img.style.getPropertyValue('--box-ratio') || 1) > art.clientWidth - 2;
   };
