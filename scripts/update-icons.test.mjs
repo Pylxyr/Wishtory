@@ -35,20 +35,21 @@ const nap = (kind, id, name) => ({ game: 'nap', kind, id, name });
 
 test('Bangboo and W-Engines are asked for small enough to show, faces as they are, and an odd address is left out', () => {
   const { pictures, problems } = wikiPictures({
-    agents: [{ name: 'Ellen Joe', picture: `${HOST}/ellen.png\n` }, { name: 'Sunbringer', picture: `${HOST}/moving.gif` }],
+    agents: [{ name: 'Ellen Joe', picture: `${HOST}/ellen.png\n` }, { name: 'Sunbringer', picture: `${HOST}/moving.gif` }, { name: 'Lighter', picture: `${HOST}/lighter.svg` }],
     engines: [{ name: 'Joyau Doré', picture: 'https://act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/a_1.png' }, { name: 'Box Cutter', picture: 'https://example.com/box.png' }],
     bangboo: [{ id: '54001', picture: `${HOST}/shark.png` }, { id: '54002', picture: `${HOST}/../safety.png` }, { id: null, picture: `${HOST}/nobody.png`, called: 'Nobody' }]
   }, [
-    nap('character', '1191', 'Ellen'), nap('character', '1601', 'Sunbringer'), nap('weapon', '14001', 'Joyau Dore'), nap('weapon', '14002', 'Box Cutter'),
+    nap('character', '1191', 'Ellen'), nap('character', '1601', 'Sunbringer'), nap('character', '1161', 'Lighter'), nap('weapon', '14001', 'Joyau Dore'), nap('weapon', '14002', 'Box Cutter'),
     nap('bangboo', '54001', 'Sharkboo'), nap('bangboo', '54002', 'Safety'), { game: 'hk4e', kind: 'weapon', id: '1', name: 'Box Cutter' }
   ]);
   const small = '?x-oss-process=image/resize,w_1024';
   assert.deepEqual(pictures, {
-    agents: { 1191: `${HOST}/ellen.png` },
+    // The app shows no moving picture: the wiki's host hands out the first frame of one as a still PNG.
+    agents: { 1191: `${HOST}/ellen.png`, 1601: `${HOST}/moving.gif?x-oss-process=image/format,png` },
     engines: { 14001: `https://act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/a_1.png${small}` },
     bangboo: { 54001: `${HOST}/shark.png${small}` }
   });
-  for (const name of ['Sunbringer', 'Box Cutter', 'Safety']) assert.match(problems.join(), new RegExp(name));
+  for (const name of ['Lighter', 'Box Cutter', 'Safety']) assert.match(problems.join(), new RegExp(name));
 });
 
 test('a picture of the wiki that is as small as Enka’s is not listed, so that it is not stretched over the stage', () => {
@@ -82,6 +83,6 @@ test('agents are found under their full names, two Billys and two Anbys each wit
 test('every name in the list of the app is a plain one', () => {
   const icons = JSON.parse(readFileSync(new URL('../src/data/icons.json', import.meta.url), 'utf8'));
   for (const names of [icons.genshin_icons, icons.zenless_icons]) for (const name of Object.values(names)) assert.match(name, /^[A-Za-z0-9_]+$/);
-  const folders = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+\.(png|jpg|webp)(\?x-oss-process=image\/resize,w_1024)?$/;
+  const folders = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+(\.(png|jpg|webp)(\?x-oss-process=image\/resize,w_1024)?|\.gif\?x-oss-process=image\/format,png)$/;
   for (const urls of Object.values(icons.zenless_wiki)) for (const url of Object.values(urls)) assert.match(url, folders);
 });

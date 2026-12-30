@@ -18,15 +18,23 @@ const SOURCES = [
   'enka.network/ui/', 'raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/',
   'act-webstatic.hoyoverse.com/event-static-hoyowiki-admin/', 'act-upload.hoyoverse.com/event-ugc-hoyowiki/'
 ];
-const SMALLER = '?x-oss-process=image/resize,w_1024';
+/** The two things that may be asked of the wiki, each with the name its answer is kept under. */
+const ASKED = [['?x-oss-process=image/resize,w_1024', /\.(png|webp|jpg)$/, '-small.$1'], ['?x-oss-process=image/format,png', /\.gif$/, '-still.png']];
 const LARGEST = 8 * 1024 * 1024, AT_ONCE = 6;
 
-/** The address without the one thing that may be asked of the wiki. */
-const plain = (address) => (address.includes('.hoyoverse.com/') && address.endsWith(SMALLER) ? address.slice(0, -SMALLER.length) : address);
-const allowed = (address) => address.length <= 300 && SOURCES.some((source) => address.startsWith(source))
-  && /^[\w./-]+\.(png|webp|jpg)$/.test(plain(address)) && plain(address).split('/').every((part) => part && !part.startsWith('.'));
-/** Where a picture is kept. A "?" cannot be part of a file's name on Windows. */
-const fileOf = (address) => join(FOLDER, plain(address) === address ? address : plain(address).replace(/\.\w+$/, '-small$&'));
+/** The address of the file, what its name has to end in, and the name it is kept under: a "?" cannot be part of one on Windows. */
+function parts(address) {
+  const asked = address.includes('.hoyoverse.com/') && ASKED.find(([query]) => address.endsWith(query));
+  if (!asked) return { file: address, ending: /\.(png|webp|jpg)$/, kept: address };
+  const [query, ending, name] = asked, file = address.slice(0, -query.length);
+  return { file, ending, kept: file.replace(ending, name) };
+}
+function allowed(address) {
+  const { file, ending } = parts(address);
+  return address.length <= 300 && SOURCES.some((source) => address.startsWith(source))
+    && /^[\w./-]+$/.test(file) && ending.test(file) && file.split('/').every((part) => part && !part.startsWith('.'));
+}
+const fileOf = (address) => join(FOLDER, parts(address).kept);
 
 /** The kind of picture, by its first bytes; null when it is none. */
 function kind(bytes) {

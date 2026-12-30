@@ -39,7 +39,9 @@ export function pictureNames(store, catalogItems) {
 }
 
 /** The two folders of the wiki's pictures, as in `crates/wishtory-core/src/art.rs`, and what asks them for a smaller copy. */
-const FOLDERS = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+\.(png|jpg|webp)$/;
+const FOLDERS = /^https:\/\/(act-webstatic\.hoyoverse\.com\/event-static-hoyowiki-admin|act-upload\.hoyoverse\.com\/event-ugc-hoyowiki)(\/\w[\w.-]*)+\.(png|jpg|webp|gif)$/;
+// The app shows no moving picture; the wiki's host hands out the first frame of one as a still PNG.
+const STILL = '?x-oss-process=image/format,png';
 // Some files are 5500 dots wide and 10 MB, more than the app takes. Smaller ones come back as they are.
 const SMALLER = '?x-oss-process=image/resize,w_1024';
 /** Some W-Engines the wiki has only as small as Enka does, 156 dots. */
@@ -99,7 +101,8 @@ export function wikiPictures({ agents, engines, bangboo }, catalogItems, before 
         problems.push(`${name} (${id}) is only ${width} dots wide in the wiki`);
         continue;
       }
-      if (address && FOLDERS.test(address)) pictures[key][id] = key === 'agents' ? address : address + SMALLER;
+      const ending = FOLDERS.exec(address ?? '')?.[3];
+      if (ending) pictures[key][id] = address + (ending === 'gif' ? STILL : key === 'agents' ? '' : SMALLER);
       else if (!pictures[key][id]) problems.push(`${name} (${id}) has no picture of the wiki${address ? `: ${address.split('/').pop()} cannot be used` : ''}`);
     }
     for (const one of unknown) problems.push(`The wiki's ${one.name ?? one.called} fits no item of the catalog for certain`);

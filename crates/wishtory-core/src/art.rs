@@ -34,9 +34,11 @@ const SOURCES: [(&str, &str); 4] = [
     ),
     ("act-upload.hoyoverse.com", "event-ugc-hoyowiki/"),
 ];
-/// The one thing that may stand after a `?`, and only at the wiki's hosts: their word for a copy of at most 1024 dots
-/// a side. Some files there are 5500 wide. It is the same for every picture, so it tells a host nothing.
+/// The only two things that may stand after a `?`, and only at the wiki's hosts: their words for a copy of at most
+/// 1024 dots a side (some files there are 5500 wide), and for the first frame of a moving picture as a still one.
+/// Each is the same for every picture, so it tells a host nothing.
 const SMALLER: &str = "?x-oss-process=image/resize,w_1024";
+const STILL: &str = "?x-oss-process=image/format,png";
 const MAX_ADDRESS: usize = 300;
 /// Downloads from one host at the same time. A page of history shows hundreds of faces.
 const DOWNLOADS: usize = 6;
@@ -109,9 +111,13 @@ fn parse(address: &str) -> Option<(&'static str, &str)> {
     let (host, _) = SOURCES
         .into_iter()
         .find(|(known, folder)| *known == host && path.starts_with(folder))?;
-    let file = match path.strip_suffix(SMALLER) {
-        Some(file) if host.ends_with(".hoyoverse.com") => file,
-        _ => path,
+    let wiki = host.ends_with(".hoyoverse.com");
+    let (file, endings): (&str, &[&str]) = match path.strip_suffix(STILL) {
+        Some(file) if wiki => (file, &["gif"]),
+        _ => (
+            path.strip_suffix(SMALLER).filter(|_| wiki).unwrap_or(path),
+            &["png", "webp", "jpg"],
+        ),
     };
     let plain = address.len() <= MAX_ADDRESS
         && file
@@ -121,7 +127,7 @@ fn parse(address: &str) -> Option<(&'static str, &str)> {
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.'));
     let ending = file.rsplit_once('.')?.1;
-    (plain && matches!(ending, "png" | "webp" | "jpg")).then_some((host, path))
+    (plain && endings.contains(&ending)).then_some((host, path))
 }
 
 /// The kind of picture, by its first bytes. What a server or a file name calls it is not asked.
@@ -392,7 +398,9 @@ mod tests {
         const WIKI: &str = "act-webstatic.hoyoverse.com/event-static-hoyowiki-admin/2026/12/03/a_1";
         const UGC: &str = "act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/11/24/19629685/a_1";
         const SMALLER: &str = "?x-oss-process=image/resize,w_1024";
+        const STILL: &str = "?x-oss-process=image/format,png";
         for good in [
+            &format!("{UGC}.gif{STILL}"),
             &format!("{WIKI}.png"),
             &format!("{UGC}.png{SMALLER}"),
             "enka.network/ui/UI_AvatarIcon_Ayaka.png",
@@ -447,6 +455,11 @@ mod tests {
             &format!("{WIKI}.png{SMALLER}&uid=100000001"),
             &format!("{WIKI}.png?uid=100000001{SMALLER}"),
             &format!("{WIKI}{SMALLER}"),
+            // A moving picture is only ever asked for as a still one.
+            &format!("{UGC}.gif"),
+            &format!("{UGC}.gif{SMALLER}"),
+            &format!("{WIKI}.png{STILL}"),
+            &format!("enka.network/ui/a.gif{STILL}"),
             &format!("enka.network/ui/a.png{SMALLER}"),
             &format!("{PAIMON}/weapons/a.png{SMALLER}"),
             "raw.githubusercontent.com/somebody/else/main/history-of-100000001.png",
