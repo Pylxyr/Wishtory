@@ -4,7 +4,7 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { draw, pictureBase, USUAL } from './pictures.mjs';
+import { draw, losing, pictureBase, USUAL } from './pictures.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const PORT = Number(process.env.E2E_PORT || 1421);
@@ -55,7 +55,10 @@ export async function openWindow(browser, { width = 1360, height = 900, scheme =
   // What Svelte only warns about is a mistake too: a value that is read after its component is gone, for one.
   page.on('console', (m) => m.type() === 'warning' && /svelte/.test(m.text()) && errors.push(m.text()));
   if (pictures === 'real') {
-    await page.addInitScript((base) => { window.__wishtoryPictures = base; }, await pictureBase());
+    const base = await pictureBase();
+    await page.addInitScript((base) => { window.__wishtoryPictures = base; }, base);
+    // A page that is left breaks off what it was loading, and that is no loss.
+    page.on('requestfailed', (r) => { const why = r.failure()?.errorText; if (r.url().startsWith(base) && why !== 'net::ERR_ABORTED') losing(why); });
     // In the app everything comes through `artSrc`. Whoever forgets that asks a host itself, which its content policy forbids.
     context.on('request', (r) => { if (r.url().startsWith('https:')) errors.push(`the page itself asks for ${r.url()}`); });
   } else await page.route(/enka\.network|githubusercontent/, async (route) => {

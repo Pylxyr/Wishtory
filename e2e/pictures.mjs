@@ -80,7 +80,11 @@ async function fetched(address, file) {
 
 /** Hosts that did not answer in this run, with the reason. They are not asked again. */
 const silent = new Map(), standIns = new Set();
+/** How often a browser broke off a picture, by its reason. Then a check about pictures can fail with nothing wrong in the page. */
+const lost = new Map();
+export const losing = (why) => { lost.set(why, (lost.get(why) ?? 0) + 1); };
 process.on('exit', () => {
+  if (lost.size) console.log(`LOST PICTURES: ${[...lost].map(([why, times]) => `${times} times ${why}`).join(', ')}`);
   if (standIns.size) console.log(`DRAWN STAND-INS for ${standIns.size} real pictures: ${[...silent].map(([host, why]) => `${host} (${why})`).join(', ')}`);
 });
 
