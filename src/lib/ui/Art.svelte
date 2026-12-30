@@ -57,7 +57,8 @@
   }
   let { id, name, kind, reach, whole = false, alone = false, game = session.game, walk }: Props = $props();
 
-  /** A picture of somebody else is not left standing longer than this while the right one is on its way. A step with a key is seen at once. */
+  /** A picture of somebody else is not left standing longer than this while the right one is on its way. Where the small one of the
+      new one can stand in (`walk`), that is hardly at all: a click or a step shows them at once. */
   const PATIENCE = 400, STEP = 50;
 
   const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game, kind));
@@ -83,16 +84,18 @@
   const layers = $derived([...new Set([...leaving, current, standIn, asked])].filter((url) => url !== null));
   $effect(() => {
     const stay = [current, standIn, asked].filter((url) => url !== null);
+    const all = [...new Set([...untrack(() => leaving), ...stay])];
+    const stayed = all.filter((url) => stay.includes(url)); // in the order they stand in: one that is moved on the page fades in anew
     const length = melts();
-    if (!length) { leaving = stay; return; }
-    leaving = [...new Set([...untrack(() => leaving), ...stay])];
+    if (!length) { leaving = stayed; return; }
+    leaving = all;
     // The styles move them, and their clock begins with the frame that shows the change. On a busy PC that can be much later than now, so
     // they are asked themselves whether the next one is there. Asking begins what has not begun yet.
     let over = false;
     const timer = setTimeout(async () => {
       const moving = [...place?.querySelectorAll('.picture') ?? []].flatMap((one) => one.getAnimations());
       await Promise.allSettled(moving.map((one) => one.finished));
-      if (!over) leaving = stay;
+      if (!over) leaving = stayed;
     }, length);
     return () => { over = true; clearTimeout(timer); };
   });
@@ -100,11 +103,20 @@
   /** The colours of the small pictures that stand in front of a print of themselves, by address. */
   let prints = $state.raw<Record<string, Uint8ClampedArray>>({});
 
+  /** The emblem behind the one before goes as fast as their picture does: where somebody walks past, in half the time. */
+  const emblemMelts = (node: Element) => {
+    const says = melt(node);
+    return (now?: { direction: 'in' | 'out' }) => {
+      const how = says(now);
+      return walk && now?.direction === 'out' ? { ...how, duration: how.duration! / 2 } : how;
+    };
+  };
+
   let waitsSince: number | null = null, patience: ReturnType<typeof setTimeout>;
   function waitFrom(since: number) {
     waitsSince = since;
     clearTimeout(patience);
-    patience = setTimeout(() => { late = true; waitsSince = null; }, since + (walk && answersKey() ? STEP : PATIENCE) - performance.now());
+    patience = setTimeout(() => { late = true; waitsSince = null; }, since + (walk ? STEP : PATIENCE) - performance.now());
   }
   // From the first change on whose picture has not come. The ones after it do not begin to count again.
   $effect(() => {
@@ -169,10 +181,10 @@
   };
 </script>
 
-<div class="art" role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
+<div class={['art', { walks: walk }]} role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}
   style:--reach={reach === undefined ? null : `${reach * 100}cqw`} {@attach begins} bind:this={place}>
   {#if bare || (current && artShape(current) === 'small' && !prints[current])}
-    <div class="emblem" transition:melt>
+    <div class="emblem" transition:emblemMelts>
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
@@ -189,10 +201,12 @@
   /* Fills the place it is given; every size below is a share of that. `--stretch` is how many times as high as its place is wide a
      painting may get: more of its sides melt away the higher it is. */
   .art { position: relative; width: 100%; height: 100%; container-type: size; }
+  /* A picture goes in this time. Where somebody walks past faces the new one must not stand in the light of the last for long. */
+  .walks { --goes: var(--instant); }
   /* Each on a layer of its own for good: painting it into the page again after a fade makes the graphics card build a shader, for
      which the first visit to a pool stood still. And hidden until it is decoded, not only transparent: a transparent picture is
      painted too, and the whole page waits while it is decoded for that. */
-  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--calm) linear, visibility var(--calm); will-change: opacity; }
+  .picture { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity var(--goes, var(--calm)) linear, visibility var(--goes, var(--calm)); will-change: opacity; }
   /* It comes quickly and the last one goes evenly, so that together they cover the place all the time. One that is decoded already is
      visible before the browser has seen it hidden, and would be there at once. */
   .visible { visibility: visible; opacity: 1; transition: opacity var(--calm) var(--ease-out); }

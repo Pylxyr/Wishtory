@@ -118,6 +118,56 @@ check('a held key never leaves the last picture under the next name', at('star_r
   await stands(page);
 });
 
+/** The large files, which only a stage asks for. The wall has the small ones. */
+const LARGE = /Gacha_AvatarImg|AvatarDrawCard|IconRole\d|Gacha_EquipIcon|characters\/full/;
+/**
+ * Clicks `face` and looks at the stage frame by frame. From 160 ms on, give or take two frames of this PC, nothing of the
+ * picture that stood there may be seen, and something else must be. Answers with what was seen where that is not so.
+ */
+async function afterClick(page, face) {
+  await face.scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    const seen = () => [...document.querySelectorAll('.figure .picture')].filter((one) => getComputedStyle(one).visibility === 'visible' && Number(getComputedStyle(one).opacity) > 0.02)
+      .map((one) => one.querySelector('img')?.src ?? 'a copy');
+    const before = seen();
+    window.looked = null;
+    addEventListener('click', () => {
+      const from = performance.now(), frames = [];
+      const look = () => {
+        const now = seen();
+        frames.push({ at: Math.round(performance.now() - from), last: now.some((one) => before.includes(one)), next: now.some((one) => !before.includes(one)) });
+        if (frames.at(-1).at < 900) requestAnimationFrame(look); else window.looked = frames;
+      };
+      requestAnimationFrame(look);
+    }, { capture: true, once: true });
+  });
+  await face.click();
+  await page.waitForFunction(() => window.looked);
+  const frames = await page.evaluate(() => window.looked);
+  const due = 160 + 2 * Math.max(...frames.map(({ at }, i) => at - (frames[i - 1]?.at ?? 0)));
+  assert.ok(frames.at(-1).at > due, `frames too far apart to tell: ${due}`);
+  return frames.filter(({ at, last, next }) => at >= due && (last || !next)).slice(0, 3);
+}
+for (const game of GAMES) for (const [size, window] of [['small', SMALL], ['usual', USUAL]]) {
+  check(`160 ms after a click the stage is the new one's alone, however late the picture: ${game}, ${size} window`, at(game, window), async (page) => {
+    await faces(page).first().waitFor();
+    if (size === 'usual') await page.locator('.figure .picture.visible img').waitFor();
+    let late = 0;
+    await page.route(LARGE, async (route) => { await sleep(late); await route.continue().catch(() => {}); });
+    const people = page.locator('.wall .character [role=option]');
+    for (const [i, ms] of [0, 150, 600].entries()) {
+      late = ms;
+      const face = people.nth(6 * (i + 1)); // too far from the last one to have been fetched ahead
+      await face.locator('img.visible').waitFor();
+      assert.deepEqual(await afterClick(page, face), [], `pictures ${ms} ms late`);
+      if (size === 'small') {
+        await page.keyboard.press('Escape');
+        await page.locator('.figure').waitFor({ state: 'detached' });
+      }
+    }
+  });
+}
+
 check('a small window opens the stage over the wall and goes back to the same face', at('zenless', { ...SMALL, still: true }), async (page) => {
   await page.locator('.face img.visible').nth(2).waitFor();
   await faces(page).nth(2).click();
