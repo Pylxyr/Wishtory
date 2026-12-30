@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildItems, getJSON } from './update-catalog.mjs';
+import { buildItems, getJSON, notAdded } from './update-catalog.mjs';
+import { loadBangboo } from './zenless-wiki.mjs';
 
 const sources = {
   giLocs: { en: { 1: 'Kamisato Ayaka', 2: 'Cool Steel' } },
@@ -126,4 +127,72 @@ test('the token is never sent to the raw file host, and other failures still abo
   await getJSON('https://raw.githubusercontent.com/x/y/z.json', { env: { GITHUB_TOKEN: 't' }, fetchImpl: async (u, { headers }) => (seen.push(headers.authorization), reply(200)) });
   assert.deepEqual(seen, [undefined]);
   await assert.rejects(getJSON('https://api.github.com/a', { env: { GITHUB_TOKEN: 't' }, fetchImpl: async () => reply(403) }), /403/);
+});
+
+// The wiki and UIGF as they answer, with a few entries. `lists` holds what each language lists, by the wiki's page number.
+function stubSources({ lists, numbers, pages = {} }) {
+  return async (url, init = {}) => {
+    const { host, searchParams } = new URL(url);
+    if (host === 'api.uigf.org') return reply(200, numbers);
+    if (host === 'sg-wiki-api-static.hoyolab.com') {
+      const rank = pages[searchParams.get('entry_page_id')];
+      const info = { list: [{ key: 'Bezeichnung', value: ['x'] }, ...(rank ? [{ key: 'Seltenheit', value: [`<p>${rank}</p>`] }] : [])] };
+      return reply(200, { retcode: 0, data: { page: { modules: [{ components: [{ component_id: 'baseInfo', data: JSON.stringify(info) }] }] } } });
+    }
+    const list = Object.entries(lists[init.headers['x-rpc-language']] ?? {}).map(([page, [name, rank]]) => ({
+      entry_page_id: page, name, icon_url: `https://act-upload.hoyoverse.com/event-ugc-hoyowiki/${page}.png`,
+      filter_values: rank ? { bangboo_rarity: { values: [rank] } } : {}
+    }));
+    return reply(200, { retcode: 0, data: { list, total: String(list.length) } });
+  };
+}
+const withBangboo = async (answers, old = []) => {
+  const { bangboo, problems } = await loadBangboo({ fetchImpl: stubSources(answers) });
+  const items = buildItems({ ...sources, bangboo }, old, fixtureMinimum);
+  return { items: items.filter((i) => i.kind === 'bangboo'), all: items, problems: [...problems, ...notAdded(bangboo, old)] };
+};
+const found = (items) => items.map((i) => `${i.id} ${i.name} ${i.rarity}`).sort();
+
+test('every Bangboo gets the number of the game, from whatever language has it, and the name of the wiki first', async () => {
+  const { items, all, problems } = await withBangboo({
+    lists: {
+      'en-us': { 1: ['Robin', 'S'], 2: ['Pom-Pom', 'A'], 4: ['Nobody Boo', 'A'], 5: ['Shark-boo!', 'S'] },
+      'zh-cn': { 1: ['罗宾', 'S'], 2: ['「帕姆」', 'A'] },
+      'de-de': { 3: ['Sprout', 'S'] }
+    },
+    // The English list has one number for a name, so the agent has taken the place of the Bangboo of the same name.
+    numbers: { en: { Robin: 1661, 'Working Title': 54001, Sprout: 54021 }, chs: { 罗宾: 54016, '「帕姆」': 54025, Sharkboo: 54001 }, de: { Sprout: 54021 } }
+  });
+  assert.deepEqual(found(items), ['54001 Shark-boo! 5', '54016 Robin 5', '54021 Sprout 5', '54025 Pom-Pom 4']);
+  assert.match(problems.join(), /Nobody Boo.*number/);
+  // Apps that are installed today refuse the whole list over a field they do not know.
+  assert.deepEqual(Object.keys(items[0]).sort(), Object.keys(all.find((i) => i.kind === 'character')).sort());
+});
+
+test('the rank comes from a list in any language, then from the page of the item, never from the number', async () => {
+  const { items, problems } = await withBangboo({
+    lists: { 'en-us': { 1: ['Devilboo', 'A'], 2: ['Booltergeist'], 3: ['Sleepwalkerboo'], 4: ['Silent'] }, 'ja-jp': { 2: ['ぼー', 'A'] } },
+    numbers: { en: { Devilboo: 54003, Booltergeist: 53021, Sleepwalkerboo: 54024, Silent: 54030 } },
+    pages: { 3: 'S' }
+  });
+  assert.deepEqual(found(items), ['53021 Booltergeist 4', '54003 Devilboo 4', '54024 Sleepwalkerboo 5']);
+  assert.match(problems.join(), /Silent.*rank/);
+});
+
+test('a rank that was corrected by hand wins over the wiki', async () => {
+  const { items } = await withBangboo({ lists: { 'en-us': { 1: ['Pom-Pom', 'S'] } }, numbers: { en: { 'Pom Pom': 54025 } } });
+  assert.deepEqual(found(items), ['54025 Pom-Pom 4']);
+});
+
+test('a source that is gone or talks nonsense keeps the Bangboo that are there, and all else is updated', async () => {
+  const kept = { game: 'nap', id: '54001', name: 'Sharkboo', aliases: [], rarity: 5, kind: 'bangboo', traits: {}, paimon_key: null };
+  const gone = async () => reply(503);
+  const refusing = async () => reply(200, { retcode: -1, message: 'no' });
+  const noNumbers = stubSources({ lists: { 'en-us': { 1: ['Sharkboo', 'S'] } }, numbers: 'under maintenance' });
+  for (const fetchImpl of [gone, refusing, noNumbers]) {
+    const { bangboo, problems } = await loadBangboo({ fetchImpl });
+    const items = buildItems({ ...sources, bangboo }, [kept], fixtureMinimum);
+    assert.equal(items.length, 7);
+    assert.match(problems.join(), /Bangboo were not updated/);
+  }
 });

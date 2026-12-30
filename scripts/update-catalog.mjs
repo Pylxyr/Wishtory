@@ -1,4 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { loadBangboo } from './zenless-wiki.mjs';
 
 const BASE = 'https://raw.githubusercontent.com/EnkaNetwork/API-docs/master/store';
 const PAIMON = 'https://api.github.com/repos/MadeBaruna/paimon-moe/contents';
@@ -89,6 +90,12 @@ export function buildItems(source, oldItems = [], minimumCounts = MINIMUM_ITEMS_
     add({ game: 'nap', id, name, rarity: row.Rarity + 1, kind: 'weapon', traits: { ...(mapSpecialty(row.ProfessionType) ? { specialty: mapSpecialty(row.ProfessionType) } : {}) } });
   }
 
+  // A Bangboo needs the number of the game, a rank and a name. One that lacks any is not made up, and `notAdded` says so.
+  for (const one of source.bangboo ?? []) {
+    const name = one.name ?? oldById.get(`nap:${one.id}`)?.name ?? one.fallback;
+    if (one.id && one.rarity && name) add({ game: 'nap', id: one.id, name, rarity: one.rarity, kind: 'bangboo' });
+  }
+
   const seen = new Set();
   for (const item of items) {
     const key = `${item.game}:${item.id}`;
@@ -112,6 +119,15 @@ export function buildItems(source, oldItems = [], minimumCounts = MINIMUM_ITEMS_
   }
   for (const old of oldItems) if (!seen.has(`${old.game}:${old.id}`)) items.push(old);
   return items.sort((a, b) => a.game.localeCompare(b.game) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+/** What the wiki lists and the catalog does not get, each with what it lacks. */
+export function notAdded(bangboo, oldItems = []) {
+  const there = oldItems.filter((item) => item.game === 'nap' && item.kind === 'bangboo');
+  return bangboo.filter((one) => !there.some((item) => item.id === one.id || item.name === one.name)).flatMap((one) => {
+    const lacks = !one.id ? 'no number of the game' : !one.rarity ? 'no rank' : !(one.name ?? one.fallback) ? 'no English name' : null;
+    return lacks ? [`The Bangboo ${one.called} was not added: ${lacks}.`] : [];
+  });
 }
 
 // `fetchImpl` is a parameter so the test can stand in for the network.
@@ -139,12 +155,17 @@ export async function loadSources() {
   ]);
   out.paimonCharacters = characters.filter(x => x.type === 'file' && x.name.endsWith('.json')).map(x => x.name.slice(0, -5));
   out.paimonWeapons = weapons;
+  Object.assign(out, await loadBangboo());
   return out;
 }
 
 export async function updateCatalog(path = 'catalog/catalog.json', sources = null) {
   const old = JSON.parse(await readFile(path, 'utf8'));
-  const items = buildItems(sources ?? await loadSources(), old.items);
+  const loaded = sources ?? await loadSources();
+  const items = buildItems(loaded, old.items);
+  // On GitHub a warning stands at the top of the run.
+  const warning = process.env.GITHUB_ACTIONS ? '::warning::' : 'Warning: ';
+  for (const line of [...loaded.problems ?? [], ...notAdded(loaded.bangboo ?? [], old.items)]) console.log(`${warning}${line}`);
   const oldComparable = JSON.stringify(old.items);
   if (oldComparable === JSON.stringify(items)) return false;
   const next = { schema_version: 1, catalog_version: old.catalog_version + 1, generated_at: new Date().toISOString(), items };
