@@ -118,7 +118,10 @@ export function buildItems(source, oldItems = [], minimumCounts = MINIMUM_ITEMS_
     if ((counts[game]?.length ?? 0) < minimumCounts[game]) throw new Error(`Upstream data is incomplete for ${game}`);
   }
   for (const old of oldItems) if (!seen.has(`${old.game}:${old.id}`)) items.push(old);
-  return items.sort((a, b) => a.game.localeCompare(b.game) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  // Installed apps look for a picture by name and take the first item of that name. Bangboo came last and share names with
+  // agents, so they stand behind everything else of their game.
+  const behind = (item) => Number(item.kind === 'bangboo');
+  return items.sort((a, b) => a.game.localeCompare(b.game) || behind(a) - behind(b) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 /** What the wiki lists and the catalog does not get, each with what it lacks. */

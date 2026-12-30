@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { buildItems, getJSON, notAdded } from './update-catalog.mjs';
 import { loadBangboo } from './zenless-wiki.mjs';
 
@@ -107,6 +108,33 @@ test('rejects incomplete or malformed upstream data instead of publishing it', (
   assert.throws(() => buildItems({ ...sources, zzzAvatars: {}, zzzWeapons: {} }, [], fixtureMinimum), /incomplete for nap/);
   const bad = { ...sources, hsrAvatars: { ...sources.hsrAvatars, 1001: { ...sources.hsrAvatars['1001'], AvatarBaseType: 'UnknownPath' } } };
   assert.throws(() => buildItems(bad, [], fixtureMinimum), /missing traits/);
+});
+
+test('the Bangboo stand behind everything else of Zenless', () => {
+  // Installed apps look for a picture by name and take the first item of that name.
+  const bangboo = [{ id: '54016', name: 'Anby', rarity: 5 }, { id: '54001', name: 'Sharkboo', rarity: 4 }];
+  const items = buildItems({ ...sources, bangboo }, [], fixtureMinimum);
+  assert.deepEqual(items.filter((i) => i.game === 'nap').map((i) => `${i.kind} ${i.name}`),
+    ['character Anby', 'weapon Vortex', 'bangboo Anby', 'bangboo Sharkboo']);
+});
+
+test('a name the shipped list has twice leads to the item it has always led to, and Robin of Zenless to the agent', async () => {
+  const { items } = JSON.parse(await readFile(new URL('../catalog/catalog.json', import.meta.url), 'utf8'));
+  const named = Map.groupBy(items, (i) => `${i.game} ${i.name}`);
+  const first = [...named].filter(([, same]) => same.length > 1).map(([name, [one]]) => `${name}: ${one.kind} ${one.id}`);
+  // A name that is new here is a decision: which item is it that apps which know only the name should show?
+  assert.deepEqual(first, [
+    'hk4e Traveler (Anemo): character 10000005-504',
+    'hk4e Traveler (Cryo): character 10000005-505',
+    'hk4e Traveler (Dendro): character 10000005-508',
+    'hk4e Traveler (Electro): character 10000005-507',
+    'hk4e Traveler (Geo): character 10000005-506',
+    'hk4e Traveler (Hydro): character 10000005-503',
+    'hk4e Traveler (Pyro): character 10000005-502',
+    'hkrpg March 7th: character 1001',
+    'hkrpg Trailblazer: character 8001',
+    'nap Robin: character 1661'
+  ]);
 });
 
 const reply = (status, body = {}) => ({ ok: status < 400, status, json: async () => body });
