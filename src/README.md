@@ -86,6 +86,8 @@ app.stop();
 
 `query` is the mock's address, `prefs` are saved choices, and `act: async (page) => {…}` opens something first, such as a dialog. In a test with a window of its own, `misfits(page)` says the same about what is on screen. Both also find text with more than 80 letters on a line and text that is centred over more than one, also where several boxes make up the line, and what stands in a `textarea`.
 
+Every window shows the real pictures of the games. `e2e/pictures.mjs` fetches each one once, from the hosts the app itself uses, and keeps it under `e2e/out/pictures`, or in the folder that `E2E_PICTURES` names, which several checkouts can share. They are never committed. Where `CI` is set, as on GitHub, shapes are drawn in their place and nothing is fetched. A check about a picture that is late, missing or broken says so with `pictures`: `false` for hosts that are offline, `'drawn'` for shapes, or a function that is asked with the address, may take its time and answers whether there is one.
+
 ## Stores
 
 All come from `lib/state`. Read them directly in a template or `$derived`; there is nothing to subscribe to.

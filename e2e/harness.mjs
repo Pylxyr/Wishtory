@@ -132,7 +132,7 @@ export const misfits = (page, { oneScreen = false } = {}) => page.evaluate(([one
     const text = [...e.childNodes].filter((n) => n.nodeType === 3 && n.data.trim());
     if (!text.length && !e.matches('button, input, select, img')) continue;
     const box = e.getBoundingClientRect();
-    const cropped = e.matches('.icon img, .painting img'); // a portrait may be larger than its tile, to fill it, and a painting than its mask
+    const cropped = e.matches('.icon img, .painting img, .thing img'); // a portrait may be larger than its tile, to fill it, a painting than its mask, and the file of a thing is mostly empty
     if (!cropped && (box.left < -1 || box.right > innerWidth + 1)) found.push(`${say(e)} reaches out of the window`);
     let top = 0, bottom = innerHeight, reachX = false, reachY = false, frame = null; // what a scrolling box hides can be scrolled to
     for (let up = e; up && up !== document.body; up = up.parentElement) {

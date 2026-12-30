@@ -463,7 +463,7 @@ check('what is on the stage comes first, and then the pictures of the other pool
   }
 });
 
-check('without the picture host the page stands on initials, and asks nobody twice', { width: 1360 }, async (page) => {
+check('without the picture host the page stands on initials, and asks nobody twice', { width: 1360, pictures: false }, async (page) => {
   await becomes(() => seen(page), ['A', 'D']);
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
   const asked = [];
@@ -784,7 +784,7 @@ for (const [pictures, how] of [[undefined, ''], [false, ', also where emblems st
   check(`a change of game has little to build${how}`, { width: 2560, height: 1080, pictures }, async (page) => {
     for (const key of [2, 3, 1]) {
       await enter(page, key);
-      if (!pictures) await becomes(async () => (await seen(page)).every((one) => /^\p{L}$/u.test(one)), true);
+      if (pictures === false) await becomes(async () => (await seen(page)).every((one) => /^\p{L}$/u.test(one)), true);
       const all = await page.locator('#page *').count();
       assert.ok(all < 325, `${GAMES[key - 1]} has ${all} elements`); // about 25 of them for each pool of the strip, and Star Rail has five
     }

@@ -1522,9 +1522,6 @@ check('a list of 50,000 rows draws only what is seen', { query: '?gallery' }, as
 });
 
 check('a painting wider than its place does not make the page wider', { query: '?gallery', width: 375, height: 812 }, async (page) => {
-  await page.unroute(/enka\.network|githubusercontent/);
-  await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"><rect width="2048" height="1024" fill="teal"/></svg>' }));
-  await page.reload();
   const painting = page.locator('.painting.visible img').first();
   await painting.waitFor();
   await painting.scrollIntoViewIfNeeded();
@@ -1533,10 +1530,6 @@ check('a painting wider than its place does not make the page wider', { query: '
 });
 
 check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
-  // The harness blocks the picture servers, so this one answers itself.
-  await page.unroute(/enka\.network|githubusercontent/);
-  await page.route(/enka\.network|githubusercontent/, (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
-  await page.reload();
   await page.getByRole('heading', { name: 'Items' }).scrollIntoViewIfNeeded(); // pictures far below wait until somebody comes near
   const shown = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
   await becomes(async () => (await shown()) > 10, true);
