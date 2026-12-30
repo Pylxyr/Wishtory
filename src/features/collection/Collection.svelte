@@ -217,7 +217,9 @@
   .outline { aspect-ratio: 1; }
   :global([data-game='genshin']) .shelf { --rises: 13%; }
   :global([data-game='zenless']) .five .shelf { --size: 7.25rem; }
-  :global([data-game='star_rail']) .shelf { --cut-tile: 0.625rem; }
+  /* A name under a face reaches 0.5rem past it here (`Face`), also past the last one of a row. */
+  :global([data-game='star_rail']) .wall { margin-right: -0.5rem; padding-right: 0.5rem; }
+  :global([data-game='star_rail']) .shelf { --cut-tile: 0.625rem; clip-path: inset(-1rem -0.5rem -1rem -1rem); }
   /* A Light Cone is a card with a frame of its own, and stands there as one. */
   :global([data-game='star_rail']) .weapon { --shape: 226 / 315; --size: 3.5rem; --cut-tile: 0px; }
   :global([data-game='star_rail']) .five .weapon { --size: 5.25rem; }

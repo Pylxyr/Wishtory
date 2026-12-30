@@ -53,6 +53,7 @@
   .chosen .plate { background: color-mix(in srgb, var(--accent) 34%, transparent); }
   .name { display: block; margin-top: var(--space-2); font: var(--display-weight) var(--size-small) / 1.2 var(--font-display); overflow-wrap: anywhere; }
   :global([data-game='zenless']) .name { margin-right: -0.375rem; font: 600 0.8125rem / 1.3 var(--font-body); } /* its display letters are too wide for a face */
+  :global([data-game='star_rail']) .name { margin-right: -0.5rem; font-size: 0.8125rem; } /* "Remembrance" is wider than a Light Cone's */
   .copies { display: block; margin-top: var(--space-1); color: var(--gold); font-size: var(--size-small); font-weight: 600; line-height: 1.3; --marks: 0.75rem; }
   .face:focus-visible { outline: none; }
   .face:focus-visible .picture { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--corner) var(--corner) 0 0; }

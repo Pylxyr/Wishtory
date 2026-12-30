@@ -1,5 +1,6 @@
 // Collection in a real browser, on the mock. `npm run e2e:collection -- <words>` runs the checks whose name has them.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { becomes, check, checkSizes, finish } from './checks.mjs';
 import { misfits, sleep } from './harness.mjs';
 
@@ -226,6 +227,45 @@ for (const game of GAMES) {
           await page.locator('.stage').waitFor({ state: 'detached' });
         }
       }
+    }
+  });
+}
+
+// Only a 5★ has its name under its face, which is as narrow as its shelf. A word of a name is not broken in two by that.
+const { items } = JSON.parse(readFileSync('catalog/catalog.json', 'utf8'));
+const IN_CATALOG = { genshin: 'hk4e', star_rail: 'hkrpg', zenless: 'nap' };
+/** Which words of these names would be broken under the narrowest face that has a name. */
+const brokenUnder = (page, names) => page.locator('.wall .five .name').evaluateAll((all, names) => {
+  const narrow = all.reduce((a, b) => (b.clientWidth < a.clientWidth ? b : a)), was = narrow.textContent;
+  const broken = names.flatMap((name) => {
+    narrow.textContent = name;
+    return [...name.matchAll(/[^\s-]+-?/g)].filter(({ 0: word, index }) => {
+      const range = document.createRange();
+      range.setStart(narrow.firstChild, index);
+      range.setEnd(narrow.firstChild, index + word.length);
+      return new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size > 1;
+    }).map(([word]) => word);
+  });
+  narrow.textContent = was;
+  return [...new Set(broken)];
+}, names);
+/** Whether the name under the last face of a row can be seen to its end: the wall and its shelves clip what reaches too far. */
+const endsWhole = (page) => page.locator('.wall .five .name').evaluateAll((all) => {
+  const right = (name) => name.getBoundingClientRect().right;
+  const last = all.reduce((a, b) => (right(b) > right(a) ? b : a));
+  last.scrollIntoView({ block: 'center' });
+  return document.elementFromPoint(right(last) - 1, last.getBoundingClientRect().top + 2) === last;
+});
+for (const game of GAMES) {
+  check(`no name under a face is broken inside a word, with scroll bars shown: ${game}`, at(game, { ...SMALL, still: true, bars: true, query: '?pulls=50000' }), async (page) => {
+    const names = items.filter((item) => item.game === IN_CATALOG[game] && item.rarity === 5).map((item) => item.name);
+    await page.locator('.wall .five .name').first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height] of [[700, 520], [1366, 768], [2560, 1440]]) {
+      await page.setViewportSize({ width, height });
+      await drawn(page);
+      assert.deepEqual(await brokenUnder(page, names), [], `${width}x${height}`);
+      assert.ok(await endsWhole(page), `the last name of a row is cut beside the scroll bar at ${width}x${height}`);
     }
   });
 }
