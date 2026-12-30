@@ -1,7 +1,8 @@
 <script lang="ts">
   // Whoever is chosen, unboxed and as large as there is room, and what it cost: every time it came, and all of them together. Where the
-  // stage is low the words stand beside the figure, and otherwise under it, in two columns where there is room for them: then nearly the
-  // whole stage is the figure's. They have one height for everybody, so that the floor stays where it is while somebody walks along the wall.
+  // stage is wide for its height the words stand beside the figure, and otherwise under it, in two columns where there is room for them:
+  // then nearly the whole stage is the figure's. They have one height for everybody, so that the floor stays where it is while somebody
+  // walks along the wall.
   import type { OwnedItem } from '../../lib/backend/types.gen';
   import { costOf, itemKey, type Arrival } from '../../lib/domain/collection';
   import { copyLabel } from '../../lib/domain/games';

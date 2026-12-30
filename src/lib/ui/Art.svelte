@@ -108,7 +108,7 @@
     const says = melt(node);
     return (now?: { direction: 'in' | 'out' }) => {
       const how = says(now);
-      return walk && now?.direction === 'out' ? { ...how, duration: how.duration! / 2 } : how;
+      return walk && now?.direction === 'out' ? { ...how, duration: (how.duration ?? 0) / 2 } : how;
     };
   };
 
