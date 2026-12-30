@@ -1531,7 +1531,7 @@ check('a painting wider than its place does not make the page wider', { query: '
 
 check('pictures stay after the catalog is loaded again', { query: '?gallery' }, async (page) => {
   await page.getByRole('heading', { name: 'Items' }).scrollIntoViewIfNeeded(); // pictures far below wait until somebody comes near
-  const shown = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Unknown item"]')].length + [...document.querySelectorAll('.icon img')].filter((i) => getComputedStyle(i).opacity === '1').length);
+  const shown = () => page.evaluate(() => [...document.querySelectorAll('[aria-label="Unknown item"]')].length + [...document.querySelectorAll('.icon :is(img, canvas)')].filter((i) => getComputedStyle(i).opacity === '1').length);
   await becomes(async () => (await shown()) > 10, true);
   await page.evaluate(async () => {
     const { catalog } = await import('/src/lib/state/index.ts');
