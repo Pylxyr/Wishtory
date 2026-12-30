@@ -592,9 +592,9 @@ check('Tab leaves the pulls when nothing to press is in view', async (page) => {
   await list(page).evaluate((node) => {
     const answers = [...node.querySelectorAll('button')].find((b) => b.textContent.includes('I did'));
     node.scrollTop += answers.closest('[role=listitem]').getBoundingClientRect().bottom - node.getBoundingClientRect().top + 8;
+    return new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); }); // the list has taken the new place
   });
-  await sleep(200);
-  assert.ok(await button(page, 'I did').count()); // kept, above the view
+  await button(page, 'I did').waitFor({ state: 'attached' }); // kept, above the view; after a leap the list draws it only once it rests
   await list(page).focus();
   const was = await list(page).evaluate((node) => node.scrollTop);
   await page.keyboard.press('Tab');
