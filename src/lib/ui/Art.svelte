@@ -34,7 +34,7 @@
   import { sample } from './halftone';
   import { answersKey } from './hand-on';
   import { beginnings, comeIn, melt, melts } from './leave';
-  import { copyOf, draws } from './small-copy';
+  import { copyOf, drawsAsItIs } from './small-copy';
 
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
@@ -76,7 +76,7 @@
   /** The small picture, while the large one is not there and nobody else is to stand here any more. */
   const standIn = $derived(waits && face !== wanted && (late || walk === 'passes') && face && pictures.seen(face) ? face : null);
   /** The same for one whose small picture is only a copy of the large one. */
-  const copy = $derived(waits && wanted && face === wanted && (late || walk === 'passes') ? copyOf(artSrc(wanted)) ?? null : null);
+  const copy = $derived(waits && wanted && face === wanted && artShape(wanted) === 'thing' && (late || walk === 'passes') ? copyOf(wanted) ?? null : null);
   const current = $derived(shown && (shown.who === who || (wanted && !late && !copy)) ? shown.url : null);
   /** The pictures that are on their way out stay as long as that takes. One that is wanted again meanwhile turns round where it is. */
   let leaving = $state.raw<string[]>([]), place = $state.raw<HTMLElement>();
@@ -176,7 +176,7 @@
       <ArtEmblem {game} letter={bare ? name.trim().charAt(0).toUpperCase() : ''} />
     </div>
   {/if}
-  {#if copy}<div class="picture thing visible known"><canvas {@attach draws(copy)}></canvas></div>{/if}
+  {#if copy}<div class="picture thing visible known"><canvas {@attach drawsAsItIs(copy)}></canvas></div>{/if}
   {#each layers as url (url)}
     <div class={['picture', artShape(url), game, { whole, visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}

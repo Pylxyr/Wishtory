@@ -30,22 +30,31 @@ export const atHand = (url: string): boolean => kept.has(url);
 /** Somebody whose picture will be asked for: the large one, `whole` as for `Art`, or the icon. */
 export interface Coming { item: CatalogItem | undefined; large: boolean; whole?: boolean }
 
-/** Everything `Art` waits for before it shows a picture, or `ItemIcon`. False when the host does not have it. */
-async function prepare(url: string, { large, whole }: Coming): Promise<boolean> {
-  if (!large && artShape(url) === 'thing') { await makeCopy(artSrc(url)); return true; }
+/**
+ * Everything `Art` waits for before it shows a picture, or `ItemIcon`. Says what has come: a small copy, which is all a small
+ * picture takes, or the file itself; 'none' when the host does not have it.
+ */
+async function prepare(url: string, { large, whole }: Coming): Promise<'copy' | 'file' | 'none'> {
+  if (!large) {
+    await makeCopy(url);
+    if (copyOf(url)) return 'copy';
+  }
   const img = load(url);
-  try { await img.decode(); } catch { return false; }
+  try { await img.decode(); } catch { return 'none'; }
   if (large) {
     if (artShape(url) === 'thing' || (whole && artShape(url) === 'painting')) await measureArt(url);
     if (artShape(url) === 'small') await sample(artSrc(url));
     keep(url, img);
   }
-  return true;
+  return 'file';
 }
 
-/** Seeing the small copy of a large file does not bring the file, and the other way round. */
-const isThere = (url: string, large: boolean) =>
-  artShape(url) !== 'thing' ? pictures.seen(url) : large ? atHand(url) : copyOf(artSrc(url)) !== undefined;
+/** Seeing a small copy does not bring the file, and the other way round. Where no copy can be made, the file has to do. */
+function isThere(url: string, large: boolean): boolean {
+  if (large) return artShape(url) === 'thing' ? atHand(url) : pictures.seen(url);
+  const copy = copyOf(url);
+  return copy !== undefined && (copy !== null || pictures.seen(url));
+}
 
 /**
  * Fetches the pictures of who may be looked at next, in this order and one at a time, so that a change shows them at once and
@@ -57,8 +66,9 @@ export function fetchAhead(coming: readonly Coming[]): () => void {
     for (const one of coming) {
       const { item, large } = one;
       for (let url; !stopped && (url = pictures.best(large ? artUrls(item) : iconUrls(item))) && !isThere(url, large);) {
-        if (await prepare(url, one)) pictures.loaded(url);
-        else pictures.failed(url);
+        const came = await prepare(url, one);
+        if (came === 'file') pictures.loaded(url); // never for a copy: the file would be taken for one that is there
+        else if (came === 'none') pictures.failed(url);
       }
       if (stopped) return;
     }

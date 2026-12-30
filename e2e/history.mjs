@@ -338,16 +338,21 @@ check('gap between pulls', async (page) => {
   await button(page, 'Take it back').waitFor();
 }, { game: 'star_rail', prefs: { accountOf: { star_rail: '600135792' } }, width: 640, height: 480 });
 
-check('a repeated picture only fades in once', async (page) => {
+check('a picture that is there is there at once', async (page) => {
   await list(page).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.list img.visible').length > 2);
+  await page.waitForFunction(() => document.querySelectorAll('.list canvas').length > 2);
   await sleep(230);
   const fades = await page.evaluate(() => window.fades);
-  assert.equal(fades, 1);
+  assert.ok(fades > 0); // those that waited for it
+  // The rows that come now show the same picture, and nothing of it fades.
+  await list(page).evaluate(async (box) => {
+    for (let i = 1; i <= 6; i++) { box.scrollTop = i * box.clientHeight; await new Promise((done) => setTimeout(done, 100)); }
+  });
+  assert.equal(await page.evaluate(() => window.fades), fades);
 }, { still: false, pictures: async () => { await sleep(120); return true; }, init: () => {
   window.fades = 0;
   document.addEventListener('transitionrun', (e) => {
-    if (e.target.matches('.list img') && e.propertyName === 'opacity') window.fades++;
+    if (e.target.matches('.list canvas') && e.propertyName === 'opacity') window.fades++;
   });
   window.__wishtoryMock = { get_history: async (_, real) => {
     const table = await real(), ref = table.items.findIndex((item) => item.rank === 4);
@@ -355,10 +360,82 @@ check('a repeated picture only fades in once', async (page) => {
   } };
 } });
 
+/** The pictures of the rows that are drawn: by how many dots each misses those of its place. */
+const misses = (page) => list(page).evaluate((box) => [...box.querySelectorAll('.window > [role=listitem]:not([hidden]) .icon')].map((icon) => {
+  const canvas = icon.querySelector('canvas');
+  if (!canvas) return 'no canvas';
+  const { width, height } = canvas.getBoundingClientRect();
+  return Math.abs(canvas.width - width * devicePixelRatio) <= 1 && Math.abs(canvas.height - height * devicePixelRatio) <= 1 ? 'fits' : `${canvas.width} dots for ${width}`;
+}));
+const drawnToFit = async (page) => {
+  let all;
+  for (let i = 0; i < 60; i++) {
+    all = await misses(page);
+    if (all.length && all.every((one) => one === 'fits')) return;
+    await sleep(50);
+  }
+  assert.deepEqual(all, all.map(() => 'fits'));
+};
+check('a small picture has exactly the dots of its place', async (page) => {
+  await list(page).waitFor();
+  await drawnToFit(page);
+  // A larger window makes every place larger. The pictures are drawn again when it rests.
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await drawnToFit(page);
+  // A row used again for a 5★ has a larger place than before: that is right with the row, without waiting. The first visit
+  // to each place makes the copies.
+  const visit = (y) => list(page).evaluate(async (box, y) => {
+    box.scrollTop = y;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }, y);
+  const places = [0, 1500, 3000, 4500, 0, 3000, 1500];
+  for (const y of places) { await visit(y); await drawnToFit(page); }
+  for (const y of places) {
+    await visit(y);
+    const all = await misses(page);
+    assert.deepEqual(all, all.map(() => 'fits'));
+  }
+}, { game: 'zenless' });
+
+// Pictures that are late: whoever is used again may show nothing for a moment, and never the one before.
+check('a row used again never shows the picture of the one before', async (page) => {
+  await list(page).waitFor();
+  const look = (y) => list(page).evaluate(async (box, y) => {
+    box.scrollTop = y;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')].flatMap((row) => {
+      const icon = row.querySelector('.icon'), name = row.querySelector('.name')?.textContent;
+      if (!icon) return [];
+      const img = icon.querySelector('img'), canvas = icon.querySelector('canvas');
+      if (img && getComputedStyle(img).visibility === 'visible' && !img.complete) return [{ name, shows: 'the one before' }];
+      // The drawn pictures have a colour of their own each.
+      const dot = canvas?.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
+      return [{ name, shows: dot?.[3] ? dot.join() : null, letter: !!icon.querySelector('.initial') }];
+    });
+  }, y);
+  const places = [0, 2500, 5000, 800, 7500, 100, 5200, 2600];
+  const seen = [];
+  for (const [i, y] of places.entries()) { seen.push(...await look(y)); await sleep(i % 4 * 40); }
+  for (const y of places) {
+    await look(y);
+    await page.waitForFunction(() => !document.querySelector('.list .window > :not([hidden]) .initial'), null, { timeout: 15000 });
+    seen.push(...await look(y));
+  }
+  // Each has been seen now: it is there with its row.
+  const again = [];
+  for (const y of places) again.push(...await look(y));
+  seen.push(...again);
+  assert.deepEqual(seen.filter((one) => one.shows === 'the one before'), []);
+  const colours = new Map();
+  for (const { name, shows } of seen) if (shows) colours.set(name, (colours.get(name) ?? new Set()).add(shows));
+  assert.ok(colours.size > 10);
+  assert.deepEqual([...colours].filter(([, all]) => all.size > 1).map(([name]) => name), []);
+  assert.deepEqual(again.filter((one) => !one.shows || one.letter), []);
+}, { pictures: async () => { await sleep(60); return true; } });
+
 check('offline picture shows the game emblem', async (page) => {
   await list(page).waitFor();
-  await sleep(260);
-  assert.ok(await list(page).locator('.face svg text').count());
+  await list(page).locator('.face svg text').first().waitFor();
 }, { pictures: false });
 
 const app = await startApp();

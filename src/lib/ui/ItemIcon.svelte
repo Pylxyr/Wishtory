@@ -32,11 +32,20 @@
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(true);
+  /** The picture whose copy this place has waited for: that one fades in, once. One that was there is there at once. */
+  let waited = $state('');
+  const faded = () => { waited = ''; };
   /** Without a picture the game's emblem stands behind the letter, where there is room for both. On a smaller one it would only hide the letter. */
   const emblem = $derived(url === null && (size === 'place' || size >= 2.75));
-  /** Only a file that is far larger than this place has one: undefined until it is there, and null when the file itself has to do. */
-  const copy = $derived(url !== null && artShape(url) === 'thing' ? copyOf(artSrc(url)) : null);
-  const visible = $derived(copy ? true : copy === null && url !== null && (arrived === url || pictures.seen(url)));
+  /**
+   * A picture with a size of its own is drawn from a small copy into a canvas of exactly its dots, which is clean at every
+   * size. On the wall, where it is as large as its place, a small file is clean as it is, and only a large one has a copy.
+   * undefined until the copy is there, and null when the file itself has to do.
+   */
+  const copy = $derived(url !== null && (size !== 'place' || artShape(url) === 'thing') ? copyOf(url) : null);
+  const fit = $derived(url !== null && isWhole(url) ? 'whole' : url !== null && isRound(url) ? 'round' : 'cover');
+  /** Whether the letter is not wanted: the picture is there, or it was seen before and is only a moment away. */
+  const visible = $derived(url !== null && (!!copy || arrived === url || pictures.seen(url)));
   /** Which picture it is is settled when it is asked for: it can come when this place is gone, and nothing here can say it then. */
   const awaits = (asked: string): Attachment<HTMLImageElement> => (img) => {
     img.onload = () => {
@@ -46,14 +55,14 @@
     };
     img.onerror = () => pictures.failed(asked);
   };
-  const waitsForCopy = (src: string): Attachment => (place) => {
-    atOnce = false;
-    return copyFor(src)(place);
+  const waitsForCopy = (asked: string): Attachment => (place) => {
+    if (!pictures.seen(asked)) waited = asked;
+    return copyFor(asked)(place);
   };
 </script>
 
 <span class={['icon', { five: rank === 5, four: rank === 4, place: size === 'place' }]} style:--size={size === 'place' ? null : `${size}rem`} {@attach tip(alone ? name : null)}
-  {@attach url !== null && copy === undefined && waitsForCopy(artSrc(url))}
+  {@attach url !== null && copy === undefined && waitsForCopy(url)}
   role={alone ? 'img' : undefined} aria-label={alone ? name : undefined} aria-hidden={alone ? undefined : 'true'}>
   {#if !visible}
     <span class="initial">
@@ -61,9 +70,11 @@
       {:else}{name.trim().charAt(0).toUpperCase()}{/if}
     </span>
   {/if}
-  {#if copy}<canvas class={{ 'at-once': atOnce, whole: url !== null && isWhole(url) }} {@attach draws(copy)}></canvas>
+  {#if copy}<canvas class={{ 'at-once': waited !== url }} ontransitionend={faded} ontransitioncancel={faded} {@attach draws(copy, fit, size)}></canvas>
   {:else if url && copy === null}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url), whole: isWhole(url) }} {@attach awaits(url)} />
+    {#key url}<!-- an element that is given another address goes on showing the last picture until the new one is there -->
+      <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url), whole: isWhole(url) }} {@attach awaits(url)} />
+    {/key}
   {/if}
 </span>
 
@@ -77,10 +88,10 @@
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { display: grid; place-items: center; position: absolute; inset: 0; font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  :is(img, canvas).whole { object-fit: contain; }
+  img.whole { object-fit: contain; }
   img { visibility: hidden; opacity: 0; } /* a transparent one would be unpacked and painted too */
-  @starting-style { canvas { opacity: 0; } }
   canvas, img.visible { visibility: inherit; opacity: 1; transition: opacity var(--quick) var(--ease-out); } /* one that is not wanted any more is gone at once */
+  @starting-style { canvas { opacity: 0; } } /* after the rule above, which would win over it */
   :is(img, canvas).at-once, :global(:root[data-motion='less']) :is(img.visible, canvas) { transition: none; } /* like the large pictures */
-  img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle */
+  img.round { scale: 1.42; } /* the side of a square over the side of the one that fits into its circle; `draws` does the same */
 </style>
