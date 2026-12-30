@@ -56,15 +56,16 @@ export async function carryFocus(open: () => Promise<unknown>): Promise<void> {
   // Where nothing was opened the focus is where it was, and a page that has a field for it has put it there.
   if (!within || !page || document.activeElement !== document.body) return pressed.abort();
   focusPage();
+  if (pressed.signal.aborted) return;
   const take = () => {
     const taker = page.querySelector<HTMLElement>('[data-takes-focus]');
-    if (!taker && !pressed.signal.aborted) return;
-    if (document.activeElement === page) taker?.focus({ preventScroll: true });
+    if (!taker) return;
+    if (document.activeElement === page) taker.focus({ preventScroll: true });
     pressed.abort();
   };
   const drawn = new MutationObserver(take);
-  drawn.observe(page, { childList: true, subtree: true });
   pressed.signal.addEventListener('abort', () => drawn.disconnect());
+  drawn.observe(page, { childList: true, subtree: true });
   take();
 }
 
