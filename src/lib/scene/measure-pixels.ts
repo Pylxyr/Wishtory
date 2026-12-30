@@ -23,7 +23,7 @@ export const MEASURE_SIZE = 256;
 const INK = 0.2;
 const BINS = 36;
 
-/** Opaque box: the outermost rows and columns that carry more than a stray pixel. */
+/** Opaque box: the outermost rows and columns that carry more than a stray pixel, and a tip that gets thinner from there on. */
 export function opaqueBox(alpha: Float32Array, w: number, h: number): Box | null {
   const rows = new Uint32Array(h),
     cols = new Uint32Array(w);
@@ -38,7 +38,10 @@ export function opaqueBox(alpha: Float32Array, w: number, h: number): Box | null
       b = n.length - 1;
     while (a <= b && n[a] < least) a++;
     while (b >= a && n[b] < least) b--;
-    return a > b ? null : [a, b + 1];
+    if (a > b) return null;
+    while (n[a - 1]) a--;
+    while (n[b + 1]) b++;
+    return [a, b + 1];
   };
   const find = (least: number) => {
     const x = span(cols, least),

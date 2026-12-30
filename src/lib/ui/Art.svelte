@@ -1,14 +1,16 @@
 <script lang="ts" module>
   import dark from './melt/dark.png';
+  import edges from './melt/edges.png';
   import ground from './melt/ground.png';
   import light from './melt/light.png';
+  import sides from './melt/sides.png';
 
   /**
    * The curves paintings melt along, loaded with the page. What this answers holds on to them, so a change to the light look finds
    * its own there. As text in the styles they would need no waiting, but the browser reads that text again for every picture that
    * comes, thousands of letters each.
    */
-  const curves = Promise.allSettled([dark, light, ground].map(async (src) => {
+  const curves = Promise.allSettled([dark, light, ground, edges, sides].map(async (src) => {
     const curve = Object.assign(new Image(), { src });
     await curve.decode();
     return curve;
@@ -22,7 +24,7 @@
   import type { GameId } from '../backend/types.gen';
   import { artUrls, iconUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
-  import { measureArt } from '../scene/measure';
+  import { measureArt, type Box } from '../scene/measure';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
@@ -40,6 +42,9 @@
     /** How far the picture may reach over each side of the place it is given, as a share of its width. A page whose layout
         changes with its room says it in CSS instead: `--reach`, a length, in which 1cqw is a hundredth of that width. */
     reach?: number;
+    /** For one that stands alone: a painting is as large as it can be without losing anything, however wide it is. Where several stand
+        close together it fills the height of its place instead, and its sides melt away. */
+    whole?: boolean;
     /** Set where no name stands next to it: the picture then says it to a screen reader. */
     alone?: boolean;
     /** Only for an item of another game than the open one. */
@@ -48,7 +53,7 @@
         one until that has come. A key that is held down `passes`: then a large one that is not at hand is not even asked for. */
     walk?: 'stands' | 'passes';
   }
-  let { id, name, reach, alone = false, game = session.game, walk }: Props = $props();
+  let { id, name, reach, whole = false, alone = false, game = session.game, walk }: Props = $props();
 
   /** A picture of somebody else is not left standing longer than this while the right one is on its way. A step with a key is seen at once. */
   const PATIENCE = 400, STEP = 50;
@@ -109,12 +114,15 @@
   /** How long a picture waits to be measured or printed before it is shown as it is. */
   const MEASURING = 500;
   const soon = <T,>(answer: Promise<T | null>) => Promise.race([answer, new Promise<null>((done) => { setTimeout(done, MEASURING, null); })]);
-  /** Files of weapons are mostly empty around a narrow blade, so the blade is measured and that fills the place. */
+  /** Files of weapons are mostly empty around a narrow blade, and those of Genshin's paintings beside them. So what is there is measured, and that fills the place. */
   async function frame(img: HTMLImageElement, url: string) {
-    const measured = await soon(measureArt(url));
-    const { x0, y0, x1, y1 } = measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 };
-    const box = { ratio: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, bottom: y1 };
-    for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
+    const fit = ({ x0, y0, x1, y1 }: Box) => {
+      const box = { ratio: ((x1 - x0) * img.naturalWidth) / img.naturalHeight, high: y1 - y0, x: (x0 + x1) / 2, bottom: y1 };
+      for (const [name, size] of Object.entries(box)) img.style.setProperty(`--box-${name}`, String(size));
+    };
+    const asks = measureArt(url), measured = await soon(asks);
+    fit(measured?.box ?? { x0: 0, y0: 0, x1: 1, y1: 1 });
+    if (!measured) void asks.then((late) => { if (late) fit(late.box); }); // on a busy PC: rather once larger than small for good
   }
 
   /** What is there when the page opens and was seen before does not fade in again. It leaves like any other, and comes back like any other. */
@@ -136,8 +144,9 @@
 
   async function arrived(img: HTMLImageElement, url: string) {
     try { await img.decode(); } catch { if (img.isConnected) pictures.failed(url); return; }
-    if (artShape(url) === 'thing') await frame(img, url);
-    if (artShape(url) === 'painting') await curves; // without its curve it would not be seen, and then be there at once
+    const shape = artShape(url);
+    if (shape === 'thing' || (shape === 'painting' && whole)) await frame(img, url);
+    if (shape === 'painting') await curves; // without its curve it would not be seen, and then be there at once
     // The place can be gone by now, and knows nothing of its game then. The picture is loaded all the same.
     if (img.isConnected && game === 'zenless' && artShape(url) === 'small' && !prints[url] && !walk) await print(url);
     pictures.loaded(url);
@@ -167,7 +176,7 @@
   {/if}
   {#if copy}<div class="picture thing visible known"><canvas {@attach draws(copy)}></canvas></div>{/if}
   {#each layers as url (url)}
-    <div class={['picture', artShape(url), game, { visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
+    <div class={['picture', artShape(url), game, { whole, visible: url === current, known: url === known || (url === current && shown?.atOnce), printed: prints[url] }]}>
       {#if prints[url]}<ArtPrint pixels={prints[url]} />{/if}
       <img src={artSrc(url)} alt="" referrerpolicy="no-referrer" draggable="false" {@attach waitsFor(url)} />
     </div>
@@ -194,23 +203,27 @@
    * melts only where the room ends, along a curve, so that no straight edge shows. On a light scene a long melt of dark paint
    * is a grey smudge: there it is short. `scripts/draw-melts.mjs` draws these curves, and says why they are pictures.
    */
-  .painting {
+  .painting:not(.whole) {
     --tall: min(100cqh, var(--stretch, 1.8) * 100cqw);
     inset: auto calc(-1 * var(--reach, 0px)) 0; height: var(--tall); overflow: clip; /* what the mask hides must not make a page scroll */
     mask: url('./melt/dark.png') 0 0 / 100% 100%;
   }
-  :global([data-mode='light']) .painting { mask-image: url('./melt/light.png'); }
+  :global([data-mode='light']) .painting:not(.whole) { mask-image: url('./melt/light.png'); }
   /* In a narrow place it gets smaller before its figure would be cut. It stands on the ground, above its name. */
-  .painting img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
+  .painting:not(.whole) img { left: 50%; bottom: 0; height: var(--tall); translate: -50%; }
   /* Genshin's files are cut off flat below the ground the figure stands on. */
   .genshin.painting img { mask: url('./melt/ground.png') 0 0 / 100% 100%; }
+  /* A whole one melts only where its own file is cut. */
+  .whole.painting img { mask: url('./melt/sides.png') 0 0 / 100% 100%; }
+  .whole.genshin.painting img { mask-image: url('./melt/edges.png'); }
 
   .figure { inset: 0 calc(-1 * var(--reach, 0px)); }
   .figure img { inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; }
   /* What is measured of it stands on the ground too, close to its name. The empty rest of the file must not make a page scroll. */
-  .thing { overflow: clip; overflow-clip-margin: var(--space-4); }
-  .thing img {
-    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), 100cqw / var(--box-ratio, 1));
+  .thing, .whole.painting { overflow: clip; overflow-clip-margin: var(--space-4); }
+  .whole.painting { --wide: calc(100cqw + 2 * var(--reach, 0px)); inset: 0 calc(-1 * var(--reach, 0px)); overflow-clip-margin: min(var(--space-4), var(--gutter) - var(--reach, 0px)); }
+  :is(.thing, .whole.painting) img {
+    left: 50%; top: 100%; height: min(100cqh / var(--box-high, 1), var(--wide, 100cqw) / var(--box-ratio, 1));
     translate: calc(-100% * var(--box-x, 0.5)) calc(-100% * var(--box-bottom, 1));
   }
 

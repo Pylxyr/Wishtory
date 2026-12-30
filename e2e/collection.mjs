@@ -14,8 +14,42 @@ const onStage = (page) => page.locator('.words h2').innerText();
 /** The first words of a face's label are its name, and names have commas too. */
 const stands = (page) => becomes(async () => (await chosen(page).getAttribute('aria-label')).startsWith(`${await onStage(page)}, `), true);
 
+/**
+ * What is wrong with the painting on the stage: a part of it that cannot be seen, or room it does not use. Where its paint ends on the
+ * screen, read from the file itself, against what may be drawn on.
+ */
+const fault = (page) => page.locator('.figure .painting.visible img').evaluate(async (img) => {
+  const read = Object.assign(new Image(), { crossOrigin: 'anonymous', src: img.src });
+  await read.decode();
+  const across = 256, high = Math.round(across * read.naturalHeight / read.naturalWidth), pen = new OffscreenCanvas(across, high).getContext('2d');
+  pen.drawImage(read, 0, 0, across, high);
+  const { data } = pen.getImageData(0, 0, across, high), seen = [];
+  for (let i = 0; i < across * high; i++) if (data[i * 4 + 3] > 100) seen.push([i % across, Math.floor(i / across)]);
+  const file = img.getBoundingClientRect(), on = (at, size, share) => at + size * share;
+  const [xs, ys] = [0, 1].map((axis) => seen.map((point) => point[axis]).sort((a, b) => a - b)).map((all) => [all[0], all.at(-1) + 1]);
+  const paint = { left: on(file.left, file.width, xs[0] / across), right: on(file.left, file.width, xs[1] / across), top: on(file.top, file.height, ys[0] / high), bottom: on(file.top, file.height, ys[1] / high) };
+  const layer = img.closest('.picture'), room = layer.getBoundingClientRect(), edge = parseFloat(getComputedStyle(layer).overflowClipMargin) || 0;
+  const over = [room.left - paint.left, paint.right - room.right, room.top - paint.top, paint.bottom - room.bottom].map((far) => Math.round(far));
+  if (getComputedStyle(layer).maskImage !== 'none' || over.some((far) => far > edge) || paint.left < 0 || paint.right > innerWidth) return `cut at ${innerWidth}x${innerHeight}: left, right, top, bottom ${over}`;
+  const spare = Math.min(-over[0] - over[1], -over[2] - over[3]) / room.height;
+  return spare < 0.04 ? null : `could be larger at ${innerWidth}x${innerHeight}, by ${spare.toFixed(2)}`;
+});
+/** A small window shows the wall alone. */
+async function whole(page) {
+  if (await page.locator('.figure').count()) await becomes(() => fault(page), null);
+}
+/** The widest painting there is, twice as wide as it is high. */
+const WIDEST = 'Columbina';
 for (const game of GAMES) for (const scheme of ['dark', 'light']) {
-  checkSizes(`fits every window: ${game}, ${scheme}`, at(game, { scheme, still: true, shots: `e2e/out/collection/size-${game}-${scheme}`, act: (page) => faces(page).first().waitFor() }));
+  checkSizes(`fits every window, and the painting is whole: ${game}, ${scheme}`, at(game, { scheme, still: true, shots: `e2e/out/collection/size-${game}-${scheme}`, act: async (page) => {
+    await faces(page).first().waitFor();
+    if (game === 'genshin' && scheme === 'dark' && await page.locator('.figure').count()) {
+      await faces(page).and(page.locator(`[aria-label^=${WIDEST}]`)).click();
+      await becomes(() => onStage(page), WIDEST);
+      await sleep(500);
+    }
+    if (game !== 'zenless') await whole(page); // its figures are cut out along their outline and have no painting around them
+  } }));
 }
 
 // Somebody with free copies has more in the game than here, and must not think that it was counted wrong.
@@ -102,6 +136,7 @@ check('search, nothing found, and the way back', at('genshin', USUAL), async (pa
   const all = await faces(page).count();
   await faces(page).nth(3).click();
   const name = await onStage(page);
+  await page.getByRole('group', { name: 'You have 17 at 5★.' }).waitFor();
   await page.keyboard.press('Control+f');
   await becomes(() => page.evaluate(() => document.activeElement?.type), 'search');
   await page.keyboard.type('zzz');
@@ -115,6 +150,11 @@ check('search, nothing found, and the way back', at('genshin', USUAL), async (pa
   assert.equal(await onStage(page), name);
   await stands(page);
 });
+
+check('a painting whose edges are found late is as large as the others all the same', at('genshin', { ...USUAL, still: true, mock: () => {
+  const { postMessage } = Worker.prototype;
+  Worker.prototype.postMessage = function (...all) { setTimeout(() => postMessage.apply(this, all), 1500); };
+} }), whole);
 
 check('a slow answer moves nothing', at('genshin', { ...USUAL, still: true, mock: () => {
   window.__wishtoryMock = { get_insights: async (_, real) => { await new Promise((done) => { window.release = done; }); return real(); } };
@@ -136,7 +176,6 @@ check('a failed answer says so once and can be asked for again', at('genshin', {
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).click();
   await faces(page).first().waitFor();
-  await page.getByRole('group', { name: 'You have 17 at 5★.' }).waitFor();
 });
 
 for (const [name, query] of [['no pulls', '?pulls=0'], ['no account', '?accounts=0']]) {

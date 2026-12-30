@@ -113,7 +113,7 @@
     const rests = setTimeout(() => {
       passing = false;
       const next = [1, -1, 2, -2, 3].flatMap((step) => faces[at + step] ?? []);
-      quiet = [lent([item_id]), fetchAhead(untrack(() => next.map((item) => ({ item: catalog.itemById(item.item_id), large: true }))))];
+      quiet = [lent([item_id]), fetchAhead(untrack(() => next.map((item) => ({ item: catalog.itemById(item.item_id), large: true, whole: true }))))];
     }, passing ? RESTS : 0);
     let quiet: (() => void)[] = [];
     return () => { clearTimeout(rests); quiet.forEach((stop) => stop()); };
@@ -183,7 +183,9 @@
 {/if}
 
 <style>
-  .collection { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(18.5rem, 35cqw, 40rem); gap: var(--space-6); height: 100%; max-width: 184rem; margin-inline: auto; }
+  .collection { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(18.5rem, var(--stage, 38cqw), 40rem); gap: var(--space-6); height: 100%; max-width: 184rem; margin-inline: auto; }
+  /* Zenless has no paintings: its people are narrow, and as high as there is room. */
+  :global([data-game='zenless']) .collection { --stage: 35cqw; }
   .above { grid-template: 43cqh minmax(0, 1fr) / minmax(0, 1fr); }
   .above > section { grid-row: 1; }
   .over { grid-template-columns: minmax(0, 1fr); }
@@ -195,7 +197,7 @@
   .tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
   .show-wide { display: none; }
   .counted { max-width: none; margin: var(--space-3) 0; }
-  @container left (width >= 31rem) { .tools { grid-template-columns: 1.35fr 1fr 1.4fr 1.1fr; column-gap: var(--space-2); } }
+  @container left (width >= 30rem) { .tools { grid-template-columns: 1.4fr 0.95fr 1.4fr 1.1fr; column-gap: var(--space-2); } }
   @container left (width >= 44rem) { .tools:not(.zenless) { grid-template-columns: auto 5.25rem 9.5rem minmax(0, 1fr); } .tools:not(.zenless) > .show-wide { display: block; } .tools:not(.zenless) > .show-narrow { display: none; } }
   @container left (width >= 49rem) { .zenless { grid-template-columns: auto 6.75rem 9.5rem minmax(0, 1fr); } .zenless > .show-wide { display: block; } .zenless > .show-narrow { display: none; } }
 
@@ -203,10 +205,10 @@
   .wall { overflow: hidden auto; min-height: 0; scrollbar-gutter: stable; margin: 0 -0.375rem; padding: 0 0.375rem var(--space-4); }
   .rank + .rank { margin-top: var(--space-6); }
   h3 { margin-bottom: var(--space-3); color: var(--text); font: var(--display-weight) var(--size-h3) / 1.2 var(--font-display); }
+  .count { margin-left: var(--space-1); color: var(--muted); font: 500 var(--size-body) / 1 var(--font-body); }
   .shelf {
     --size: 4.25rem; --gap: var(--space-3); --on: var(--gap); --corner: var(--radius-control);
     display: grid; align-items: start; /* a button that is stretched puts what is in it in its middle */
-  .count { margin-left: var(--space-1); color: var(--muted); font: 500 var(--size-body) / 1 var(--font-body); }
     grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr)); gap: var(--space-4) var(--gap);
     clip-path: inset(-1rem -0.375rem -1rem -1rem); /* where every ledge ends */
   }

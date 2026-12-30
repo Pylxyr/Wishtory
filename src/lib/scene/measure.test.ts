@@ -9,7 +9,7 @@ const ART: Art = {
   box: { x0: 0.1, y0: 0, x1: 0.9, y1: 1 },
   kind: 'cutout'
 };
-const KEY = 'wishtory.art.v1';
+const KEY = 'wishtory.art.v2';
 let store: Record<string, string>;
 let asked: string[];
 

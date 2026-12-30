@@ -8,14 +8,21 @@ import { writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
 
 const SIZE = 256;
-/** An ellipse around `middle`, `radius` wide and high, all as shares of the picture: solid up to `from` of its radius, gone at `to`. */
+/**
+ * An ellipse around `middle`, `radius` wide and high, all as shares of the picture: solid up to `from` of its radius, gone at `to`.
+ * And `sides`: how much of the width melts at the left and at the right.
+ */
 const MELTS = {
   // Where the room ends a painting melts along a curve, so that no straight edge shows.
   dark: { middle: [0.5, 0.5], radius: [0.5, 0.78], from: 0.74, to: 1 },
   // On a light scene a long melt of dark paint is a grey smudge, so it is short.
   light: { middle: [0.5, 0.5], radius: [0.5, 0.74], from: 0.88, to: 1 },
   // Genshin's files are cut off flat below the ground the figure stands on.
-  ground: { middle: [0.5, 0], radius: [0.62, 1], from: 0.89, to: 0.995 }
+  ground: { middle: [0.5, 0], radius: [0.62, 1], from: 0.89, to: 0.995 },
+  // The same where the whole painting is shown: nearly flat, so that nothing is lost of what lies beside the figure. The sides of
+  // some files are cut too, through petals and flowers.
+  edges: { middle: [0.5, 0], radius: [1.25, 1], from: 0.91, to: 0.995, sides: 0.025 },
+  sides: { sides: 0.02 }
 };
 
 function png(alpha) {
@@ -31,8 +38,9 @@ function png(alpha) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', deflateSync(rows, { level: 9 })), part('IEND', Buffer.alloc(0))]);
 }
 
-for (const [name, { middle: [mx, my], radius: [rx, ry], from, to }] of Object.entries(MELTS)) {
-  const file = png((x, y) => Math.min(1, Math.max(0, (to - Math.hypot((x - mx) / rx, (y - my) / ry)) / (to - from))));
+const share = (value) => Math.min(1, Math.max(0, value));
+for (const [name, { middle: [mx, my] = [0.5, 0.5], radius: [rx, ry] = [Infinity, Infinity], from = 0, to = 1, sides = 0 }] of Object.entries(MELTS)) {
+  const file = png((x, y) => share((to - Math.hypot((x - mx) / rx, (y - my) / ry)) / (to - from)) * (sides ? share(Math.min(x, 1 - x) / sides) : 1));
   writeFileSync(new URL(`../src/lib/ui/melt/${name}.png`, import.meta.url), file);
   console.log(`${name}.png: ${file.length} bytes`);
 }

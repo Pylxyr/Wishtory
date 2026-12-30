@@ -6,7 +6,7 @@ import type { MeasureAnswer, MeasureJob } from './measure.worker';
 export type { Art, Box } from './measure-pixels';
 
 /** Raise the number when the measuring changes, so old answers are dropped. */
-const KEY = 'wishtory.art.v1';
+const KEY = 'wishtory.art.v2';
 const KEEP = 400;
 /** After a failure the same address is not asked for again until this much time has passed. */
 const RETRY_AFTER = 60_000;

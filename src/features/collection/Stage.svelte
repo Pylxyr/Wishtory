@@ -1,7 +1,7 @@
 <script lang="ts">
   // Whoever is chosen, unboxed and as large as there is room, and what it cost: every time it came, and all of them together. Where the
-  // stage is wide the words stand beside the figure, and otherwise under it. They have one height for everybody, so that the floor stays
-  // where it is while somebody walks along the wall.
+  // stage is low the words stand beside the figure, and otherwise under it, in two columns where there is room for them: then nearly the
+  // whole stage is the figure's. They have one height for everybody, so that the floor stays where it is while somebody walks along the wall.
   import type { OwnedItem } from '../../lib/backend/types.gen';
   import { costOf, itemKey, type Arrival } from '../../lib/domain/collection';
   import { copyLabel } from '../../lib/domain/games';
@@ -37,7 +37,7 @@
 
 <div class="stage">
   <div class="shape">
-    <div class="figure" {@attach lean}>{#if item}<Art id={item.item_id} name={item.name} walk={passing ? 'passes' : 'stands'} />{/if}</div>
+    <div class="figure" {@attach lean}>{#if item}<Art id={item.item_id} name={item.name} whole walk={passing ? 'passes' : 'stands'} />{/if}</div>
     <div class="floor"><Ledge rank={item?.rank ?? 5} {label} /></div>
     <div class="words">
       {#if item}
@@ -67,7 +67,7 @@
 
 <style>
   .stage { container: stage / size; height: 100%; min-width: 0; }
-  .shape { --reach: min(12cqw, var(--gutter) - 6px); display: grid; grid-template: minmax(0, 1fr) auto clamp(11.5rem, 34cqh, 16.5rem) / minmax(0, 1fr); height: 100%; }
+  .shape { --reach: min(var(--space-5), var(--gutter) - 6px); display: grid; grid-template: minmax(0, 1fr) auto clamp(11.5rem, 34cqh, 16.5rem) / minmax(0, 1fr); height: 100%; }
   .figure { min-width: 0; min-height: 0; }
   .floor { --ledge: 0.375rem; }
   .words { display: flex; flex-direction: column; min-width: 0; min-height: 0; max-width: 32rem; padding-top: var(--space-4); }
@@ -81,8 +81,15 @@
   .took { font-variant-numeric: tabular-nums; }
 
   @container stage (height < 30rem) and (aspect-ratio <= 1.2) { h2 { font-size: var(--size-h2); } .words { padding-top: var(--space-3); } }
-  @container stage (aspect-ratio > 1.2) or ((width >= 46rem) and (aspect-ratio > 0.8)) {
-    .shape { grid-template: minmax(0, 1fr) auto / minmax(0, 1.25fr) minmax(18.5rem, 1fr); column-gap: var(--space-6); }
-    .words { grid-area: 1 / 2 / -1 / -1; align-self: center; height: min(100%, 24rem); padding-top: 0; }
+  @container stage (width >= 40rem) {
+    .shape { grid-template-rows: minmax(0, 1fr) auto 11rem; }
+    .words { display: grid; grid-template: repeat(4, auto) minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); column-gap: var(--space-6); max-width: 66rem; }
+    .words > * { grid-column: 1; }
+    .dates { grid-area: 1 / 2 / -1; margin-top: 0; border-top: 0; }
+  }
+  @container stage (aspect-ratio > 1.3) {
+    .shape { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) clamp(16.5rem, 42cqw, 24rem); column-gap: var(--space-6); }
+    .words { display: flex; grid-area: 1 / 2 / -1 / -1; align-self: center; height: min(100%, 24rem); padding-top: 0; }
+    .dates { margin-top: var(--space-2); border-top: 1px solid var(--line); }
   }
 </style>

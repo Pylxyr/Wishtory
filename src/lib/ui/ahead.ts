@@ -27,16 +27,16 @@ export function keep(url: string, held = kept.get(url) ?? load(url)): void {
 /** Whether a large picture is held, so that it can be shown within a frame or two. */
 export const atHand = (url: string): boolean => kept.has(url);
 
-/** Somebody whose picture will be asked for: the large one, or the icon. */
-export interface Coming { item: CatalogItem | undefined; large: boolean }
+/** Somebody whose picture will be asked for: the large one, `whole` as for `Art`, or the icon. */
+export interface Coming { item: CatalogItem | undefined; large: boolean; whole?: boolean }
 
 /** Everything `Art` waits for before it shows a picture, or `ItemIcon`. False when the host does not have it. */
-async function prepare(url: string, large: boolean): Promise<boolean> {
+async function prepare(url: string, { large, whole }: Coming): Promise<boolean> {
   if (!large && artShape(url) === 'thing') { await makeCopy(artSrc(url)); return true; }
   const img = load(url);
   try { await img.decode(); } catch { return false; }
   if (large) {
-    if (artShape(url) === 'thing') await measureArt(url);
+    if (artShape(url) === 'thing' || (whole && artShape(url) === 'painting')) await measureArt(url);
     if (artShape(url) === 'small') await sample(artSrc(url));
     keep(url, img);
   }
@@ -54,9 +54,10 @@ const isThere = (url: string, large: boolean) =>
 export function fetchAhead(coming: readonly Coming[]): () => void {
   let stopped = false;
   void (async () => {
-    for (const { item, large } of coming) {
+    for (const one of coming) {
+      const { item, large } = one;
       for (let url; !stopped && (url = pictures.best(large ? artUrls(item) : iconUrls(item))) && !isThere(url, large);) {
-        if (await prepare(url, large)) pictures.loaded(url);
+        if (await prepare(url, one)) pictures.loaded(url);
         else pictures.failed(url);
       }
       if (stopped) return;

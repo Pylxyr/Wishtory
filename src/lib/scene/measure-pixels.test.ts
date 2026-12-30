@@ -39,6 +39,10 @@ describe('opaque box', () => {
     );
     expect(b).toEqual({ x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 });
   });
+  it('goes on to the end of a tip that gets thinner than that', () => {
+    const blade = (x: number, y: number) => (y >= 10 && y < 60 && x >= 48 && x < 52) || (x === 50 && y >= 60 && y < 70) || (x === 50 && y === 90) ? 1 : 0;
+    expect(box(100, 100, blade)).toEqual({ x0: 0.48, y0: 0.1, x1: 0.52, y1: 0.7 });
+  });
   it('still finds something one pixel wide', () => {
     expect(box(50, 50, (x, y) => (x === 25 && y === 25 ? 1 : 0))).toEqual({ x0: 0.5, y0: 0.5, x1: 0.52, y1: 0.52 });
   });
