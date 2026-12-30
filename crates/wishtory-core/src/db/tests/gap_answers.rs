@@ -374,9 +374,12 @@ fn nobody_is_asked_about_a_record_that_could_not_be_read() {
     assert_eq!(gaps[0].from, None);
 }
 
-/// Where the history says that pulls are missing: the wish, how many pulls stand above the line, between which moments
-/// they were made, and whether it takes an answer to know.
-fn lines(db: &Db) -> Vec<(Pool, u32, Option<i64>, Option<i64>, bool)> {
+/// A line about missing pulls: the wish, how many pulls stand above it, between which moments they were made, and
+/// whether it takes an answer to know.
+type Line = (Pool, u32, Option<i64>, Option<i64>, bool);
+
+/// Where the history says that pulls are missing.
+fn lines(db: &Db) -> Vec<Line> {
     let data = GameData {
         names: &db.names(),
         banners: &BannerSet::bundled(),
@@ -437,7 +440,9 @@ fn three_sources(db: &Db, early: usize, late: usize) -> [Between; 2] {
 fn days(db: &Db) -> Vec<(String, String, bool)> {
     let day = |time: Option<i64>| clock::format(time.unwrap())[..10].to_owned();
     let lines = lines(db).into_iter();
-    lines.map(|(_, _, from, to, by)| (day(from), day(to), by)).collect()
+    lines
+        .map(|(_, _, from, to, by)| (day(from), day(to), by))
+        .collect()
 }
 
 #[test]
@@ -509,7 +514,8 @@ fn a_record_that_could_not_be_read_has_a_line_in_its_place() {
         lines(&db)
     };
     let minute = |n: i64| day("2026-06-10") + 60 * n;
-    let of = |above: u32, from: i64, to: Option<i64>| (Pool::Character, above, Some(from), to, false);
+    let of =
+        |above: u32, from: i64, to: Option<i64>| (Pool::Character, above, Some(from), to, false);
     // Its own second is known.
     let at = minute(10) + 30;
     assert_eq!(lines_with("record", at, None), [of(10, at, Some(at))]);

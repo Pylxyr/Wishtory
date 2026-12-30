@@ -196,14 +196,19 @@ impl Counted {
             // One that is on one side of the time can be all there is.
             let is_known = |hole: &&Hole| run.holes.iter().any(|known| meet(known, hole));
             // The sources have everything around the time, so it is in there.
-            missing.extend(holes.iter().filter(|hole| !is_known(hole)).filter_map(|hole| {
-                let (from, to) = ends(hole)?;
-                let from = from.max(time.begin().saturating_sub(1));
-                Some(MissingPulls {
-                    rests_on_an_answer: !alone.iter().any(|alone| meet(alone, hole)),
-                    ..MissingPulls::between(from, to.min(time.to.saturating_add(1)))
-                })
-            }));
+            missing.extend(
+                holes
+                    .iter()
+                    .filter(|hole| !is_known(hole))
+                    .filter_map(|hole| {
+                        let (from, to) = ends(hole)?;
+                        let from = from.max(time.begin().saturating_sub(1));
+                        Some(MissingPulls {
+                            rests_on_an_answer: !alone.iter().any(|alone| meet(alone, hole)),
+                            ..MissingPulls::between(from, to.min(time.to.saturating_add(1)))
+                        })
+                    }),
+            );
         }
         missing.sort_by_key(|missing| missing.place);
         missing
