@@ -151,19 +151,18 @@ impl Names {
             && KNOWN_IN_EVERY_LANGUAGE.contains(item_id)
     }
 
-    /// Of several items that share a name, the one with the record's own rarity, else the first.
-    fn pick<'a>(
-        mut found: impl Iterator<Item = &'a CatalogItem> + Clone,
-        rank: u8,
-    ) -> Option<&'a CatalogItem> {
-        found
-            .clone()
-            .find(|item| item.rarity == rank)
-            .or_else(|| found.next())
-    }
-
-    fn by_name(&self, game: Game, name: &str, rank: u8) -> Option<&CatalogItem> {
-        Self::pick(self.all_by_name(game, name).into_iter(), rank)
+    /// Of several items that share a name, the first of the record's kind and then of its rarity. Where a record says
+    /// nothing of its kind it is not a Bangboo: those came to the catalog last, and until then the name meant the other.
+    fn by_name(&self, game: Game, name: &str, rank: u8, kind: &str) -> Option<&CatalogItem> {
+        let wanted = Kind::parse(kind);
+        self.all_by_name(game, name).into_iter().min_by_key(|item| {
+            let own = Kind::parse(&item.kind);
+            let other_kind = match wanted {
+                Some(wanted) => own != Some(wanted),
+                None => own == Some(Kind::Bangboo),
+            };
+            (other_kind, item.rarity != rank)
+        })
     }
 
     /// Every item with this name.
@@ -195,7 +194,7 @@ impl Names {
             return Number::Fits;
         }
         let named = self.all_by_name(game, &pull.name);
-        let numbered = self.find(game, item_id, "", 0);
+        let numbered = self.find(game, item_id, "", 0, "");
         let is_genshin = game == Game::Hk4e;
         match numbered {
             Some(item) if named.iter().any(|named| named.id == item.id) => Number::Fits,
@@ -217,8 +216,16 @@ impl Names {
         }
     }
 
-    /// The item a record means, or `None` when the catalog does not know it (yet).
-    pub fn find(&self, game: Game, item_id: &str, name: &str, rank: u8) -> Option<&CatalogItem> {
+    /// The item a record means, or `None` when the catalog does not know it (yet). `kind` is the record's own word
+    /// for it, or "".
+    pub fn find(
+        &self,
+        game: Game,
+        item_id: &str,
+        name: &str,
+        rank: u8,
+        kind: &str,
+    ) -> Option<&CatalogItem> {
         let item_id = stated_id(item_id);
         if let Some(item) = self.get(game, item_id) {
             return Some(item);
@@ -231,20 +238,27 @@ impl Names {
                 let slug = item_id.to_ascii_lowercase();
                 if let Some(item) = self.catalog.item_by_paimon_key(&slug).or_else(|| {
                     let (english, rarity, _) = paimon_items::lookup(&slug)?;
-                    self.by_name(game, english, rarity)
+                    self.by_name(game, english, rarity, kind)
                 }) {
                     return Some(item);
                 }
             }
         }
-        self.by_name(game, name, rank)
+        self.by_name(game, name, rank, kind)
     }
 
     /// What to store for the item of a record. A record of the game's own history is right about its rarity; in a
     /// file the catalog knows better.
     pub fn describe(&self, game: Game, pull: &Pull, rank_from: RankFrom) -> Item {
         let stated = Some(pull.rank_type).filter(|rank| (3..=5).contains(rank));
-        if let Some(item) = self.find(game, &pull.item_id, &pull.name, pull.rank_type) {
+        let found = self.find(
+            game,
+            &pull.item_id,
+            &pull.name,
+            pull.rank_type,
+            &pull.item_type,
+        );
+        if let Some(item) = found {
             let of_the_game = stated.filter(|_| rank_from == RankFrom::Game);
             return Item {
                 rank: of_the_game.unwrap_or(item.rarity),
@@ -264,7 +278,7 @@ impl Names {
     /// What the catalog says now about an item that is stored already; `None` when it has nothing to add. The rank is
     /// the game's own word unless it is from somewhere else.
     pub fn identify(&self, game: Game, item: &Item) -> Option<Item> {
-        let found = self.find(game, &item.item_id, &item.name, item.rank)?;
+        let found = self.find(game, &item.item_id, &item.name, item.rank, &item.kind)?;
         let mut better = known(found);
         if item.rank_from == RankFrom::Game {
             better.rank = item.rank;
@@ -411,7 +425,7 @@ mod tests {
 
     fn id(game: Game, item_id: &str, name: &str, rank: u8) -> Option<String> {
         names()
-            .find(game, item_id, name, rank)
+            .find(game, item_id, name, rank, "")
             .map(|i| i.id.clone())
     }
 
@@ -440,6 +454,33 @@ mod tests {
         assert_eq!(id(Game::Hkrpg, "", "ディルック", 5), None);
         assert_eq!(id(Game::Hk4e, "", "", 5), None);
         assert_eq!(id(Game::Hk4e, "", "・", 5), None);
+    }
+
+    #[test]
+    fn the_two_robins_are_told_apart_by_their_number_and_without_one_by_their_kind() {
+        let robin = |item_id: &str, item_type: &str| {
+            let pull = Pull {
+                id: String::new(),
+                game: Game::Nap.as_str().into(),
+                uid: String::new(),
+                gacha_type: String::new(),
+                gacha_id: String::new(),
+                item_id: item_id.into(),
+                name: "Robin".into(),
+                item_type: item_type.into(),
+                rank_type: 5,
+                time: String::new(),
+                lang: String::new(),
+                count: 1,
+            };
+            names().describe(Game::Nap, &pull, RankFrom::File).item_id
+        };
+        assert_eq!(robin("54016", ""), "54016");
+        assert_eq!(robin("1661", ""), "1661");
+        assert_eq!(robin("", "Bangboo"), "54016");
+        assert_eq!(robin("", "Agents"), "1661");
+        // As it was read before the catalog had the Bangboo.
+        assert_eq!(robin("", ""), "1661");
     }
 
     #[test]
@@ -476,7 +517,7 @@ mod tests {
                 .get(Game::Hk4e, id)
                 .unwrap_or_else(|| panic!("{id} is not in the catalog"));
             for name in cells {
-                let found = names.find(Game::Hk4e, "", name, item.rarity).unwrap();
+                let found = names.find(Game::Hk4e, "", name, item.rarity, "").unwrap();
                 assert_eq!(found.id, id, "{name}");
                 checked += 1;
             }

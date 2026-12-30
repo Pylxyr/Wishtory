@@ -355,7 +355,7 @@ fn read_pulls(
                     continue;
                 }
             }
-            let known = names.find(Game::Hk4e, &key, "", 0);
+            let known = names.find(Game::Hk4e, &key, "", 0, "");
             let kind = known
                 .map(|item| item.kind.clone())
                 .or_else(|| paimon_items::lookup(&key).map(|(_, _, kind)| kind.to_owned()))
@@ -435,7 +435,7 @@ fn ranks(
             control.check()?;
             let key = row.text("id");
             Ok(names
-                .find(Game::Hk4e, &key, "", 0)
+                .find(Game::Hk4e, &key, "", 0, "")
                 .map(|item| item.rarity)
                 .or_else(|| paimon_items::lookup(&key).map(|(_, rarity, _)| rarity)))
         })

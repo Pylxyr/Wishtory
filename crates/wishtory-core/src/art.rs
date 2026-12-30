@@ -1,6 +1,6 @@
 //! The pictures of items, kept on the disk so that a page does not load them again on every start.
 //!
-//! SAFETY: only pictures from one folder each of two public hosts are fetched, by addresses made of plain characters,
+//! SAFETY: only pictures from one folder each of a few public hosts are fetched, by addresses made of plain characters,
 //! without following a redirect. A request carries nothing but the address: no cookie, no account, no referrer. What arrives is only
 //! kept and handed on when its first bytes say that it is a picture.
 
@@ -21,14 +21,22 @@ use std::{
 use tokio::{sync::Semaphore, task::spawn_blocking};
 
 /// The hosts pictures come from, and the one folder of each that holds them. The second host serves the files of
-/// anybody, so the folder counts as much as the host.
-const SOURCES: [(&str, &str); 2] = [
+/// anybody, so the folder counts as much as the host. The last two are those of `HoYoverse`'s wiki.
+const SOURCES: [(&str, &str); 4] = [
     ("enka.network", "ui/"),
     (
         "raw.githubusercontent.com",
         "MadeBaruna/paimon-moe/main/static/images/",
     ),
+    (
+        "act-webstatic.hoyoverse.com",
+        "event-static-hoyowiki-admin/",
+    ),
+    ("act-upload.hoyoverse.com", "event-ugc-hoyowiki/"),
 ];
+/// The one thing that may stand after a `?`, and only at the wiki's hosts: their word for a copy of at most 1024 dots
+/// a side. Some files there are 5500 wide. It is the same for every picture, so it tells a host nothing.
+const SMALLER: &str = "?x-oss-process=image/resize,w_1024";
 const MAX_ADDRESS: usize = 300;
 /// Downloads from one host at the same time. A page of history shows hundreds of faces.
 const DOWNLOADS: usize = 6;
@@ -88,27 +96,31 @@ struct Inner {
 }
 
 struct Host {
-    /// Where it is reached. Tests put a server on this machine in the place of both.
+    /// Where it is reached. Tests put a server on this machine in the place of all.
     origin: String,
-    /// Its own turns, so that one that does not answer does not hold up the other.
+    /// Its own turns, so that one that does not answer does not hold up the others.
     downloads: Semaphore,
 }
 
-/// `enka.network/ui/UI_AvatarIcon_Ayaka.png` as host and path, or `None` when it is not a picture of the two sources.
-/// There is no way to write "..", an escape or a query, so what is asked for is what is written.
+/// `enka.network/ui/UI_AvatarIcon_Ayaka.png` as host and path, or `None` when it is not a picture of the sources.
+/// There is no way to write "..", an escape or a query of one's own, so what is asked for is what is written.
 fn parse(address: &str) -> Option<(&'static str, &str)> {
     let (host, path) = address.split_once('/')?;
     let (host, _) = SOURCES
         .into_iter()
         .find(|(known, folder)| *known == host && path.starts_with(folder))?;
+    let file = match path.strip_suffix(SMALLER) {
+        Some(file) if host.ends_with(".hoyoverse.com") => file,
+        _ => path,
+    };
     let plain = address.len() <= MAX_ADDRESS
-        && path
+        && file
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
-        && path
+        && file
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.'));
-    let ending = path.rsplit_once('.')?.1;
+    let ending = file.rsplit_once('.')?.1;
     (plain && matches!(ending, "png" | "webp" | "jpg")).then_some((host, path))
 }
 
@@ -377,7 +389,12 @@ mod tests {
     #[test]
     fn only_plain_addresses_of_pictures_the_app_shows_are_accepted() {
         const PAIMON: &str = "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images";
+        const WIKI: &str = "act-webstatic.hoyoverse.com/event-static-hoyowiki-admin/2026/12/03/a_1";
+        const UGC: &str = "act-upload.hoyoverse.com/event-ugc-hoyowiki/2026/11/24/19629685/a_1";
+        const SMALLER: &str = "?x-oss-process=image/resize,w_1024";
         for good in [
+            &format!("{WIKI}.png"),
+            &format!("{UGC}.png{SMALLER}"),
             "enka.network/ui/UI_AvatarIcon_Ayaka.png",
             "enka.network/ui/hsr/SpriteOutput/AvatarRoundIcon/1001.png",
             "enka.network/ui/x.webp",
@@ -418,6 +435,20 @@ mod tests {
             // page could name what it saw in the address.
             "enka.network/api/uid/100000001.png",
             "enka.network/uix/a.png",
+            // The wiki's two hosts serve much else, each has one folder of its pictures, and only one thing may be asked.
+            "act-webstatic.hoyoverse.com/event-ugc-hoyowiki/a.png",
+            "act-upload.hoyoverse.com/event-static-hoyowiki-admin/a.png",
+            "act-webstatic.hoyoverse.com/event-static-hoyowiki-adminx/a.png",
+            "act-upload.hoyoverse.com/hk4e/a.png",
+            "act-static.hoyoverse.com/event-static-hoyowiki-admin/a.png",
+            "upload-static.hoyoverse.com/event-ugc-hoyowiki/a.png",
+            &format!("{WIKI}.png?x-oss-process=image/resize,w_10240"),
+            &format!("{WIKI}.png?x-oss-process=image/format,gif"),
+            &format!("{WIKI}.png{SMALLER}&uid=100000001"),
+            &format!("{WIKI}.png?uid=100000001{SMALLER}"),
+            &format!("{WIKI}{SMALLER}"),
+            &format!("enka.network/ui/a.png{SMALLER}"),
+            &format!("{PAIMON}/weapons/a.png{SMALLER}"),
             "raw.githubusercontent.com/somebody/else/main/history-of-100000001.png",
             "raw.githubusercontent.com/MadeBaruna/paimon-moe/other/static/images/a.png",
             "raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/a.png",
@@ -446,6 +477,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(server.count(), 2, "the same name at the other host");
+        // What asks the wiki for a smaller copy goes with the request.
+        const SMALL: &str =
+            "act-upload.hoyoverse.com/event-ugc-hoyowiki/a.png?x-oss-process=image/resize,w_1024";
+        again.get(SMALL).await.unwrap();
+        assert_eq!(server.seen()[2].target, format!("/{SMALL}"));
     }
 
     #[tokio::test]

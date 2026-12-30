@@ -30,11 +30,14 @@ pub fn scheme<R: Runtime>(
     }
 }
 
-/// `art://localhost/<host>/<path>` on Linux and `http://art.localhost/<host>/<path>` on Windows.
+/// `art://localhost/<host>/<path>` on Linux and `http://art.localhost/<host>/<path>` on Windows. A query is part of
+/// the address, and the cache says which may be there.
 fn address<'a>(method: &Method, uri: &'a Uri) -> Option<&'a str> {
-    (method == Method::GET && uri.query().is_none())
-        .then(|| uri.path().strip_prefix('/'))
-        .flatten()
+    (method == Method::GET)
+        .then(|| uri.path_and_query())
+        .flatten()?
+        .as_str()
+        .strip_prefix('/')
 }
 
 fn answer(found: Result<Picture, ArtError>) -> Response<Vec<u8>> {
@@ -78,7 +81,9 @@ mod tests {
                 address(&Method::GET, &uri("enka.network/ui/a.png")),
                 Some("enka.network/ui/a.png")
             );
-            assert_eq!(address(&Method::GET, &uri("enka.network/a.png?x=1")), None);
+            // A query is part of what is asked for, and the cache says which may be there.
+            const SMALL: &str = "act-upload.hoyoverse.com/event-ugc-hoyowiki/a.png?x-oss-process=image/resize,w_1024";
+            assert_eq!(address(&Method::GET, &uri(SMALL)), Some(SMALL));
             assert_eq!(address(&Method::POST, &uri("enka.network/a.png")), None);
         }
     }

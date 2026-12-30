@@ -1132,7 +1132,8 @@ impl RowReader<'_> {
             Some(rank) if self.shifted_ranks && (2..=4).contains(&rank) => rank + 1,
             Some(rank @ 1..=5) => rank,
             _ => {
-                let known = self.names.find(self.game, &item_id, &name, 0);
+                let kind = row.text("item_type");
+                let known = self.names.find(self.game, &item_id, &name, 0, &kind);
                 known.map_or(0, |item| item.rarity)
             }
         };
@@ -1219,8 +1220,9 @@ fn ranks_are_shifted(rows: &[Part<'_>], names: &Names) -> bool {
     let votes: i64 = ranks
         .iter()
         .filter_map(|(rank, row)| {
-            let row = row.fields(&["item_id", "name"]);
-            let item = names.find(Game::Nap, &row.text("item_id"), &row.text("name"), 0)?;
+            let row = row.fields(&["item_id", "name", "item_type"]);
+            let (id, name) = (row.text("item_id"), row.text("name"));
+            let item = names.find(Game::Nap, &id, &name, 0, &row.text("item_type"))?;
             Some(match item.rarity.checked_sub(*rank)? {
                 0 => -1,
                 1 => 1,
