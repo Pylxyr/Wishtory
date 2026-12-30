@@ -507,6 +507,28 @@ check('the picture a key brings does not fade in', async (page) => {
   assert.equal(await page.evaluate(() => window.fades), 0);
 }, { still: false, query: '?pulls=50000', pictures: async () => { await sleep(100); return true; } });
 
+// The third picture that is asked for is never answered, the others come 150 ms late. How many are on their way at once says
+// whether they are fetched one after the other.
+let pictureCount = 0, underWay = 0, mostUnderWay = 0;
+check('a picture that hangs holds up no other', async (page) => {
+  await list(page).waitFor();
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.list [role=list]'), view = box.getBoundingClientRect();
+    const icons = [...box.querySelectorAll('.window > :not([hidden]) .icon')].filter((icon) => {
+      const at = icon.getBoundingClientRect();
+      return at.bottom > view.top && at.top < view.bottom;
+    });
+    return icons.length > 6 && icons.filter((icon) => !icon.querySelector('canvas')).length <= 1;
+  }, null, { timeout: 8000 });
+  assert.ok(mostUnderWay > 6, `${mostUnderWay} at once`);
+}, { query: '?pulls=1200', pictures: async () => {
+  if (++pictureCount === 3) await new Promise(() => {});
+  mostUnderWay = Math.max(mostUnderWay, ++underWay);
+  await sleep(150);
+  underWay--;
+  return true;
+} });
+
 check('offline picture shows the game emblem', async (page) => {
   await list(page).waitFor();
   await list(page).locator('.face svg text').first().waitFor();
