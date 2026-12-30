@@ -49,7 +49,7 @@
 
 {#snippet time(end: number)}<b class="time">{stageTime(end - clock.now)}</b> <span class="until">{untilWords(end, clock.now)}</span>{/snippet}
 
-<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: isThing(cast), framed: cast.kind === 'framed' }]}
+<div class={['figures', { crowd: faces.length > 2, split: inLines(cast), things: isThing(cast), hung: cast.kind === 'framed' || cast.kind === 'print', square: cast.kind === 'print' }]}
   {@attach sized((_, high) => { height = high; })}
   style:--faces={faces.length} style:--groups={groups.length} style:--name-size="var(--size-{names.size})">
   <!-- By place, not by person: the picture in a place changes into the next one. -->
@@ -91,9 +91,11 @@
   .place { min-width: 0; min-height: 0; padding-bottom: var(--space-2); }
   .crowd { --stretch: 2.3; } /* many stand close, like on a poster, and as high as there is room */
   .things .place { padding: var(--space-2); } /* light cones have a frame of their own, and must not touch */
-  /* What stands has the ground under it. What is framed hangs in the middle, with its names and its time, like the dial beside it. */
-  .framed { --art: 0px; --high: max-content; align-content: center; }
-  .framed .place { justify-self: stretch; align-self: end; aspect-ratio: 5 / 7; max-height: var(--framed-most, 100%); }
+  /* What stands has the ground under it. A light cone, which is framed, and a W-Engine, which is round, hang in the middle, with their
+     names and their time, like the dial beside them. On the ground a W-Engine would lie under half a stage of nothing where it is narrow. */
+  .hung { --art: 0px; --high: max-content; align-content: center; }
+  .hung .place { justify-self: stretch; align-self: end; aspect-ratio: 5 / 7; max-height: var(--framed-most, 100%); }
+  .square .place { aspect-ratio: 1; }
   /* What takes one line stands under the middle of the figure; the lines of what takes more begin at one edge. */
   .who {
     position: relative; top: var(--display-shift); place-self: end center; padding: 0 var(--space-1);

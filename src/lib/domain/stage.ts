@@ -81,7 +81,7 @@ const KINDS = {
   weapon: { wide: 0.5, tall: 1.3, thing: true },
   /** A light cone, which has a frame of its own and hangs. */
   framed: { wide: 0.5, tall: 1.3, thing: true },
-  /** A W-Engine, whose picture is small: it stands in front of a square print of itself. */
+  /** A W-Engine, which is round. One whose picture is small stands in front of a square print of itself. */
   print: { wide: 0.7, tall: 1.3, thing: true }
 };
 type Kind = keyof typeof KINDS;

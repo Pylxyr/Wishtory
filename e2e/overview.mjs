@@ -483,7 +483,8 @@ check('one picture that is refused gives way to the next best, and no others to 
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
 });
 
-const engines = { width: 1360, ...at('zenless'), prefs: { poolOf: { zenless: 'weapon' } } };
+// Where the wiki has no picture of a W-Engine, or cannot be reached, Enka's small one stands there.
+const engines = { width: 1360, ...at('zenless'), prefs: { poolOf: { zenless: 'weapon' } }, pictures: (url) => !/hoyoverse/.test(url) };
 /** How much of each print on the stage has ink, from 0 to 1. */
 const ink = (page) => stage(page).locator('.picture.visible canvas').evaluateAll((all) => all.map((canvas) => {
   const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
