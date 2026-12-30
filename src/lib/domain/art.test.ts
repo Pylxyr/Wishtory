@@ -7,6 +7,18 @@ const items = new Map((catalogFile.items as (Pictured & { name: string })[]).map
 const zenless = (id: string, kind: string, rarity: number): Pictured => ({ game: 'nap', id, name: '', kind, rarity, paimon_key: null });
 const path = (urls: string[]) => urls.map((u) => new URL(u).pathname);
 
+test('a Zenless item has the picture of the wiki first and Enka’s small one after it, and a whole figure stays on the stage', () => {
+  const [small, large] = ['?x-oss-process=image/resize,w_1024', (urls: string[]) => urls.map((u) => new URL(u).host.split('.')[0] + ' ' + new URL(u).pathname.split('/').pop())];
+  const [agent, engine, bangboo] = [zenless('1091', 'character', 5), zenless('14109', 'weapon', 5), zenless('54001', 'bangboo', 5)];
+  expect(large(iconUrls(agent))).toEqual([expect.stringMatching(/^act-\w+ \w+\.png$/), 'enka IconRoleCircle13.png']);
+  expect(large(artUrls(agent))).toEqual(['enka IconRole13.png', ...large(iconUrls(agent))]);
+  expect(large(artUrls(engine))).toEqual([expect.stringMatching(/^act-\w+ \w+\.png$/), 'enka Weapon_S_1091.png']);
+  expect([artUrls(engine)[0].endsWith(small), artUrls(bangboo)[0].endsWith(small), iconUrls(agent)[0].endsWith(small)]).toEqual([true, true, false]);
+  expect(artUrls(bangboo)).toHaveLength(1);
+  // One that came after the table has the emblem.
+  expect(artUrls(zenless('54999', 'bangboo', 5))).toEqual([]);
+});
+
 test('every featured 5★ of every banner has a portrait and an artwork address', () => {
   // The bundled picture table is a snapshot, so an item that came after it must be covered by the naming rule.
   const without = bannerFile.banners.flatMap((b) => b.featured_5.map((id) => items.get(`${b.game}|${id}`) ?? { id, name: 'not in the catalog' }))

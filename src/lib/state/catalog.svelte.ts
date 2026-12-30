@@ -1,5 +1,5 @@
 import { asError, backend } from '../backend/client';
-import type { ApiError, CatalogItem, CatalogStatus, GameId, GameMeta, PoolInfo } from '../backend/types.gen';
+import type { ApiError, CatalogItem, CatalogStatus, GameId, GameMeta, ItemKind, PoolInfo } from '../backend/types.gen';
 import { edges, runningAt, schedule, upcomingAt } from '../domain/banners';
 import { INFO } from '../domain/games';
 import { Answers } from './answers.svelte';
@@ -27,14 +27,16 @@ class Catalog {
   #answers = new Answers();
 
   #index = $derived.by(() => {
-    const byId = new Map<string, CatalogItem>(), byName = new Map<string, CatalogItem>();
+    const byId = new Map<string, CatalogItem>(), byName = new Map<string, CatalogItem[]>();
+    const named = (game: string, name: string, item: CatalogItem) => {
+      const key = nameKey(game, name), found = byName.get(key);
+      if (found) found.push(item);
+      else byName.set(key, [item]);
+    };
     for (const item of this.items) byId.set(`${item.game}|${item.id}`, item);
     // An item's own name wins over another item's alias.
-    for (const item of this.items) byName.set(nameKey(item.game, item.name), item);
-    for (const item of this.items) for (const alias of item.aliases) {
-      const key = nameKey(item.game, alias);
-      if (!byName.has(key)) byName.set(key, item);
-    }
+    for (const item of this.items) named(item.game, item.name, item);
+    for (const item of this.items) for (const alias of item.aliases) named(item.game, alias, item);
     return { byId, byName };
   });
 
@@ -57,7 +59,12 @@ class Catalog {
 
   /** Two games can use the same id for different items, so the open game is meant unless another is named. */
   itemById(id: string, game: GameId = session.game): CatalogItem | undefined { return this.#index.byId.get(`${INFO[game].key}|${id}`); }
-  itemByName(name: string, game: GameId = session.game): CatalogItem | undefined { return this.#index.byName.get(nameKey(INFO[game].key, name)); }
+  /** Two items can have one name, as the agent Robin and the Bangboo Robin, so say the kind where it is known. */
+  itemByName(name: string, game: GameId = session.game, kind?: ItemKind): CatalogItem | undefined {
+    const found = this.#index.byName.get(nameKey(INFO[game].key, name));
+    const fits = (item: CatalogItem) => (item.kind === 'bangboo' ? kind === 'bangboo' : !kind || (item.kind === 'character') === (kind === 'character'));
+    return found?.find(fits) ?? found?.[0];
+  }
 
   #loadItems = newest(() => Promise.all([backend.gameMeta(), backend.getCatalog()]), ([meta, { items }]) => { this.#meta = meta; this.items = items; });
   #loadStatus = newest(backend.getCatalogStatus, (status) => { this.status = status; this.statusError = null; });

@@ -467,7 +467,7 @@ check('without the picture host the page stands on initials, and asks nobody twi
   await becomes(() => seen(page), ['A', 'D']);
   assert.deepEqual(await misfits(page, { oneScreen: true }), []);
   const asked = [];
-  page.on('request', (request) => { if (/enka|githubusercontent/.test(request.url())) asked.push(request.url()); });
+  page.on('request', (request) => { if (/enka|githubusercontent|hoyoverse/.test(request.url())) asked.push(request.url()); });
   await pool(page, 'Standard').click();
   await becomes(() => seen(page), ['M']);
   // Every portrait has tried all that it knows.

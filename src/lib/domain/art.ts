@@ -3,7 +3,11 @@ import type { CatalogItem } from '../backend/types.gen';
 
 const ENKA = 'https://enka.network/ui';
 const PAIMON = 'https://raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images';
-const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons }: Record<'genshin_icons' | 'zenless_icons', Record<string, string | undefined>> = table;
+type ById = Record<string, string | undefined>;
+const { genshin_icons: genshinIcons, zenless_icons: zenlessIcons }: Record<'genshin_icons' | 'zenless_icons', ById> = table;
+/** Larger pictures of Zenless in HoYoverse's wiki, whole addresses, from the same table. */
+const wiki: Record<'agents' | 'engines' | 'bangboo', ById> = table.zenless_wiki;
+const wikiPicture = ({ kind, id }: Pictured) => wiki[kind === 'character' ? 'agents' : kind === 'bangboo' ? 'bangboo' : 'engines'][id];
 
 /** What an address is made of. A catalog item has all of it. */
 export type Pictured = Pick<CatalogItem, 'game' | 'id' | 'name' | 'kind' | 'rarity' | 'paimon_key'>;
@@ -45,7 +49,7 @@ export function iconUrls(item: Pictured | null | undefined): string[] {
   if (item.game === 'hkrpg') return [`${ENKA}/hsr/SpriteOutput/${character ? 'AvatarRoundIcon/Avatar' : 'LightConeMaxFigures'}/${item.id}.png`];
   if (item.game === 'nap') {
     const name = zenlessName(item);
-    return some(name && `${ENKA}/zzz/${name}.png`);
+    return some(wikiPicture(item), name && `${ENKA}/zzz/${name}.png`);
   }
   if (item.game !== 'hk4e') return [];
   const names = genshinNames(item), paimon = paimonName(item);

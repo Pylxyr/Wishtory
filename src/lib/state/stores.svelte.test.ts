@@ -226,6 +226,13 @@ describe('catalog', () => {
     expect(catalog.itemByName('Nobody')).toBeUndefined();
   });
 
+  it('tells the two Robins of Zenless apart by their kind', () => {
+    const [agent, bangboo] = ['1661', '54016'].map((id) => catalog.itemById(id, 'zenless')!);
+    expect(catalog.itemByName('Robin', 'zenless', 'character')).toBe(agent);
+    expect(catalog.itemByName('Robin', 'zenless', 'bangboo')).toBe(bangboo);
+    expect(catalog.itemByName('Robin', 'zenless')).toBe(agent); // as it was before the Bangboo came
+  });
+
   it('shows the banners of the open game that run now, and closes one by the clock', async () => {
     await session.openGame('star_rail');
     expect(catalog.running, 'not known yet, which is not the same as none').toBeNull();

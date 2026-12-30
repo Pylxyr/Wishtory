@@ -24,7 +24,7 @@
   <span class="picture">
     <span class="plate"></span>
     <span class="frame cut"></span>
-    <ItemIcon id={item.item_id} name={item.name} rank={item.rank} size="place" />
+    <ItemIcon id={item.item_id} name={item.name} kind={item.kind} rank={item.rank} size="place" />
   </span>
   <Ledge rank={item.rank} {label} />
   {#if item.rank === 5}<span class="name">{item.name}</span>{/if}

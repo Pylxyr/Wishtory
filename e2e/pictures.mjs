@@ -14,11 +14,19 @@ export const USUAL = process.env.CI ? 'drawn' : 'real';
 
 const FOLDER = resolve(process.env.E2E_PICTURES || fileURLToPath(new URL('out/pictures', import.meta.url)));
 /** As in `crates/wishtory-core/src/art.rs`, which decides what the app may load. */
-const SOURCES = ['enka.network/ui/', 'raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/'];
+const SOURCES = [
+  'enka.network/ui/', 'raw.githubusercontent.com/MadeBaruna/paimon-moe/main/static/images/',
+  'act-webstatic.hoyoverse.com/event-static-hoyowiki-admin/', 'act-upload.hoyoverse.com/event-ugc-hoyowiki/'
+];
+const SMALLER = '?x-oss-process=image/resize,w_1024';
 const LARGEST = 8 * 1024 * 1024, AT_ONCE = 6;
 
+/** The address without the one thing that may be asked of the wiki. */
+const plain = (address) => (address.includes('.hoyoverse.com/') && address.endsWith(SMALLER) ? address.slice(0, -SMALLER.length) : address);
 const allowed = (address) => address.length <= 300 && SOURCES.some((source) => address.startsWith(source))
-  && /^[\w./-]+\.(png|webp|jpg)$/.test(address) && address.split('/').every((part) => part && !part.startsWith('.'));
+  && /^[\w./-]+\.(png|webp|jpg)$/.test(plain(address)) && plain(address).split('/').every((part) => part && !part.startsWith('.'));
+/** Where a picture is kept. A "?" cannot be part of a file's name on Windows. */
+const fileOf = (address) => join(FOLDER, plain(address) === address ? address : plain(address).replace(/\.\w+$/, '-small$&'));
 
 /** The kind of picture, by its first bytes; null when it is none. */
 function kind(bytes) {
@@ -29,7 +37,7 @@ function kind(bytes) {
 /** An ellipse on nothing, in a colour of its own, with the proportions of the real files. */
 const SHAPES = [
   [/UI_Gacha_AvatarImg_/, 512, 256], [/AvatarDrawCard/, 512, 512], [/IconRole\d/, 270, 476], [/characters\/full/, 512, 256],
-  [/UI_Gacha_EquipIcon_/, 128, 256], [/LightConeMaxFigures/, 226, 315], [/zzz\/Weapon_/, 156, 156], [/./, 64, 64]
+  [/UI_Gacha_EquipIcon_/, 128, 256], [/LightConeMaxFigures/, 226, 315], [/zzz\/Weapon_/, 156, 156], [/hoyowiki/, 400, 400], [/./, 64, 64]
 ];
 const drawn = new Map();
 export function draw(url) {
@@ -89,7 +97,7 @@ process.on('exit', () => {
 });
 
 async function find(address) {
-  const file = join(FOLDER, address), host = address.split('/')[0];
+  const file = fileOf(address), host = address.split('/')[0];
   const kept = await readFile(file).catch(() => null);
   if (kept && kind(kept)) return kept;
   return inTurn(async () => {

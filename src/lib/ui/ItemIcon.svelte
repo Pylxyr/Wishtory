@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
-  import type { GameId } from '../backend/types.gen';
+  import type { GameId, ItemKind } from '../backend/types.gen';
   import { iconUrls } from '../domain/art';
-  import { artShape, isRound } from '../domain/art-shape';
+  import { artShape, isRound, isWhole } from '../domain/art-shape';
   import { catalog } from '../state/catalog.svelte';
   import { pictures } from '../state/pictures.svelte';
   import { session } from '../state/session.svelte';
@@ -15,6 +15,8 @@
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string; rank: number;
+    /** What it is, where that is known: it tells two items of one name apart. */
+    kind?: ItemKind;
     /** Its width and height in rem. With `place` it is as wide as its place, which says how high that makes it in `--shape` (1) and in
         `--size` about how wide it is. */
     size?: number | 'place';
@@ -24,9 +26,9 @@
     /** Only for an item of another game than the open one. */
     game?: GameId;
   }
-  let { id, name, rank, size = 2.25, alone = false, game }: Props = $props();
+  let { id, name, rank, kind, size = 2.25, alone = false, game }: Props = $props();
 
-  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
+  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game, kind));
   // A string, so a reloaded catalog that leads to the same picture leaves the one on screen alone.
   const url = $derived(pictures.best(iconUrls(item)));
   let arrived = $state(''), atOnce = $state(true);
@@ -59,9 +61,9 @@
       {:else}{name.trim().charAt(0).toUpperCase()}{/if}
     </span>
   {/if}
-  {#if copy}<canvas class={{ 'at-once': atOnce }} {@attach draws(copy)}></canvas>
+  {#if copy}<canvas class={{ 'at-once': atOnce, whole: url !== null && isWhole(url) }} {@attach draws(copy)}></canvas>
   {:else if url && copy === null}
-    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url) }} {@attach awaits(url)} />
+    <img src={artSrc(url)} alt="" loading="lazy" referrerpolicy="no-referrer" class={{ visible, 'at-once': atOnce, round: isRound(url), whole: isWhole(url) }} {@attach awaits(url)} />
   {/if}
 </span>
 
@@ -75,6 +77,7 @@
   .four { border-color: var(--purple); background: var(--purple-wash); }
   .initial { display: grid; place-items: center; position: absolute; inset: 0; font-weight: 600; font-size: max(var(--size-note), calc(var(--size) * 0.42)); line-height: 1; }
   img, canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  :is(img, canvas).whole { object-fit: contain; }
   img { visibility: hidden; opacity: 0; } /* a transparent one would be unpacked and painted too */
   @starting-style { canvas { opacity: 0; } }
   canvas, img.visible { visibility: inherit; opacity: 1; transition: opacity var(--quick) var(--ease-out); } /* one that is not wanted any more is gone at once */

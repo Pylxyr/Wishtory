@@ -51,7 +51,7 @@ export async function openWindow(browser, { width = 1360, height = 900, scheme =
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && !/enka|githubusercontent|ERR_|Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/enka|githubusercontent|hoyoverse|ERR_|Failed to load resource/.test(m.text()) && errors.push(m.text()));
   // What Svelte only warns about is a mistake too: a value that is read after its component is gone, for one.
   page.on('console', (m) => m.type() === 'warning' && /svelte/.test(m.text()) && errors.push(m.text()));
   if (pictures === 'real') {
@@ -61,7 +61,7 @@ export async function openWindow(browser, { width = 1360, height = 900, scheme =
     page.on('requestfailed', (r) => { const why = r.failure()?.errorText; if (r.url().startsWith(base) && why !== 'net::ERR_ABORTED') losing(why); });
     // In the app everything comes through `artSrc`. Whoever forgets that asks a host itself, which its content policy forbids.
     context.on('request', (r) => { if (r.url().startsWith('https:')) errors.push(`the page itself asks for ${r.url()}`); });
-  } else await page.route(/enka\.network|githubusercontent/, async (route) => {
+  } else await page.route(/enka\.network|githubusercontent|hoyoverse\.com/, async (route) => {
     if (!pictures) return route.abort();
     const url = route.request().url(), there = pictures === 'drawn' || await pictures(url);
     // The window can be closed by now.

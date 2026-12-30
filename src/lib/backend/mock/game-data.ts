@@ -14,12 +14,10 @@ const indexOf = Object.fromEntries(GAMES.map((g) => [g, new Map(itemsOf[g].map((
 
 export const itemKind = (item: CatalogItem): ItemKind => (item.kind === 'character' ? 'character' : item.kind === 'bangboo' ? 'bangboo' : 'weapon');
 export const findItem = (game: GameId, id: string): CatalogItem | undefined => indexOf[game].get(id);
+/** Agents, characters and weapons. A Bangboo only comes from its own channel. */
 export const itemsWhere = (game: GameId, rank: number, character?: boolean): CatalogItem[] =>
-  itemsOf[game].filter((i) => i.rarity === rank && (character === undefined || (i.kind === 'character') === character));
-
-/** The catalog does not have the Bangboo, so they come without an id or a picture, as everything newer than it does. */
-const bangboo = Object.entries({ 5: ['Sharkboo', 'Butler', 'Plugboo', 'Safety', 'Rocketboo'], 4: ['Penguinboo', 'Luckyboo', 'Paperboo', 'Cryboo', 'Magnetiboo'] })
-  .flatMap(([rarity, names]) => names.map((name): CatalogItem => ({ ...itemsOf.zenless[0], id: '', name, kind: 'bangboo', rarity: Number(rarity), aliases: [] })));
+  itemsOf[game].filter((i) => i.rarity === rank && i.kind !== 'bangboo' && (character === undefined || (i.kind === 'character') === character));
+const bangboo = itemsOf.zenless.filter((i) => i.kind === 'bangboo');
 /** What the 4★ of a pool can be. */
 export const fourStars = (game: GameId, pool: PoolKey, character: boolean): CatalogItem[] =>
   (pool === 'bangboo' ? bangboo.filter((i) => i.rarity === 4) : itemsWhere(game, 4, character));

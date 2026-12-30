@@ -21,7 +21,7 @@
   import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
   import { artSrc } from '../backend/client';
-  import type { GameId } from '../backend/types.gen';
+  import type { GameId, ItemKind } from '../backend/types.gen';
   import { artUrls, iconUrls } from '../domain/art';
   import { artShape } from '../domain/art-shape';
   import { measureArt, type Box } from '../scene/measure';
@@ -39,6 +39,8 @@
   interface Props {
     /** The item's catalog id; "" when it is not known, then the name is looked up. */
     id: string; name: string;
+    /** What it is, where that is known: it tells two items of one name apart. */
+    kind?: ItemKind;
     /** How far the picture may reach over each side of the place it is given, as a share of its width. A page whose layout
         changes with its room says it in CSS instead: `--reach`, a length, in which 1cqw is a hundredth of that width. */
     reach?: number;
@@ -53,12 +55,12 @@
         one until that has come. A key that is held down `passes`: then a large one that is not at hand is not even asked for. */
     walk?: 'stands' | 'passes';
   }
-  let { id, name, reach, whole = false, alone = false, game = session.game, walk }: Props = $props();
+  let { id, name, kind, reach, whole = false, alone = false, game = session.game, walk }: Props = $props();
 
   /** A picture of somebody else is not left standing longer than this while the right one is on its way. A step with a key is seen at once. */
   const PATIENCE = 400, STEP = 50;
 
-  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game));
+  const item = $derived(catalog.itemById(id, game) ?? catalog.itemByName(name, game, kind));
   const who = $derived(`${game}|${item?.id ?? name}`);
   const wanted = $derived(pictures.best(artUrls(item)));
   /** The picture on screen, decoded. It stays until the next one is, so a change never shows a hole. */

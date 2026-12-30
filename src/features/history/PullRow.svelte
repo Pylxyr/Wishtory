@@ -37,7 +37,7 @@
 {#snippet result()}{#if item.rank === 5 && !doubtful}<Outcome outcome={table.outcome[i]} odds={pool?.featured_odds ?? null} />{/if}{/snippet}
 
 <div class={['pull', { five: item.rank === 5, four: item.rank === 4, plain: item.rank === 3 && !doubt, tight }]}>
-  <span class="face">{#if item.rank > 3}<ItemIcon id={item.item_id} name={item.name} rank={item.rank} size={item.rank === 5 ? (tight ? 2.75 : 3.25) : 1.875} />{/if}</span>
+  <span class="face">{#if item.rank > 3}<ItemIcon id={item.item_id} name={item.name} kind={item.kind} rank={item.rank} size={item.rank === 5 ? (tight ? 2.75 : 3.25) : 1.875} />{/if}</span>
   <span class="who">
     {#if item.rank_is_known}<span class="visually-hidden">{rankLabel(session.game, item.rank)}</span>{/if}
     <b class="name">{item.name}</b>

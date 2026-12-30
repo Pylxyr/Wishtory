@@ -37,7 +37,7 @@
 
 <div class="stage">
   <div class="shape">
-    <div class="figure" {@attach lean}>{#if item}<Art id={item.item_id} name={item.name} whole walk={passing ? 'passes' : 'stands'} />{/if}</div>
+    <div class="figure" {@attach lean}>{#if item}<Art id={item.item_id} name={item.name} kind={item.kind} whole walk={passing ? 'passes' : 'stands'} />{/if}</div>
     <div class="floor"><Ledge rank={item?.rank ?? 5} {label} /></div>
     <div class="words">
       {#if item}

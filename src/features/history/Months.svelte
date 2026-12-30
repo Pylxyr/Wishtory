@@ -21,7 +21,7 @@
         <span class="line"><b>{monthLabel(month.month)}</b><span class="muted small">{plural(month.pulls, 'pull')}</span></span>
         {#if month.fives.length}
           <span class="faces"><span class="visually-hidden">{plural(month.fives.length, session.info.r5, session.info.r5)}:</span>
-            {#each month.fives.slice(0, FIT) as i (i)}<ItemIcon id={items[item[i]].item_id} name={items[item[i]].name} rank={5} size={2} alone />{/each}
+            {#each month.fives.slice(0, FIT) as i (i)}<ItemIcon id={items[item[i]].item_id} name={items[item[i]].name} kind={items[item[i]].kind} rank={5} size={2} alone />{/each}
             {#if month.fives.length > FIT}<span class="muted small">and {groupDigits(month.fives.length - FIT)} more</span>{/if}
           </span>
         {/if}
