@@ -523,7 +523,9 @@ check('a small picture whose colours cannot be read has the emblem behind it', {
 } }, async (page) => {
   await becomes(async () => (await seen(page)).every((one) => /^zzz\/Weapon_S_\d+\.png$/.test(one)), true);
   await becomes(() => stage(page).locator('.emblem').count(), 2);
-  assert.equal(await stage(page).locator('canvas').count(), 0);
+  // The small icons beside them are canvases, each as soon as its copy is made.
+  await becomes(() => stage(page).locator('.icon').evaluateAll((all) => all.length > 0 && all.every((icon) => icon.querySelector('canvas'))), true);
+  assert.equal(await stage(page).locator('.picture canvas').count(), 0);
 });
 
 // ---- Time ----
