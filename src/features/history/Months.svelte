@@ -1,5 +1,6 @@
 <script lang="ts">
   // The way through the years: every month of the list with the 5★ that came in it. Pressing one goes there.
+  import { untrack } from 'svelte';
   import type { HistoryIndex, Month } from '../../lib/domain/history';
   import { groupDigits, plural } from '../../lib/domain/format';
   import { monthLabel } from '../../lib/domain/time';
@@ -10,10 +11,19 @@
   let { index, months, here, onopen }: Props = $props();
   /** Faces that fit on one line; a month with more says how many in words. */
   const FIT = 4;
+
+  // The marked month comes into view when it changes, so that the column says where in the years one is. But nothing moves
+  // under the pointer or the focus.
+  let nav: HTMLElement, list = $state<VirtualList>();
+  const marked = $derived(months[here]?.month);
+  $effect(() => {
+    void marked;
+    untrack(() => { if (!nav.matches(':hover') && !nav.contains(document.activeElement)) list?.revealRow(here); });
+  });
 </script>
 
-<nav aria-label="Months">
-  <VirtualList label="Months" count={months.length} height={(m) => (months[m].fives.length ? 5.25 : 2.75)} spare={4}>
+<nav aria-label="Months" bind:this={nav}>
+  <VirtualList label="Months" count={months.length} height={(m) => (months[m].fives.length ? 5.25 : 2.75)} spare={4} bind:this={list}>
     {#snippet row(m)}
       {const month = $derived(months[m])}
       {const { items, item } = $derived(index.table)}

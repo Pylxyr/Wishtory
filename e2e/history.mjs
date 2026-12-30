@@ -566,6 +566,36 @@ check('Tab leaves the pulls when nothing to press is in view', async (page) => {
   assert.equal(await list(page).evaluate((node) => node.scrollTop), was);
 }, { game: 'star_rail', prefs: { accountOf: { star_rail: '600135792' } }, width: 640, height: 480 });
 
+check('the marked month comes into view, but not under the pointer or the focus', async (page) => {
+  await list(page).waitFor();
+  const months = page.getByRole('list', { name: 'Months' });
+  const scroll = async (share) => {
+    await list(page).evaluate((box, share) => { box.scrollTop = box.scrollHeight * share; }, share);
+    await sleep(200);
+  };
+  const marked = () => months.evaluate((box) => {
+    const month = box.querySelector('[role=listitem]:not([hidden]) [aria-current=true]'), view = box.getBoundingClientRect();
+    return !!month && month.getBoundingClientRect().top >= view.top - 1 && month.getBoundingClientRect().bottom <= view.bottom + 1;
+  });
+  const place = () => months.evaluate((box) => box.scrollTop);
+  await page.mouse.move(900, 700); // over the pulls
+  for (const share of [0.5, 0.9, 0.2, 0]) {
+    await scroll(share);
+    assert.ok(await marked(), `at ${share}`);
+  }
+  await months.hover();
+  let was = await place();
+  await scroll(0.6);
+  assert.equal(await place(), was);
+  await page.mouse.move(900, 700);
+  await scroll(0.3);
+  assert.ok(await marked());
+  await months.getByRole('button').first().focus();
+  was = await place();
+  await scroll(0.8);
+  assert.equal(await place(), was);
+}, { width: 2560, height: 1440, query: '?pulls=50000' });
+
 const app = await startApp();
 const requested = process.argv.slice(2);
 const queue = cases.filter(({ name }) => !requested.length || requested.some((word) => name.includes(word)));

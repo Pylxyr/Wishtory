@@ -142,6 +142,13 @@
 
   /** Brings a row to the top of the list, for example the first one after a filter changed. */
   export function scrollToRow(index: number): void { box.scrollTop = startOf(Math.max(0, Math.min(index, count))) * rem.px; }
+  /** Scrolls as little as it takes for a row to be in view, at once. */
+  export function revealRow(index: number): void {
+    const px = rem.px, from = box.scrollTop / px, room = (boxHeight - headHeight) / px;
+    const start = startOf(index), end = startOf(index + 1);
+    if (start < from) box.scrollTop = start * px;
+    else if (end > from + room) box.scrollTop = (end - room) * px;
+  }
   /** For what stood in a row and is gone: the box has the focus, and is not scrolled. */
   export function focus(): void { box.focus({ preventScroll: true }); }
   /** How far below the top of the view a row begins, in rem, as the rows are on the screen now; negative where it reaches out above. */
