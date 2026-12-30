@@ -57,11 +57,14 @@
     const five = tight ? (width < 30 ? 6.25 : 4.5) : 4.75, line = tight ? 4.75 : 3.25;
     return (r: number): number => {
       const kind = kinds[r];
-      if (kind === ROW.five) return five + (long[item[refs[r]]] ? 1.5 : 0);
       if (kind === ROW.question) return width < 30 ? 7.5 : width < 56 ? 5.25 : line;
       if (kind < ROW.three) return line;
+      const unsure = !items[item[refs[r]]].rank_is_known || doubtful.has(refs[r]);
+      // Why it is not counted takes two lines in the wide list, and that is all such a row holds, whatever its rank.
+      if (unsure && !tight) return line;
+      if (kind === ROW.five) return five + (long[item[refs[r]]] ? 1.5 : 0);
       if (long[item[refs[r]]]) return tight ? 4.5 : 3.75;
-      if (tight && (width < 30 || !items[item[refs[r]]].rank_is_known || doubtful.has(refs[r]))) return 4;
+      if (tight && (width < 30 || unsure)) return 4;
       return kind === ROW.three && opens[r] === 0 ? 2.25 : 2.75;
     };
   });

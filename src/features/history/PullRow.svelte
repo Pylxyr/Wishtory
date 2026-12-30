@@ -37,7 +37,7 @@
 {#snippet result()}{#if item.rank === 5 && !doubtful}<Outcome outcome={table.outcome[i]} odds={pool?.featured_odds ?? null} />{/if}{/snippet}
 
 <div class={['pull', { five: item.rank === 5, four: item.rank === 4, plain: item.rank === 3 && !doubt, tight }]}>
-  <span class="face">{#if item.rank > 3}<ItemIcon id={item.item_id} name={item.name} kind={item.kind} rank={item.rank} size={item.rank === 5 ? (tight ? 2.75 : 3.25) : 1.875} />{/if}</span>
+  <span class="face">{#if item.rank > 3}<ItemIcon id={item.item_id} name={item.name} kind={item.kind} rank={item.rank} size={item.rank === 5 ? (tight || doubtful ? 2.75 : 3.25) : 1.875} />{/if}</span>
   <span class="who">
     {#if item.rank_is_known}<span class="visually-hidden">{rankLabel(session.game, item.rank)}</span>{/if}
     <b class="name">{item.name}</b>
@@ -52,7 +52,7 @@
     {/if}
   {:else}
     <span class="pity">
-      {#if doubt}<span class="small">{doubt}</span>{/if}{@render taken()}
+      {#if doubt}<span class="small doubt">{doubt}</span>{/if}{@render taken()}
       {#if run}<span class="run" aria-hidden="true" style:--at="{run.percent}%" style:--soft="{pool?.soft_pity ? ((pool.soft_pity - 1) / pool.hard_pity) * 100 : 100}%"></span>{/if}
     </span>
     <span class="what small">{@render result()}<span class="muted">{banner.pool_label}</span></span>
@@ -72,6 +72,7 @@
   .tight .pity { grid-column: 3; grid-row: 1; text-align: right; }
   @container page (width < 80rem) { .banner { display: none; } }
   time { text-align: right; }
+  .doubt { display: block; line-height: 1.3; }
   .tight time { grid-column: 3; grid-row: 2; font-size: var(--size-note); }
   .tight.plain time { grid-row: 1; }
 

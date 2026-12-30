@@ -120,6 +120,31 @@ check('possible repeats and unknown ranks', async (page) => {
   }) };
 } });
 
+// A doubtful pull of every rank and one nobody knows the rarity of: the words that say so stand whole in their row.
+for (const width of [960, 1440]) check(`why a pull is not counted is read whole at ${width}`, async (page) => {
+  await list(page).waitFor();
+  await sleep(300);
+  await shoot(page, `doubtful-${width}`);
+  const rows = await list(page).evaluate((box) => [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')].flatMap((row) => {
+    const said = [...row.querySelectorAll('.pull span')].find((span) => /^(Possible repeat|Rarity unknown)/.test(span.textContent));
+    if (!said) return [];
+    const words = document.createRange();
+    words.selectNodeContents(said);
+    const text = words.getBoundingClientRect(), place = row.getBoundingClientRect();
+    return [{ high: Math.round(place.height / parseFloat(getComputedStyle(document.documentElement).fontSize) * 100) / 100, cut: text.top < place.top - 0.5 || text.bottom > place.bottom + 0.5 }];
+  }));
+  assert.deepEqual(rows, Array(4).fill({ high: 3.25, cut: false }));
+}, { width, height: width < 1000 ? 1008 : 900, prefs: { historyRank: 'all' }, init: () => {
+  window.__wishtoryMock = { get_history: () => ({
+    id: ['a', 'b', 'c', 'd'], time: ['2026-01-04 12:00:00', '2026-01-03 12:00:00', '2026-01-02 12:00:00', '2026-01-01 12:00:00'],
+    item: [0, 1, 2, 3], banner: [0, 0, 0, 0], pity: [null, null, 70, null], outcome: [null, null, 'win', null],
+    pity_at_least: [], maybe_twice: [0, 1, 2], holes: [], starts_late: [], banners: [{ pool: 'character', pool_label: 'Character', name: null }],
+    items: ['White Tassel', 'Bennett', 'Furina', 'A new item'].map((name, i) => ({
+      name, item_id: '', rank: [3, 4, 5, 3][i], rank_is_known: i !== 3, kind: 'character'
+    }))
+  }) };
+} });
+
 /** What every row says, without its day, from the top. */
 const rowsOf = (page) => list(page).evaluate((box) => [...box.querySelectorAll('.window > [role=listitem]:not([hidden])')]
   .sort((a, b) => a.ariaPosInSet - b.ariaPosInSet).map((row) => (row.querySelector('.missing') ?? row.querySelector('.name') ?? row).textContent.trim()));
