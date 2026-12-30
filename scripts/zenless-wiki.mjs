@@ -4,7 +4,6 @@
 // A request carries only what the wiki asks for. What comes back is data: a name, a rank, the address of a picture.
 
 const LIST = 'https://sg-wiki-api.hoyolab.com/hoyowiki/zzz/wapi/get_entry_page_list';
-const PAGE = 'https://sg-wiki-api-static.hoyolab.com/hoyowiki/zzz/wapi/entry_page';
 const NUMBERS = 'https://api.uigf.org/dict/zzz/all.json';
 /** The wiki's numbers for its menus. */
 export const MENUS = { agents: '8', engines: '11', bangboo: '15' };
@@ -53,17 +52,6 @@ export async function listEntries(menu, language = 'en-us', fetchImpl = fetch) {
   throw new Error('the list of the wiki does not end');
 }
 
-/** The rank that an item's own page states, or null. What the wiki calls the field depends on the language, so its value is read. */
-async function rankOfPage(page, fetchImpl) {
-  try {
-    const body = await answer(`${PAGE}?entry_page_id=${page}`, fetchImpl, { headers: wikiHeaders('en-us') });
-    const info = body.data.page.modules.flatMap((m) => m.components).find((c) => c.component_id === 'baseInfo');
-    const stated = JSON.parse(info.data).list.flatMap((field) => field.value ?? [])
-      .map((value) => String(value).replace(/<[^>]*>/g, '').trim()).filter((value) => value in RANKS);
-    return new Set(stated).size === 1 ? stated[0] : null;
-  } catch { return null; }
-}
-
 /** The numbers of all Bangboo by every name UIGF has for them, and their English names by number. */
 async function bangbooNumbers(fetchImpl) {
   const languages = await answer(NUMBERS, fetchImpl);
@@ -110,12 +98,10 @@ export async function loadBangboo({ fetchImpl = fetch } = {}) {
       pages.set(entry.page, one);
     }
     const bangboo = [];
-    for (const [page, { name, names, ranks, picture }] of pages) {
+    for (const { name, names, ranks, picture } of pages.values()) {
       const ids = new Set(names.flatMap((each) => [...numbers.byName.get(fold(each)) ?? []]));
       const id = ids.size === 1 ? [...ids][0] : null;
-      let rarity = RANKS_BY_HAND[id] ?? (ranks.size === 1 ? RANKS[[...ranks][0]] : null);
-      // A page is only asked for one that would be added with it.
-      if (!rarity && id) rarity = RANKS[await rankOfPage(page, fetchImpl)] ?? null;
+      const rarity = RANKS_BY_HAND[id] ?? (ranks.size === 1 ? RANKS[[...ranks][0]] : null);
       bangboo.push({ id, name, fallback: numbers.english.get(id) ?? null, rarity, picture, called: name ?? numbers.english.get(id) ?? names[0] });
     }
     // One number twice would be one item with two names.

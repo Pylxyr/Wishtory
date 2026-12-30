@@ -158,15 +158,10 @@ test('the token is never sent to the raw file host, and other failures still abo
 });
 
 // The wiki and UIGF as they answer, with a few entries. `lists` holds what each language lists, by the wiki's page number.
-function stubSources({ lists, numbers, pages = {} }) {
+function stubSources({ lists, numbers }) {
   return async (url, init = {}) => {
-    const { host, searchParams } = new URL(url);
+    const { host } = new URL(url);
     if (host === 'api.uigf.org') return reply(200, numbers);
-    if (host === 'sg-wiki-api-static.hoyolab.com') {
-      const rank = pages[searchParams.get('entry_page_id')];
-      const info = { list: [{ key: 'Bezeichnung', value: ['x'] }, ...(rank ? [{ key: 'Seltenheit', value: [`<p>${rank}</p>`] }] : [])] };
-      return reply(200, { retcode: 0, data: { page: { modules: [{ components: [{ component_id: 'baseInfo', data: JSON.stringify(info) }] }] } } });
-    }
     const list = Object.entries(lists[init.headers['x-rpc-language']] ?? {}).map(([page, [name, rank]]) => ({
       entry_page_id: page, name, icon_url: `https://act-upload.hoyoverse.com/event-ugc-hoyowiki/${page}.png`,
       filter_values: rank ? { bangboo_rarity: { values: [rank] } } : {}
@@ -197,14 +192,13 @@ test('every Bangboo gets the number of the game, from whatever language has it, 
   assert.deepEqual(Object.keys(items[0]).sort(), Object.keys(all.find((i) => i.kind === 'character')).sort());
 });
 
-test('the rank comes from a list in any language, then from the page of the item, never from the number', async () => {
+test('the rank comes from a list in any language, never from the number, and without one a Bangboo waits', async () => {
   const { items, problems } = await withBangboo({
-    lists: { 'en-us': { 1: ['Devilboo', 'A'], 2: ['Booltergeist'], 3: ['Sleepwalkerboo'], 4: ['Silent'] }, 'ja-jp': { 2: ['ぼー', 'A'] } },
-    numbers: { en: { Devilboo: 54003, Booltergeist: 53021, Sleepwalkerboo: 54024, Silent: 54030 } },
-    pages: { 3: 'S' }
+    lists: { 'en-us': { 1: ['Devilboo', 'A'], 2: ['Booltergeist'], 3: ['Sleepwalkerboo'] }, 'ja-jp': { 2: ['ぼー', 'A'] } },
+    numbers: { en: { Devilboo: 54003, Booltergeist: 53021, Sleepwalkerboo: 54024 } }
   });
-  assert.deepEqual(found(items), ['53021 Booltergeist 4', '54003 Devilboo 4', '54024 Sleepwalkerboo 5']);
-  assert.match(problems.join(), /Silent.*rank/);
+  assert.deepEqual(found(items), ['53021 Booltergeist 4', '54003 Devilboo 4']);
+  assert.match(problems.join(), /Sleepwalkerboo was not added: no rank/);
 });
 
 test('a rank that was corrected by hand wins over the wiki', async () => {
