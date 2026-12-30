@@ -52,7 +52,11 @@
                 {const arrival = $derived(came[Math.min(i, came.length - 1)])}
                 <div class="arrival">
                   <time datetime={arrival.time}>{dateLabel(arrival.time)}</time>
-                  {#if !single}<span class="took">{arrival.pity === null ? 'Not known' : pullsTaken(arrival.pity, arrival.atLeast)}</span>{/if}
+                  {#if !single}
+                    <span class="took">
+                      {#if arrival.pity === null}Not known{:else if arrival.atLeast}<span class="visually-hidden">{pullsTaken(arrival.pity, true)}</span><span aria-hidden="true">{arrival.pity}+ pulls</span>{:else}{pullsTaken(arrival.pity)}{/if}
+                    </span>
+                  {/if}
                   {#if arrival.outcome}<Outcome outcome={arrival.outcome} odds={oddsOf(arrival)} />{:else}<span class="muted">{arrival.poolLabel}</span>{/if}
                 </div>
               {/snippet}
@@ -76,7 +80,7 @@
   .cost { min-height: 1.875rem; margin-top: var(--space-2); max-width: none; line-height: 1.875rem; }
   .cost b { margin-right: var(--space-1); font: var(--display-weight) var(--size-h2) / 1 var(--font-display); }
   .dates { flex: 1; min-height: 2rem; margin-top: var(--space-2); border-top: 1px solid var(--line); }
-  .arrival { display: grid; grid-template-columns: 5.875rem minmax(0, 5fr) minmax(0, 6.25fr); align-items: center; gap: var(--space-2); height: 2rem; font-size: var(--size-small); white-space: nowrap; }
+  .arrival { display: grid; grid-template-columns: 5.875rem minmax(0, 1fr) minmax(6rem, max-content); align-items: center; gap: var(--space-2); height: 2rem; font-size: var(--size-small); white-space: nowrap; }
   .single .arrival { grid-template-columns: 6.25rem minmax(0, 1fr); }
   .took { font-variant-numeric: tabular-nums; }
 
@@ -88,8 +92,9 @@
     .dates { grid-area: 1 / 2 / -1; margin-top: 0; border-top: 0; }
   }
   @container stage (aspect-ratio > 1.3) {
-    .shape { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) clamp(16.5rem, 42cqw, 24rem); column-gap: var(--space-6); }
+    .shape { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) clamp(19rem, 42cqw, 24rem); column-gap: var(--space-6); }
     .words { display: flex; grid-area: 1 / 2 / -1 / -1; align-self: center; height: min(100%, 24rem); padding-top: 0; }
     .dates { margin-top: var(--space-2); border-top: 1px solid var(--line); }
   }
+  @container stage (aspect-ratio > 1.3) and (width < 44rem) { .shape { column-gap: var(--space-4); } }
 </style>

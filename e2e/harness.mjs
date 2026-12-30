@@ -31,9 +31,10 @@ export async function startApp() {
   throw new Error('Vite did not start in time');
 }
 
-async function launch() {
+/** With `bars` the browser shows its scroll bars as a person's does, which take room from what they scroll. Playwright hides them. */
+async function launch({ bars = false } = {}) {
   const sandbox = process.env.PW_NO_SANDBOX || (process.getuid && process.getuid() === 0);
-  return chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, args: sandbox ? ['--no-sandbox', '--disable-gpu'] : [] });
+  return chromium.launch({ executablePath: process.env.PW_CHROMIUM || undefined, args: sandbox ? ['--no-sandbox', '--disable-gpu'] : [], ignoreDefaultArgs: bars ? ['--hide-scrollbars'] : [] });
 }
 
 /**
@@ -81,7 +82,7 @@ export async function openWindow(browser, { width = 1360, height = 900, scheme =
 }
 
 export async function openBrowser(options) {
-  const browser = await launch();
+  const browser = await launch(options);
   return { browser, ...(await openWindow(browser, options)) };
 }
 

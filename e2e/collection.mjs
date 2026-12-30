@@ -168,6 +168,46 @@ for (const game of GAMES) for (const [size, window] of [['small', SMALL], ['usua
   });
 }
 
+/** What of the list of dates cannot be read: words that end under the scroll bar or past it, or run into the next ones. */
+const cutInList = (page) => page.locator('.dates .box').evaluate((box) => {
+  const end = box.getBoundingClientRect().left + box.clientWidth;
+  /** Where the words that are seen begin and end. */
+  const words = (cell) => {
+    const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT), all = [];
+    while (texts.nextNode()) if (texts.currentNode.data.trim() && !texts.currentNode.parentElement.closest('.visually-hidden')) {
+      const range = document.createRange();
+      range.selectNodeContents(texts.currentNode);
+      all.push(range.getBoundingClientRect());
+    }
+    return { left: Math.min(...all.map(({ left }) => left)), right: Math.max(...all.map(({ right }) => right)) };
+  };
+  return [...box.querySelectorAll('.row:not([hidden]) .arrival')].flatMap((line) => [...line.children].map(words)
+    .flatMap(({ right }, i, all) => (right > (all[i + 1] ? all[i + 1].left - 1 : end + 0.5) ? [line.children[i].textContent.trim()] : [])));
+});
+/** Waits until what was changed has been laid out. */
+const drawn = (page) => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+// With 50,000 pulls the first ones have many copies, and lost some of them.
+for (const game of GAMES) {
+  check(`nothing on the stage is cut, with scroll bars shown: ${game}`, at(game, { ...SMALL, still: true, bars: true, query: '?pulls=50000' }), async (page) => {
+    await faces(page).first().waitFor();
+    for (const [width, height] of [[640, 480], [760, 520], [960, 504], [1640, 480]]) {
+      await page.setViewportSize({ width, height });
+      await drawn(page);
+      for (let i = 0; i < 6; i++) {
+        await page.locator('.wall .five [role=option]').nth(i).click();
+        await page.locator('.dates time').first().waitFor();
+        await drawn(page);
+        const where = `${width}x${height}, ${await onStage(page)}`;
+        assert.deepEqual(await cutInList(page), [], where);
+        if (await page.locator('.back').count()) {
+          await page.keyboard.press('Escape');
+          await page.locator('.stage').waitFor({ state: 'detached' });
+        }
+      }
+    }
+  });
+}
+
 check('a small window opens the stage over the wall and goes back to the same face', at('zenless', { ...SMALL, still: true }), async (page) => {
   await page.locator('.face img.visible').nth(2).waitFor();
   await faces(page).nth(2).click();
