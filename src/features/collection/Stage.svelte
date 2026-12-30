@@ -74,7 +74,7 @@
   .shape { --reach: min(var(--space-5), var(--gutter) - 6px); display: grid; grid-template: minmax(0, 1fr) auto clamp(11.5rem, 34cqh, 16.5rem) / minmax(0, 1fr); height: 100%; }
   .figure { min-width: 0; min-height: 0; }
   .floor { --ledge: 0.375rem; }
-  .words { display: flex; flex-direction: column; min-width: 0; min-height: 0; max-width: 32rem; padding-top: var(--space-4); }
+  .words { container: words / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; max-width: 32rem; padding-top: var(--space-4); }
   h2 { font-size: var(--size-h1); line-height: 1.1; overflow-wrap: anywhere; }
   .level { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin-top: var(--space-2); max-width: none; }
   .cost { min-height: 1.875rem; margin-top: var(--space-2); max-width: none; line-height: 1.875rem; }
@@ -97,4 +97,11 @@
     .dates { margin-top: var(--space-2); border-top: 1px solid var(--line); }
   }
   @container stage (aspect-ratio > 1.3) and (width < 44rem) { .shape { column-gap: var(--space-4); } }
+  /* In a small window the stage lies over the wall, and the cross back to it stands beside the name. */
+  @container stage (aspect-ratio > 1.3) {
+    :global(.over) h2 { padding-right: calc(var(--control-height) + var(--space-1)); }
+    :global([data-game='zenless'] .over) h2 { font-size: var(--size-h2); }
+  }
+  /* Zenless's letters are wide: "Metanukimorphosis" would be broken in two. */
+  @container words (width < 22rem) { :global([data-game='zenless']) h2 { font-size: var(--size-h2); } }
 </style>

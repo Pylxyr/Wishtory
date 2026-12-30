@@ -184,6 +184,20 @@ const cutInList = (page) => page.locator('.dates .box').evaluate((box) => {
   return [...box.querySelectorAll('.row:not([hidden]) .arrival')].flatMap((line) => [...line.children].map(words)
     .flatMap(({ right }, i, all) => (right > (all[i + 1] ? all[i + 1].left - 1 : end + 0.5) ? [line.children[i].textContent.trim()] : [])));
 });
+/** What is wrong with the name on the stage: a word of it broken in two, or under the cross that leads back to the wall. */
+const nameFault = (page) => page.locator('.words h2').evaluate((h2) => {
+  const cross = document.querySelector('.back')?.getBoundingClientRect(), text = h2.firstChild;
+  return [...text.data.matchAll(/[^\s-]+-?/g)].flatMap(({ 0: word, index }) => {
+    const range = document.createRange();
+    range.setStart(text, index);
+    range.setEnd(text, index + word.length);
+    const rects = [...range.getClientRects()];
+    if (new Set(rects.map(({ top }) => Math.round(top))).size > 1) return [`"${word}" is broken`];
+    return cross && rects.some((r) => r.right > cross.left && r.left < cross.right && r.bottom > cross.top && r.top < cross.bottom) ? [`"${word}" lies under the cross`] : [];
+  });
+});
+/** Long names that the first 50,000 pulls of each game have. */
+const LONG = { genshin: ['Narzissenkreuz', 'Calamity'], star_rail: ['Incessant', 'Remembrance'], zenless: ['Metanukimorphosis', 'Myriad'] };
 /** Waits until what was changed has been laid out. */
 const drawn = (page) => page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
 // With 50,000 pulls the first ones have many copies, and lost some of them.
@@ -193,12 +207,13 @@ for (const game of GAMES) {
     for (const [width, height] of [[640, 480], [760, 520], [960, 504], [1640, 480]]) {
       await page.setViewportSize({ width, height });
       await drawn(page);
-      for (let i = 0; i < 6; i++) {
-        await page.locator('.wall .five [role=option]').nth(i).click();
+      const people = page.locator('.wall [role=option]'), first = [0, 1, 2, 3, 4, 5].map((i) => page.locator('.wall .five [role=option]').nth(i));
+      for (const face of [...first, ...LONG[game].map((name) => people.and(page.locator(`[aria-label*="${name}"]`)).first())]) {
+        await face.click();
         await page.locator('.dates time').first().waitFor();
         await drawn(page);
         const where = `${width}x${height}, ${await onStage(page)}`;
-        assert.deepEqual(await cutInList(page), [], where);
+        assert.deepEqual([...await cutInList(page), ...await nameFault(page)], [], where);
         if (await page.locator('.back').count()) {
           await page.keyboard.press('Escape');
           await page.locator('.stage').waitFor({ state: 'detached' });
