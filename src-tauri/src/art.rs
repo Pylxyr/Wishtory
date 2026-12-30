@@ -82,8 +82,8 @@ mod tests {
                 Some("enka.network/ui/a.png")
             );
             // A query is part of what is asked for, and the cache says which may be there.
-            const SMALL: &str = "act-upload.hoyoverse.com/event-ugc-hoyowiki/a.png?x-oss-process=image/resize,w_1024";
-            assert_eq!(address(&Method::GET, &uri(SMALL)), Some(SMALL));
+            let small = "act-upload.hoyoverse.com/event-ugc-hoyowiki/a.png?x-oss-process=image/resize,w_1024";
+            assert_eq!(address(&Method::GET, &uri(small)), Some(small));
             assert_eq!(address(&Method::POST, &uri("enka.network/a.png")), None);
         }
     }

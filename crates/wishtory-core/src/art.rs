@@ -491,10 +491,10 @@ mod tests {
             .unwrap();
         assert_eq!(server.count(), 2, "the same name at the other host");
         // What asks the wiki for a smaller copy goes with the request.
-        const SMALL: &str =
+        let small =
             "act-upload.hoyoverse.com/event-ugc-hoyowiki/a.png?x-oss-process=image/resize,w_1024";
-        again.get(SMALL).await.unwrap();
-        assert_eq!(server.seen()[2].target, format!("/{SMALL}"));
+        again.get(small).await.unwrap();
+        assert_eq!(server.seen()[2].target, format!("/{small}"));
     }
 
     #[tokio::test]
