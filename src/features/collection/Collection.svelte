@@ -10,7 +10,7 @@
   import { rankLabel } from '../../lib/domain/games';
   import { followPointer } from '../../lib/motion';
   import { catalog, library, prefs, rem, rememberScroll, scenery, session } from '../../lib/state';
-  import { Button, Choice, EmptyState, fetchAhead, IconButton, NoPulls, Ranked, SelectField, Skeleton, TextField } from '../../lib/ui';
+  import { Button, Choice, EmptyState, fetchAhead, IconButton, NoPulls, SelectField, Skeleton, TextField } from '../../lib/ui';
   import { opens } from '../../lib/ui/opens';
   import Face from './Face.svelte';
   import Ledge from './Ledge.svelte';
@@ -149,9 +149,10 @@
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <div class="wall" role="listbox" aria-label="Collection" aria-busy={!owned} {onkeydown} {onclick} bind:this={box} {@attach rememberScroll(`wall|${session.view}`)}>
         {#each ranks as { rank, shelves } (rank)}
-          {const shown = $derived(shelves.reduce((sum, { items }) => sum + items.length, 0))}
+          {const label = $derived(rankLabel(game, rank))}
+          {const words = $derived(shelfWords(label, shelves.reduce((sum, { items }) => sum + items.length, 0), owned?.filter((i) => i.rank === rank).length ?? 0))}
           <div class={['rank', { five: rank === 5 }]} role="group" aria-labelledby="wall-{rank}">
-            <h3 id="wall-{rank}"><Ranked text={shelfWords(rankLabel(game, rank), shown, owned?.filter((i) => i.rank === rank).length ?? 0)} /></h3>
+            <h3 id="wall-{rank}"><span aria-hidden="true">{label} <span class="count">{words.count}</span></span><span class="visually-hidden">{words.whole}</span></h3>
             {#each shelves as { kind, items, from } (kind)}
               <div class={['shelf', kind]} role="presentation">
                 {#each items.slice(0, Math.max(0, drawn - from)) as item, i (itemKey(item))}<Face {item} at={from + i} chosen={item === chosen} />{/each}
@@ -205,6 +206,7 @@
   .shelf {
     --size: 4.25rem; --gap: var(--space-3); --on: var(--gap); --corner: var(--radius-control);
     display: grid; align-items: start; /* a button that is stretched puts what is in it in its middle */
+  .count { margin-left: var(--space-1); color: var(--muted); font: 500 var(--size-body) / 1 var(--font-body); }
     grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr)); gap: var(--space-4) var(--gap);
     clip-path: inset(-1rem -0.375rem -1rem -1rem); /* where every ledge ends */
   }

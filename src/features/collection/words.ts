@@ -6,9 +6,9 @@ import { copyLabel, type GameInfo } from '../../lib/domain/games';
 import { pullsTaken } from '../../lib/domain/pity';
 import { dateLabel } from '../../lib/domain/time';
 
-/** "5★, 17 of them"; "5★, 3 of 17" when a filter leaves some out. */
-export function shelfWords(rank: string, shown: number, all: number): string {
-  return `${rank}, ${shown < all ? `${shown} of ${all}` : all === 1 ? 'only one' : `${all} of them`}`;
+/** How many stand on the shelves of a rank: "17", or "3 of 17" when a filter leaves some out. `whole` says it to somebody who hears it. */
+export function shelfWords(rank: string, shown: number, all: number): { count: string; whole: string } {
+  return shown < all ? { count: `${shown} of ${all}`, whole: `${shown} of your ${all} at ${rank} ${shown === 1 ? 'is' : 'are'} shown.` } : { count: String(all), whole: `You have ${all} at ${rank}.` };
 }
 
 /** Whether something is left out. How the wall is sorted leaves nothing out. */

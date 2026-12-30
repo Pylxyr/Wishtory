@@ -5,10 +5,11 @@ import { copyWords, costWords, countedWords, levelWords, narrowed, nothingWords,
 
 const choice = (more: Partial<CollectionChoice> = {}): CollectionChoice => ({ kind: 'all', rank: 'all', sort: 'newest', query: '', ...more });
 
-test('a shelf says how many hang there, and of how many when some are left out', () => {
-  expect(shelfWords('5★', 17, 17)).toBe('5★, 17 of them');
-  expect(shelfWords('S-Rank', 1, 1)).toBe('S-Rank, only one');
-  expect(shelfWords('5★', 1, 17)).toBe('5★, 1 of 17');
+test('a shelf says how many stand there, and of how many when some are left out, and to a listener in a whole sentence', () => {
+  expect(shelfWords('5★', 17, 17)).toEqual({ count: '17', whole: 'You have 17 at 5★.' });
+  expect(shelfWords('S-Rank', 1, 1)).toEqual({ count: '1', whole: 'You have 1 at S-Rank.' });
+  expect(shelfWords('5★', 3, 17)).toEqual({ count: '3 of 17', whole: '3 of your 17 at 5★ are shown.' });
+  expect(shelfWords('4★', 1, 64)).toEqual({ count: '1 of 64', whole: '1 of your 64 at 4★ is shown.' });
 });
 
 test('nothing found names every filter that is on', () => {

@@ -136,6 +136,7 @@ check('a failed answer says so once and can be asked for again', at('genshin', {
   await page.evaluate(() => { window.__wishtoryMock = {}; });
   await page.getByRole('button', { name: 'Try again' }).click();
   await faces(page).first().waitFor();
+  await page.getByRole('group', { name: 'You have 17 at 5★.' }).waitFor();
 });
 
 for (const [name, query] of [['no pulls', '?pulls=0'], ['no account', '?accounts=0']]) {
